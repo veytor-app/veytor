@@ -71,7 +71,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Tenant transaction (`TenantTx`)**: a database transaction bound to one organization. It sets the transaction-local `talvoro.organization_id` setting that row-level security policies read.
 - **System scope (`SystemTx`)**: a transaction that may cross tenants, used only by named functions in `ats-core` (credential lookups, organization bootstrap, cleanup jobs).
 - **Row-level security (RLS)**: the PostgreSQL policies that hide every row of another organization, a backstop for a missing `organization_id` filter.
-- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `veytor-ee`.
+- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`, `LicenseGate`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `veytor-ee`.
 - **Enterprise binary (`veytor-ee`)**: the Enterprise Edition server, a binary target of `crates/ats-ee` that runs `ats-api` with the Enterprise `Extensions`. No Community crate depends on it.
 - **Business unit**: a part of an organization with its own country, currency, distance unit, and optional tax ID: a subsidiary, a country office, or an RPO agency's external client.
 - **External client business unit**: a business unit with `is_external_client = true`, run by an RPO agency for another company.
@@ -89,7 +89,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Grant**: what an API key may do: organization-wide `admin`, or one business unit role in one unit.
 - **Organization lock**: the row lock on the caller's organization that team writes take so that a role or pending-invitation check and the write it guards are atomic. No email is sent while it is held.
 - **Login throttling**: the per-(slug, email) and per-IP limits on failed sign-in attempts.
-- **Edition**: Community (the `ats-api` binary) or Enterprise (the `veytor-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`.
+- **Edition**: Community (the `ats-api` binary) or Enterprise (the `veytor-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`. Since ATS-022, `Me.edition` reports the organization's effective edition (see Enterprise licensing).
 - **Invitation**: a single-use, 7-day link that lets a person create their account with a preset role and memberships.
 - **Password reset link**: a single-use, 1-hour link that sets a new password and ends every session.
 - **Bootstrap command**: `ats-api bootstrap`, the operator command that creates an organization, its first business unit, and its owner; with `--if-absent` it is safe to re-run.
@@ -371,3 +371,14 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Outreach opt-out**: the record, kept after erasure, that an address asked the organization to stop recruiting outreach. On a live candidate the stop is also kept on the candidate itself, so a later change of their email or phone never lifts it; erasure deletes that part.
 - **Hard bounce**: a permanent rejection of an email by the recipient's server, at send or in a delivery status notification; it ends the enrollment as `bounced`.
 - **Notice gate**: the one check that says whether a person has had the privacy notice before a WhatsApp step or a candidate-facing stage email goes to them: given, pending, or not given.
+## Enterprise licensing
+
+- **License key**: the signed, offline-verifiable `tlvlic1.<payload>.<signature>` string an operator sets in `VEYTOR_LICENSE_KEY` (several keys are comma-separated). It needs no network call.
+- **License**: the verified payload of a license key: `license_id`, `licensee`, `org_id`, `tier`, `max_seats`, `enabled_modules`, `issued_at`, `expires_at`. It applies to its `org_id` only.
+- **Rejected key**: a configured license key that fails verification (`malformed`, `bad_signature`, or `invalid_payload`). It changes nothing and is reported by position only.
+- **License state**: an organization's `community_build`, `absent`, `valid`, or `expired`, computed on every request from the injectable clock.
+- **Effective edition**: `enterprise` for an organization whose license state is `valid`, `community` otherwise. A `community` organization behaves exactly as on the Community binary.
+- **Enterprise module**: one of `sso_saml`, `white_label_rpo`, `outcome_ledger`, `enterprise_country_packs`, `advanced_compliance_exports`; a license's `enabled_modules` unlock them. Every Enterprise feature belongs to one module or to the base, which needs only a valid license.
+- **Inert membership**: a `client_reviewer` membership kept in the database while `white_label_rpo` is not allowed. It gives no role and no access, and becomes active again with a valid license.
+- **Trusted keys**: the Ed25519 public keys a build accepts license signatures from: the production list in `veytor-ee`, the committed test key in `veytor-ee-test`. Never configurable at run time.
+- **Test license**: a license signed with the committed test key; only `veytor-ee-test` accepts it, and the License Status page marks it.
