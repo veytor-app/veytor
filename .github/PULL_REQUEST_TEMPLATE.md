@@ -4,9 +4,16 @@
 
 ## Verification
 
+Run `/verify` (`.claude/skills/verify/SKILL.md`) before opening or updating the pull request. All of these must pass with zero warnings:
+
 - [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy` and `cargo nextest` pass for both Community Edition and Enterprise Edition (or doc-only PR verified)
-- [ ] `cargo deny check licenses bans sources` passes
+- [ ] `cargo clippy --workspace --exclude ats-ee --no-default-features --all-targets -- -D warnings`
+- [ ] `cargo clippy --workspace --all-features --all-targets -- -D warnings`
+- [ ] Community Edition: `cargo nextest run --workspace --exclude ats-ee --no-default-features` and `cargo test --doc --workspace --exclude ats-ee --no-default-features`
+- [ ] Enterprise Edition: `cargo nextest run --workspace --all-features` and `cargo test --doc --workspace --all-features`
+- [ ] `cargo deny check licenses bans sources`
+- [ ] Frontend: `pnpm --dir frontend typecheck`, `npx @biomejs/biome check`, and `pnpm --dir frontend build`
+- [ ] Headless Playwright E2E (`pnpm --dir frontend exec playwright test`) for the scenarios mapped in `FEATURE_MAP.md`, in `en-US` and `pt-BR`, Light and Dark themes
 
 ## Checklist
 
