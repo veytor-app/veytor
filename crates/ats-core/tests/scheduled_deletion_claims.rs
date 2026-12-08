@@ -301,7 +301,7 @@ async fn a_stale_due_run_never_deletes_a_replacement_before_its_own_intent_is_du
 }
 
 #[tokio::test]
-async fn a_stale_erasure_job_never_deletes_a_replacement_the_due_run_left_for_later() {
+async fn a_due_run_settles_same_deadline_rows_before_a_stale_erasure_job_resumes() {
     let (_db, pool) = migrated().await;
     let (org, _) = testing::create_organization(&pool, "stale-erasure").await;
     let request = erasure_request(&pool, org).await;
@@ -310,10 +310,11 @@ async fn a_stale_erasure_job_never_deletes_a_replacement_the_due_run_left_for_la
     let (first, shared) = (key(org), key(org));
     put(&store, &first, "first").await;
     put(&store, &shared, "original").await;
-    // The erasure queued both objects at once, `first` a minute earlier; a standalone intent
-    // deletes `shared` again 30 minutes later.
+    // The erasure queued both objects at once. One standalone intent shares the deadline
+    // for `shared` and sorts before its linked row. Another is due 30 minutes later.
     schedule(&pool, org, intent(&first, Due::AtOnce, Some(request)), -1).await;
     schedule(&pool, org, intent(&shared, Due::AtOnce, Some(request)), 0).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(0)), None), -1).await;
     schedule(&pool, org, intent(&shared, Due::At(minutes(30)), None), 0).await;
 
     // The erasure's job reads both of its rows, then stops inside the deletion of `first`.
@@ -369,7 +370,7 @@ async fn a_stale_erasure_job_never_deletes_a_replacement_the_due_run_left_for_la
 }
 
 #[tokio::test]
-async fn separate_due_intents_for_one_key_never_delete_concurrently() {
+async fn an_erasure_job_serializes_the_key_and_settles_only_its_deadline() {
     let (_db, pool) = migrated().await;
     let (org, _) = testing::create_organization(&pool, "shared-key").await;
     let request = erasure_request(&pool, org).await;
@@ -378,6 +379,7 @@ async fn separate_due_intents_for_one_key_never_delete_concurrently() {
     let shared = key(org);
     put(&store, &shared, "original").await;
     schedule(&pool, org, intent(&shared, Due::AtOnce, Some(request)), 0).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(0)), None), 0).await;
     schedule(&pool, org, intent(&shared, Due::At(minutes(1)), None), 0).await;
 
     let (entered, release) = store.hold_deletion_of(&shared);
@@ -405,11 +407,16 @@ async fn separate_due_intents_for_one_key_never_delete_concurrently() {
         Ok(0)
     );
     assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("original"));
-    assert_eq!(rows_of(&pool, org).await.len(), 2);
+    assert_eq!(rows_of(&pool, org).await.len(), 3);
 
     release.send(()).unwrap();
     assert_eq!(erasure_job.await.unwrap(), Ok(1));
     put(&store, &shared, "replacement").await;
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(0), due_input).await,
+        Ok(0)
+    );
+    assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("replacement"));
     assert_eq!(
         jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), due_input).await,
         Ok(1)

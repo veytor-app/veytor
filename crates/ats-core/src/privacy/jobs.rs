@@ -102,7 +102,8 @@ pub enum PrivacyJobFailed {
 }
 
 /// Deletes every object `input`'s erasure still has queued and that is due on the database clock,
-/// then its row; a missing object counts as deleted. Returns how many objects were deleted.
+/// then settles the associations for that key and deadline; a missing object counts as deleted.
+/// Returns how many objects were deleted.
 /// Without a `store`, succeeds only when nothing is due.
 ///
 /// Both deletion paths claim the intent and its object ([`delete_claimed`]). An intent another
@@ -140,7 +141,7 @@ pub async fn delete_objects(
 /// What one claimed deletion came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Attempt {
-    /// The object and its row are gone.
+    /// The object and its associations for the claimed deadline are gone.
     Deleted,
     /// The row was not claimed: another deleter holds or finished it, or it is no longer due.
     Skipped,
@@ -148,10 +149,10 @@ enum Attempt {
     Failed,
 }
 
-/// Claims the row `id` and its object ([`repo::object_deletions::claim`]), deletes the object while
-/// both locks hold, then deletes the row in the same transaction. Both worker paths use this
-/// claim, so separate intents for one object cannot delete concurrently. A stale reader skips a
-/// completed intent, leaving a replacement at its key for a later intent.
+/// Claims the object and row `id` ([`repo::object_deletions::claim`]), deletes the object, then
+/// settles all associations for that key and deadline in the same transaction. Both worker
+/// paths use this claim, so separate intents for one object cannot delete concurrently.
+/// A stale reader skips a settled intent, leaving a replacement at its key for a later intent.
 ///
 /// When the object fails to delete, the due run records the failed attempt on the row
 /// ([`repo::object_deletions::record_failure`]); an erasure's job leaves the row as it was.
@@ -168,7 +169,7 @@ async fn delete_claimed(
     };
     match store.delete_permanently(&deletion.object_key).await {
         Ok(_) => {
-            repo::object_deletions::delete(&mut tx, deletion.id).await?;
+            repo::object_deletions::settle_deadline(&mut tx, deletion.id).await?;
             tx.commit().await?;
             Ok(Attempt::Deleted)
         }
@@ -284,9 +285,9 @@ pub async fn enqueue_due_sweeps(
 
 /// Deletes `input`'s organization's rows that are due on `clock`, oldest first (spec §7.17): every
 /// version of each object ([`ObjectStore::delete_permanently`]; a missing object counts as done),
-/// then its row, so a crash repeats a deletion and never loses one. A row not yet due is never
-/// read. Returns how many objects were deleted. Without a `store`, succeeds only when nothing is
-/// due.
+/// then settles every association for the key and deadline. A crash repeats a deletion and
+/// never loses one. A row not yet due is never read. Returns how many objects were deleted.
+/// Without a `store`, succeeds only when nothing is due.
 ///
 /// Each intent and its object are claimed before deletion ([`delete_claimed`]). Held or completed
 /// intents are skipped, and the run advances even if a whole page was skipped.

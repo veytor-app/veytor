@@ -273,14 +273,31 @@ pub(crate) enum Claimant<'a> {
     ErasureJob,
 }
 
-/// Re-reads and claims the intent and its object for this transaction. Returns `None` when the
-/// intent is gone or ineligible, or another transaction holds the intent or its object. The
-/// caller deletes the object while it holds both locks, then deletes the row or records failure.
+/// Claims the object and re-reads its intent under a row lock. Returns `None` when the intent
+/// is gone or ineligible, or another transaction holds either lock. The caller deletes the
+/// object while it holds both locks, then settles the deadline or records failure.
 pub(crate) async fn claim(
     tx: &mut TenantTx,
     id: Uuid,
     claimant: Claimant<'_>,
 ) -> Result<Option<PendingDeletion>, DbError> {
+    // Take the key lock before any row lock so a competing worker cannot lock a sibling row
+    // while the successful deleter is settling the deadline. A hash collision only defers work.
+    const LOCK_OBJECT: &str = "SELECT pg_try_advisory_xact_lock(
+        hashtextextended('object_deletions:' || $1::uuid::text || ':' || object_key, 0))
+FROM object_deletions
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+    let organization = tx.organization_id().as_uuid();
+    let locked: Option<bool> = sqlx::query_scalar(&tenant_sql(LOCK_OBJECT))
+        .bind(organization)
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+    if locked != Some(true) {
+        return Ok(None);
+    }
+
+    // The row observed by LOCK_OBJECT may have been settled before it acquired the key lock.
     const CLAIM: &str = "SELECT id, object_key, attempts FROM object_deletions
 WHERE /*tenant*/organization_id = $1 AND id = $2
   AND due_at <= COALESCE(to_timestamp($3::float8 / 1000000), now())
@@ -292,26 +309,13 @@ FOR UPDATE SKIP LOCKED";
         Claimant::ErasureJob => (None, false),
     };
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(CLAIM))
-        .bind(tx.organization_id().as_uuid())
+        .bind(organization)
         .bind(id)
         .bind(clock)
         .bind(waits_for_retry)
         .fetch_all(tx.conn())
         .await?;
-    let Some(deletion) = pending_rows(rows)?.pop() else {
-        return Ok(None);
-    };
-
-    // A row lock protects this intent. A transaction-level advisory lock also covers all other
-    // intents for this organization and key. A hash collision can only defer an unrelated intent.
-    const LOCK_OBJECT: &str = "SELECT pg_try_advisory_xact_lock(
-        hashtextextended('object_deletions:' || $1::uuid::text || ':' || $2::text, 0))";
-    let locked: bool = sqlx::query_scalar(LOCK_OBJECT)
-        .bind(tx.organization_id().as_uuid())
-        .bind(deletion.object_key.as_str())
-        .fetch_one(tx.conn())
-        .await?;
-    Ok(locked.then_some(deletion))
+    Ok(pending_rows(rows)?.pop())
 }
 
 /// Records a failed attempt to delete `deletion`'s object: one more attempt, and the next one
@@ -338,10 +342,14 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
     Ok(())
 }
 
-/// Removes one row once its object is gone.
-pub(crate) async fn delete(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
-    const DELETE: &str =
-        "DELETE FROM object_deletions WHERE /*tenant*/organization_id = $1 AND id = $2";
+/// Settles the claimed intent and every association for its key and deadline once the
+/// object is gone. Other deadlines keep their rows for subsequent deletions.
+pub(crate) async fn settle_deadline(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
+    const DELETE: &str = "DELETE FROM object_deletions AS settled
+USING object_deletions AS claimed
+WHERE /*tenant*/claimed.organization_id = $1 AND claimed.id = $2
+  AND /*tenant*/settled.organization_id = $1
+  AND settled.object_key = claimed.object_key AND settled.due_at = claimed.due_at";
     sqlx::query(&tenant_sql(DELETE))
         .bind(tx.organization_id().as_uuid())
         .bind(id)
