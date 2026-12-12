@@ -446,8 +446,10 @@ async fn the_rate_limit_and_the_budget_are_429_with_retry_after() {
     // Rate limit: one call per minute per organization; the test clock never advances.
     let fake = Arc::new(FakeProvider::new());
     ats_core::jobs::architect::register_fixtures(&fake);
-    let mut settings = GatewaySettings::default();
-    settings.rate_per_minute = 1;
+    let settings = GatewaySettings {
+        rate_per_minute: 1,
+        ..GatewaySettings::default()
+    };
     let gateway = fake_gateway(&fake, fake_resolver(), settings);
     let org = Org::with_gateway(gateway).await;
     let job = org
@@ -461,8 +463,10 @@ async fn the_rate_limit_and_the_budget_are_429_with_retry_after() {
     // Budget: one token a month cannot cover any call.
     let fake = Arc::new(FakeProvider::new());
     ats_core::jobs::architect::register_fixtures(&fake);
-    let mut settings = GatewaySettings::default();
-    settings.monthly_token_budget = 1;
+    let settings = GatewaySettings {
+        monthly_token_budget: 1,
+        ..GatewaySettings::default()
+    };
     let gateway = fake_gateway(&fake, fake_resolver(), settings);
     let org = Org::with_gateway(gateway).await;
     let job = org
