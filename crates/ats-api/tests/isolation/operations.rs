@@ -462,6 +462,13 @@ fn plans(
             }
             plans
         }
+        // Jobs (job requisitions spec §7.7, ATS-003 S4): a draft is read, the gateway is
+        // called, and one audit row is written in the caller's tenant only.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => per_job(
+            "POST",
+            "/architect",
+            Some(json!({ "brief": "Draft this role" })),
+        ),
         // A wrong current password: `401`; only the login throttle (no tenant table) changes.
         ("post", "/v1/me/password") => vec![Plan::own(
             "POST",

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 41] = [
+pub const SWITCH_STEPS: [(&str, &str); 42] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -86,6 +86,10 @@ pub const SWITCH_STEPS: [(&str, &str); 41] = [
     (
         "put",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
     ),
     ("post", "/v1/invitations"),
     ("post", "/v1/invitations/{invitation_id}/resend"),
@@ -379,7 +383,8 @@ impl SwitchApp {
                 public_origin: Some(common::ORIGIN.to_owned()),
                 sessions: ats_core::auth::SessionSettings::default(),
                 trusted_proxies: Vec::new(),
-            });
+            })
+            .with_llm_gateway(common::default_test_gateway(&pool, app.clock.clone()));
         state.email = app.email.clone();
         state.background = app.background.clone();
         state.secrets = Some(common::test_secret_keys());
@@ -796,6 +801,11 @@ async fn switch(
             Some(json!([{ "id": Caller::id(&caller.opening, "opening") }, {}])),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
+            Auth::Staff,
+            Some(json!({ "brief": "Draft this switched job" })),
+            200,
+        ),
         ("post", "/v1/invitations") => (
             Auth::Staff,
             Some(json!({
@@ -1177,6 +1187,15 @@ async fn switch(
             }
             stored = Some(("job_openings", "job_id", job));
         }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
+            assert_eq!(json["generation"]["provider"], "fake", "{what}");
+            assert_eq!(json["proposal"]["title"].as_str().is_some(), true, "{what}");
+            let record = json["generation"]["usage_record_id"]
+                .as_str()
+                .expect("a usage record ID")
+                .to_owned();
+            stored = Some(("llm_usage_records", "id", record));
+        }
         ("post", "/v1/invitations") => {
             let id = json["id"].as_str().expect("an invitation ID").to_owned();
             assert_eq!(json["email"], caller.invited_email.as_str(), "{what}");
@@ -1525,6 +1544,23 @@ async fn switch(
             let new_ids: BTreeSet<&String> =
                 stored_ids.iter().filter(|id| *id != &original).collect();
             assert_eq!(new_ids.len(), 1, "exactly one opening ID is new: {what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
+            // The proposal is stored nowhere on the job: its content is the pre-draft one.
+            let row = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["title"], "Switched job", "{what}");
+            assert_eq!(
+                row["requirements_json"],
+                json!({ "criteria": [] }),
+                "{what}"
+            );
         }
         ("patch", "/v1/users/{user_id}") => {
             let row = one_row(

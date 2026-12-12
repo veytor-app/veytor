@@ -104,6 +104,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(jobs::replace_job_openings))
+        .routes(routes!(jobs::architect_job))
         .routes(routes!(roles::get_roles))
         .routes(routes!(
             invitations::list_invitations,
