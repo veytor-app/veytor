@@ -1189,7 +1189,7 @@ async fn switch(
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
             assert_eq!(json["generation"]["provider"], "fake", "{what}");
-            assert_eq!(json["proposal"]["title"].as_str().is_some(), true, "{what}");
+            assert!(json["proposal"]["title"].as_str().is_some(), "{what}");
             let record = json["generation"]["usage_record_id"]
                 .as_str()
                 .expect("a usage record ID")
