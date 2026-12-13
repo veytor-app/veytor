@@ -101,8 +101,8 @@ async function expectAuthLayout(app: AppDriver, route: AuthRoute): Promise<void>
 
   const [shown, hidden, src] =
     app.theme === "dark"
-      ? ["auth-wordmark-dark-theme", "auth-wordmark-light-theme", "/talvoro-wordmark-light.svg"]
-      : ["auth-wordmark-light-theme", "auth-wordmark-dark-theme", "/talvoro-wordmark-dark.svg"];
+      ? ["auth-wordmark-dark-theme", "auth-wordmark-light-theme", "/veytor-wordmark-light.svg"]
+      : ["auth-wordmark-light-theme", "auth-wordmark-dark-theme", "/veytor-wordmark-dark.svg"];
   const wordmark = page.getByTestId(shown);
   await expect(wordmark).toBeVisible();
   await expect(wordmark).toHaveAttribute("src", src);

@@ -88,7 +88,7 @@ async fn an_invitation_email_arrives_and_accepting_it_signs_the_new_member_in() 
         .find_by_message_id(&message_id, team::MAIL_WAIT)
         .await;
     assert_eq!(message.to[0].address, "rita.recruiter@example.com");
-    assert_eq!(message.subject, "Join acme Inc. on Talvoro");
+    assert_eq!(message.subject, "Join acme Inc. on Veytor");
     let token = link_token(&message.text, ACCEPT_PATH);
     assert_eq!(
         message.header("X-Talvoro-Idempotency-Key")[0],

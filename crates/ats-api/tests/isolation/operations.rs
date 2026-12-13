@@ -1416,7 +1416,7 @@ async fn run_portal_case(
                         sha256: "a".repeat(64),
                     },
                     source: ats_core::privacy::consents::ConsentSource::Portal,
-                    evidence_message_id: Some(format!("evidence-{n}@ats.talvoro.test")),
+                    evidence_message_id: Some(format!("evidence-{n}@ats.veytor.test")),
                     expires_at: None,
                     occurred_at: now,
                 },
@@ -1435,7 +1435,7 @@ async fn run_portal_case(
             own.id,
             unit,
             candidate,
-            "evidence@ats.talvoro.test",
+            "evidence@ats.veytor.test",
             now,
         )
     };
@@ -1623,12 +1623,14 @@ pub fn check_shard(shard: usize) {
 /// per-test budget of the fixed shards.
 pub const FRESH_CASES: u32 = 8;
 
-/// The seed of the fresh shard: the `TALVORO_ISOLATION_SEED` environment variable (decimal, or
+/// The seed of the fresh shard: the `VEYTOR_ISOLATION_SEED` environment variable (decimal, or
 /// hexadecimal with a `0x` prefix) when set, so a failure that prints its seed reproduces by
 /// rerunning with that value; otherwise a fresh seed from the system clock and this process.
 /// A set but unparsable value is a failure, not a silent fresh seed.
 pub fn fresh_seed() -> u64 {
-    if let Ok(value) = std::env::var("TALVORO_ISOLATION_SEED") {
+    if let Ok(value) =
+        std::env::var("VEYTOR_ISOLATION_SEED").or_else(|_| std::env::var("TALVORO_ISOLATION_SEED"))
+    {
         let value = value.trim();
         let parsed = if let Some(hex) = value.strip_prefix("0x") {
             u64::from_str_radix(hex, 16)
@@ -1636,7 +1638,7 @@ pub fn fresh_seed() -> u64 {
             value.parse()
         };
         return parsed
-            .unwrap_or_else(|_| panic!("TALVORO_ISOLATION_SEED is not a u64 seed: {value:?}"));
+            .unwrap_or_else(|_| panic!("VEYTOR_ISOLATION_SEED is not a u64 seed: {value:?}"));
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1646,7 +1648,7 @@ pub fn fresh_seed() -> u64 {
 }
 
 /// Runs the fresh-seed shard of the property: [`FRESH_CASES`] cases generated from
-/// [`fresh_seed`]. A failure prints the seed; rerunning with `TALVORO_ISOLATION_SEED` set to
+/// [`fresh_seed`]. A failure prints the seed; rerunning with `VEYTOR_ISOLATION_SEED` set to
 /// that seed reproduces the same generated cases.
 pub fn check_fresh_shard() {
     check(fresh_seed(), FRESH_CASES);

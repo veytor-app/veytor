@@ -1314,7 +1314,7 @@ export interface components {
             /**
              * @description Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.
              *     It is not proof of what was sent, and chain verification never checks it.
-             *     comparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.
+             *     comparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.
              *     While the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.
              */
             input_digest: string;
@@ -1334,7 +1334,7 @@ export interface components {
             provider: string;
             /** @description `ai_scoring` or `interview_recording`. */
             purpose: string;
-            /** @description The request ID of the request or job that made the call, when Talvoro generated it. */
+            /** @description The request ID of the request or job that made the call, when Veytor generated it. */
             request_id?: string | null;
             /** @description SHA-256 of `prev_hash` and the entry's canonical encoding, 64 lowercase hex digits. */
             row_hash: string;
@@ -1426,7 +1426,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
             subject: components["schemas"]["AuditSubject"];
-            /** @description The request ID of the request that caused it, when Talvoro generated it. */
+            /** @description The request ID of the request that caused it, when Veytor generated it. */
             trace_id?: string | null;
         };
         /** @description A page of the trail. */

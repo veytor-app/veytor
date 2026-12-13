@@ -1,4 +1,4 @@
-# Talvoro Frontend Engineering Guidelines (React + TanStack + shadcn/ui)
+# Veytor Frontend Engineering Guidelines (React + TanStack + shadcn/ui)
 
 > **Audience:** Human engineers and autonomous coding agents. Every UI PR MUST adhere to these standards and pass `/verify`.
 
@@ -17,11 +17,11 @@
 - **1px Structural Borders over Shadows:** Separate panels, sidebars, table headers, and cards with crisp `border` (`1px solid var(--border)`) and generous whitespace rather than heavy elevation shadows.
 - **Radius Discipline:** Keep `--radius: 0.375rem` (`6px`) across buttons, inputs, cards, and badges. Avoid overly bubbly pill buttons (`rounded-full`) except on status dots or compact filter chips.
 - **App Shell Geometry:**
-  - Left `shadcn/ui` collapsible `Sidebar` (`240px` expanded, `56px` collapsed) with `Talvoro` mark + workspace/country-pack selector.
+  - Left `shadcn/ui` collapsible `Sidebar` (`240px` expanded, `56px` collapsed) with `Veytor` mark + workspace/country-pack selector.
   - Sticky `52px` top header bar with breadcrumb, global `Cmd+K` Command Palette (`shadcn/ui Command`), theme toggle, and locale switcher (`en-US` / `pt-BR`).
   - Dense main workspace (`max-w-[1440px]`, `p-6`) optimized for keyboard-driven recruiting workflows.
 
-## 3. Core Talvoro ATS UI Patterns
+## 3. Core Veytor ATS UI Patterns
 
 ### A. Candidate Pipeline Table (`@tanstack/react-table` + `shadcn/ui`)
 - Columns MUST use `font-mono tabular-nums` for Match Score (`4.5 / 5.0`), applied date, and stage duration.

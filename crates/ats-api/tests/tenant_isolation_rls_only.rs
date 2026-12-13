@@ -49,7 +49,7 @@ fn no_operation_reaches_another_organization_4_of_4() {
 }
 
 /// The fresh-seed shard: cases from a seed taken afresh per run (or from
-/// `TALVORO_ISOLATION_SEED`), printed on failure so the run reproduces with that seed.
+/// `VEYTOR_ISOLATION_SEED`), printed on failure so the run reproduces with that seed.
 #[test]
 fn no_operation_reaches_another_organization_fresh_seed() {
     remove_explicit_tenant_filter();

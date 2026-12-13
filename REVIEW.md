@@ -1,4 +1,4 @@
-# Talvoro Code Review Rubric (Read from `origin/main`)
+# Veytor Code Review Rubric (Read from `origin/main`)
 
 1. Start every review with the exact count of blocking `[Important]` findings.
 2. Classify findings as `[Important]` (blocks merge), `[Nit]` (max 2, non-blocking), or `[Pre-existing]`.

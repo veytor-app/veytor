@@ -86,7 +86,7 @@ async fn a_reset_link_arrives_and_sets_the_password_once() {
         .mailpit
         .find_by_message_id(&message_id, common::team::MAIL_WAIT)
         .await;
-    assert_eq!(message.subject, "Reset your Talvoro password");
+    assert_eq!(message.subject, "Reset your Veytor password");
     let token = link_token(&message.text, RESET_PATH);
     let rows = testing::snapshot(&app.pool, "password_reset_tokens").await;
     assert_eq!(rows.len(), 1);
