@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-Talvoro incorporates or adapts open-source components licensed under permissive terms:
+Veytor incorporates or adapts open-source components licensed under permissive terms:
 
 - **arhamkhnz/tanstack-shadcn-admin-dashboard** — MIT License (https://github.com/arhamkhnz/tanstack-shadcn-admin-dashboard). The frontend project setup is adapted from commit `868b59e5bab6beec29c7a5841261099250cd5604`. Copyright (c) 2026 Mohammed Arham Khan.
 - **shadcn/ui** — MIT License (https://github.com/shadcn-ui/ui)

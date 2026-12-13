@@ -4,7 +4,7 @@ status: proposed
 
 # Talent pool search and rediscovery: one profile table, one fusion statement, and consent decided in SQL
 
-A recruiter must find a past candidate by meaning and by words, in one ranked list, and Talvoro must never show a candidate who has not agreed to be kept for future roles and to AI processing. The ranking must be the same as an independent in-memory computation, each page must leave the audit record the candidate is owed, and a job that opens must suggest up to 20 people with no human step and no leak.
+A recruiter must find a past candidate by meaning and by words, in one ranked list, and Veytor must never show a candidate who has not agreed to be kept for future roles and to AI processing. The ranking must be the same as an independent in-memory computation, each page must leave the audit record the candidate is owed, and a job that opens must suggest up to 20 people with no human step and no leak.
 
 This ADR answers decisions C1 to C9 of `docs/specs/talent-pool-search-and-rediscovery.md` §11.2: the profile and its full-text side (section 1, C1), the vector index (section 2, C2), the fusion statement and its pages (section 3, C3), the proofs (section 4, C4), consent for two purposes (section 5, C5), rediscovery and the AI audit rows (section 6, C6), the fake provider (section 7, C7), the guardrail on queries (section 8, C8), and skill keys (section 9, C9). Section 10 lists the settings, jobs and metrics, and section 11 says what each slice takes from this ADR. The spec owns the product behaviour, the data model and the contracts, and follows this ADR where a contract depends on it. ADR 0003 (`TenantTx`, `SystemTx`), ADR 0004 (consent, the AI audit chain, erasure), ADR 0007 §1 (the guarded transaction, `lock_timeout`), ADR 0008 §3 (the lock order) and ADR 0009 §5 (the sealed cursor) apply unchanged.
 
@@ -235,7 +235,7 @@ It is true when the ledger row `p_grant` is a `granted` row of that candidate an
 | Feature | Chained columns that this ADR fixes |
 | :--- | :--- |
 | `talent.profile` | a normal `append` with the completion of `embed_for_candidate` (`llm_purpose = talent.embed`); `weights` hold `{}` in `talent_search`; erasable payload `{ text_digest, model, dimensions }` |
-| `talent.search` | `append_computed_many`; `llm_purpose = talent.rank`; `provider` and `model` of the organization's embedding when the semantic branch ran, else `talvoro` and `full-text`; `prompt_version = talent-v1`; `weights` `{ kind, rrf_k }`; `request_id` a fresh random UUID per entry; `usage_record_id` null; `input_digest` keyed by the entry's own salt |
+| `talent.search` | `append_computed_many`; `llm_purpose = talent.rank`; `provider` and `model` of the organization's embedding when the semantic branch ran, else `veytor` and `full-text`; `prompt_version = talent-v1`; `weights` `{ kind, rrf_k }`; `request_id` a fresh random UUID per entry; `usage_record_id` null; `input_digest` keyed by the entry's own salt |
 | `talent.rediscovery` | as `talent.search`, with `weights` also holding the run's filter |
 
 The erasable payload of a search entry holds the branch ranks, `rrf`, rank, the `AuditMatchJustification` and, when the semantic branch ran, `{ provider, model, dimensions, cached, input_tokens }` of the query embedding (tokens only on a miss). `AuditMatchJustification` is produced by one conversion with no member that can hold recruiter text (spec §6.5).

@@ -8,7 +8,7 @@
 
 A hire starts with a requisition: someone asks for headcount, someone else agrees to pay for it, and only then does the role reach candidates. In a global company the same requisition must also follow the law of the country where the person will work. In the US, state pay transparency laws require a pay range in the posting. The EU Pay Transparency Directive requires pay information before the interview. In every country it is illegal to state a preference for, or exclusion of, a protected group (EEOC rules in the US, Lei 9.029/1995 and CLT art. 373-A in Brazil, the EU equal treatment directives).
 
-Talvoro makes this the default path, not a checklist:
+Veytor makes this the default path, not a checklist:
 
 - a hiring team drafts a job with a multi-currency salary range, a contract type its Country Pack knows, and weighted criteria that sum to 100;
 - the **AI Job Architect** drafts the description, must-have criteria, knockout questions, and a scorecard template in the job's language, as a proposal a person reviews and applies;
@@ -182,7 +182,7 @@ Changing `location_country_code` to a country whose pack lacks the job's `contra
 | Pack | Salary range required to submit | `block` finding when missing | Why |
 | :--- | :--- | :--- | :--- |
 | `us` | When `location_subdivision_code` is in the pack's committed list of states with a pay transparency law, or when `workplace_type` is `remote` (several of those laws cover remote jobs that could be done there). An `onsite` or `hybrid` US job without a subdivision gets a `block` finding `location.subdivision_required`, because the rule cannot be checked. | `pay.range_required` | State laws (for example Colorado, California, Washington, New York, Illinois) require a good-faith range in the posting. |
-| `eu` | Always. | `pay.range_required` | The Pay Transparency Directive (EU) 2023/970 requires pay information before the interview; Talvoro requires it in the approved job, the simplest point where it is guaranteed (decision P4). |
+| `eu` | Always. | `pay.range_required` | The Pay Transparency Directive (EU) 2023/970 requires pay information before the interview; Veytor requires it in the approved job, the simplest point where it is guaranteed (decision P4). |
 | `br` | Never. A missing range is a `warn` finding `pay.range_recommended`. | — | No posting rule; the warning supports Lei 14.611/2023 on equal pay. |
 | `generic` | Never; no finding. | — | |
 
@@ -483,7 +483,7 @@ Gate mode: every slice runs the full gate. A slice without pages still changes `
 | ID | Question | Options | Board answer | Criteria it sets |
 | :--- | :--- | :--- | :--- | :--- |
 | Q1 | May the person who submitted a job also approve it? | **A.** No, except an organization owner, whose self-approval is recorded as such. **B.** No, never (a one-person organization cannot open a job). **C.** Yes, for anyone with `jobs.approve`. | **A** (answered): a real second pair of eyes wherever there are two people, without locking out a founder alone in the product. | S3 criterion 4, S6 criterion 5 |
-| Q2 | Which job languages does this epic support? | **A.** `en-US` and `pt-BR`, the two locales Talvoro ships, each with guardrail phrase rules and test vectors. **B.** Also `de-DE`, `fr-FR`, and `es-ES` for EU jobs, each with its own rules and vectors, reviewed by a native speaker. | **A** (answered): the guardrail is only as good as its rules, and a language without rules would publish unchecked text. A later Country Pack change adds a language once a native speaker has reviewed its rules. | `jobs.language` values; S2 criteria 2 and 4 |
+| Q2 | Which job languages does this epic support? | **A.** `en-US` and `pt-BR`, the two locales Veytor ships, each with guardrail phrase rules and test vectors. **B.** Also `de-DE`, `fr-FR`, and `es-ES` for EU jobs, each with its own rules and vectors, reviewed by a native speaker. | **A** (answered): the guardrail is only as good as its rules, and a language without rules would publish unchecked text. A later Country Pack change adds a language once a native speaker has reviewed its rules. | `jobs.language` values; S2 criteria 2 and 4 |
 
 ### 11.2 Architecture decisions for the CTO (ADR)
 
@@ -505,7 +505,7 @@ ADR 0005 answers A1 to A5. A1, A3, and A5 confirm what this spec assumes. A2 use
 | P1 | Only `draft` jobs are edited; an open job goes back to `draft` to change, so every public version of a job was approved (§5.1). |
 | P2 | One approval step with `jobs.approve` (owner, admin, hiring manager), users only. Approval re-checks readiness and compliance. |
 | P3 | The guardrail blocks only explicit discrimination and missing legally required pay data; everything context-dependent is a warning. No per-job override of a `block`. |
-| P4 | EU jobs need a pay range before approval, which meets the Pay Transparency Directive's "before the interview" at the earliest point Talvoro controls. |
+| P4 | EU jobs need a pay range before approval, which meets the Pay Transparency Directive's "before the interview" at the earliest point Veytor controls. |
 | P5 | A job is `filled` when its last opening is resolved and at least one is filled; reopening a filled opening reopens the job without a new approval, because the headcount was already approved; more headcount needs a new approval. |
 | P6 | The AI Job Architect returns a proposal and stores nothing; a person applies and saves it. |
 | P7 | Public pages show only `open` jobs and the same `404` for everything else, and never weights, knockout questions, or scorecards. |

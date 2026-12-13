@@ -72,7 +72,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         at,
     };
     let (_, session) =
-        testing::insert_portal_session(&pool, org, unit, id, "sign-in@ats.talvoro.test", at).await;
+        testing::insert_portal_session(&pool, org, unit, id, "sign-in@ats.veytor.test", at).await;
     append_consent(
         &pool,
         org,

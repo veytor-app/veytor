@@ -1,11 +1,11 @@
-//! Durable PostgreSQL background workers for Talvoro, on the Underway job queue.
+//! Durable PostgreSQL background workers for Veytor, on the Underway job queue.
 //!
 //! Workers open their own connection pool, with the API pool's connection options, so the
 //! connections the job queue holds while idle never starve the API's requests; they use the
 //! `underway` schema that [`ats_core::db::migrate`] creates. They wait on PostgreSQL notifications for new tasks and stop
 //! when [`Workers::shutdown`] is called (REL-03). Inside Underway, each worker also re-checks the
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
-//! cron-scheduled tasks; Talvoro adds no polling loop of its own.
+//! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
 use std::sync::Arc;
 
