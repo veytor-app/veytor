@@ -1,0 +1,124 @@
+/**
+ * The organization's API keys (multi-tenant workspaces spec §5.5, §7.7, §11 S8b), through the
+ * generated client. A key is returned in full exactly once, in the creation response: this module
+ * never caches that answer (no query cache, no storage), so the full key exists only in the
+ * create dialog's one-time panel. Lists carry the public `display_prefix` only.
+ */
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
+
+import { type ApiClient, apiClient } from "./api-client";
+import type { components } from "./api-types.gen";
+
+export type ApiKey = components["schemas"]["ApiKeyBody"];
+export type CreatedApiKey = components["schemas"]["CreatedApiKey"];
+export type CreateApiKey = components["schemas"]["CreateApiKey"];
+export type ApiKeyGrant = components["schemas"]["ApiKeyGrantBody"];
+export type StoredApiKeyRole = components["schemas"]["ApiKeyRoleName"];
+export type CreateApiKeyRole = components["schemas"]["CreateApiKeyRole"];
+
+/** Every role a key may be issued with, in the order the create form offers them (spec §5.5). */
+export const CREATE_API_KEY_ROLES: readonly CreateApiKeyRole[] = [
+  "admin",
+  "recruiter",
+  "hiring_manager",
+  "interviewer",
+];
+
+/** The roles that act in one business unit; `admin` acts in the whole organization. */
+export type UnitApiKeyRole = Exclude<CreateApiKeyRole, "admin">;
+
+export function isUnitApiKeyRole(role: CreateApiKeyRole): role is UnitApiKeyRole {
+  return role !== "admin";
+}
+
+/** The longest name the API accepts, in characters (spec §5.5). */
+export const MAX_NAME_CHARS = 80;
+
+export const API_KEYS_QUERY_KEY = ["api-keys"] as const;
+
+/** What the list shows for one key: still usable, revoked, or past its expiry. */
+export type ApiKeyStatus = "active" | "revoked" | "expired";
+
+/** The status of a key at `now`: a revoked key stays revoked, an unrevoked one expires at its `expires_at`. */
+export function apiKeyStatus(key: Pick<ApiKey, "revoked_at" | "expires_at">, now: Date): ApiKeyStatus {
+  if (key.revoked_at != null) {
+    return "revoked";
+  }
+  if (key.expires_at != null && new Date(key.expires_at).getTime() <= now.getTime()) {
+    return "expired";
+  }
+  return "active";
+}
+
+/** The create form's values, as typed: the expiry is the `datetime-local` text, or empty. */
+export type ApiKeyFormValues = {
+  name: string;
+  role: CreateApiKeyRole;
+  business_unit_id: string;
+  expires_at: string;
+};
+
+/**
+ * The `POST /v1/api-keys` body for the form's values: the name trimmed, an organization-wide
+ * `admin` grant without a unit, a unit role with its unit, and the expiry as an RFC 3339
+ * timestamp (or `null` for a key that does not expire).
+ */
+export function createApiKeyBody(values: ApiKeyFormValues): CreateApiKey {
+  const expiresAt = values.expires_at.trim();
+  return {
+    name: values.name.trim(),
+    grant: isUnitApiKeyRole(values.role)
+      ? { role: values.role, business_unit_id: values.business_unit_id }
+      : { role: values.role },
+    expires_at: expiresAt === "" ? null : new Date(expiresAt).toISOString(),
+  };
+}
+
+/** The form fields a server validation error can point at. */
+export const API_KEY_FIELDS = ["name", "role", "business_unit_id", "expires_at"] as const;
+export type ApiKeyField = (typeof API_KEY_FIELDS)[number];
+
+/**
+ * Where a server validation error's pointer lands on the form: the API points inside the grant
+ * (`/grant/role`, `/grant/business_unit_id`, `/grant` for an archived unit).
+ */
+export const API_KEY_FIELD_ALIASES: Readonly<Record<string, ApiKeyField>> = {
+  "/grant/role": "role",
+  "/grant/business_unit_id": "business_unit_id",
+  "/grant": "business_unit_id",
+};
+
+/** `GET /v1/api-keys`: every key of the organization, newest first, revoked and expired included. */
+export function apiKeysQueryOptions(client: ApiClient = apiClient) {
+  return queryOptions({
+    queryKey: API_KEYS_QUERY_KEY,
+    queryFn: async ({ signal }): Promise<ApiKey[]> => {
+      const list = await client.GET("/v1/api-keys", { signal });
+      return list.api_keys;
+    },
+  });
+}
+
+/**
+ * `POST /v1/api-keys`: creates a key and returns the full key, shown this once. The answer is
+ * deliberately not put in the query cache; the list is refetched instead.
+ */
+export async function createApiKey(
+  queryClient: QueryClient,
+  body: CreateApiKey,
+  client: ApiClient = apiClient,
+): Promise<CreatedApiKey> {
+  const created = await client.POST("/v1/api-keys", { body });
+  await queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
+  return created;
+}
+
+/** `DELETE /v1/api-keys/{id}`: revokes a key at once (idempotent; the list is refetched). */
+export async function revokeApiKey(
+  queryClient: QueryClient,
+  apiKeyId: string,
+  client: ApiClient = apiClient,
+): Promise<void> {
+  await client.DELETE("/v1/api-keys/{api_key_id}", { params: { path: { api_key_id: apiKeyId } } });
+  await queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
+}

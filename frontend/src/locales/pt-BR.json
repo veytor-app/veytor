@@ -269,6 +269,7 @@
     "settings": "Configurações",
     "settingsTeam": "Equipe",
     "settingsRoles": "Papéis",
+    "settingsApiKeys": "Chaves de API",
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsAi": "Provedor de IA",
     "settingsPrivacy": "Privacidade"
@@ -984,6 +985,81 @@
         "cancel": "Cancelar"
       }
     },
+    "apiKeys": {
+      "description": "Chaves que permitem que ferramentas externas atuem na sua organização. Uma chave é exibida por completo apenas uma vez, quando é criada.",
+      "loading": "Carregando chaves de API",
+      "loadFailed": "Não foi possível carregar as chaves de API.",
+      "retry": "Tentar novamente",
+      "create": {
+        "open": "Nova chave de API"
+      },
+      "columns": {
+        "name": "Nome",
+        "grant": "Permissão",
+        "created": "Criada",
+        "lastUsed": "Último uso",
+        "expires": "Expira em",
+        "status": "Situação",
+        "actions": "Ações"
+      },
+      "status": {
+        "active": "Ativa",
+        "revoked": "Revogada",
+        "expired": "Expirada"
+      },
+      "neverUsed": "Nunca",
+      "noExpiry": "Não expira",
+      "empty": {
+        "title": "Nenhuma chave de API ainda",
+        "description": "Crie uma chave para permitir que uma ferramenta externa atue na sua organização."
+      },
+      "form": {
+        "title": "Nova chave de API",
+        "description": "Escolha um nome, o que a chave pode fazer e quando ela expira. A chave completa é exibida uma vez, logo após a criação.",
+        "name": "Nome",
+        "role": "Permissão",
+        "roleHintAdmin": "Atua em toda a organização.",
+        "roleHintUnit": "Atua apenas na unidade de negócio escolhida.",
+        "businessUnit": "Unidade de negócio",
+        "noUnits": "Ainda não há unidades de negócio ativas.",
+        "expiresAt": "Validade (opcional)",
+        "expiresHint": "Deixe vazio para uma chave sem validade.",
+        "cancel": "Cancelar",
+        "create": "Criar chave",
+        "creating": "Criando…"
+      },
+      "validation": {
+        "nameRequired": "Informe um nome.",
+        "nameTooLong": "Use no máximo 80 caracteres.",
+        "nameControlCharacters": "Remova os caracteres especiais do nome.",
+        "unitRequired": "Escolha uma unidade de negócio.",
+        "expiryInPast": "A validade deve estar no futuro."
+      },
+      "created": {
+        "title": "Chave de API criada",
+        "description": "Copie a chave agora e guarde-a em segurança. Ela é exibida por completo apenas desta vez; depois disso, apenas o seu prefixo fica visível.",
+        "apiKey": "Chave de API",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "done": "Concluir"
+      },
+      "actions": {
+        "revoke": "Revogar {{name}}"
+      },
+      "revokeDialog": {
+        "title": "Revogar {{name}}?",
+        "description": "As solicitações com esta chave param de funcionar imediatamente. Isso não pode ser desfeito.",
+        "confirm": "Revogar",
+        "cancel": "Cancelar"
+      },
+      "errors": {
+        "failed": "Isso não funcionou. Tente novamente em instantes.",
+        "forbidden": "Seu papel não permite esta alteração.",
+        "nameTaken": "Uma chave não revogada já usa este nome.",
+        "lockTimeout": "O servidor está ocupado. Tente novamente em {{seconds}} segundos.",
+        "lockTimeoutGeneric": "O servidor está ocupado. Tente novamente em instantes."
+      }
+    },
     "ai": {
       "description": "O provedor de LLM que os recursos de IA da sua organização usam, com a sua própria chave de API. A chave é armazenada criptografada e nunca é exibida de novo.",
       "loading": "Carregando o provedor de IA…",
@@ -1284,6 +1360,22 @@
       },
       "response": {
         "invalid": "Escreva uma resposta de 1 a 4.000 caracteres."
+      },
+      "name": {
+        "invalid_length": "Use de 1 a 80 caracteres.",
+        "control_characters": "Remova os caracteres especiais do nome."
+      },
+      "grant": {
+        "business_unit_id": {
+          "required": "Escolha uma unidade de negócio para este papel.",
+          "not_allowed": "Uma chave de administrador de toda a organização atua em toda a organização e não tem unidade de negócio."
+        },
+        "unsupported_role": "Este papel não pode ser concedido a uma chave de API.",
+        "archived_unit": "Esta unidade de negócio está arquivada. Escolha uma unidade ativa."
+      },
+      "expires_at": {
+        "invalid": "Informe uma data e hora válidas.",
+        "in_past": "A validade deve estar no futuro."
       }
     }
   },

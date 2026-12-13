@@ -269,6 +269,7 @@
     "settings": "Settings",
     "settingsTeam": "Team",
     "settingsRoles": "Roles",
+    "settingsApiKeys": "API keys",
     "settingsBusinessUnits": "Business units",
     "settingsAi": "AI provider",
     "settingsPrivacy": "Privacy"
@@ -984,6 +985,81 @@
         "cancel": "Cancel"
       }
     },
+    "apiKeys": {
+      "description": "Keys that let external tools act in your organization. A key is shown in full only once, when it is created.",
+      "loading": "Loading API keys",
+      "loadFailed": "API keys could not be loaded.",
+      "retry": "Try again",
+      "create": {
+        "open": "New API key"
+      },
+      "columns": {
+        "name": "Name",
+        "grant": "Grant",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "expires": "Expires",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "status": {
+        "active": "Active",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      },
+      "neverUsed": "Never",
+      "noExpiry": "Does not expire",
+      "empty": {
+        "title": "No API keys yet",
+        "description": "Create a key to let an external tool act in your organization."
+      },
+      "form": {
+        "title": "New API key",
+        "description": "Choose a name, what the key may do, and when it expires. The full key is shown once, right after creation.",
+        "name": "Name",
+        "role": "Grant",
+        "roleHintAdmin": "Acts in the whole organization.",
+        "roleHintUnit": "Acts only in the chosen business unit.",
+        "businessUnit": "Business unit",
+        "noUnits": "There are no active business units yet.",
+        "expiresAt": "Expiry (optional)",
+        "expiresHint": "Leave empty for a key that does not expire.",
+        "cancel": "Cancel",
+        "create": "Create key",
+        "creating": "Creating…"
+      },
+      "validation": {
+        "nameRequired": "Enter a name.",
+        "nameTooLong": "Use 80 characters or fewer.",
+        "nameControlCharacters": "Remove the special characters from the name.",
+        "unitRequired": "Choose a business unit.",
+        "expiryInPast": "The expiry must be in the future."
+      },
+      "created": {
+        "title": "API key created",
+        "description": "Copy the key now and store it safely. It is shown in full only this once; afterwards only its prefix is visible.",
+        "apiKey": "API key",
+        "copy": "Copy",
+        "copied": "Copied",
+        "done": "Done"
+      },
+      "actions": {
+        "revoke": "Revoke {{name}}"
+      },
+      "revokeDialog": {
+        "title": "Revoke {{name}}?",
+        "description": "Requests with this key stop working at once. This cannot be undone.",
+        "confirm": "Revoke",
+        "cancel": "Cancel"
+      },
+      "errors": {
+        "failed": "This did not work. Try again in a moment.",
+        "forbidden": "Your role does not allow this change.",
+        "nameTaken": "A key that is not revoked already has this name.",
+        "lockTimeout": "The server is busy. Try again in {{seconds}} seconds.",
+        "lockTimeoutGeneric": "The server is busy. Try again in a moment."
+      }
+    },
     "ai": {
       "description": "The LLM provider your organization's AI features use, with your own API key. The key is stored encrypted and is never shown again.",
       "loading": "Loading the AI provider…",
@@ -1284,6 +1360,22 @@
       },
       "response": {
         "invalid": "Write an answer of 1 to 4,000 characters."
+      },
+      "name": {
+        "invalid_length": "Use 1 to 80 characters.",
+        "control_characters": "Remove the special characters from the name."
+      },
+      "grant": {
+        "business_unit_id": {
+          "required": "Choose a business unit for this role.",
+          "not_allowed": "An organization-wide admin key acts in the whole organization and has no business unit."
+        },
+        "unsupported_role": "This role cannot be given to an API key.",
+        "archived_unit": "This business unit is archived. Choose an active business unit."
+      },
+      "expires_at": {
+        "invalid": "Enter a valid date and time.",
+        "in_past": "The expiry must be in the future."
       }
     }
   },

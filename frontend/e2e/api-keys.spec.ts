@@ -1,0 +1,297 @@
+/**
+ * The API keys page (multi-tenant workspaces spec §7.7, §11 S8b), against the real API through
+ * the one-origin static server. Each project signs in as the owner of its own organization
+ * (`support/global-setup.ts`), and the keys belong to the organization, so the scenarios of this
+ * file run one after another and each arranges its own key. Runs in every project: `en-US` and
+ * `pt-BR`, Light and Dark.
+ *
+ * A full key is shown once, at creation. The test reads it from that one response and uses it
+ * only for a plain HTTP request to `GET /v1/me`; it never prints or asserts on the key value.
+ */
+import { type APIRequestContext, type Locator, type Page, request } from "@playwright/test";
+
+import { type AppDriver, expect, test } from "./support/app-test";
+import { randomUUID } from "node:crypto";
+
+/** Arranges and reads keys through the API, as the owner, in an API context of its own. */
+class KeysApi {
+  private constructor(private readonly context: APIRequestContext) {}
+
+  static async signIn(app: AppDriver): Promise<KeysApi> {
+    const origin = app.monitor.appOrigin;
+    const context = await request.newContext({ baseURL: origin, extraHTTPHeaders: { Origin: origin } });
+    const { organizationSlug, email, password } = app.account;
+    const response = await context.post("/v1/auth/sessions", {
+      data: { organization_slug: organizationSlug, email, password },
+    });
+    expect(response.status(), "owner sign-in through the API").toBe(200);
+    return new KeysApi(context);
+  }
+
+  async dispose(): Promise<void> {
+    await this.context.dispose();
+  }
+
+  /** Every key of the organization, without secrets. */
+  async list(): Promise<{ id: string; name: string; revoked_at?: string | null }[]> {
+    const response = await this.context.get("/v1/api-keys");
+    expect(response.status(), "list the keys").toBe(200);
+    const body = (await response.json()) as { api_keys: { id: string; name: string; revoked_at?: string | null }[] };
+    return body.api_keys;
+  }
+
+  /** Revokes a key (idempotent), for cleanup after a scenario. */
+  async revoke(apiKeyId: string): Promise<void> {
+    expect((await this.context.delete(`/v1/api-keys/${apiKeyId}`)).status(), "revoke the key").toBe(204);
+  }
+
+  /** Revokes every earlier scenario key of this file, so a rerun starts from the same state. */
+  async revokeScenarioKeys(): Promise<void> {
+    for (const key of await this.list()) {
+      if (key.name.startsWith("E2E key") && key.revoked_at == null) {
+        await this.revoke(key.id);
+      }
+    }
+  }
+
+  /** The signed-in owner's readable units, for the grant's unit select. */
+  async units(): Promise<{ id: string; name: string; archived: boolean }[]> {
+    const response = await this.context.get("/v1/me");
+    expect(response.status(), "read the owner").toBe(200);
+    const me = (await response.json()) as { business_units: { id: string; name: string; archived: boolean }[] };
+    return me.business_units.filter((unit) => !unit.archived);
+  }
+}
+
+type CreatedKeyBody = {
+  api_key: {
+    id: string;
+    name: string;
+    display_prefix: string;
+    grant: { role: string; business_unit_id?: string | null };
+    expires_at?: string | null;
+    revoked_at?: string | null;
+  };
+  key: string;
+};
+
+/**
+ * Uses a created key with a plain HTTP request to `GET /v1/me`, in a context of its own (no
+ * cookies). The key is used here and nowhere else: never printed, never asserted on.
+ */
+async function meWithKey(app: AppDriver, key: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const context = await request.newContext({
+    extraHTTPHeaders: { Authorization: `Bearer ${key}` },
+  });
+  try {
+    const response = await context.get(new URL("v1/me", app.monitor.apiBase).toString());
+    return { status: response.status(), body: (await response.json()) as Record<string, unknown> };
+  } finally {
+    await context.dispose();
+  }
+}
+
+async function screenshot(page: Page, name: string, outputPath: (name: string) => string): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.screenshot({ path: outputPath(name), fullPage: true });
+}
+
+/** Picks an option of a Radix select by its test ID. */
+async function choose(page: Page, triggerTestId: string, optionTestId: string): Promise<void> {
+  await page.getByTestId(triggerTestId).click();
+  const option = page.getByTestId(optionTestId);
+  await option.scrollIntoViewIfNeeded();
+  await option.click();
+  await expect(option).toBeHidden();
+}
+
+/** The API URLs a scenario makes the page call. */
+function apiUrls(app: AppDriver, createdId?: string): string[] {
+  const urls = [new URL("v1/api-keys", app.monitor.apiBase).toString()];
+  if (createdId) {
+    urls.push(new URL(`v1/api-keys/${createdId}`, app.monitor.apiBase).toString());
+  }
+  return urls;
+}
+
+/** The row of the key named `name`. */
+function rowNamed(page: Page, name: string): Locator {
+  return page
+    .getByTestId(/^api-key-row-[0-9a-f-]{36}$/)
+    .filter({ has: page.getByTestId("api-key-row-name").getByText(name, { exact: true }) });
+}
+
+/** Submits the create form and waits for the API's answer, returning its body. */
+async function submitCreate(app: AppDriver): Promise<CreatedKeyBody> {
+  const { page } = app;
+  const url = new URL("v1/api-keys", app.monitor.apiBase).toString();
+  const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === "POST");
+  await page.getByTestId("api-key-create-submit").click();
+  const response = await answer;
+  expect(response.status(), "create the key").toBe(201);
+  return (await response.json()) as CreatedKeyBody;
+}
+
+/** Copies the revealed key and closes the dialog. */
+async function copyAndClose(app: AppDriver): Promise<void> {
+  const { page } = app;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByTestId("api-key-created-copy").click();
+  await expect(page.getByTestId("api-key-created-copy")).toContainText(app.t("settings.apiKeys.created.copied"));
+  await page.getByTestId("api-key-created-done").click();
+  await expect(page.getByTestId("api-key-created-value")).toHaveCount(0);
+}
+
+/** Revokes the named key through its row dialog and waits for the API's answer. */
+async function revokeByUi(app: AppDriver, name: string): Promise<void> {
+  const { page } = app;
+  const row = rowNamed(page, name);
+  await row.getByTestId("api-key-revoke").click();
+  const dialog = page.getByTestId("api-key-revoke-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: app.t("settings.apiKeys.revokeDialog.title", { name }) }),
+  ).toBeVisible();
+  const id = ((await row.getAttribute("data-testid")) ?? "").replace("api-key-row-", "");
+  const url = new URL(`v1/api-keys/${id}`, app.monitor.apiBase).toString();
+  const answer = page.waitForResponse((response) => response.url() === url && response.request().method() === "DELETE");
+  await page.getByTestId("api-key-revoke-confirm").click();
+  expect((await answer).status(), "revoke the key").toBe(204);
+  await expect(dialog).toBeHidden();
+  await expect(row.getByTestId("api-key-row-status")).toHaveAttribute("data-status", "revoked");
+  await expect(row.getByTestId("api-key-row-status")).toHaveText(app.t("settings.apiKeys.status.revoked"));
+  await expect(row.getByTestId("api-key-revoke")).toHaveCount(0);
+}
+
+test.describe("API keys page", () => {
+  // One shared key list per organization: the scenarios must not change it at the same time.
+  test.describe.configure({ mode: "serial" });
+
+  test("creates an organization-wide admin key, uses it on GET /v1/me, revokes it, and the next request fails", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key admin ${randomUUID().slice(0, 8)}`;
+    let createdId: string | undefined;
+
+    try {
+      await api.revokeScenarioKeys();
+      await app.open("/settings/api-keys");
+      const root = page.getByTestId("page-settings-api-keys");
+      await expect(root.getByRole("heading", { level: 1 })).toHaveText(app.t("nav.settingsApiKeys"));
+      await expect(page.getByTestId("nav-settings-api-keys")).toHaveAttribute("aria-current", "page");
+      await expect(rowNamed(page, name)).toHaveCount(0);
+      await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app) });
+      await screenshot(page, `api-keys-list-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+
+      // Create an organization-wide admin key; the full key is shown once, with a copy button.
+      await page.getByTestId("api-keys-create-open").click();
+      const dialog = page.getByTestId("api-key-create-dialog");
+      await expect(dialog.getByRole("heading")).toHaveText(app.t("settings.apiKeys.form.title"));
+      await expect(page.getByTestId("field-role")).toHaveText(app.t("settings.roles.roleNames.admin"));
+      await expect(page.getByTestId("field-business-unit")).toHaveCount(0);
+      await page.getByTestId("field-name").fill(name);
+      const created = await submitCreate(app);
+      createdId = created.api_key.id;
+      expect(created.api_key.name).toBe(name);
+      expect(created.api_key.grant.role).toBe("admin");
+      expect(created.api_key.grant.business_unit_id ?? null).toBeNull();
+      expect(created.api_key.display_prefix.startsWith("tlv_")).toBe(true);
+      expect(created.api_key.expires_at ?? null).toBeNull();
+      await expect(page.getByTestId("api-key-created")).toBeVisible();
+      await expect(page.getByRole("heading", { name: app.t("settings.apiKeys.created.title") })).toBeVisible();
+      // The reveal field holds the full key; its value is used for the request below, never asserted on.
+      expect((await page.getByTestId("api-key-created-value").inputValue()).length).toBeGreaterThan(0);
+      await screenshot(page, `api-keys-created-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+
+      // The key authenticates a plain HTTP request to GET /v1/me as the organization-wide admin.
+      const used = await meWithKey(app, created.key);
+      expect(used.status, "GET /v1/me with the new key").toBe(200);
+      expect(used.body.api_key).toMatchObject({ name, grant: { role: "admin" } });
+      expect(used.body.organization).toMatchObject({ slug: app.account.organizationSlug });
+
+      await copyAndClose(app);
+      await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
+
+      // The list recognizes the key by its public prefix, active, with its use recorded.
+      await page.reload();
+      await expect(page.getByTestId("api-keys-table")).toBeVisible();
+      const row = rowNamed(page, name);
+      await expect(row.getByTestId("api-key-row-prefix")).toHaveText(created.api_key.display_prefix);
+      await expect(row.getByTestId("api-key-row-grant")).toContainText(app.t("settings.roles.roleNames.admin"));
+      await expect(row.getByTestId("api-key-row-status")).toHaveAttribute("data-status", "active");
+      await expect(row.getByTestId("api-key-row-status")).toHaveText(app.t("settings.apiKeys.status.active"));
+      await expect(row.getByTestId("api-key-row-last-used")).not.toHaveText(app.t("settings.apiKeys.neverUsed"));
+      await expect(row.getByTestId("api-key-row-expires")).toHaveText(app.t("settings.apiKeys.noExpiry"));
+
+      // Revoking needs a confirmation; afterwards the key no longer authenticates.
+      await revokeByUi(app, name);
+      const after = await meWithKey(app, created.key);
+      expect(after.status, "GET /v1/me with the revoked key").toBe(401);
+
+      await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
+      await screenshot(page, `api-keys-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+    } finally {
+      if (createdId) {
+        await api.revoke(createdId).catch(() => undefined);
+      }
+      await api.dispose();
+    }
+  });
+
+  test("creates a recruiter key for one business unit with an expiry, uses it, and revokes it", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key recruiter ${randomUUID().slice(0, 8)}`;
+    let createdId: string | undefined;
+
+    try {
+      const units = await api.units();
+      expect(units.length, "the owner has an active unit").toBeGreaterThan(0);
+      const unit = units[0] as { id: string; name: string };
+
+      await app.open("/settings/api-keys");
+      await page.getByTestId("api-keys-create-open").click();
+      await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+      await page.getByTestId("field-name").fill(name);
+      await choose(page, "field-role", "role-option-recruiter");
+      await expect(page.getByTestId("field-role")).toHaveText(app.t("settings.roles.roleNames.recruiter"));
+      await choose(page, "field-business-unit", `business-unit-option-${unit.id}`);
+      await expect(page.getByTestId("field-business-unit")).toHaveText(unit.name);
+      await page.getByTestId("field-expires-at").fill("2027-06-15T12:00");
+
+      const created = await submitCreate(app);
+      createdId = created.api_key.id;
+      expect(created.api_key.grant).toEqual({ role: "recruiter", business_unit_id: unit.id });
+      expect(created.api_key.expires_at ?? null).not.toBeNull();
+
+      const used = await meWithKey(app, created.key);
+      expect(used.status, "GET /v1/me with the unit key").toBe(200);
+      expect(used.body.api_key).toMatchObject({ name, grant: { role: "recruiter", business_unit_id: unit.id } });
+
+      await copyAndClose(app);
+      await page.reload();
+      await expect(page.getByTestId("api-keys-table")).toBeVisible();
+      const row = rowNamed(page, name);
+      await expect(row.getByTestId("api-key-row-grant")).toContainText(app.t("settings.roles.roleNames.recruiter"));
+      await expect(row.getByTestId("api-key-row-grant")).toContainText(unit.name);
+      await expect(row.getByTestId("api-key-row-expires")).not.toHaveText(app.t("settings.apiKeys.noExpiry"));
+      await expect(row.getByTestId("api-key-row-status")).toHaveAttribute("data-status", "active");
+
+      await revokeByUi(app, name);
+      const after = await meWithKey(app, created.key);
+      expect(after.status, "GET /v1/me with the revoked unit key").toBe(401);
+
+      await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
+      await screenshot(page, `api-keys-unit-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+    } finally {
+      if (createdId) {
+        await api.revoke(createdId).catch(() => undefined);
+      }
+      await api.dispose();
+    }
+  });
+});
