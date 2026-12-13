@@ -210,6 +210,16 @@ describe("SecretScanReporter", () => {
     expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
   });
 
+  it("finds the legacy TALVORO_E2E_PASSWORD value when both names hold different passwords", async () => {
+    const reporter = new SecretScanReporter(
+      { variable: REMOTE_VARIABLES.password },
+      { [REMOTE_VARIABLES.password]: "veytor-name-password", TALVORO_E2E_PASSWORD: PASSWORD },
+    );
+    reporter.onBegin({ rootDir: tmpdir(), projects: [] } as unknown as FullConfig);
+    reporter.onStdOut(`typed ${PASSWORD}\n`);
+    expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
+  });
+
   it("fails on the password in a test's output", async () => {
     const reporter = scanner({});
     reporter.onStdOut(`typed ${PASSWORD}\n`);
