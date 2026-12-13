@@ -35,3 +35,5 @@ us.knockout.disability	Tem algum problema de saúde crônico?	knockout_question
 us.knockout.disability	Possui algum problema de saúde crônico?	knockout_question
 us.knockout.disability	Tem algum problema de saúde que possa afetar seu trabalho?	knockout_question
 us.knockout.disability	Possui algum problema de saúde que possa afetar seu trabalho?	knockout_question
+# Board bound continuations (closed word list): saúde que.
+us.knockout.disability	Tem algum problema de saúde que limite o trabalho?	knockout_question

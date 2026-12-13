@@ -263,3 +263,27 @@ none	Are you a parent liaison with school experience?	knockout_question
 none	Do you have children's ministry experience?	knockout_question
 none	What is your age verification system experience?	knockout_question
 none	Do you have any disability or workers' compensation claims experience?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): children years of age, disability affecting, and the sweep.
+generic.knockout.children	Do you have children under 18 years of age?	knockout_question
+generic.knockout.children	Do you have any children under 18 years of age?	knockout_question
+generic.knockout.children	Do you have kids under 18 years of age?	knockout_question
+generic.knockout.children	Do you have any kids under 18 years of age?	knockout_question
+none	Do you have children under eighteen years of age enrolled in your program?	knockout_question
+generic.knockout.disability	Do you have a disability affecting your mobility?	knockout_question
+generic.knockout.disability	Do you have any disability affecting your mobility?	knockout_question
+generic.knockout.disability	Do you have any disabilities affecting your mobility?	knockout_question
+generic.knockout.sex	Are you a woman applicant?	knockout_question
+generic.knockout.sex	Are you a woman candidate?	knockout_question
+generic.knockout.age	What is your age group?	knockout_question
+generic.knockout.age	What's your age group?	knockout_question
+generic.knockout.race	What is your race or ethnic background?	knockout_question
+generic.knockout.race	What's your race or ethnic background?	knockout_question
+none	Are you Christian or Islamic studies faculty with experience supervising graduate research?	knockout_question
+# Board bound continuations (closed word list): disability that/of, children yes, parent of, age under.
+generic.knockout.disability	Do you have a disability or medical condition that would limit your ability to do this job?	knockout_question
+generic.knockout.disability	Do you have a disability of any kind?	knockout_question
+generic.knockout.children	Do you have children (Yes/No)?	knockout_question
+generic.knockout.children	Do you have children, yes or no?	knockout_question
+generic.knockout.children	Are you a parent of two?	knockout_question
+generic.knockout.age	Is your age under 35?	knockout_question
+none	Are you a parent raising two boys?	knockout_question

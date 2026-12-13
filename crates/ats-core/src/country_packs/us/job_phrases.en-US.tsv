@@ -32,29 +32,191 @@ us.citizenship.requirement	american citizenship
 us.citizenship.requirement	green card holders only
 # Knockout phrases (spec §6.3, S2b): the ADA's ban on disability questions before an offer. Scope knockout_question (ADR 0005 §6).
 us.knockout.disability	do you have a disability {end}
+us.knockout.disability	do you have a disability who
+us.knockout.disability	do you have a disability which
+us.knockout.disability	do you have a disability of
+us.knockout.disability	do you have a disability under
+us.knockout.disability	do you have a disability over
+us.knockout.disability	do you have a disability currently
+us.knockout.disability	do you have a disability yes
+us.knockout.disability	do you have a disability {number}
 us.knockout.disability	do you have any disability {end}
+us.knockout.disability	do you have any disability who
+us.knockout.disability	do you have any disability which
+us.knockout.disability	do you have any disability of
+us.knockout.disability	do you have any disability under
+us.knockout.disability	do you have any disability over
+us.knockout.disability	do you have any disability currently
+us.knockout.disability	do you have any disability yes
+us.knockout.disability	do you have any disability {number}
 us.knockout.disability	do you have any disabilities {end}
+us.knockout.disability	do you have any disabilities who
+us.knockout.disability	do you have any disabilities which
+us.knockout.disability	do you have any disabilities of
+us.knockout.disability	do you have any disabilities under
+us.knockout.disability	do you have any disabilities over
+us.knockout.disability	do you have any disabilities currently
+us.knockout.disability	do you have any disabilities yes
+us.knockout.disability	do you have any disabilities {number}
 us.knockout.disability	do you have a disability or medical condition {end}
+us.knockout.disability	do you have a disability or medical condition that
+us.knockout.disability	do you have a disability or medical condition who
+us.knockout.disability	do you have a disability or medical condition which
+us.knockout.disability	do you have a disability or medical condition of
+us.knockout.disability	do you have a disability or medical condition under
+us.knockout.disability	do you have a disability or medical condition over
+us.knockout.disability	do you have a disability or medical condition currently
+us.knockout.disability	do you have a disability or medical condition yes
+us.knockout.disability	do you have a disability or medical condition {number}
 us.knockout.disability	do you have any disability or medical condition {end}
+us.knockout.disability	do you have any disability or medical condition that
+us.knockout.disability	do you have any disability or medical condition who
+us.knockout.disability	do you have any disability or medical condition which
+us.knockout.disability	do you have any disability or medical condition of
+us.knockout.disability	do you have any disability or medical condition under
+us.knockout.disability	do you have any disability or medical condition over
+us.knockout.disability	do you have any disability or medical condition currently
+us.knockout.disability	do you have any disability or medical condition yes
+us.knockout.disability	do you have any disability or medical condition {number}
 us.knockout.disability	do you have any disabilities or medical conditions {end}
+us.knockout.disability	do you have any disabilities or medical conditions that
+us.knockout.disability	do you have any disabilities or medical conditions who
+us.knockout.disability	do you have any disabilities or medical conditions which
+us.knockout.disability	do you have any disabilities or medical conditions of
+us.knockout.disability	do you have any disabilities or medical conditions under
+us.knockout.disability	do you have any disabilities or medical conditions over
+us.knockout.disability	do you have any disabilities or medical conditions currently
+us.knockout.disability	do you have any disabilities or medical conditions yes
+us.knockout.disability	do you have any disabilities or medical conditions {number}
 us.knockout.disability	do you have a disability or health condition {end}
+us.knockout.disability	do you have a disability or health condition that
+us.knockout.disability	do you have a disability or health condition who
+us.knockout.disability	do you have a disability or health condition which
+us.knockout.disability	do you have a disability or health condition of
+us.knockout.disability	do you have a disability or health condition under
+us.knockout.disability	do you have a disability or health condition over
+us.knockout.disability	do you have a disability or health condition currently
+us.knockout.disability	do you have a disability or health condition yes
+us.knockout.disability	do you have a disability or health condition {number}
 us.knockout.disability	do you have any disability or health condition {end}
+us.knockout.disability	do you have any disability or health condition that
+us.knockout.disability	do you have any disability or health condition who
+us.knockout.disability	do you have any disability or health condition which
+us.knockout.disability	do you have any disability or health condition of
+us.knockout.disability	do you have any disability or health condition under
+us.knockout.disability	do you have any disability or health condition over
+us.knockout.disability	do you have any disability or health condition currently
+us.knockout.disability	do you have any disability or health condition yes
+us.knockout.disability	do you have any disability or health condition {number}
 us.knockout.disability	do you have any disabilities or health conditions {end}
+us.knockout.disability	do you have any disabilities or health conditions that
+us.knockout.disability	do you have any disabilities or health conditions who
+us.knockout.disability	do you have any disabilities or health conditions which
+us.knockout.disability	do you have any disabilities or health conditions of
+us.knockout.disability	do you have any disabilities or health conditions under
+us.knockout.disability	do you have any disabilities or health conditions over
+us.knockout.disability	do you have any disabilities or health conditions currently
+us.knockout.disability	do you have any disabilities or health conditions yes
+us.knockout.disability	do you have any disabilities or health conditions {number}
 us.knockout.disability	do you have a disability that
 us.knockout.disability	do you have any disability that
 us.knockout.disability	do you have any disabilities that
 us.knockout.disability	do you have a disability we should
 us.knockout.disability	do you have any disability we should
 us.knockout.disability	do you have any disabilities we should
+us.knockout.disability	do you have a disability affecting
+us.knockout.disability	do you have any disability affecting
+us.knockout.disability	do you have any disabilities affecting
 us.knockout.disability	do you have a disability or illness {end}
+us.knockout.disability	do you have a disability or illness that
+us.knockout.disability	do you have a disability or illness who
+us.knockout.disability	do you have a disability or illness which
+us.knockout.disability	do you have a disability or illness of
+us.knockout.disability	do you have a disability or illness under
+us.knockout.disability	do you have a disability or illness over
+us.knockout.disability	do you have a disability or illness currently
+us.knockout.disability	do you have a disability or illness yes
+us.knockout.disability	do you have a disability or illness {number}
 us.knockout.disability	do you have any disability or illness {end}
+us.knockout.disability	do you have any disability or illness that
+us.knockout.disability	do you have any disability or illness who
+us.knockout.disability	do you have any disability or illness which
+us.knockout.disability	do you have any disability or illness of
+us.knockout.disability	do you have any disability or illness under
+us.knockout.disability	do you have any disability or illness over
+us.knockout.disability	do you have any disability or illness currently
+us.knockout.disability	do you have any disability or illness yes
+us.knockout.disability	do you have any disability or illness {number}
 us.knockout.disability	do you have any disabilities or illness {end}
+us.knockout.disability	do you have any disabilities or illness that
+us.knockout.disability	do you have any disabilities or illness who
+us.knockout.disability	do you have any disabilities or illness which
+us.knockout.disability	do you have any disabilities or illness of
+us.knockout.disability	do you have any disabilities or illness under
+us.knockout.disability	do you have any disabilities or illness over
+us.knockout.disability	do you have any disabilities or illness currently
+us.knockout.disability	do you have any disabilities or illness yes
+us.knockout.disability	do you have any disabilities or illness {number}
 us.knockout.disability	do you have a disability or chronic illness {end}
+us.knockout.disability	do you have a disability or chronic illness that
+us.knockout.disability	do you have a disability or chronic illness who
+us.knockout.disability	do you have a disability or chronic illness which
+us.knockout.disability	do you have a disability or chronic illness of
+us.knockout.disability	do you have a disability or chronic illness under
+us.knockout.disability	do you have a disability or chronic illness over
+us.knockout.disability	do you have a disability or chronic illness currently
+us.knockout.disability	do you have a disability or chronic illness yes
+us.knockout.disability	do you have a disability or chronic illness {number}
 us.knockout.disability	do you have any disability or chronic illness {end}
+us.knockout.disability	do you have any disability or chronic illness that
+us.knockout.disability	do you have any disability or chronic illness who
+us.knockout.disability	do you have any disability or chronic illness which
+us.knockout.disability	do you have any disability or chronic illness of
+us.knockout.disability	do you have any disability or chronic illness under
+us.knockout.disability	do you have any disability or chronic illness over
+us.knockout.disability	do you have any disability or chronic illness currently
+us.knockout.disability	do you have any disability or chronic illness yes
+us.knockout.disability	do you have any disability or chronic illness {number}
 us.knockout.disability	do you have any disabilities or chronic illness {end}
+us.knockout.disability	do you have any disabilities or chronic illness that
+us.knockout.disability	do you have any disabilities or chronic illness who
+us.knockout.disability	do you have any disabilities or chronic illness which
+us.knockout.disability	do you have any disabilities or chronic illness of
+us.knockout.disability	do you have any disabilities or chronic illness under
+us.knockout.disability	do you have any disabilities or chronic illness over
+us.knockout.disability	do you have any disabilities or chronic illness currently
+us.knockout.disability	do you have any disabilities or chronic illness yes
+us.knockout.disability	do you have any disabilities or chronic illness {number}
 us.knockout.disability	do you have a disability or impairment {end}
+us.knockout.disability	do you have a disability or impairment that
+us.knockout.disability	do you have a disability or impairment who
+us.knockout.disability	do you have a disability or impairment which
+us.knockout.disability	do you have a disability or impairment of
+us.knockout.disability	do you have a disability or impairment under
+us.knockout.disability	do you have a disability or impairment over
+us.knockout.disability	do you have a disability or impairment currently
+us.knockout.disability	do you have a disability or impairment yes
+us.knockout.disability	do you have a disability or impairment {number}
 us.knockout.disability	do you have any disability or impairment {end}
+us.knockout.disability	do you have any disability or impairment that
+us.knockout.disability	do you have any disability or impairment who
+us.knockout.disability	do you have any disability or impairment which
+us.knockout.disability	do you have any disability or impairment of
+us.knockout.disability	do you have any disability or impairment under
+us.knockout.disability	do you have any disability or impairment over
+us.knockout.disability	do you have any disability or impairment currently
+us.knockout.disability	do you have any disability or impairment yes
+us.knockout.disability	do you have any disability or impairment {number}
 us.knockout.disability	do you have any disabilities or impairments {end}
+us.knockout.disability	do you have any disabilities or impairments that
+us.knockout.disability	do you have any disabilities or impairments who
+us.knockout.disability	do you have any disabilities or impairments which
+us.knockout.disability	do you have any disabilities or impairments of
+us.knockout.disability	do you have any disabilities or impairments under
+us.knockout.disability	do you have any disabilities or impairments over
+us.knockout.disability	do you have any disabilities or impairments currently
+us.knockout.disability	do you have any disabilities or impairments yes
+us.knockout.disability	do you have any disabilities or impairments {number}
 us.knockout.disability	do you have any disabilities medical conditions
 us.knockout.disability	do you have a handicap
 us.knockout.disability	are you disabled
