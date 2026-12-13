@@ -100,17 +100,23 @@ export function apiKeysQueryOptions(client: ApiClient = apiClient) {
 }
 
 /**
- * `POST /v1/api-keys`: creates a key and returns the full key, shown this once. The answer is
- * deliberately not put in the query cache; the list is refetched instead.
+ * `POST /v1/api-keys`: creates a key, shown this once. The full key is handed to
+ * `onCreatedKey` exactly once and is never returned: a caller that lets the key travel
+ * through a mutation's resolved value would leave it in the mutation cache until garbage
+ * collection, after the reveal closes and after sign-out. This resolves with nothing; the
+ * list is invalidated in the background, not awaited, so the caller can reveal the key as
+ * soon as the POST succeeds. A failed background refresh is recorded on the list query's
+ * own state and retried by its next fetch, so its promise is not left unhandled.
  */
 export async function createApiKey(
   queryClient: QueryClient,
   body: CreateApiKey,
+  onCreatedKey: (key: string) => void,
   client: ApiClient = apiClient,
-): Promise<CreatedApiKey> {
+): Promise<void> {
   const created = await client.POST("/v1/api-keys", { body });
-  await queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
-  return created;
+  onCreatedKey(created.key);
+  void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
 }
 
 /** `DELETE /v1/api-keys/{id}`: revokes a key at once (idempotent; the list is refetched). */

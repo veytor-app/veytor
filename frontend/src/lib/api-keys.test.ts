@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationObserver, QueryClient } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ import {
   type ApiKey,
   apiKeyStatus,
   apiKeysQueryOptions,
+  type CreateApiKey,
   createApiKey,
   createApiKeyBody,
   isUnitApiKeyRole,
@@ -124,16 +125,79 @@ describe("api keys queries and writes", () => {
     expect(calls).toEqual([{ method: "GET", url: "/v1/api-keys", init: { signal } }]);
   });
 
-  it("creates through POST /v1/api-keys and never caches the full key", async () => {
-    const created = { api_key: storedKey(), key: "tlv_example" };
+  it("creates through POST /v1/api-keys, hands the full key to the callback, and resolves without it", async () => {
+    const fullKey = "tlv_aaaaaaaaaaaaaaaa_supersecretfullkeyvalue";
+    const created = { api_key: storedKey(), key: fullKey };
     const { client, calls } = fakeClient(() => Promise.resolve(created));
     const queryClient = new QueryClient();
-    const body = { name: "CI", grant: { role: "admin" as const }, expires_at: null };
+    const body: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+    let handedKey: string | undefined;
 
-    await expect(createApiKey(queryClient, body, client)).resolves.toEqual(created);
+    await expect(
+      createApiKey(
+        queryClient,
+        body,
+        (key) => {
+          handedKey = key;
+        },
+        client,
+      ),
+    ).resolves.toBeUndefined();
+    expect(handedKey).toBe(fullKey);
     expect(calls).toEqual([{ method: "POST", url: "/v1/api-keys", init: { body } }]);
     // The answer (with the full key) is not cached; only the refetched list may be.
     expect(queryClient.getQueryData(API_KEYS_QUERY_KEY)).toBeUndefined();
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((query) => query.state.data),
+      ),
+    ).not.toContain(fullKey);
+  });
+
+  it("never puts the full key in the mutation cache, after success or after the observer goes away", async () => {
+    const fullKey = "tlv_aaaaaaaaaaaaaaaa_supersecretfullkeyvalue";
+    const created = { api_key: storedKey(), key: fullKey };
+    const { client } = fakeClient(() => Promise.resolve(created));
+    const queryClient = new QueryClient();
+    const body: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+    let handedKey: string | undefined;
+
+    // The same mutation the create dialog runs: the key is handed to component state inside
+    // `mutationFn`, the mutation resolves with nothing, and its entry has no grace period.
+    const observer = new MutationObserver<void, unknown, CreateApiKey>(queryClient, {
+      mutationFn: (values: CreateApiKey) =>
+        createApiKey(
+          queryClient,
+          values,
+          (key) => {
+            handedKey = key;
+          },
+          client,
+        ),
+      gcTime: 0,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    await observer.mutate(body);
+    expect(handedKey).toBe(fullKey);
+
+    const cacheText = () =>
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((mutation) => mutation.state),
+      );
+    expect(cacheText()).not.toContain(fullKey);
+    expect(cacheText()).not.toContain("tlv_");
+
+    // Dismissal: the observer goes away and the entry is collected, as `gcTime: 0` does on unmount.
+    unsubscribe();
+    queryClient.getMutationCache().clear();
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+    expect(cacheText()).not.toContain(fullKey);
   });
 
   it("revokes through DELETE /v1/api-keys/{id}", async () => {

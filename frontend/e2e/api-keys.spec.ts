@@ -132,6 +132,15 @@ async function submitCreate(app: AppDriver): Promise<CreatedKeyBody> {
   return (await response.json()) as CreatedKeyBody;
 }
 
+/** A gate a route handler holds a request at until the test releases it explicitly. */
+function routeGate() {
+  let release: () => void = () => undefined;
+  const promise = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  return { promise, release: () => release() };
+}
+
 /** Copies the revealed key and closes the dialog. */
 async function copyAndClose(app: AppDriver): Promise<void> {
   const { page } = app;
@@ -288,6 +297,92 @@ test.describe("API keys page", () => {
       await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
       await screenshot(page, `api-keys-unit-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
     } finally {
+      if (createdId) {
+        await api.revoke(createdId).catch(() => undefined);
+      }
+      await api.dispose();
+    }
+  });
+
+  test("refuses dismissal while the create is pending and while the key is revealed, and reveals before the list refresh", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key dismissal ${randomUUID().slice(0, 8)}`;
+    let createdId: string | undefined;
+    const postGate = routeGate();
+    const listGate = routeGate();
+    const postHeld = routeGate();
+    const listHeld = routeGate();
+    let holdingPosts = false;
+    let holdingLists = false;
+    const listUrl = new URL("v1/api-keys", app.monitor.apiBase).toString();
+
+    try {
+      await app.open("/settings/api-keys");
+      await expect(page.getByTestId("api-keys-table")).toBeVisible();
+      await page.route("**/v1/api-keys", async (route) => {
+        const method = route.request().method();
+        if (method === "POST" && holdingPosts) {
+          postHeld.release();
+          await postGate.promise;
+        } else if (method === "GET" && holdingLists) {
+          listHeld.release();
+          await listGate.promise;
+        }
+        await route.continue();
+      });
+
+      await page.getByTestId("api-keys-create-open").click();
+      await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+      await page.getByTestId("field-name").fill(name);
+      holdingPosts = true;
+      holdingLists = true;
+      await page.getByTestId("api-key-create-submit").click();
+      await postHeld.promise;
+      await expect(page.getByTestId("api-key-create-submit")).toBeDisabled();
+      await expect(page.getByTestId("api-key-create-cancel")).toBeDisabled();
+      await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+
+      // Neither Escape nor an outside click dismisses the dialog while the create is in flight.
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+      await page.mouse.click(10, 10);
+      await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+      await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+      await expect(page.getByTestId("api-key-create-cancel")).toBeDisabled();
+
+      const answer = page.waitForResponse(
+        (response) => response.url() === listUrl && response.request().method() === "POST",
+      );
+      postGate.release();
+      const response = await answer;
+      expect(response.status(), "create the key").toBe(201);
+      const created = (await response.json()) as CreatedKeyBody;
+      createdId = created.api_key.id;
+
+      // The list refresh runs in the background: it is held here, and the reveal still appears.
+      await listHeld.promise;
+      await expect(page.getByTestId("api-key-created")).toBeVisible();
+      await expect(page.getByRole("heading", { name: app.t("settings.apiKeys.created.title") })).toBeVisible();
+      await screenshot(page, `api-keys-created-dismissal-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+
+      // While the one-time key is visible, Escape and an outside click do not close the dialog.
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("api-key-created")).toBeVisible();
+      await page.mouse.click(10, 10);
+      await expect(page.getByTestId("api-key-created")).toBeVisible();
+
+      listGate.release();
+      await page.getByTestId("api-key-created-done").click();
+      await expect(page.getByTestId("api-key-created-value")).toHaveCount(0);
+      await expect(rowNamed(page, name).getByTestId("api-key-row-prefix")).toHaveText(created.api_key.display_prefix);
+      await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app) });
+    } finally {
+      postGate.release();
+      listGate.release();
+      await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
       if (createdId) {
         await api.revoke(createdId).catch(() => undefined);
       }
