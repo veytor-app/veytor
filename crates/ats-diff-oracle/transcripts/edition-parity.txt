@@ -1600,9 +1600,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
 <       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
-<       "version": 1
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
@@ -1672,9 +1672,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
 <       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
-<       "version": 1
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
