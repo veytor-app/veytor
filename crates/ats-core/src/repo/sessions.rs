@@ -28,11 +28,14 @@ INSERT INTO sessions (
     to_timestamp($6::float8 / 1000000), to_timestamp($7::float8 / 1000000)
 )";
 
-const DELETE: &str = "DELETE FROM sessions WHERE /*tenant*/organization_id = $1 AND id = $2";
+const REVOKE: &str = "\
+UPDATE sessions SET revoked_at = to_timestamp($3::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND revoked_at IS NULL";
 
-const DELETE_FOR_USER: &str = "\
-DELETE FROM sessions
-WHERE /*tenant*/organization_id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR id <> $3)";
+const REVOKE_FOR_USER: &str = "\
+UPDATE sessions SET revoked_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND user_id = $2
+  AND ($3::uuid IS NULL OR id <> $3) AND revoked_at IS NULL";
 
 /// Stores a new session of a user of the transaction's organization.
 pub async fn create(tx: &mut TenantTx, session: &NewSession) -> Result<(), DbError> {
@@ -50,29 +53,35 @@ pub async fn create(tx: &mut TenantTx, session: &NewSession) -> Result<(), DbErr
     Ok(())
 }
 
-/// Deletes one session of the transaction's organization. Returns whether it existed.
-pub async fn delete(tx: &mut TenantTx, id: SessionId) -> Result<bool, DbError> {
+/// Revokes one session of the transaction's organization at `now`: sets its
+/// `revoked_at` flag (ADR 0003 §2, ADR 0014 A1) and never deletes the row.
+/// Returns whether the session was live and is now revoked.
+pub async fn revoke(tx: &mut TenantTx, id: SessionId, now: Timestamp) -> Result<bool, DbError> {
     let organization_id = tx.organization_id();
-    let result = sqlx::query(&tenant_sql(DELETE))
+    let result = sqlx::query(&tenant_sql(REVOKE))
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
+        .bind(micros(now))
         .execute(tx.conn())
         .await?;
     Ok(result.rows_affected() == 1)
 }
 
-/// Deletes every session of one user of the transaction's organization, except `keep` when it
-/// is set. Returns how many ended.
-pub async fn delete_for_user(
+/// Revokes every live session of one user of the transaction's organization at
+/// `now`, except `keep` when it is set. Returns how many sessions were newly
+/// revoked. The row stays until the purge deletes it.
+pub async fn revoke_for_user(
     tx: &mut TenantTx,
     user_id: UserId,
     keep: Option<SessionId>,
+    now: Timestamp,
 ) -> Result<u64, DbError> {
     let organization_id = tx.organization_id();
-    Ok(sqlx::query(&tenant_sql(DELETE_FOR_USER))
+    Ok(sqlx::query(&tenant_sql(REVOKE_FOR_USER))
         .bind(organization_id.as_uuid())
         .bind(user_id.as_uuid())
         .bind(keep.map(SessionId::as_uuid))
+        .bind(micros(now))
         .execute(tx.conn())
         .await?
         .rows_affected())
@@ -86,6 +95,8 @@ pub struct SessionTimes {
     pub last_seen_at: Timestamp,
     pub idle_expires_at: Timestamp,
     pub absolute_expires_at: Timestamp,
+    /// When the session was revoked, if it was.
+    pub revoked_at: Option<Timestamp>,
 }
 
 macro_rules! session_times {
@@ -95,7 +106,8 @@ macro_rules! session_times {
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM last_seen_at) * 1000000)::bigint AS last_seen_at,
        (extract(epoch FROM idle_expires_at) * 1000000)::bigint AS idle_expires_at,
-       (extract(epoch FROM absolute_expires_at) * 1000000)::bigint AS absolute_expires_at
+       (extract(epoch FROM absolute_expires_at) * 1000000)::bigint AS absolute_expires_at,
+       (extract(epoch FROM revoked_at) * 1000000)::bigint AS revoked_at
 FROM sessions
 WHERE /*tenant*/organization_id = $1 AND id = $2
 ",
@@ -112,7 +124,7 @@ const EXTEND_FORWARD: &str = "\
 UPDATE sessions
 SET last_seen_at = greatest(last_seen_at, to_timestamp($3::float8 / 1000000)),
     idle_expires_at = greatest(idle_expires_at, to_timestamp($4::float8 / 1000000))
-WHERE /*tenant*/organization_id = $1 AND id = $2";
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND revoked_at IS NULL";
 
 async fn times(
     tx: &mut TenantTx,
@@ -133,6 +145,9 @@ async fn times(
             last_seen_at: from_micros(row.try_get("last_seen_at")?),
             idle_expires_at: from_micros(row.try_get("idle_expires_at")?),
             absolute_expires_at: from_micros(row.try_get("absolute_expires_at")?),
+            revoked_at: row
+                .try_get::<Option<i64>, _>("revoked_at")?
+                .map(from_micros),
         })
     })
     .transpose()

@@ -711,7 +711,7 @@ async fn the_initiating_session_ending_while_the_change_verifies_refuses_it() {
         .expect("the owner's session");
     let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
     assert!(
-        repo::sessions::delete(&mut tx, caller.session_id)
+        repo::sessions::revoke(&mut tx, caller.session_id, common::start_time())
             .await
             .unwrap()
     );
@@ -725,4 +725,40 @@ async fn the_initiating_session_ending_while_the_change_verifies_refuses_it() {
     );
     assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
     assert_eq!(throttle_counts(&app).await, (2, 2));
+}
+
+/// Two sessions of one user changing the password concurrently: the change
+/// that takes the authorization lock second answers `401` and changes nothing,
+/// and its session is one the first change revoked.
+#[tokio::test]
+async fn two_sessions_changing_the_password_concurrently_second_locker_gets_401() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let second = common::session_for(&app.pool, acme.id, acme.owner).await;
+    let other_new = "another new password";
+
+    let first = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+    let second_held = HeldChange::start(&app, &second, OWNER_PASSWORD, other_new).await;
+
+    let response = first.finish().await;
+    assert_eq!(response.status, 204, "{}", response.text);
+
+    let response = second_held.finish().await;
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, NEW_PASSWORD).await,
+        "the first change kept its hash"
+    );
+    assert!(!password_matches(&app, acme.owner, other_new).await);
+    assert!(!password_matches(&app, acme.owner, OWNER_PASSWORD).await);
+    assert_eq!(
+        common::me(&app.router, &acme.owner_token).await.status,
+        200,
+        "the changing session stays"
+    );
+    assert_problem(
+        &common::me(&app.router, &second).await,
+        401,
+        "unauthenticated",
+    );
 }

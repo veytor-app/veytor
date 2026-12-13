@@ -104,6 +104,7 @@ SELECT s.id, s.organization_id, s.user_id,
        (extract(epoch FROM s.last_seen_at) * 1000000)::bigint AS last_seen_at,
        (extract(epoch FROM s.idle_expires_at) * 1000000)::bigint AS idle_expires_at,
        (extract(epoch FROM s.absolute_expires_at) * 1000000)::bigint AS absolute_expires_at,
+       (extract(epoch FROM s.revoked_at) * 1000000)::bigint AS revoked_at,
        u.org_role, u.status
 FROM sessions s
 JOIN users u ON u.organization_id = s.organization_id AND u.id = s.user_id
@@ -113,16 +114,32 @@ const EXTEND: &str = "\
 UPDATE sessions
 SET last_seen_at = to_timestamp($2::float8 / 1000000),
     idle_expires_at = to_timestamp($3::float8 / 1000000)
-WHERE id = $1";
+WHERE id = $1 AND revoked_at IS NULL";
 
-const DELETE_EXPIRED: &str = "DELETE FROM sessions WHERE id = $1";
+/// Deletes one revoked or expired session, but only when its row can be locked
+/// at once `FOR UPDATE SKIP LOCKED`: a row another transaction holds (for
+/// example `FOR KEY SHARE`) is skipped, never waited on, and a later pass
+/// deletes it (ADR 0014 A1).
+const DELETE_INELIGIBLE: &str = "\
+DELETE FROM sessions s
+USING (SELECT id FROM sessions WHERE id = $1 FOR UPDATE SKIP LOCKED) locked
+WHERE s.id = locked.id";
 
-const PURGE: &str =
-    "DELETE FROM sessions WHERE idle_expires_at <= to_timestamp($1::float8 / 1000000)";
+const PURGE: &str = "\
+DELETE FROM sessions s
+USING (
+    SELECT id FROM sessions
+    WHERE revoked_at IS NOT NULL
+       OR idle_expires_at <= to_timestamp($1::float8 / 1000000)
+    FOR UPDATE SKIP LOCKED
+) locked
+WHERE s.id = locked.id";
 
-/// System scope: the session of `token`, if it exists, has not expired at `now`, and belongs to
-/// an active user. An expired session is deleted. The idle expiry moves to `now` plus the idle
-/// timeout (never past the absolute expiry) when the last extension is a minute old or more.
+/// System scope: the session of `token`, if it exists, has not been revoked, has not expired
+/// at `now`, and belongs to an active user. A revoked or expired session is treated as absent
+/// and deleted only when its row locks at once `FOR UPDATE SKIP LOCKED`. The idle expiry moves
+/// to `now` plus the idle timeout (never past the absolute expiry) when the last extension is
+/// a minute old or more, and never revives a revoked session.
 pub async fn authenticate(
     pool: &PgPool,
     token: &SessionToken,
@@ -145,8 +162,9 @@ pub async fn authenticate(
     let role: String = row.try_get("org_role")?;
     let status: String = row.try_get("status")?;
 
-    if now >= idle_expires_at || now >= absolute_expires_at {
-        sqlx::query(DELETE_EXPIRED)
+    let revoked: Option<i64> = row.try_get("revoked_at")?;
+    if revoked.is_some() || now >= idle_expires_at || now >= absolute_expires_at {
+        sqlx::query(DELETE_INELIGIBLE)
             .bind(session_id.as_uuid())
             .execute(tx.conn())
             .await?;
@@ -200,7 +218,8 @@ pub async fn resolve(
     };
     let idle_expires_at = from_micros(row.try_get("idle_expires_at")?);
     let absolute_expires_at = from_micros(row.try_get("absolute_expires_at")?);
-    if now >= idle_expires_at || now >= absolute_expires_at {
+    let revoked: Option<i64> = row.try_get("revoked_at")?;
+    if revoked.is_some() || now >= idle_expires_at || now >= absolute_expires_at {
         return Ok(None);
     }
     let role: String = row.try_get("org_role")?;
@@ -222,8 +241,8 @@ pub async fn resolve(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extension {
     Extended,
-    /// The session is gone, or its idle or absolute expiry has passed on the clock reading taken
-    /// after its row was locked.
+    /// The session is gone, was revoked, or its idle or absolute expiry has passed on the
+    /// clock reading taken after its row was locked.
     Expired,
     /// The last extension is less than [`SessionSettings::EXTEND_INTERVAL`] old.
     NotDue,
@@ -249,7 +268,10 @@ pub async fn extend_guarded(
     let Some(times) = times else {
         return Ok(Extension::Expired);
     };
-    if now >= times.idle_expires_at || now >= times.absolute_expires_at {
+    if times.revoked_at.is_some()
+        || now >= times.idle_expires_at
+        || now >= times.absolute_expires_at
+    {
         return Ok(Extension::Expired);
     }
     if now <= times.last_seen_at
@@ -263,8 +285,9 @@ pub async fn extend_guarded(
     Ok(Extension::Extended)
 }
 
-/// System scope: deletes every session whose idle (and therefore absolute) expiry has passed at
-/// `now`.
+/// System scope: deletes every revoked session and every session whose idle (and therefore
+/// absolute) expiry has passed at `now`, skipping rows it cannot lock at once
+/// `FOR UPDATE SKIP LOCKED`.
 pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let deleted = sqlx::query(PURGE)

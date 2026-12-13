@@ -364,11 +364,15 @@ pub async fn change_password(
     // is seen the same way. Any refusal answers as a wrong current password, writes nothing,
     // and leaves the throttle reservation counted.
     let mut tx = ctx.tenant_tx().await?;
+    // The authorization lock is the first lock of this writer (ADR 0014 A1).
+    // Two sessions changing the password concurrently: the second waits here,
+    // then its rechecks below refuse it.
+    repo::authorization::lock_user(&mut tx, session.user_id).await?;
     let locked = repo::users::lock_for_sign_in(&mut tx, session.user_id).await?;
     let may_write = repo::users::may_change_password(stored.as_deref(), locked.as_ref())
         && repo::sessions::lock_times(&mut tx, session.session_id)
             .await?
-            .is_some();
+            .is_some_and(|times| times.revoked_at.is_none());
     if !may_write {
         tracing::info!(
             event = "auth.password.changed",
@@ -381,8 +385,13 @@ pub async fn change_password(
         return Err(ApiError::InvalidCredentials);
     }
     repo::users::set_password_hash(&mut tx, session.user_id, &hash).await?;
-    let sessions_ended =
-        repo::sessions::delete_for_user(&mut tx, session.user_id, Some(session.session_id)).await?;
+    let sessions_ended = repo::sessions::revoke_for_user(
+        &mut tx,
+        session.user_id,
+        Some(session.session_id),
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     throttle.succeeded(reservation).await?;
     tracing::info!(

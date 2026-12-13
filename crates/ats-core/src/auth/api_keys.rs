@@ -336,6 +336,7 @@ async fn recheck_caller(
         return Err(KeyWriteError::Unauthenticated);
     };
     if session.user_id != caller.user_id
+        || session.revoked_at.is_some()
         || now >= session.idle_expires_at
         || now >= session.absolute_expires_at
     {

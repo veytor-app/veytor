@@ -1944,7 +1944,10 @@ async fn switch(
             );
             let sessions =
                 rows_where(&app.pool, "sessions", "user_id", &caller.owner.to_string()).await;
-            assert!(sessions.is_empty(), "the reset ended every session: {what}");
+            assert!(
+                !sessions.is_empty() && sessions.iter().all(|row| !row["revoked_at"].is_null()),
+                "the reset revoked every session: {what}"
+            );
             let tokens = rows_where(
                 &app.pool,
                 "password_reset_tokens",
@@ -1977,9 +1980,14 @@ async fn switch(
         ("delete", "/v1/auth/sessions/current") => {
             let sessions =
                 rows_where(&app.pool, "sessions", "user_id", &caller.owner.to_string()).await;
+            let signed_out = sessions
+                .iter()
+                .filter(|row| stores_token(row, "token_hash", &caller.token, &what))
+                .collect::<Vec<_>>();
+            assert_eq!(signed_out.len(), 1, "the signed-out session row: {what}");
             assert!(
-                sessions.is_empty(),
-                "the signed-out session is ended: {what}"
+                !signed_out[0]["revoked_at"].is_null(),
+                "the signed-out session is revoked: {what}"
             );
             let probe = common::send(
                 &app.router,

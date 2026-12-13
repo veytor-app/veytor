@@ -300,7 +300,8 @@ pub async fn delete_current_session(
         && let Some(session) = ctx.session().copied()
     {
         let mut tx = ctx.tenant_tx().await?;
-        repo::sessions::delete(&mut tx, session.session_id).await?;
+        repo::authorization::lock_user(&mut tx, session.user_id).await?;
+        repo::sessions::revoke(&mut tx, session.session_id, state.clock.now()).await?;
         tx.commit().await?;
         tracing::info!(
             event = "auth.sign_out",
