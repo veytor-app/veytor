@@ -139,7 +139,7 @@ fn attachment(document: Value) -> impl IntoResponse {
             (CACHE_CONTROL, "private, no-store"),
             (
                 CONTENT_DISPOSITION,
-                "attachment; filename=\"talvoro-candidate-export.json\"",
+                "attachment; filename=\"veytor-candidate-export.json\"",
             ),
         ],
         Json(document),

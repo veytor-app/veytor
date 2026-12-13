@@ -48,7 +48,7 @@ pub fn open_path(organization_slug: &str) -> String {
     format!("/privacy/{organization_slug}/open")
 }
 
-/// The domain of the Message-IDs Talvoro generates for portal emails: the host of
+/// The domain of the Message-IDs Veytor generates for portal emails: the host of
 /// `PUBLIC_ORIGIN` (`https://ats.example.com:8443` gives `ats.example.com`).
 pub fn message_domain(public_origin: &str) -> String {
     let host = public_origin
@@ -63,7 +63,7 @@ pub fn message_domain(public_origin: &str) -> String {
     {
         host.to_ascii_lowercase()
     } else {
-        "talvoro.invalid".to_owned()
+        "veytor.invalid".to_owned()
     }
 }
 
@@ -109,7 +109,7 @@ mod tests {
             message_domain("https://ATS.Example.com/"),
             "ats.example.com"
         );
-        assert_eq!(message_domain("https://[::1]:80"), "talvoro.invalid");
+        assert_eq!(message_domain("https://[::1]:80"), "veytor.invalid");
         let id = new_message_id("ats.example.com");
         assert!(crate::email::is_valid_message_id(&id), "{id}");
         assert!(id.ends_with("@ats.example.com"));

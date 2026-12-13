@@ -138,7 +138,7 @@ impl GatewaySettings {
     }
 }
 
-/// The only way Talvoro code calls an LLM. Cheap to clone.
+/// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
     settings: GatewaySettings,

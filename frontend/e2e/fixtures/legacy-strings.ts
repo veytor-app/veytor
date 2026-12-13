@@ -1,9 +1,9 @@
 /**
  * Legacy template strings (AC-G2): names and copy from the upstream admin template that must never
- * appear in Talvoro. Built from arhamkhnz/tanstack-shadcn-admin-dashboard at the imported commit
+ * appear in Veytor. Built from arhamkhnz/tanstack-shadcn-admin-dashboard at the imported commit
  * (see frontend/README.md): the product name, the author name and handles, every demo email, every
  * demo person name, and every demo company name found in the template's `src/` data and copy.
- * Generic words that also name Talvoro features (for example "Pipeline" or "Finance") and library
+ * Generic words that also name Veytor features (for example "Pipeline" or "Finance") and library
  * names (for example TanStack Router) are left out.
  *
  * The E2E audit checks visible text, `<title>`, and `<meta>` content; a unit test checks every file

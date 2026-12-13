@@ -2014,7 +2014,7 @@ async fn last_used_at_writes_once_a_minute_and_never_before_acceptance() {
         .await
         .unwrap();
     let stored = last_used(&app.pool, acme.id, &id).await;
-    // A valid key with a Talvoro cookie is not the accepted principal, so the `Origin`
+    // A valid key with a Veytor cookie is not the accepted principal, so the `Origin`
     // check applies in full (a valid key alone on this route would skip it).
     let rejected = key_send(
         &app,

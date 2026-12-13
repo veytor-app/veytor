@@ -62,7 +62,7 @@ async fn sign_in_without_the_public_origin_is_rejected_without_a_cookie() {
         None,
         Some("https://evil.example.com"),
         Some("null"),
-        Some("http://ats.talvoro.test"),
+        Some("http://ats.veytor.test"),
     ] {
         let mut builder =
             Request::post("/v1/auth/sessions").header("content-type", "application/json");

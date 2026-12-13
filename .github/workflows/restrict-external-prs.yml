@@ -43,9 +43,9 @@ jobs:
               repo: context.repo.repo,
               issue_number: context.issue.number,
               body: [
-                "Thanks for your interest in **Talvoro**!",
+                "Thanks for your interest in **Veytor**!",
                 "",
-                "Talvoro is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
+                "Veytor is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
                 "",
                 "We would love to hear your feedback, bug reports, or Country Pack compliance suggestions in **GitHub Discussions**. External contributions (with CLA) will open once `v1.0` lands."
               ].join("\n")

@@ -73,7 +73,7 @@ pub struct AiAuditLogEntry {
     pub weights: WeightsBody,
     /// Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.
     /// It is not proof of what was sent, and chain verification never checks it.
-    /// comparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.
+    /// comparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.
     /// While the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.
     pub input_digest: String,
     /// HMAC-SHA-256 of the evaluation under the entry's salt, 64 lowercase hex digits.
@@ -81,7 +81,7 @@ pub struct AiAuditLogEntry {
     /// The LLM gateway usage record of the call.
     #[schema(value_type = String, format = "uuid")]
     pub usage_record_id: Uuid,
-    /// The request ID of the request or job that made the call, when Talvoro generated it.
+    /// The request ID of the request or job that made the call, when Veytor generated it.
     pub request_id: Option<String>,
     #[schema(format = "date-time")]
     pub occurred_at: String,

@@ -167,7 +167,7 @@ use ats_core::testing::{CountingPasswords, TestDatabase};
 use axum::extract::ConnectInfo;
 
 /// The public origin every auth test configures.
-pub const ORIGIN: &str = "https://ats.talvoro.test";
+pub const ORIGIN: &str = "https://ats.veytor.test";
 /// A socket peer for requests that do not care about their address.
 pub const PEER: &str = "198.51.100.7";
 
