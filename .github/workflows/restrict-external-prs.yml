@@ -12,7 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     # Fast path: authors GitHub already reports as trusted skip the job. Private organization members
     # can be reported with a weaker association, so the script below decides by repository permission.
+    # Dependabot's update PRs are ours (.github/dependabot.yml), but the permission API reports it as
+    # "none", and a closed update PR makes Dependabot skip that version, so its login is exempt.
     if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
       github.event.pull_request.author_association != 'COLLABORATOR'

@@ -12,7 +12,7 @@ Run `/verify <change-id>` (`.claude/skills/verify/SKILL.md`) on the committed `H
 - [ ] Community Edition: `cargo nextest run --workspace --exclude ats-ee --no-default-features` and `cargo test --doc --workspace --exclude ats-ee --no-default-features`
 - [ ] Enterprise Edition: `cargo nextest run --workspace --all-features` and `cargo test --doc --workspace --all-features`
 - [ ] Dependency audit, as CI runs it: `cargo deny check licenses bans sources`
-- [ ] Frontend: `pnpm --dir frontend typecheck`, `npx @biomejs/biome check`, and `pnpm --dir frontend build`
+- [ ] Frontend: `pnpm --dir frontend typecheck`, `pnpm --dir frontend lint`, and `pnpm --dir frontend build`
 - [ ] Headless Playwright E2E (`pnpm --dir frontend exec playwright test`) for the scenarios mapped in `FEATURE_MAP.md`, in `en-US` and `pt-BR`, Light and Dark themes. Required for every change that touches the UI, API behaviour visible in the UI, or i18n; a pure non-UI change records it as not applicable
 - [ ] `artifacts/verification/<change-id>/proof-manifest.json` was written for this `HEAD` with every check passed
 
