@@ -18,7 +18,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-pub const ORIGIN: &str = "https://ats.talvoro.test";
+pub const ORIGIN: &str = "https://ats.veytor.test";
 
 pub fn now() -> jiff::Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()

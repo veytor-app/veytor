@@ -41,7 +41,7 @@ export function AuthLayout({
         >
           {/* The wordmark as shipped in assets/brand/, one file per theme. */}
           <img
-            src="/talvoro-wordmark-dark.svg"
+            src="/veytor-wordmark-dark.svg"
             alt=""
             width={130}
             height={32}
@@ -49,7 +49,7 @@ export function AuthLayout({
             data-testid="auth-wordmark-light-theme"
           />
           <img
-            src="/talvoro-wordmark-light.svg"
+            src="/veytor-wordmark-light.svg"
             alt=""
             width={130}
             height={32}

@@ -71,7 +71,7 @@ pub(crate) fn cookie_named(headers: &HeaderMap, name: &str) -> bool {
         })
 }
 
-/// Whether the request carries either Talvoro cookie (the staff session cookie or the
+/// Whether the request carries either Veytor cookie (the staff session cookie or the
 /// candidate portal cookie, §7.1): a Bearer key presented with one is mixed credentials
 /// and authenticates nothing.
 pub(crate) fn has_talvoro_cookie(headers: &HeaderMap) -> bool {
@@ -106,7 +106,7 @@ pub(crate) fn bearer_key(headers: &HeaderMap) -> Result<Option<&str>, ApiError> 
 pub(crate) struct ResolvedBearer(pub Option<ApiKeyPrincipal>);
 
 /// Resolves the Bearer principal of §7.1 step 1, with no side effect: a request without
-/// exactly one authenticating key, or with any Talvoro cookie, has no Bearer principal.
+/// exactly one authenticating key, or with any Veytor cookie, has no Bearer principal.
 /// Usage is never recorded here; [`AuthContext`] records it once the principal is
 /// accepted at step 4.
 pub(crate) async fn resolve_bearer(
@@ -477,7 +477,7 @@ impl FromRequestParts<AppState> for AuthContext {
         if parts.headers.contains_key(AUTHORIZATION) {
             // Step 3 (§7.1): a Bearer header that does not authenticate a valid key — an
             // unknown, revoked, or expired key, a stored grant outside §5.5, a key with a
-            // Talvoro cookie, another scheme — is `401`. The `Origin` check (step 2) has
+            // Veytor cookie, another scheme — is `401`. The `Origin` check (step 2) has
             // already run in the CSRF layer for an unsafe method.
             let key = presented_bearer(parts, state)
                 .await?

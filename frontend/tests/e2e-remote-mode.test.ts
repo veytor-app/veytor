@@ -54,6 +54,20 @@ describe("e2eTarget", () => {
     expect(message).not.toContain(PASSWORD);
   });
 
+  it("reads the legacy TALVORO_E2E_* names when the VEYTOR_E2E_* ones are unset (ADR 0019)", () => {
+    const legacy = {
+      TALVORO_E2E_ORG_SLUG: "board-demo",
+      TALVORO_E2E_EMAIL: "owner@board-demo.example",
+      TALVORO_E2E_PASSWORD: PASSWORD,
+      [REMOTE_VARIABLES.email]: "new-owner@board-demo.example",
+      PLAYWRIGHT_BASE_URL: "https://staging.example:8443/",
+    };
+    expect(e2eTarget(legacy)).toMatchObject({
+      kind: "remote",
+      account: { organizationSlug: "board-demo", email: "new-owner@board-demo.example", password: PASSWORD },
+    });
+  });
+
   it("rejects a base URL that is not absolute", () => {
     expect(() => e2eTarget({ ...REMOTE_ENV, PLAYWRIGHT_BASE_URL: "staging.example" })).toThrow(/absolute URL/);
   });
@@ -106,12 +120,12 @@ describe("playwright.config.ts", () => {
       url: string;
       env?: Record<string, string>;
     }[];
-    expect(api?.env?.TALVORO_LISTEN_ADDR).toBe("127.0.0.1:8102");
+    expect(api?.env?.VEYTOR_LISTEN_ADDR).toBe("127.0.0.1:8102");
     expect(web?.url).toBe("http://127.0.0.1:3102");
-    expect(enterpriseApi?.command).toContain("-p ats-ee --features enterprise --bin talvoro-ee");
+    expect(enterpriseApi?.command).toContain("-p ats-ee --features enterprise --bin veytor-ee");
     expect(enterpriseApi?.url).toBe("http://127.0.0.1:8202/healthz");
     expect(enterpriseApi?.env).toMatchObject({
-      TALVORO_LISTEN_ADDR: "127.0.0.1:8202",
+      VEYTOR_LISTEN_ADDR: "127.0.0.1:8202",
       PUBLIC_ORIGIN: "http://127.0.0.1:3202",
       EMAIL_BACKEND: "smtp",
       SMTP_PORT: "1025",
@@ -183,6 +197,16 @@ describe("SecretScanReporter", () => {
 
   it("fails on an archive, which it cannot read", async () => {
     const reporter = scanner({ "a/trace.zip": "compressed" });
+    expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
+  });
+
+  it("finds the password set only under its legacy TALVORO_E2E_PASSWORD name", async () => {
+    const reporter = new SecretScanReporter(
+      { variable: REMOTE_VARIABLES.password },
+      { TALVORO_E2E_PASSWORD: PASSWORD },
+    );
+    reporter.onBegin({ rootDir: tmpdir(), projects: [] } as unknown as FullConfig);
+    reporter.onStdOut(`typed ${PASSWORD}\n`);
     expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
   });
 

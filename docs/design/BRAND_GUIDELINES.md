@@ -1,27 +1,27 @@
-# Talvoro Brand Guidelines — Option 2: Nordic Precision
+# Veytor Brand Guidelines — Option 2: Nordic Precision
 
-> **Scope:** Authoritative visual identity and brand standard for **Talvoro** (independent, Global-First Open-Source AI-Native ATS). All product UI, marketing pages, documentation, GitHub assets, and agent-generated artifacts MUST comply with this specification.
+> **Scope:** Authoritative visual identity and brand standard for **Veytor** (independent, Global-First Open-Source AI-Native ATS). All product UI, marketing pages, documentation, GitHub assets, and agent-generated artifacts MUST comply with this specification.
 
 ## 1. Brand Positioning & Voice
-- **Name:** `Talvoro` (always Title Case in prose; never `TALVORO` except inside micro-labels/badges if strictly needed, never `talvoro.io` or hyphenated).
+- **Name:** `Veytor` (always Title Case in prose; never `VEYTOR` except inside micro-labels/badges if strictly needed, never `veytor.io` or hyphenated).
 - **Default Language:** English (`en-US`).
 - **Primary Tagline:** `Hire anywhere. Comply everywhere.`
 - **Secondary Tagline:** `Open-source, consent-first AI recruiting built for global engineering and people teams.`
 - **Voice:** Clear, direct, technical-yet-approachable, transparent. Zero corporate fluff, zero AI hype buzzwords ("revolutionary", "magic", "next-gen"). Speak like Linear, Stripe, or PostHog documentation.
 
 ## 2. Logo System & Usage Rules
-The Talvoro mark is an interlocking geometric **T + V** monogram representing precision alignment between talent and global teams.
+The Veytor mark is a geometric **V** monogram: a white stroke and a separate Signal Teal stroke, representing precision alignment between talent and global teams.
 
 | Asset File | Background Use | Primary Ink | Accent Ink |
 | :--- | :--- | :--- | :--- |
-| `assets/brand/talvoro-mark-dark.svg` | Light surfaces (`#FFFFFF`, `#F8FAFC`) | `#09090B` | `#0D9488` |
-| `assets/brand/talvoro-mark-light.svg` | Dark surfaces (`#09090B`, `#111317`) | `#FFFFFF` | `#14B8A6` |
-| `assets/brand/talvoro-wordmark-dark.svg` | Light navbars, docs, PDFs | `#09090B` | `#0D9488` |
-| `assets/brand/talvoro-wordmark-light.svg` | Dark navbars, landing page, dark app | `#FFFFFF` | `#14B8A6` |
-| `assets/brand/talvoro-mark-mono-black.svg` | Monochrome print, legal docs | `#09090B` | `#09090B` |
-| `assets/brand/talvoro-mark-mono-white.svg` | Monochrome dark badges | `#FFFFFF` | `#FFFFFF` |
+| `assets/brand/veytor-mark-dark.svg` | Light surfaces (`#FFFFFF`, `#F8FAFC`) | `#09090B` | `#0D9488` |
+| `assets/brand/veytor-mark-light.svg` | Dark surfaces (`#09090B`, `#111317`) | `#FFFFFF` | `#14B8A6` |
+| `assets/brand/veytor-wordmark-dark.svg` | Light navbars, docs, PDFs | `#09090B` | `#0D9488` |
+| `assets/brand/veytor-wordmark-light.svg` | Dark navbars, landing page, dark app | `#FFFFFF` | `#14B8A6` |
+| `assets/brand/veytor-mark-mono-black.svg` | Monochrome print, legal docs | `#09090B` | `#09090B` |
+| `assets/brand/veytor-mark-mono-white.svg` | Monochrome dark badges | `#FFFFFF` | `#FFFFFF` |
 | `assets/brand/favicon.svg` | Browser tab icon | `#FFFFFF` on `#09090B` | `#14B8A6` |
-| `assets/brand/github-avatar-512.png` | `github.com/talvoro` organization avatar | `#FFFFFF` on `#09090B` | `#14B8A6` |
+| `assets/brand/github-avatar-512.png` | `github.com/veytor-app` organization avatar | `#FFFFFF` on `#09090B` | `#14B8A6` |
 | `assets/brand/og-image-1200x630.png` | OpenGraph / X / LinkedIn social preview | `#FFFFFF` on `#09090B` | `#14B8A6` |
 
 **Logo Don'ts:**

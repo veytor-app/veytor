@@ -6,7 +6,7 @@
 
 ## 1. Why
 
-Every later feature needs the same five things: a database, a way to report errors, file storage, an LLM, and email. If each feature builds its own, Talvoro ends up with several half-tested adapters that disagree on errors, limits, and privacy rules. This epic builds each of them once, behind a small trait with a clear contract, and ships a fake or local implementation of every trait so that tests never need a real cloud account or a real LLM key.
+Every later feature needs the same five things: a database, a way to report errors, file storage, an LLM, and email. If each feature builds its own, Veytor ends up with several half-tested adapters that disagree on errors, limits, and privacy rules. This epic builds each of them once, behind a small trait with a clear contract, and ships a fake or local implementation of every trait so that tests never need a real cloud account or a real LLM key.
 
 ## 2. Scope
 
@@ -49,7 +49,7 @@ Every later feature needs the same five things: a database, a way to report erro
 
 - `ats_core::db::migrate(&PgPool) -> Result<MigrationReport, DbError>` applies pending migrations, then the Underway queue migrations, in that order. It is safe to run from several processes at once: the second runner waits for the first and then finds nothing to do.
 - The first migration enables the `vector` extension (`CREATE EXTENSION IF NOT EXISTS vector`).
-- The API runs migrations at startup unless `TALVORO_MIGRATE_ON_START=false`. `ats-api migrate` runs them and exits, for deployments that migrate in a separate step.
+- The API runs migrations at startup unless `VEYTOR_MIGRATE_ON_START=false`. `ats-api migrate` runs them and exits, for deployments that migrate in a separate step.
 - Errors: `DbError::Unavailable` (cannot connect within the timeout), `DbError::Migration { version }` (a migration failed; the transaction is rolled back and the version is reported), `DbError::Diverged { version }` (the database has an applied migration whose checksum does not match the embedded one).
 
 **SQLx compile-time checks.** Checks run offline, as decided in ADR 0002 (`docs/adr/0002-*.md`):
@@ -143,14 +143,14 @@ Rules:
 
 ### 5.6 LLM gateway
 
-**Shape.** `LlmGateway` is the only way Talvoro code calls an LLM. It owns the guardrails, the delimiting, and the output validation, and it delegates the HTTP call to an `LlmProvider` adapter. Feature code never calls an adapter directly.
+**Shape.** `LlmGateway` is the only way Veytor code calls an LLM. It owns the guardrails, the delimiting, and the output validation, and it delegates the HTTP call to an `LlmProvider` adapter. Feature code never calls an adapter directly.
 
 **Call context.** Every call carries `AiCallContext { organization_id: Uuid, purpose: &'static str, request_id }`. `purpose` is a short stable name such as `resume.extract`, used for usage records and budgets; it is not free text.
 
 **Structured completion.**
 
 - Input `StructuredRequest`:
-  - `instructions`: trusted text written by Talvoro developers (the system prompt).
+  - `instructions`: trusted text written by Veytor developers (the system prompt).
   - `untrusted`: a list of `UntrustedInput { label, text }`, for example `{ label: "resume", text: ... }`. All candidate-, recruiter-, or third-party-supplied text goes here and nowhere else.
   - `schema`: the JSON Schema the output must satisfy (generated from a Rust type).
   - `max_output_tokens`.
@@ -191,7 +191,7 @@ Rules:
   - `InMemoryUsageStore` is the unit-test fake, with the same semantics.
 - Every call, successful or not, writes one usage record: `organization_id`, `purpose`, provider, model, input and output tokens, duration, outcome, and request ID. It never contains prompt text, output text, or candidate data.
 
-**Credentials (BYOK).** The gateway asks a `CredentialResolver` for `ProviderConfig { provider, base_url, model, api_key: Secret, embedding_model }` for each `organization_id`. This epic ships `EnvCredentialResolver` (one configuration for every organization, from `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_EMBEDDING_MODEL`) and `StaticCredentialResolver` for tests. If nothing resolves, the call fails with `NotConfigured`. Talvoro never falls back to a key of its own. Encrypted per-organization credential storage comes with tenants in ATS-001, as another `CredentialResolver`.
+**Credentials (BYOK).** The gateway asks a `CredentialResolver` for `ProviderConfig { provider, base_url, model, api_key: Secret, embedding_model }` for each `organization_id`. This epic ships `EnvCredentialResolver` (one configuration for every organization, from `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_EMBEDDING_MODEL`) and `StaticCredentialResolver` for tests. If nothing resolves, the call fails with `NotConfigured`. Veytor never falls back to a key of its own. Encrypted per-organization credential storage comes with tenants in ATS-001, as another `CredentialResolver`.
 
 **Adapters.**
 
@@ -225,7 +225,7 @@ Rules:
 - Errors: `InvalidAddress`, `InvalidHeader` (a subject or display name containing CR or LF, or a subject over 998 characters), `Rejected { permanent: bool }`, `Unavailable` (transient), `NotConfigured`.
 - Header injection is impossible by construction: CR and LF in any header value are rejected before sending.
 - `text_body` is required. `html_body` is optional, and when present the message is sent as `multipart/alternative`.
-- Every message carries a `Message-ID` and a Talvoro header with the `idempotency_key`. Resend receives it as its `Idempotency-Key`.
+- Every message carries a `Message-ID` and a Veytor header with the `idempotency_key`. Resend receives it as its `Idempotency-Key`.
 - Logs contain the message ID, the idempotency key, the recipient count, and the outcome, never an address, subject, or body.
 
 **Implementations.**

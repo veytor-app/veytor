@@ -1,8 +1,8 @@
 {
   "common": {
-    "appName": "Talvoro",
+    "appName": "Veytor",
     "description": "Open-source, consent-first AI recruiting built for global engineering and people teams.",
-    "titleTemplate": "{{page}} · Talvoro",
+    "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
       "AE": "United Arab Emirates",
@@ -275,9 +275,9 @@
     "settingsPrivacy": "Privacy"
   },
   "shell": {
-    "home": "Talvoro home",
+    "home": "Veytor home",
     "navigationLabel": "Main navigation",
-    "mobileNavigationDescription": "Links to every Talvoro workspace page.",
+    "mobileNavigationDescription": "Links to every Veytor workspace page.",
     "toggleSidebar": "Toggle sidebar",
     "breadcrumbLabel": "Breadcrumb",
     "commandPalette": {
@@ -304,7 +304,7 @@
   },
   "overview": {
     "empty": {
-      "title": "Welcome to Talvoro",
+      "title": "Welcome to Veytor",
       "description": "Your hiring workspace is ready. Jobs, candidates, and interviews will show up here."
     },
     "unit": {
@@ -1153,7 +1153,7 @@
     },
     "signIn": {
       "title": "Sign in",
-      "description": "Sign in to your Talvoro workspace.",
+      "description": "Sign in to your Veytor workspace.",
       "submit": "Sign in",
       "submitting": "Signing in…",
       "forgotPasswordLink": "Forgot password?",
@@ -1200,7 +1200,7 @@
       "description": "You were invited to this organization. Choose the name your team sees and a password.",
       "checking": "Checking your invitation…",
       "lookupFailedDescription": "We could not check your invitation.",
-      "lookupFailed": "Talvoro is not reachable right now. Check your connection, then try again.",
+      "lookupFailed": "Veytor is not reachable right now. Check your connection, then try again.",
       "retry": "Try again",
       "organization": "Organization",
       "haveAccount": "Already have an account? Sign in",
@@ -1226,7 +1226,7 @@
       "backHome": "Go to Overview"
     },
     "unavailable": {
-      "title": "Talvoro is not reachable",
+      "title": "Veytor is not reachable",
       "description": "We could not check your session. Check your connection, then try again.",
       "retry": "Try again"
     },
@@ -1433,7 +1433,7 @@
     "home": {
       "title": "Your privacy",
       "description": "See who holds your data, read the privacy notice, and decide which optional uses of your data you allow.",
-      "wordmark": "Talvoro privacy portal",
+      "wordmark": "Veytor privacy portal",
       "loading": "Loading your privacy overview…",
       "loadFailed": "We could not load your privacy overview.",
       "retry": "Try again",

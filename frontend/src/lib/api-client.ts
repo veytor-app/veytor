@@ -1,5 +1,5 @@
 /**
- * Typed client for the Talvoro API (spec section 8; shared core spec section 5.8).
+ * Typed client for the Veytor API (spec section 8; shared core spec section 5.8).
  *
  * - Paths, parameters, request bodies, and response bodies are typed by `api-types.gen.ts`, which
  *   `pnpm --dir frontend generate:api` generates from `openapi/openapi.json`. Calling a path or

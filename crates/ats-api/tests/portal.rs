@@ -1,7 +1,7 @@
 //! ATS-002 S3 AC 2, 3, 4, and 6: privacy portal sign-in by magic link (consent and privacy spec
 //! §7.3, decisions B1 and P9; ADR 0004 §6).
 //!
-//! - AC 2: the link arrives in Mailpit (found by the Message-ID Talvoro stored on the link) with
+//! - AC 2: the link arrives in Mailpit (found by the Message-ID Veytor stored on the link) with
 //!   its token in the fragment; it opens one session, once, for 24 hours; sessions end after 30
 //!   minutes idle or 2 hours, on the injectable clock; every unsafe portal request needs the
 //!   public `Origin`; two concurrent redemptions of one token open exactly one session.
@@ -91,13 +91,13 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
         .await;
     assert_eq!(message.subject, "Your privacy portal link for acme Inc.");
     assert_eq!(message.message_id, message_id);
-    // The Message-ID is the one Talvoro generated and stored on the link (the evidence).
+    // The Message-ID is the one Veytor generated and stored on the link (the evidence).
     let links = testing::snapshot(&app.pool, "portal_links").await;
     assert!(
         links.iter().any(|row| row.contains(&message_id)),
         "{links:?}"
     );
-    assert!(message_id.ends_with("@ats.talvoro.test"), "{message_id}");
+    assert!(message_id.ends_with("@ats.veytor.test"), "{message_id}");
     let token = link_token(&message.text, &open_path("acme"));
 
     let opened = redeem(&app.router, &token).await;
@@ -638,7 +638,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
         acme.id,
         acme.unit,
         candidate_id,
-        "evidence@ats.talvoro.test",
+        "evidence@ats.veytor.test",
         common::start_time(),
     )
     .await;

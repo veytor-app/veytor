@@ -3,7 +3,7 @@
 //!
 //! Both are written in the candidate's locale. Their texts are candidate-facing legal texts, so
 //! they live with the Country Packs, in `country_packs/generic/emails/<kind>.<locale>.txt`: a
-//! subject line, a `---` line, and the body. Each email carries the Message-ID Talvoro stored on
+//! subject line, a `---` line, and the body. Each email carries the Message-ID Veytor stored on
 //! its link, and an idempotency key made of IDs only, because senders log it.
 
 use jiff::Timestamp;

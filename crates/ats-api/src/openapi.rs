@@ -35,9 +35,9 @@ use crate::routes::{
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Talvoro API",
+        title = "Veytor API",
         version = "0.1.0",
-        description = "The Talvoro HTTP API. Every error response is RFC 7807 Problem Details \
+        description = "The Veytor HTTP API. Every error response is RFC 7807 Problem Details \
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),

@@ -1,8 +1,8 @@
 {
   "common": {
-    "appName": "Talvoro",
+    "appName": "Veytor",
     "description": "Recrutamento com IA, de código aberto e com consentimento em primeiro lugar, feito para times globais de engenharia e de pessoas.",
-    "titleTemplate": "{{page}} · Talvoro",
+    "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
       "AE": "Emirados Árabes Unidos",
@@ -275,9 +275,9 @@
     "settingsPrivacy": "Privacidade"
   },
   "shell": {
-    "home": "Início do Talvoro",
+    "home": "Início do Veytor",
     "navigationLabel": "Navegação principal",
-    "mobileNavigationDescription": "Links para todas as páginas da área de trabalho do Talvoro.",
+    "mobileNavigationDescription": "Links para todas as páginas da área de trabalho do Veytor.",
     "toggleSidebar": "Recolher ou expandir a barra lateral",
     "breadcrumbLabel": "Trilha de navegação",
     "commandPalette": {
@@ -304,7 +304,7 @@
   },
   "overview": {
     "empty": {
-      "title": "Boas-vindas ao Talvoro",
+      "title": "Boas-vindas ao Veytor",
       "description": "Sua área de recrutamento está pronta. Vagas, candidatos e entrevistas vão aparecer aqui."
     },
     "unit": {
@@ -1153,7 +1153,7 @@
     },
     "signIn": {
       "title": "Entrar",
-      "description": "Entre no seu espaço de trabalho do Talvoro.",
+      "description": "Entre no seu espaço de trabalho do Veytor.",
       "submit": "Entrar",
       "submitting": "Entrando…",
       "forgotPasswordLink": "Esqueceu a senha?",
@@ -1200,7 +1200,7 @@
       "description": "Você foi convidado para esta organização. Escolha o nome que sua equipe verá e uma senha.",
       "checking": "Verificando seu convite…",
       "lookupFailedDescription": "Não foi possível verificar seu convite.",
-      "lookupFailed": "O Talvoro não está acessível agora. Verifique sua conexão e tente novamente.",
+      "lookupFailed": "O Veytor não está acessível agora. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente",
       "organization": "Organização",
       "haveAccount": "Já tem uma conta? Entre",
@@ -1226,7 +1226,7 @@
       "backHome": "Ir para a Visão geral"
     },
     "unavailable": {
-      "title": "O Talvoro não está acessível",
+      "title": "O Veytor não está acessível",
       "description": "Não foi possível verificar sua sessão. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente"
     },
@@ -1433,7 +1433,7 @@
     "home": {
       "title": "Sua privacidade",
       "description": "Veja quem trata os seus dados, leia o aviso de privacidade e decida quais usos opcionais dos seus dados você permite.",
-      "wordmark": "Portal de privacidade do Talvoro",
+      "wordmark": "Portal de privacidade do Veytor",
       "loading": "Carregando o seu resumo de privacidade…",
       "loadFailed": "Não foi possível carregar o seu resumo de privacidade.",
       "retry": "Tentar de novo",

@@ -188,7 +188,7 @@ mod tests {
     }
 
     fn from() -> Mailbox {
-        Mailbox::new("no-reply@talvoro.test").unwrap()
+        Mailbox::new("no-reply@veytor.test").unwrap()
     }
 
     #[test]

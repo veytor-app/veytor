@@ -38,9 +38,9 @@ use crate::request_id::{self, RequestId};
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
     pub database: DatabaseSettings,
-    /// `TALVORO_LISTEN_ADDR`, default `0.0.0.0:8080`.
+    /// `VEYTOR_LISTEN_ADDR`, default `0.0.0.0:8080`.
     pub listen_addr: SocketAddr,
-    /// `TALVORO_MIGRATE_ON_START` (`true` or `false`), default `true`.
+    /// `VEYTOR_MIGRATE_ON_START` (`true` or `false`), default `true`.
     pub migrate_on_start: bool,
     pub layers: LayerConfig,
     /// The LLM provider (`LLM_PROVIDER` and its variables). Parsed at startup so an unknown
@@ -149,21 +149,21 @@ impl ApiConfig {
         let database = DatabaseSettings::from_lookup(&lookup)?;
         let listen_addr = parse_var(
             &lookup,
-            "TALVORO_LISTEN_ADDR",
+            "VEYTOR_LISTEN_ADDR",
             SocketAddr::from(([0, 0, 0, 0], 8080)),
         )?;
-        let migrate_on_start = match lookup_var(&lookup, "TALVORO_MIGRATE_ON_START").as_deref() {
+        let migrate_on_start = match lookup_var(&lookup, "VEYTOR_MIGRATE_ON_START").as_deref() {
             None | Some("true") => true,
             Some("false") => false,
             Some(_) => {
                 return Err(ConfigError::Invalid {
-                    name: "TALVORO_MIGRATE_ON_START",
+                    name: "VEYTOR_MIGRATE_ON_START",
                 });
             }
         };
         let max_body_bytes = parse_var(
             &lookup,
-            "TALVORO_MAX_BODY_BYTES",
+            "VEYTOR_MAX_BODY_BYTES",
             LayerConfig::default().max_body_bytes,
         )?;
         Ok(Self {
@@ -204,7 +204,7 @@ impl ApiConfig {
 /// Settings of the cross-cutting HTTP layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerConfig {
-    /// `TALVORO_MAX_BODY_BYTES`, default 1 MiB.
+    /// `VEYTOR_MAX_BODY_BYTES`, default 1 MiB.
     pub max_body_bytes: usize,
 }
 
@@ -242,7 +242,7 @@ pub struct AppState {
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
-    /// `TALVORO_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
+    /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
 }

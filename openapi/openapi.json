@@ -110,7 +110,7 @@
             "type": "string"
           },
           "input_digest": {
-            "description": "Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.\nIt is not proof of what was sent, and chain verification never checks it.\ncomparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.\nWhile the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.",
+            "description": "Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.\nIt is not proof of what was sent, and chain verification never checks it.\ncomparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.\nWhile the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.",
             "type": "string"
           },
           "llm_purpose": {
@@ -148,7 +148,7 @@
             "type": "string"
           },
           "request_id": {
-            "description": "The request ID of the request or job that made the call, when Talvoro generated it.",
+            "description": "The request ID of the request or job that made the call, when Veytor generated it.",
             "type": [
               "string",
               "null"
@@ -376,7 +376,7 @@
             "$ref": "#/components/schemas/AuditSubject"
           },
           "trace_id": {
-            "description": "The request ID of the request that caused it, when Talvoro generated it.",
+            "description": "The request ID of the request that caused it, when Veytor generated it.",
             "type": [
               "string",
               "null"
@@ -4486,12 +4486,12 @@
     }
   },
   "info": {
-    "description": "The Talvoro HTTP API. Every error response is RFC 7807 Problem Details (`application/problem+json`).",
+    "description": "The Veytor HTTP API. Every error response is RFC 7807 Problem Details (`application/problem+json`).",
     "license": {
       "identifier": "AGPL-3.0-only",
       "name": "AGPL-3.0-only"
     },
-    "title": "Talvoro API",
+    "title": "Veytor API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
