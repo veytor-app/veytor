@@ -403,8 +403,12 @@ async fn a_deactivation_waits_for_a_shared_holder_and_commits_before_a_later_fin
             repo::sessions::revoke_for_user(&mut tx, user, None, now())
                 .await
                 .unwrap();
+            // Recorded before the commit: the later phase proceeds only once
+            // this commit releases the lock, so the order is deterministic
+            // however the two tasks are scheduled after the commit.
+            let seq = order.fetch_add(1, Ordering::SeqCst);
             tx.commit().await.unwrap();
-            order.fetch_add(1, Ordering::SeqCst)
+            seq
         }
     });
     let writer_pid = pid_rx.await.unwrap();
