@@ -480,18 +480,21 @@ async fn a_password_change_committed_while_the_sign_in_verifies_refuses_the_sign
     pool.close().await;
 }
 
+/// Test-only advisory-lock key pausing session inserts: no production lock takes it.
+const SESSION_INSERT_PAUSE_KEY: i64 = 987_654_321;
+
 /// Pauses every session insert on an advisory lock the test holds, so a
 /// sign-in can be held after it locked the user row and before it commits.
 /// Returns the holding transaction and its backend PID.
 async fn pause_session_inserts(pool: &PgPool) -> (Transaction<'static, Postgres>, i32) {
-    sqlx::raw_sql(
+    sqlx::raw_sql(&format!(
         "CREATE FUNCTION pause_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN
-             PERFORM pg_advisory_xact_lock(987654321);
+             PERFORM pg_advisory_xact_lock({SESSION_INSERT_PAUSE_KEY});
              RETURN NEW;
          END
          $$",
-    )
+    ))
     .execute(pool)
     .await
     .unwrap();
@@ -503,7 +506,8 @@ async fn pause_session_inserts(pool: &PgPool) -> (Transaction<'static, Postgres>
     .await
     .unwrap();
     let mut holder = system_tx(pool).await;
-    sqlx::query("SELECT pg_advisory_xact_lock(987654321)")
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(SESSION_INSERT_PAUSE_KEY)
         .execute(&mut *holder)
         .await
         .unwrap();

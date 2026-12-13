@@ -65,12 +65,34 @@ async fn session_rows(pool: &PgPool, created: &Bootstrapped) -> Vec<String> {
         .collect()
 }
 
-///_bounded join: a wrong lock mode that waits forever fails instead of hanging.
+/// Bounded join: a wrong lock mode that waits forever fails instead of hanging.
 async fn bounded<T>(task: tokio::task::JoinHandle<T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), task)
         .await
         .expect("the racing transaction must not wait forever")
         .expect("the racing transaction panicked")
+}
+
+/// One pass of the staff extractor (`AuthContext::from_request_parts`): resolve the token,
+/// and only an accepted session goes on to the guarded extension. `None` is the extractor's
+/// `401`; `Some(extension)` is an accepted live session.
+async fn extractor_pass(
+    pool: &PgPool,
+    token: &sessions::SessionToken,
+    at: Timestamp,
+) -> Option<Extension> {
+    let principal = sessions::resolve(pool, token, at).await.unwrap()?;
+    Some(
+        sessions::extend_guarded(
+            pool,
+            &principal,
+            &ManualClock::new(at),
+            &SessionSettings::default(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -167,21 +189,20 @@ async fn revoked_sessions_are_absent_on_a_skewed_clock_and_extension_never_reviv
         );
         tx.commit().await.unwrap();
     }
-    // The authenticating reader also rejects it, and deletes the eligible row.
-    assert!(
-        sessions::authenticate(
-            &reader_pool,
-            &token,
-            skewed(-10),
-            &SessionSettings::default()
-        )
-        .await
-        .unwrap()
-        .is_none()
+    // Resolution writes nothing: the revoked row stays until the purge deletes it.
+    assert_eq!(
+        session_rows(&reader_pool, &created).await.len(),
+        1,
+        "resolution deleted nothing"
+    );
+    assert_eq!(
+        sessions::purge_expired(&reader_pool, now()).await.unwrap(),
+        1,
+        "the purge deletes the revoked row"
     );
     assert!(
         session_rows(&reader_pool, &created).await.is_empty(),
-        "the revoked row was deleted by the authenticating reader"
+        "the revoked row was deleted by the purge"
     );
     reader_pool.close().await;
     pool.close().await;
@@ -277,8 +298,11 @@ async fn a_key_share_holder_delays_neither_the_extractor_nor_the_purge() {
     .await
     .unwrap();
     raw.commit().await.unwrap();
+    // A third, live session: its guarded extension must not wait either.
+    let live_token =
+        testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
 
-    // Hold both rows FOR KEY SHARE, as an erasure's authorization does.
+    // Hold all three rows FOR KEY SHARE, as an erasure's authorization does.
     let mut raw = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
         .execute(&mut *raw)
@@ -290,20 +314,31 @@ async fn a_key_share_holder_delays_neither_the_extractor_nor_the_purge() {
             .fetch_all(&mut *raw)
             .await
             .unwrap();
-    assert_eq!(held.len(), 2);
+    assert_eq!(held.len(), 3);
 
-    let authenticating = tokio::spawn({
+    // The extractor's own sequence on each held row: resolution takes no row lock, so a
+    // revoked or an expired session is rejected (`401`) at once, and a live session's
+    // guarded extension (`FOR NO KEY UPDATE`) does not wait on the holder either.
+    for (label, held_token) in [("revoked", &revoked_token), ("expired", &expired_token)] {
+        let extracting = tokio::spawn({
+            let pool = pool.clone();
+            let held_token = held_token.clone();
+            async move { extractor_pass(&pool, &held_token, now()).await }
+        });
+        assert!(
+            bounded(extracting).await.is_none(),
+            "the extractor answers 401 for the {label} session without waiting on the held row"
+        );
+    }
+    let extending = tokio::spawn({
         let pool = pool.clone();
-        let revoked_token = revoked_token.clone();
-        async move {
-            sessions::authenticate(&pool, &revoked_token, now(), &SessionSettings::default())
-                .await
-                .unwrap()
-        }
+        let live_token = live_token.clone();
+        async move { extractor_pass(&pool, &live_token, now()).await }
     });
-    assert!(
-        bounded(authenticating).await.is_none(),
-        "the extractor answers 401 without waiting on the held row"
+    assert_eq!(
+        bounded(extending).await,
+        Some(Extension::NotDue),
+        "the live session's extension does not wait on the held row"
     );
     let purging = tokio::spawn({
         let pool = pool.clone();
@@ -312,7 +347,7 @@ async fn a_key_share_holder_delays_neither_the_extractor_nor_the_purge() {
     assert_eq!(bounded(purging).await, 0, "the purge skips held rows");
     assert_eq!(
         session_rows(&pool, &created).await.len(),
-        2,
+        3,
         "held rows survive (a FOR NO KEY UPDATE delete would have taken them)"
     );
 
@@ -322,7 +357,18 @@ async fn a_key_share_holder_delays_neither_the_extractor_nor_the_purge() {
         2,
         "a later pass deletes the released rows"
     );
-    assert!(session_rows(&pool, &created).await.is_empty());
+    assert_eq!(
+        session_rows(&pool, &created).await.len(),
+        1,
+        "only the live session remains"
+    );
+    assert!(
+        sessions::resolve(&pool, &live_token, now())
+            .await
+            .unwrap()
+            .is_some(),
+        "the live session survives the purge"
+    );
     pool.close().await;
 }
 

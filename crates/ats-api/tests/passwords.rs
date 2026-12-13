@@ -740,10 +740,45 @@ async fn two_sessions_changing_the_password_concurrently_second_locker_gets_401(
     let first = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
     let second_held = HeldChange::start(&app, &second, OWNER_PASSWORD, other_new).await;
 
-    let response = first.finish().await;
+    // A transaction holding the user row pauses the first change after it took
+    // the authorization lock (its first lock) and before it can write. The
+    // second change, released next, is observed waiting on that lock behind
+    // the first (`pg_blocking_pids`) before either change finishes.
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    ats_core::repo::users::lock_for_sign_in(&mut blocker, acme.owner)
+        .await
+        .unwrap()
+        .expect("the owner");
+    let blocker_pid = testing::backend_pid(&mut blocker).await;
+
+    first.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, blocker_pid, 1),
+    )
+    .await
+    .expect("the first change waits on the held user row, authorization lock taken");
+    let first_pid: i32 = sqlx::query_scalar(
+        "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+    )
+    .bind(blocker_pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    second_held.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, first_pid, 1),
+    )
+    .await
+    .expect("the second change waits on the authorization lock behind the first");
+    blocker.commit().await.unwrap();
+
+    let response = first.task.await.unwrap();
     assert_eq!(response.status, 204, "{}", response.text);
 
-    let response = second_held.finish().await;
+    let response = second_held.task.await.unwrap();
     assert_problem(&response, 401, "invalid-credentials");
     assert!(
         password_matches(&app, acme.owner, NEW_PASSWORD).await,

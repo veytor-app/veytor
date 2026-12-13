@@ -2,10 +2,11 @@
 //!
 //! A session token is 32 bytes from the operating system's random source, sent to the browser
 //! base64url-encoded (no padding) in the `__Host-talvoro_session` cookie. The `sessions` table
-//! stores only the token's SHA-256, looked up by indexed equality. [`authenticate`] is the
-//! system-scope lookup of ADR 0003 §1: it runs before the tenant is known, checks the user is
-//! still active and the session has not expired, extends the idle expiry at most once per
-//! minute, and hands out the [`TenantScope`] that opens tenant transactions.
+//! stores only the token's SHA-256, looked up by indexed equality. [`resolve`] is the
+//! system-scope lookup of ADR 0003 §1: it runs before the tenant is known, writes nothing,
+//! checks the user is still active and the session has neither been revoked nor expired, and
+//! hands out the [`TenantScope`] that opens tenant transactions. [`extend_guarded`] then
+//! writes accepted activity in its own guarded transaction.
 
 use std::fmt;
 use std::time::Duration;
@@ -110,21 +111,6 @@ FROM sessions s
 JOIN users u ON u.organization_id = s.organization_id AND u.id = s.user_id
 WHERE s.token_hash = $1";
 
-const EXTEND: &str = "\
-UPDATE sessions
-SET last_seen_at = to_timestamp($2::float8 / 1000000),
-    idle_expires_at = to_timestamp($3::float8 / 1000000)
-WHERE id = $1 AND revoked_at IS NULL";
-
-/// Deletes one revoked or expired session, but only when its row can be locked
-/// at once `FOR UPDATE SKIP LOCKED`: a row another transaction holds (for
-/// example `FOR KEY SHARE`) is skipped, never waited on, and a later pass
-/// deletes it (ADR 0014 A1).
-const DELETE_INELIGIBLE: &str = "\
-DELETE FROM sessions s
-USING (SELECT id FROM sessions WHERE id = $1 FOR UPDATE SKIP LOCKED) locked
-WHERE s.id = locked.id";
-
 const PURGE: &str = "\
 DELETE FROM sessions s
 USING (
@@ -136,67 +122,10 @@ USING (
 WHERE s.id = locked.id";
 
 /// System scope: the session of `token`, if it exists, has not been revoked, has not expired
-/// at `now`, and belongs to an active user. A revoked or expired session is treated as absent
-/// and deleted only when its row locks at once `FOR UPDATE SKIP LOCKED`. The idle expiry moves
-/// to `now` plus the idle timeout (never past the absolute expiry) when the last extension is
-/// a minute old or more, and never revives a revoked session.
-pub async fn authenticate(
-    pool: &PgPool,
-    token: &SessionToken,
-    now: Timestamp,
-    settings: &SessionSettings,
-) -> Result<Option<SessionPrincipal>, DbError> {
-    let mut tx = SystemTx::begin(pool).await?;
-    let row = sqlx::query(FIND)
-        .bind(&token.hash()[..])
-        .fetch_optional(tx.conn())
-        .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let session_id = SessionId::from_uuid(row.try_get("id")?);
-    let created_at = from_micros(row.try_get("created_at")?);
-    let last_seen_at = from_micros(row.try_get("last_seen_at")?);
-    let idle_expires_at = from_micros(row.try_get("idle_expires_at")?);
-    let absolute_expires_at = from_micros(row.try_get("absolute_expires_at")?);
-    let role: String = row.try_get("org_role")?;
-    let status: String = row.try_get("status")?;
-
-    let revoked: Option<i64> = row.try_get("revoked_at")?;
-    if revoked.is_some() || now >= idle_expires_at || now >= absolute_expires_at {
-        sqlx::query(DELETE_INELIGIBLE)
-            .bind(session_id.as_uuid())
-            .execute(tx.conn())
-            .await?;
-        tx.commit().await?;
-        return Ok(None);
-    }
-    let (Some(org_role), Some(UserStatus::Active)) =
-        (OrgRole::parse(&role), UserStatus::parse(&status))
-    else {
-        return Ok(None);
-    };
-    if clock::until(last_seen_at, now) >= SessionSettings::EXTEND_INTERVAL {
-        let (idle, _) = expiries(created_at, now, settings);
-        sqlx::query(EXTEND)
-            .bind(session_id.as_uuid())
-            .bind(micros(now))
-            .bind(micros(idle))
-            .execute(tx.conn())
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(Some(SessionPrincipal {
-        scope: TenantScope::new(OrganizationId::from_uuid(row.try_get("organization_id")?)),
-        session_id,
-        user_id: UserId::from_uuid(row.try_get("user_id")?),
-        org_role,
-    }))
-}
-
-/// System scope: the session of `token`, like [`authenticate`], but with no side effect: an
-/// expired session is not deleted and the idle expiry is not extended (spec §7.1 order of checks,
-/// step 1).
+/// at `now`, and belongs to an active user, with no side effect: a revoked or expired session
+/// is not deleted and the idle expiry is not extended (spec §7.1 order of checks, step 1). The
+/// lookup takes no row lock, so a row another transaction holds never delays the rejection
+/// (ADR 0003 §2, ADR 0014 A1).
 ///
 /// For operations with a final credential check under a lock (the key operations of spec §7.7):
 /// they resolve the session with this, re-check it on its locked row, and write the extension
@@ -218,8 +147,13 @@ pub async fn resolve(
     };
     let idle_expires_at = from_micros(row.try_get("idle_expires_at")?);
     let absolute_expires_at = from_micros(row.try_get("absolute_expires_at")?);
-    let revoked: Option<i64> = row.try_get("revoked_at")?;
-    if revoked.is_some() || now >= idle_expires_at || now >= absolute_expires_at {
+    let revoked_at: Option<i64> = row.try_get("revoked_at")?;
+    if repo::sessions::revoked_or_expired(
+        revoked_at.map(from_micros),
+        idle_expires_at,
+        absolute_expires_at,
+        now,
+    ) {
         return Ok(None);
     }
     let role: String = row.try_get("org_role")?;
@@ -268,10 +202,7 @@ pub async fn extend_guarded(
     let Some(times) = times else {
         return Ok(Extension::Expired);
     };
-    if times.revoked_at.is_some()
-        || now >= times.idle_expires_at
-        || now >= times.absolute_expires_at
-    {
+    if times.revoked_or_expired(now) {
         return Ok(Extension::Expired);
     }
     if now <= times.last_seen_at

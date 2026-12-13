@@ -87,6 +87,18 @@ pub async fn revoke_for_user(
         .rows_affected())
 }
 
+/// Whether a session with these times has been revoked or has passed its idle or absolute
+/// expiry at `now`: every session reader answers such a session as absent, on any clock
+/// reading (ADR 0003 §2).
+pub fn revoked_or_expired(
+    revoked_at: Option<Timestamp>,
+    idle_expires_at: Timestamp,
+    absolute_expires_at: Timestamp,
+    now: Timestamp,
+) -> bool {
+    revoked_at.is_some() || now >= idle_expires_at || now >= absolute_expires_at
+}
+
 /// A session's times, read with its row locked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionTimes {
@@ -97,6 +109,19 @@ pub struct SessionTimes {
     pub absolute_expires_at: Timestamp,
     /// When the session was revoked, if it was.
     pub revoked_at: Option<Timestamp>,
+}
+
+impl SessionTimes {
+    /// Whether this session has been revoked or has passed its idle or absolute expiry at
+    /// `now` ([`revoked_or_expired`]).
+    pub fn revoked_or_expired(&self, now: Timestamp) -> bool {
+        revoked_or_expired(
+            self.revoked_at,
+            self.idle_expires_at,
+            self.absolute_expires_at,
+            now,
+        )
+    }
 }
 
 macro_rules! session_times {
