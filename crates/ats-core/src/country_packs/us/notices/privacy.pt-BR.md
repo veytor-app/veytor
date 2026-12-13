@@ -1,9 +1,9 @@
 ---
-version: 1
+version: 2
 ---
 # Aviso de privacidade
 
-{organization_name} ({business_unit_name}) é responsável pelos dados pessoais que você fornece ao se candidatar a uma vaga e os trata no Talvoro, o seu sistema de recrutamento.
+{organization_name} ({business_unit_name}) é responsável pelos dados pessoais que você fornece ao se candidatar a uma vaga e os trata no Veytor, o seu sistema de recrutamento.
 
 **O que tratamos:** o seu nome, os seus dados de contato, os documentos que você envia e o que as pessoas recrutadoras escrevem sobre a sua candidatura.
 

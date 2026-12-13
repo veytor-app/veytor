@@ -4,12 +4,12 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-license = "LicenseRef-Talvoro-Enterprise"
+license = "LicenseRef-Veytor-Enterprise"
 publish = false
 
 [features]
 default = []
-# Builds the Enterprise binary `talvoro-ee`.
+# Builds the Enterprise binary `veytor-ee`.
 enterprise = []
 
 [dependencies]
@@ -34,6 +34,6 @@ tracing-subscriber = { workspace = true }
 # The Enterprise Edition server: `ats-api`'s commands with the Enterprise extensions
 # (ADR 0003 §5). It carries this crate's licence.
 [[bin]]
-name = "talvoro-ee"
-path = "src/bin/talvoro-ee.rs"
+name = "veytor-ee"
+path = "src/bin/veytor-ee.rs"
 required-features = ["enterprise"]

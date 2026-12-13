@@ -4,7 +4,7 @@
 //! is built from an [`AuditEvent`], whose variants carry only IDs and closed-set values, so the
 //! `details` column can never hold a name, an email, a phone number, an IP address, a user
 //! agent, or free text (decision B2). The trace ID is kept only when it is a UUID, the form
-//! Talvoro generates: a client may send its own request ID, which is free text.
+//! Veytor generates: a client may send its own request ID, which is free text.
 
 use std::fmt;
 
@@ -107,7 +107,7 @@ pub enum Actor {
     ApiKey(ApiKeyId),
     /// A candidate, through the privacy portal.
     Candidate(CandidateId),
-    /// Talvoro itself, such as a request nobody signed in to make, or a job.
+    /// Veytor itself, such as a request nobody signed in to make, or a job.
     System,
 }
 
@@ -455,7 +455,7 @@ impl AuditEvent {
     }
 }
 
-/// A request ID that Talvoro generated: a lowercase, hyphenated UUID. Anything else may be text
+/// A request ID that Veytor generated: a lowercase, hyphenated UUID. Anything else may be text
 /// a client chose, so it is never stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceId(String);

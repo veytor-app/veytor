@@ -36,7 +36,7 @@ async fn portal_session(app: &AuthApp, org: &Org, id: CandidateId) -> String {
         org.id,
         org.unit,
         id,
-        "review-session@ats.talvoro.test",
+        "review-session@ats.veytor.test",
         app.clock.now(),
     )
     .await;

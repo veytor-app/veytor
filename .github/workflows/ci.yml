@@ -19,16 +19,16 @@ permissions:
 # Images and third-party actions added for this are pinned by digest / commit SHA (tag in a comment).
 # The tests connect as `talvoro_app`, a role without SUPERUSER and BYPASSRLS, so every test runs
 # under row-level security (ADR 0003 §1, Board decision 1a); DATABASE_ALLOW_RLS_BYPASS is never
-# set. The service's superuser `talvoro` is used only by the setup step that creates that role.
+# set. The service's superuser `veytor` is used only by the setup step that creates that role.
 env:
-  DATABASE_URL: postgres://talvoro_app:talvoro-app-ci-throwaway@localhost:5432/talvoro_test
-  TEST_DATABASE_URL: postgres://talvoro_app:talvoro-app-ci-throwaway@localhost:5432/talvoro_test
+  DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
+  TEST_DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
   MAILPIT_SMTP_PORT: "1025"
   MAILPIT_HTTP_PORT: "8025"
   S3_ENDPOINT: http://127.0.0.1:8333
   S3_REGION: us-east-1
-  AWS_ACCESS_KEY_ID: talvoro-ci
-  AWS_SECRET_ACCESS_KEY: talvoro-ci-throwaway
+  AWS_ACCESS_KEY_ID: veytor-ci
+  AWS_SECRET_ACCESS_KEY: veytor-ci-throwaway
 
 jobs:
   # Classifies the change. `code` is `false` only for a PR whose every changed path is under docs/
@@ -76,17 +76,17 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-ce
+      S3_BUCKET: veytor-test-ci-ce
     services: &test-services
       postgres:
         image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd # pg17
         env:
-          POSTGRES_USER: talvoro
-          POSTGRES_PASSWORD: talvoro
+          POSTGRES_USER: veytor
+          POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U talvoro -d talvoro_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
       mailpit:
         image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e # v1.34.0
@@ -134,15 +134,15 @@ jobs:
       - name: Create the non-superuser test role (as the service superuser)
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: &create-test-role |
           # Databases the tests create copy template1, so they inherit `vector`, which the
           # non-superuser role cannot create. talvoro_test already exists, so it gets it too.
           psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
             -c 'CREATE EXTENSION IF NOT EXISTS vector' \
-            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'talvoro-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB" \
+            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB" \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -171,7 +171,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-ee
+      S3_BUCKET: veytor-test-ci-ee
     services: *test-services
     steps:
       - uses: actions/checkout@v4
@@ -183,8 +183,8 @@ jobs:
       - name: Create the non-superuser test role (as the service superuser)
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: *create-test-role
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -258,7 +258,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-e2e
+      S3_BUCKET: veytor-test-ci-e2e
       # The ports frontend/playwright.config.ts starts the API and the static server on.
       API_PORT: "8080"
       WEB_PORT: "4173"
@@ -322,8 +322,8 @@ jobs:
         if: steps.frontend.outputs.present == 'true'
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: *create-test-role
       - if: steps.frontend.outputs.present == 'true'
         # Pinned by commit, so the toolchain is named here instead of by the ref.

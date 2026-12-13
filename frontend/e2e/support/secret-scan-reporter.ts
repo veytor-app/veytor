@@ -17,6 +17,7 @@ import type {
   TestStep,
 } from "@playwright/test/reporter";
 
+import { readVariable } from "./target";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -51,7 +52,7 @@ export default class SecretScanReporter implements Reporter {
   readonly leaks: string[] = [];
 
   constructor({ variable, paths = [] }: SecretScanOptions, env: NodeJS.ProcessEnv = process.env) {
-    const value = env[variable];
+    const value = readVariable(env, variable);
     this.secret = value ? Buffer.from(value, "utf8") : null;
     this.extraPaths = paths;
   }

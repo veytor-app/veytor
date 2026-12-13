@@ -14,7 +14,7 @@ exclude = ["vendor/underway"]
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
-repository = "https://github.com/talvoro/talvoro"
+repository = "https://github.com/veytor-app/veytor"
 
 # TLS policy: rustls with the operating system's root certificates only. No crate may link
 # OpenSSL or bundle its own root store (`webpki-roots`).

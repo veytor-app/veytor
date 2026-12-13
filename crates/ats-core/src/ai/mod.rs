@@ -1,4 +1,4 @@
-//! The LLM gateway: the only way Talvoro code calls an LLM (spec §5.6).
+//! The LLM gateway: the only way Veytor code calls an LLM (spec §5.6).
 //!
 //! [`LlmGateway`] owns the guardrails (per-organization rate and token budget), the delimiting
 //! and sanitization of untrusted input (REL-05), and the validation of structured output. It
@@ -137,7 +137,7 @@ impl TokenUsage {
 /// A structured completion: the model must answer with JSON that satisfies `schema`.
 #[derive(Clone)]
 pub struct StructuredRequest {
-    /// Trusted text written by Talvoro developers (the system prompt).
+    /// Trusted text written by Veytor developers (the system prompt).
     pub instructions: String,
     /// Every piece of candidate-, recruiter-, or third-party-supplied text, and nothing else.
     pub untrusted: Vec<UntrustedInput>,
