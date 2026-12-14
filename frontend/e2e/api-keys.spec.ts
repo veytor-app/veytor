@@ -538,4 +538,64 @@ test.describe("API keys page", () => {
       }
     });
   }
+  test("shows a key that commits after the first list refresh once the recovery state refreshes the list again", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key late commit ${randomUUID().slice(0, 8)}`;
+    const postHeld = routeGate();
+    const commitGate = routeGate();
+    const committed = routeGate();
+    let holdingPosts = false;
+
+    try {
+      await page.clock.install();
+      await app.open("/settings/api-keys");
+      await expect(page.getByTestId("api-keys-table")).toBeVisible();
+      await page.route("**/v1/api-keys", async (route) => {
+        if (route.request().method() === "POST" && holdingPosts) {
+          // The server commits only after the client deadline and the first list refresh.
+          postHeld.release();
+          await commitGate.promise;
+          await route.fetch();
+          committed.release();
+          await route.abort().catch(() => undefined);
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByTestId("api-keys-create-open").click();
+      await page.getByTestId("field-name").fill(name);
+      holdingPosts = true;
+      await page.getByTestId("api-key-create-submit").click();
+      await postHeld.promise;
+
+      const firstRefresh = page.waitForResponse(
+        (response) => response.url().endsWith("/v1/api-keys") && response.request().method() === "GET",
+      );
+      await page.clock.fastForward(CREATE_DEADLINE_MS + 1_000);
+      await expect(page.getByTestId("api-key-unknown-outcome")).toBeVisible();
+      await firstRefresh;
+      await expect(rowNamed(page, name)).toHaveCount(0);
+
+      // The create commits after that refresh. The recovery state refreshes the list again.
+      commitGate.release();
+      await committed.promise;
+      await page.getByTestId("api-key-unknown-refresh").click();
+      await expect(page.getByTestId("api-key-unknown-refresh")).toBeEnabled();
+      await screenshot(page, `api-keys-late-commit-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+      await page.getByTestId("api-key-unknown-close").click();
+      await expect(page.getByTestId("api-key-create-dialog")).toBeHidden();
+      await expect(rowNamed(page, name)).toBeVisible();
+      await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+    } finally {
+      postHeld.release();
+      commitGate.release();
+      await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+      await api.revokeScenarioKeys().catch(() => undefined);
+      await api.dispose();
+    }
+  });
 });

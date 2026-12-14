@@ -1064,6 +1064,8 @@
         "description": "The server did not answer in time.",
         "message": "A key may have been created. The list is refreshed: if a key you did not expect is there, revoke it before you try again.",
         "back": "Back to the form",
+        "refresh": "Check the list again",
+        "refreshing": "Checking…",
         "close": "Close"
       }
     },
