@@ -42,7 +42,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Test the docs-only filter
@@ -92,7 +92,7 @@ jobs:
         image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e # v1.34.0
         ports: ["1025:1025", "8025:8025"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Records which commit and tree this job tested. On a pull request the checkout is GitHub's
       # test merge of the head with `main`, so the tree equals the head's own tree only while the
       # PR is up to date with `main`. The PR head SHA arrives through `env:`, never in the script.
@@ -144,8 +144,10 @@ jobs:
             -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB" \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
       # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
       # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
@@ -174,7 +176,7 @@ jobs:
       S3_BUCKET: veytor-test-ci-ee
     services: *test-services
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Record the tested commit and tree
         env: *tested-tree-env
         run: *record-tested-tree
@@ -186,8 +188,10 @@ jobs:
           PGUSER: veytor
           PGPASSWORD: veytor
         run: *create-test-role
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy
       # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
       # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
@@ -211,8 +215,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           command: check licenses bans sources
 
@@ -223,7 +227,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Detect the frontend
         id: frontend
         run: echo "present=$([ -f frontend/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -234,7 +238,7 @@ jobs:
         with:
           package_json_file: frontend/package.json
       - if: steps.frontend.outputs.present == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - name: Typecheck, test, and build
