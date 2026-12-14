@@ -6555,6 +6555,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: too many portal requests are in progress. Nothing was done; retry the request later. The answer does not depend on the account. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getPortalMe: {
@@ -6840,7 +6849,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description No cookie is set. For urn:talvoro:problem:service-unavailable, retry with the same link. If the commit outcome was unknown and the retry returns Invalid Token, request a new link. For urn:talvoro:problem:portal-link-consumed, the link was used but sign-in could not finish. Request a new link. */
+            /** @description No cookie is set. For urn:talvoro:problem:service-unavailable, the database confirmed a rollback: retry with the same link. For urn:talvoro:problem:portal-link-consumed, the link is spent or may be (the commit outcome is unknown, or sign-in could not finish after it): request a new link. */
             503: {
                 headers: {
                     [name: string]: unknown;

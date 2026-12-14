@@ -405,6 +405,9 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
     }
 }
 
+/// The longest the audit row of an emailed link waits for portal capacity.
+const RECORD_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Request a privacy portal link.
 ///
 /// For each candidate with this email in the organization who is not anonymized, in every
@@ -431,6 +434,7 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
+        (status = 503, description = "Service Unavailable: too many portal requests are in progress. Nothing was done; retry the request later. The answer does not depend on the account.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn request_portal_link(
@@ -549,8 +553,15 @@ pub async fn request_portal_link(
                 );
                 continue;
             }
-            let recorded = match admission_gate.clone().try_acquire_owned() {
-                Ok(_admission) => {
+            // The row is part of the spec (one per candidate actually emailed), so wait for
+            // capacity within a bound instead of dropping it when the gate is momentarily full.
+            let recorded = match tokio::time::timeout(
+                RECORD_ADMISSION_WAIT,
+                admission_gate.clone().acquire_owned(),
+            )
+            .await
+            {
+                Ok(Ok(_admission)) => {
                     links::record_sent(
                         &pool,
                         recipient.organization_id,
@@ -563,7 +574,7 @@ pub async fn request_portal_link(
                     )
                     .await
                 }
-                Err(_) => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+                _ => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
             };
             tracing::info!(
                 event = "portal.link.requested",
@@ -602,7 +613,7 @@ pub async fn request_portal_link(
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The link still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "No cookie is set. For urn:talvoro:problem:service-unavailable, retry with the same link. If the commit outcome was unknown and the retry returns Invalid Token, request a new link. For urn:talvoro:problem:portal-link-consumed, the link was used but sign-in could not finish. Request a new link.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "No cookie is set. For urn:talvoro:problem:service-unavailable, the database confirmed a rollback: retry with the same link. For urn:talvoro:problem:portal-link-consumed, the link is spent or may be (the commit outcome is unknown, or sign-in could not finish after it): request a new link.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_portal_session(
@@ -621,11 +632,7 @@ pub async fn create_portal_session(
         audit_trace_id(&request_id),
     )
     .await
-    .map_err(|err| match err {
-        RedeemError::InvalidToken => ApiError::InvalidToken,
-        RedeemError::CandidateAnonymized { .. } => ApiError::CandidateAnonymized,
-        RedeemError::Database(err) => err.into(),
-    })?;
+    .map_err(redeem_error)?;
     let principal = &redeemed.principal;
     tracing::info!(
         event = "portal.signed_in",
@@ -653,6 +660,17 @@ pub async fn create_portal_session(
     response_headers.insert(SET_COOKIE, portal_cookie(&redeemed.token));
     response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+/// The answer to a failed redemption. A failed commit may have spent the link, so the client
+/// requests a new one; only a failure before the commit leaves the link usable.
+fn redeem_error(err: RedeemError) -> ApiError {
+    match err {
+        RedeemError::InvalidToken => ApiError::InvalidToken,
+        RedeemError::CandidateAnonymized { .. } => ApiError::CandidateAnonymized,
+        RedeemError::CommitFailed(err) => ApiError::PortalLinkConsumed(err),
+        RedeemError::Database(err) => err.into(),
+    }
 }
 
 fn after_link_consumed(err: DbError) -> ApiError {
@@ -1032,4 +1050,21 @@ pub(crate) fn send_privacy_notice(state: &AppState, email: PrivacyNoticeEmail) {
             "privacy notice email"
         );
     });
+}
+
+#[cfg(test)]
+mod redeem_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_redemption_commit_asks_for_a_new_link() {
+        let lost = DbError::Unavailable(sqlx::Error::PoolTimedOut);
+        let err = redeem_error(RedeemError::CommitFailed(lost));
+        assert!(matches!(err, ApiError::PortalLinkConsumed(_)), "{err:?}");
+        let before_commit = redeem_error(RedeemError::Database(DbError::LockTimeout));
+        assert!(
+            !matches!(before_commit, ApiError::PortalLinkConsumed(_)),
+            "a rollback before the commit leaves the link usable"
+        );
+    }
 }

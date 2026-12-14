@@ -305,9 +305,9 @@ pub async fn create_portal_request(
         .await?
         .filter(|candidate| !candidate.is_anonymized())
         .ok_or(ApiError::Unauthenticated)?;
-    // The candidate is locked, so a replay and its first attempt cannot interleave: the key is
-    // the request's ID, and a request stored under it is the answer.
-    if let Some(stored) = store::find(&mut tx, unit, key, Some(candidate_id)).await? {
+    // The candidate is locked, so a replay and its first attempt cannot interleave: a request
+    // stored under the candidate's key is the answer. The key is never the request's ID.
+    if let Some(stored) = store::find_by_key(&mut tx, unit, candidate_id, key).await? {
         if stored.kind != kind
             || stored.message.as_deref() != Some(input.message.as_str())
             || stored.ai_audit_entry_id != evaluation
@@ -337,7 +337,7 @@ pub async fn create_portal_request(
         .ok_or(ApiError::Unauthenticated)?
         .country_code;
     let now = state.clock.now();
-    let id = key;
+    let id = Uuid::new_v4();
     let request = PrivacyRequest {
         id,
         business_unit_id: unit,
@@ -355,12 +355,7 @@ pub async fn create_portal_request(
         created_at: now,
         completed_at: None,
     };
-    if !store::insert_if_new(&mut tx, &request).await? {
-        // The key names a request of another candidate or organization.
-        return Err(ApiError::Conflict {
-            detail: "The Idempotency-Key was already used for a different request.",
-        });
-    }
+    store::insert_keyed(&mut tx, &request, Some(key)).await?;
     request
         .audit(
             &mut tx,

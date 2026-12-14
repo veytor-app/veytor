@@ -138,7 +138,7 @@ impl PortalPrincipal {
 }
 
 /// The longest any one statement of a portal transaction may run.
-const TRANSACTION_BUDGET: &str = "5s";
+const STATEMENT_BUDGET: &str = "5s";
 
 /// Bounds how long the rest of the transaction on `conn` waits for a row lock, so a portal
 /// request held up by a candidate write gives up with a lock-timeout error (a retryable
@@ -160,7 +160,7 @@ pub(crate) async fn bound_candidate_lock_wait(
     // The transaction budget: no statement of a portal transaction runs past it, so a stalled
     // statement cannot hold a pool connection or the candidate lock.
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-        .bind(TRANSACTION_BUDGET)
+        .bind(STATEMENT_BUDGET)
         .execute(conn)
         .await?;
     Ok(previous)
@@ -172,11 +172,6 @@ async fn set_lock_timeout(conn: &mut sqlx::PgConnection, value: &str) -> Result<
         .execute(conn)
         .await?;
     Ok(())
-}
-
-/// Whether `err` is PostgreSQL's `lock_not_available` (`55P03`): a lock wait hit its bound.
-pub(crate) fn is_lock_timeout(err: &sqlx::Error) -> bool {
-    err.as_database_error().and_then(|db| db.code()).as_deref() == Some("55P03")
 }
 
 #[cfg(test)]

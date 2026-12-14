@@ -1315,7 +1315,8 @@ fn create_portal_session_documents_recovery_before_and_after_link_consumption() 
 /// candidate stays locked or portal admission is full, so the contract lists it (REL-04).
 #[test]
 fn every_portal_session_operation_documents_the_retryable_503() {
-    const SESSION_OPERATIONS: [&str; 9] = [
+    const SESSION_OPERATIONS: [&str; 10] = [
+        "requestPortalLink",
         "createPortalSession",
         "deleteCurrentPortalSession",
         "getPortalMe",

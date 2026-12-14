@@ -81,9 +81,6 @@ pub async fn authenticate(
         }
         Err(err) => {
             tx.rollback().await?;
-            if super::is_lock_timeout(&err) {
-                return Err(DbError::Unavailable(err));
-            }
             return Err(err.into());
         }
     };

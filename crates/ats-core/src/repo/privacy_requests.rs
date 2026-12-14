@@ -50,20 +50,17 @@ const FIND: &str = concat!(
 const INSERT: &str = "INSERT INTO privacy_requests (
     organization_id, business_unit_id, candidate_id, id, kind, status, ai_audit_entry_id,
     message, resolution, response, resolved_by, requested_by, created_at, due_at, completed_at,
-    execute_after
+    execute_after, idempotency_key
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
-    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000))";
+    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17)";
 
-const INSERT_IF_NEW: &str = concat!(
-    "INSERT INTO privacy_requests (
-    organization_id, business_unit_id, candidate_id, id, kind, status, ai_audit_entry_id,
-    message, resolution, response, resolved_by, requested_by, created_at, due_at, completed_at,
-    execute_after
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-    to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
-    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000))",
-    " ON CONFLICT (id) DO NOTHING"
+const FIND_BY_KEY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    " FROM privacy_requests
+      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+        AND idempotency_key = $4"
 );
 
 const EVALUATION_EXISTS: &str = "SELECT EXISTS (
@@ -162,22 +159,38 @@ pub async fn find(
 }
 
 pub async fn insert(tx: &mut TenantTx, request: &PrivacyRequest) -> Result<(), DbError> {
-    insert_with(tx, request, INSERT).await.map(|_| ())
+    insert_keyed(tx, request, None).await
 }
 
-/// Inserts the request unless its ID is already taken (by any organization: RLS hides foreign
-/// rows from reads, not from the unique key). Returns whether a row was stored.
-pub async fn insert_if_new(tx: &mut TenantTx, request: &PrivacyRequest) -> Result<bool, DbError> {
-    insert_with(tx, request, INSERT_IF_NEW).await
+/// The candidate's request stored under `key`, if any. Keys are scoped to the candidate.
+pub async fn find_by_key(
+    tx: &mut TenantTx,
+    business_unit_id: BusinessUnitId,
+    candidate_id: CandidateId,
+    key: Uuid,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    super::record_query(FIND_BY_KEY);
+    sqlx::query(FIND_BY_KEY)
+        .bind(tx.organization_id().as_uuid())
+        .bind(business_unit_id.as_uuid())
+        .bind(candidate_id.as_uuid())
+        .bind(key)
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
 }
 
-async fn insert_with(
+/// Inserts the request, recording the client's idempotency `key` when there is one. The caller
+/// holds the candidate lock and has checked [`find_by_key`], so the key's unique index is a
+/// backstop, not the mechanism.
+pub async fn insert_keyed(
     tx: &mut TenantTx,
     request: &PrivacyRequest,
-    query: &'static str,
-) -> Result<bool, DbError> {
-    super::record_query(query);
-    let stored = sqlx::query(query)
+    key: Option<Uuid>,
+) -> Result<(), DbError> {
+    super::record_query(INSERT);
+    sqlx::query(INSERT)
         .bind(tx.organization_id().as_uuid())
         .bind(request.business_unit_id.as_uuid())
         .bind(request.candidate_id.as_uuid())
@@ -194,10 +207,10 @@ async fn insert_with(
         .bind(micros(request.due_at))
         .bind(request.completed_at.map(micros))
         .bind(request.execute_after.map(micros))
+        .bind(key)
         .execute(tx.conn())
-        .await?
-        .rows_affected();
-    Ok(stored == 1)
+        .await?;
+    Ok(())
 }
 
 pub async fn evaluation_exists(

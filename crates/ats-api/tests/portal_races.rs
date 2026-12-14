@@ -1,0 +1,324 @@
+//! Races between a portal link redemption and a candidate write, and the separation of the
+//! credential revocation by organization and business unit (consent and privacy spec §7.3).
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ats_core::email::{
+    BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
+};
+use ats_core::ids::CandidateId;
+use ats_core::testing;
+use common::portal::{
+    change_email_while_waiting, create_candidate, open_path, portal_call, portal_request, redeem,
+};
+use common::team::{Org, org};
+use common::{AuthApp, TestResponse};
+use serde_json::json;
+use tokio::sync::{Notify, Semaphore};
+
+fn unique_email(prefix: &str) -> String {
+    format!("{prefix}-{}@example.com", uuid::Uuid::new_v4().simple())
+}
+
+async fn candidate_in(
+    app: &AuthApp,
+    org: &Org,
+    unit: ats_core::ids::BusinessUnitId,
+    email: &str,
+) -> CandidateId {
+    let response = create_candidate(
+        app,
+        &org.owner_token,
+        unit,
+        json!({ "full_name": "Ana Souza", "email": email }),
+    )
+    .await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    CandidateId::from_uuid(response.json()["id"].as_str().unwrap().parse().unwrap())
+}
+
+fn last_token(sender: &RecordingEmailSender, slug: &str) -> String {
+    common::team::recorded_token(sender, &open_path(slug))
+}
+
+async fn rows_of(app: &AuthApp, table: &str, needle: &str) -> usize {
+    testing::snapshot(&app.pool, table)
+        .await
+        .iter()
+        .filter(|row| row.contains(needle))
+        .count()
+}
+
+async fn change_email(app: &AuthApp, org: &Org, id: CandidateId, email: &str) {
+    let changed = common::call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", org.unit),
+        &org.owner_token,
+        Some(json!({ "email": email })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+}
+
+async fn hold_candidate(app: &AuthApp, org: &Org, id: CandidateId) -> ats_core::tenancy::TenantTx {
+    let mut holder = testing::tenant_tx(&app.pool, org.id).await;
+    let locked = testing::try_execute(
+        &mut holder,
+        "SELECT 1 FROM candidates WHERE organization_id = $1 AND id = $2 FOR UPDATE",
+        org.id.as_uuid(),
+        id.as_uuid(),
+    )
+    .await
+    .expect("lock the candidate");
+    assert_eq!(locked, 1);
+    holder
+}
+
+#[tokio::test]
+async fn an_email_correction_that_commits_while_a_redemption_waits_refuses_the_old_link() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("before")).await;
+    let token = last_token(&sender, "acme");
+
+    let waiting = redeem(&app.router, &token);
+    let response =
+        change_email_while_waiting(&app, &acme, id, &unique_email("after"), waiting).await;
+    common::team::assert_problem(&response, 400, "invalid-token");
+    assert!(!response.headers.contains_key("set-cookie"));
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn an_email_correction_after_a_redemption_ends_the_new_session() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("before")).await;
+    let opened = redeem(&app.router, &last_token(&sender, "acme")).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    let cookie = opened.portal_cookie();
+
+    change_email(&app, &acme, id, &unique_email("after")).await;
+    let me = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
+    common::team::assert_problem(&me, 401, "unauthenticated");
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn an_erasure_racing_a_redemption_leaves_no_working_credential() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("erased")).await;
+    let token = last_token(&sender, "acme");
+
+    // The erasure waits behind this lock first; the redemption queues behind the erasure.
+    let mut holder = testing::tenant_tx(&app.pool, acme.id).await;
+    testing::try_execute(
+        &mut holder,
+        "SELECT 1 FROM candidates WHERE organization_id = $1 AND id = $2 FOR SHARE",
+        acme.id.as_uuid(),
+        id.as_uuid(),
+    )
+    .await
+    .expect("share the candidate");
+    let pid = testing::backend_pid(&mut holder).await;
+    let erase_path = format!("/v1/business-units/{}/candidates/{id}/erasure", acme.unit);
+    let erase = common::call(
+        &app.router,
+        "POST",
+        &erase_path,
+        &acme.owner_token,
+        Some(json!({ "confirm": true })),
+    );
+    let redemption = redeem(&app.router, &token);
+    let release = async {
+        testing::until_someone_waits_on(&app.pool, pid).await;
+        holder.commit().await.unwrap();
+    };
+    let (erased, redeemed, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(erase, redemption, release)
+    })
+    .await
+    .expect("both finish once the holder commits");
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    // Whichever order the database chose, nothing signs the candidate in afterwards.
+    if redeemed.status == 200 {
+        let me = portal_call(
+            &app.router,
+            "GET",
+            "/v1/portal/me",
+            &redeemed.portal_cookie(),
+            None,
+        )
+        .await;
+        common::team::assert_problem(&me, 401, "unauthenticated");
+    } else {
+        assert!(!redeemed.headers.contains_key("set-cookie"));
+    }
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+    assert_eq!(rows_of(&app, "portal_links", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn a_link_that_expires_while_its_redemption_waits_is_refused() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("expiring")).await;
+    let token = last_token(&sender, "acme");
+
+    let mut holder = hold_candidate(&app, &acme, id).await;
+    let pid = testing::backend_pid(&mut holder).await;
+    let waiting = redeem(&app.router, &token);
+    tokio::pin!(waiting);
+    tokio::select! {
+        response = &mut waiting => panic!("the redemption answered before waiting: {}", response.status),
+        () = testing::until_someone_waits_on(&app.pool, pid) => {}
+    }
+    app.clock.advance(Duration::from_secs(24 * 3600 + 1));
+    holder.commit().await.unwrap();
+    let response = waiting.await;
+    common::team::assert_problem(&response, 400, "invalid-token");
+    assert!(!response.headers.contains_key("set-cookie"));
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn an_email_change_revokes_only_that_candidates_credentials() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let beta = org(&app, "beta").await;
+    let second = common::call(
+        &app.router,
+        "POST",
+        "/v1/business-units",
+        &acme.owner_token,
+        Some(json!({ "name": "Acme US", "country_code": "US", "tax_id": "12-3456789" })),
+    )
+    .await;
+    assert_eq!(second.status, 201, "{}", second.text);
+    let second_unit = ats_core::ids::BusinessUnitId::from_uuid(
+        second.json()["id"].as_str().unwrap().parse().unwrap(),
+    );
+
+    // One address, three candidates: another unit of the organization, and another organization.
+    let shared = unique_email("shared");
+    let changed = candidate_in(&app, &acme, acme.unit, &shared).await;
+    let changed_token = last_token(&sender, "acme");
+    let other_unit = candidate_in(&app, &acme, second_unit, &shared).await;
+    let other_unit_token = last_token(&sender, "acme");
+    let other_org = candidate_in(&app, &beta, beta.unit, &shared).await;
+    let other_org_token = last_token(&sender, "beta");
+    assert_ne!(changed, other_unit);
+    assert_ne!(changed, other_org);
+
+    let session = redeem(&app.router, &other_org_token).await;
+    assert_eq!(session.status, 200, "{}", session.text);
+    let other_org_cookie = session.portal_cookie();
+    let session = redeem(&app.router, &changed_token).await;
+    assert_eq!(session.status, 200, "{}", session.text);
+    let changed_cookie = session.portal_cookie();
+
+    change_email(&app, &acme, changed, &unique_email("moved")).await;
+
+    let me = portal_call(&app.router, "GET", "/v1/portal/me", &changed_cookie, None).await;
+    common::team::assert_problem(&me, 401, "unauthenticated");
+    let me = portal_call(&app.router, "GET", "/v1/portal/me", &other_org_cookie, None).await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    // The unused link of the other unit's candidate still opens a session.
+    let opened = redeem(&app.router, &other_unit_token).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    let me = portal_call(
+        &app.router,
+        "GET",
+        "/v1/portal/me",
+        &opened.portal_cookie(),
+        None,
+    )
+    .await;
+    assert_eq!(me.status, 200, "{}", me.text);
+}
+
+/// Holds every email until the test lets it go, and says when a send began.
+struct GatedSender {
+    gate: Semaphore,
+    entered: Notify,
+    inner: RecordingEmailSender,
+}
+
+impl EmailSender for GatedSender {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            let _permit = self.gate.acquire().await.expect("the gate stays open");
+            self.inner.send(email).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_sent_audit_row_is_written_even_when_portal_admission_is_full() {
+    let sender = Arc::new(GatedSender {
+        gate: Semaphore::new(2),
+        entered: Notify::new(),
+        inner: RecordingEmailSender::new(),
+    });
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let email = unique_email("admission");
+    let emailed = candidate_in(&app, &acme, acme.unit, &email).await;
+    let busy = candidate_in(&app, &acme, acme.unit, &unique_email("busy")).await;
+    let busy_token = last_token(&sender.inner, "acme");
+    sender.gate.forget_permits(2);
+    assert_eq!(sender.gate.available_permits(), 0);
+    // Drop the stored wake-up of the notice emails; only the link email counts below.
+    let _ = tokio::time::timeout(Duration::ZERO, sender.entered.notified()).await;
+
+    // A pool of two connections admits one portal request at a time.
+    let mut settings = app.test_db.settings();
+    settings.max_connections = 2;
+    let pool = ats_core::db::connect(&settings).await.unwrap();
+    let router = app.router_on(&pool);
+    let body = json!({ "organization_slug": "acme", "email": email });
+    let accepted = common::send(
+        &router,
+        portal_request("POST", "/v1/portal/links", None, Some(&body), common::PEER),
+    )
+    .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.text);
+    sender.entered.notified().await;
+
+    // The only admission is taken by a redemption that waits for a locked candidate.
+    let mut holder = hold_candidate(&app, &acme, busy).await;
+    let pid = testing::backend_pid(&mut holder).await;
+    let waiting = redeem(&router, &busy_token);
+    tokio::pin!(waiting);
+    tokio::select! {
+        response = &mut waiting => panic!("the redemption answered before waiting: {} {}", response.status, response.text),
+        () = testing::until_someone_waits_on(&app.pool, pid) => {}
+    }
+    // The email goes out while admission is full; its audit row waits for capacity.
+    sender.gate.add_permits(1);
+    let response: TestResponse = waiting.await;
+    common::team::assert_problem(&response, 503, "service-unavailable");
+    holder.commit().await.unwrap();
+    app.background.idle().await;
+    let sent: Vec<String> = testing::snapshot(&app.pool, "audit_logs")
+        .await
+        .into_iter()
+        .filter(|row| {
+            row.contains("portal.link_sent")
+                && row.contains("sign_in")
+                && row.contains(&emailed.to_string())
+        })
+        .collect();
+    assert_eq!(sent.len(), 1, "one row for the link that was emailed");
+}

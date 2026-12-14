@@ -130,7 +130,11 @@ async fn a_retried_privacy_request_is_stored_once_with_one_audit_entry() {
     let replay = post_with_key(&app, &cookie, &key, &body).await;
     assert_eq!(replay.status, 200, "{}", replay.text);
     assert_eq!(replay.json()["id"], first.json()["id"]);
-    assert_eq!(first.json()["id"], key.as_str());
+    assert_ne!(
+        first.json()["id"],
+        key.as_str(),
+        "the request ID stays server-generated"
+    );
     assert_eq!(rows_of(&app, "privacy_requests", &id).await, 1);
     assert_eq!(
         rows_of(&app, "audit_logs", "privacy_request.created").await,
@@ -189,4 +193,37 @@ async fn a_retried_erasure_records_nothing_twice() {
         completed
     );
     assert_eq!(rows_of(&app, "privacy_requests", &id).await, requests);
+}
+
+#[tokio::test]
+async fn an_idempotency_key_never_reaches_another_organizations_requests() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let beta = org(&app, "beta").await;
+    candidate(&app, &acme, &unique_email("acme-key")).await;
+    let acme_cookie = redeem(&app.router, &last_token(&sender))
+        .await
+        .portal_cookie();
+    let response = create_candidate(
+        &app,
+        &beta.owner_token,
+        beta.unit,
+        json!({ "full_name": "Bo Souza", "email": unique_email("beta-key") }),
+    )
+    .await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    let beta_token = common::team::recorded_token(&sender, &open_path("beta"));
+    let beta_cookie = redeem(&app.router, &beta_token).await.portal_cookie();
+
+    let body = json!({ "kind": "dispute", "message": "Please check my record." });
+    let key = uuid::Uuid::new_v4().to_string();
+    let first = post_with_key(&app, &acme_cookie, &key, &body).await;
+    assert_eq!(first.status, 201, "{}", first.text);
+    // Another organization picks the same key: it is its own submission, not a conflict that
+    // would reveal the first organization's request.
+    let second = post_with_key(&app, &beta_cookie, &key, &body).await;
+    assert_eq!(second.status, 201, "{}", second.text);
+    assert_ne!(first.json()["id"], second.json()["id"]);
+    assert_ne!(first.json()["id"], key.as_str());
 }

@@ -231,6 +231,10 @@ pub enum RedeemError {
     /// The link's candidate was anonymized. The link is used up.
     #[error("the candidate is anonymized")]
     CandidateAnonymized { candidate_id: CandidateId },
+    /// The final commit failed, so the link may be spent although no session was delivered.
+    /// The client requests a new link instead of retrying with this one.
+    #[error("the redemption commit failed")]
+    CommitFailed(#[source] DbError),
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -311,7 +315,6 @@ pub async fn redeem(
             return Err(err.into());
         }
     };
-    super::set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
     let organization_id = OrganizationId::from_uuid(candidate.try_get("organization_id")?);
     let business_unit_id = BusinessUnitId::from_uuid(candidate.try_get("business_unit_id")?);
     let candidate_id = CandidateId::from_uuid(candidate.try_get("candidate_id")?);
@@ -328,6 +331,8 @@ pub async fn redeem(
         .fetch_optional(tx.conn())
         .await?
         .ok_or(RedeemError::InvalidToken)?;
+    // The bound covers both locks of the redemption; the writes below wait as usual.
+    super::set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
     let now = clock.now();
     let link_id = PortalLinkId::from_uuid(link.try_get("id")?);
     let message_id: String = link.try_get("message_id")?;
@@ -348,7 +353,7 @@ pub async fn redeem(
         return Err(RedeemError::InvalidToken);
     }
     if anonymized {
-        tx.commit().await?;
+        tx.commit().await.map_err(RedeemError::CommitFailed)?;
         return Err(RedeemError::CandidateAnonymized { candidate_id });
     }
     let session_token = SessionToken::generate();
@@ -383,7 +388,7 @@ pub async fn redeem(
         },
     )
     .await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(RedeemError::CommitFailed)?;
     Ok(Redeemed {
         principal: PortalPrincipal {
             scope: TenantScope::new(organization_id),

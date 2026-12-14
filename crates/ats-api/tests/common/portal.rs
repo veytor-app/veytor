@@ -162,3 +162,42 @@ pub async fn correct_email_during(
     tx.commit().await.unwrap();
     request.await
 }
+
+/// Changes the candidate's email while `request` waits for the candidate lock: holds the
+/// candidate for update, starts the request, and commits the change once the request waits.
+pub async fn change_email_while_waiting(
+    app: &AuthApp,
+    org: &super::team::Org,
+    candidate: ats_core::ids::CandidateId,
+    email: &str,
+    request: impl Future<Output = TestResponse>,
+) -> TestResponse {
+    use ats_core::{repo, testing};
+
+    let mut tx = testing::tenant_tx(&app.pool, org.id).await;
+    let before = repo::candidates::get_for_update(&mut tx, org.unit, candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    let pid = testing::backend_pid(&mut tx).await;
+    let mut request = std::pin::pin!(request);
+    tokio::select! {
+        response = &mut request => panic!("the request answered before taking its lock: {}", response.status),
+        () = testing::until_someone_waits_on(&app.pool, pid) => {}
+    }
+    let mut fields = before.fields().unwrap();
+    fields.email = email.to_owned();
+    repo::candidates::update(
+        &mut tx,
+        org.unit,
+        candidate,
+        &fields,
+        before.last_activity_at,
+        before.retention_until,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    tx.commit().await.unwrap();
+    request.await
+}
