@@ -485,7 +485,16 @@ impl FromRequestParts<AppState> for AuthContext {
             // Step 4: the key is accepted as the request's principal, so its use is
             // recorded now (at most once a minute), before the handler's permission
             // checks. Principal resolution above wrote nothing.
-            api_keys::record_use(&state.pool, &key, state.clock.now()).await?;
+            // A failed write is logged and never changes the response: the key is
+            // already accepted, and the use is recorded by the next due request.
+            if let Err(err) = api_keys::record_use(&state.pool, &key, state.clock.now()).await {
+                tracing::warn!(
+                    error = ?crate::safe_cause::SafeCause::of(&err),
+                    organization_id = %key.organization_id(),
+                    api_key_id = %key.api_key_id,
+                    "the key's use was not recorded"
+                );
+            }
             return Ok(AuthContext::for_api_key(key, state.pool.clone()));
         }
         let Some(token) = session_token(&parts.headers) else {
