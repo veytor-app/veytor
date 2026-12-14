@@ -2,6 +2,7 @@
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
+use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::erasure::{ErasureReceipt, Requester};
 use ats_core::privacy::registry::{CandidateRef, PrivacyError};
@@ -107,6 +108,7 @@ fn confirmed(request: &ErasureRequest) -> Result<(), ApiError> {
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn portal_erasure(
@@ -116,6 +118,7 @@ pub async fn portal_erasure(
     ApiJson(request): ApiJson<ErasureRequest>,
 ) -> Result<Json<ErasureBody>, ApiError> {
     confirmed(&request)?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let now = state.clock.now();
     let principal = &ctx.principal;
     if principal
@@ -125,7 +128,6 @@ pub async fn portal_erasure(
     {
         return Err(ApiError::RecentSignInRequired);
     }
-    let mut tx = ctx.tenant_tx().await?;
     let receipt = state
         .erasure
         .erase(

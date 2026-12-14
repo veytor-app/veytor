@@ -8,16 +8,16 @@
 //!   case the same way, after the response is sent.
 //! - **A new candidate.** [`create_for_candidate`] stores the link of the privacy notice email in
 //!   the transaction that creates the candidate.
-//! - **Redeem.** [`redeem`] marks the link used in one statement, so two requests with the same
-//!   token open at most one session, checks that the candidate is not anonymized, opens the
-//!   session, and writes `portal.signed_in`, all in one system-scope transaction.
+//! - **Redeem.** [`redeem`] locks the candidate before the link. It checks the link's email
+//!   binding and expiry, marks it used, opens a session, and writes `portal.signed_in`, all in
+//!   one system-scope transaction.
 
 use std::fmt;
 
 use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
-use crate::ai::clock;
+use crate::ai::{Clock, clock};
 use crate::auth::link_token::LinkToken;
 use crate::auth::sessions::SessionToken;
 use crate::auth::validate::{normalize_email, normalize_slug};
@@ -88,7 +88,7 @@ FROM organizations o
 JOIN candidates c ON c.organization_id = o.id AND c.email = $2 AND c.anonymized_at IS NULL
 JOIN business_units b ON b.organization_id = c.organization_id AND b.id = c.business_unit_id
 WHERE o.slug = $1
-ORDER BY b.id, c.id";
+ORDER BY c.id";
 
 /// System scope: every candidate who is not anonymized with `email` in the organization with
 /// `slug`, in every business unit. Empty for an unknown organization or email. Both values are
@@ -160,13 +160,17 @@ pub async fn request(
     let mut prepared = Vec::with_capacity(candidates.len());
     for recipient in candidates {
         let (token, link) = new_link(now, message_domain);
-        repo::portal::insert_link(
+        let inserted = repo::portal::insert_link(
             &mut tx,
             recipient.business_unit_id,
             recipient.candidate_id,
             &link,
+            Some(&recipient.email),
         )
         .await?;
+        if !inserted {
+            continue;
+        }
         prepared.push(PreparedLink {
             link_id: link.id,
             token,
@@ -199,7 +203,11 @@ pub async fn create_for_candidate(
     message_domain: &str,
 ) -> Result<CandidateLink, DbError> {
     let (token, link) = new_link(now, message_domain);
-    repo::portal::insert_link(tx, unit, candidate, &link).await?;
+    if !repo::portal::insert_link(tx, unit, candidate, &link, None).await? {
+        return Err(DbError::Query(
+            "the candidate has no portal email address".into(),
+        ));
+    }
     Ok(CandidateLink {
         link_id: link.id,
         token,
@@ -211,7 +219,7 @@ pub async fn create_for_candidate(
 /// Why a redemption failed. Carries IDs only, safe to log.
 #[derive(Debug, thiserror::Error)]
 pub enum RedeemError {
-    /// The token is unknown, expired, or used.
+    /// The token is unknown, expired, used, or bound to a previous email address.
     #[error("the portal link is not valid")]
     InvalidToken,
     /// The link's candidate was anonymized. The link is used up.
@@ -235,22 +243,34 @@ pub struct Redeemed {
     pub link_id: PortalLinkId,
 }
 
-const USE: &str = "\
-UPDATE portal_links SET used_at = to_timestamp($2::float8 / 1000000)
-WHERE token_sha256 = $1 AND used_at IS NULL AND expires_at > to_timestamp($2::float8 / 1000000)
-RETURNING id, organization_id, business_unit_id, candidate_id, message_id";
+const LOCK_CANDIDATE: &str = "\
+SELECT c.organization_id, c.business_unit_id, c.id AS candidate_id, c.anonymized_at IS NOT NULL AS anonymized,
+       sha256(convert_to(c.email, 'UTF8')) AS email_sha256
+FROM portal_links l
+JOIN candidates c ON c.organization_id = l.organization_id
+    AND c.business_unit_id = l.business_unit_id AND c.id = l.candidate_id
+WHERE l.token_sha256 = $1
+  AND l.used_at IS NULL AND l.expires_at > to_timestamp($2::float8 / 1000000)
+FOR SHARE OF c";
 
-const ANONYMIZED: &str = "\
-SELECT anonymized_at IS NOT NULL FROM candidates
-WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3";
+const LOCK_LINK: &str = "\
+SELECT id, message_id, email_sha256 FROM portal_links
+WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND token_sha256 = $4
+  AND used_at IS NULL
+FOR UPDATE";
+
+const USE: &str = "\
+UPDATE portal_links SET used_at = to_timestamp($5::float8 / 1000000)
+WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4
+  AND expires_at > to_timestamp($5::float8 / 1000000)";
 
 const OPEN_SESSION: &str = "\
 INSERT INTO portal_sessions (
     id, organization_id, business_unit_id, candidate_id, token_sha256, evidence_message_id,
-    created_at, last_seen_at, idle_expires_at, absolute_expires_at
+    created_at, last_seen_at, idle_expires_at, absolute_expires_at, email_sha256
 ) VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
     to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-    to_timestamp($9::float8 / 1000000))";
+    to_timestamp($9::float8 / 1000000), $10)";
 
 /// The expiries of a portal session opened at `created_at` and last used at `now`.
 pub(crate) fn expiries(created_at: Timestamp, now: Timestamp) -> (Timestamp, Timestamp) {
@@ -259,32 +279,68 @@ pub(crate) fn expiries(created_at: Timestamp, now: Timestamp) -> (Timestamp, Tim
     (idle, absolute)
 }
 
-/// System scope: redeems the link of `token` at `now` and opens a portal session for its
-/// candidate. See the module documentation.
+/// System scope: redeems the link of `token` and opens a portal session for its candidate.
 pub async fn redeem(
     pool: &PgPool,
     token: &LinkToken,
-    now: Timestamp,
+    clock: &dyn Clock,
     trace_id: Option<TraceId>,
 ) -> Result<Redeemed, RedeemError> {
-    let mut tx = SystemTx::begin(pool).await?;
-    let row = sqlx::query(USE)
-        .bind(&token.hash()[..])
-        .bind(micros(now))
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let role_lock_timeout = super::bound_candidate_lock_wait(tx.conn(), pool).await?;
+    let token_sha256 = token.hash();
+    let candidate = sqlx::query(LOCK_CANDIDATE)
+        .bind(&token_sha256[..])
+        .bind(micros(clock.now()))
         .fetch_optional(tx.conn())
-        .await?
-        .ok_or(RedeemError::InvalidToken)?;
-    let link_id = PortalLinkId::from_uuid(row.try_get("id")?);
-    let organization_id = OrganizationId::from_uuid(row.try_get("organization_id")?);
-    let business_unit_id = BusinessUnitId::from_uuid(row.try_get("business_unit_id")?);
-    let candidate_id = CandidateId::from_uuid(row.try_get("candidate_id")?);
-    let message_id: String = row.try_get("message_id")?;
-    let anonymized: bool = sqlx::query_scalar(ANONYMIZED)
+        .await;
+    let candidate = match candidate {
+        Ok(Some(candidate)) => candidate,
+        Ok(None) => {
+            tx.rollback().await?;
+            return Err(RedeemError::InvalidToken);
+        }
+        Err(err) => {
+            tx.rollback().await?;
+            return Err(err.into());
+        }
+    };
+    super::set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
+    let organization_id = OrganizationId::from_uuid(candidate.try_get("organization_id")?);
+    let business_unit_id = BusinessUnitId::from_uuid(candidate.try_get("business_unit_id")?);
+    let candidate_id = CandidateId::from_uuid(candidate.try_get("candidate_id")?);
+    let anonymized: bool = candidate.try_get("anonymized")?;
+    let current_email_sha256: Option<Vec<u8>> = candidate.try_get("email_sha256")?;
+
+    // Start a fresh statement after the candidate lock. A correction or erasure that held the
+    // lock may have deleted the link while we waited.
+    let link = sqlx::query(LOCK_LINK)
         .bind(organization_id.as_uuid())
         .bind(business_unit_id.as_uuid())
         .bind(candidate_id.as_uuid())
-        .fetch_one(tx.conn())
-        .await?;
+        .bind(&token_sha256[..])
+        .fetch_optional(tx.conn())
+        .await?
+        .ok_or(RedeemError::InvalidToken)?;
+    let now = clock.now();
+    let link_id = PortalLinkId::from_uuid(link.try_get("id")?);
+    let message_id: String = link.try_get("message_id")?;
+    let email_sha256: Vec<u8> = link.try_get("email_sha256")?;
+    if !anonymized && current_email_sha256.as_deref() != Some(&email_sha256[..]) {
+        return Err(RedeemError::InvalidToken);
+    }
+    let used = sqlx::query(USE)
+        .bind(organization_id.as_uuid())
+        .bind(business_unit_id.as_uuid())
+        .bind(candidate_id.as_uuid())
+        .bind(link_id.as_uuid())
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+    if used == 0 {
+        return Err(RedeemError::InvalidToken);
+    }
     if anonymized {
         tx.commit().await?;
         return Err(RedeemError::CandidateAnonymized { candidate_id });
@@ -302,6 +358,7 @@ pub async fn redeem(
         .bind(micros(now))
         .bind(micros(idle))
         .bind(micros(absolute))
+        .bind(&email_sha256)
         .execute(tx.conn())
         .await?;
     repo::audit_logs::insert(

@@ -1950,6 +1950,43 @@ above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
 
+## Portal credential migration cutover
+
+When upgrading across [`20261215000000_portal_credential_email.sql`](../../migrations/20261215000000_portal_credential_email.sql),
+schedule an API maintenance window. The migration invalidates all existing candidate portal
+links and sessions. Candidates must request a new magic link after the upgrade.
+
+1. Stop routing new requests to every old API instance. Drain all in-flight requests, including
+   portal sign-in and staff candidate updates. Disable automatic restarts of the old release and
+   confirm every old API process has exited before starting the migration.
+2. With the API stopped, run the new release's `ats-api migrate` as the database owner. Confirm
+   it succeeds and apply the post-upgrade grants above. Keep API traffic stopped if this step fails.
+3. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
+   public traffic paused and use a private route to run the checks against the new instances.
+   When the checks pass, route traffic only to the new version. Keep the old version stopped.
+   It does not enforce the new portal credential binding and cannot safely serve against the
+   migrated database.
+
+### Verify the upgrade
+
+Rehearse the cutover in staging and repeat these checks during the deployment with a test
+candidate and mailboxes you control. Before the cutover, keep one unused magic link and one
+signed-in session. Verify that the session can read `GET /v1/portal/me` and that neither
+credential will expire during the checks. After starting the new API, check these outcomes
+before restoring traffic.
+
+1. The old link fails with HTTP 400 and problem type `invalid-token` on
+   `POST /v1/portal/sessions`. The old session receives HTTP 401 on `GET /v1/portal/me`.
+2. Request and redeem a fresh magic link for the candidate's current address. Verify that the
+   new session receives HTTP 200 on `GET /v1/portal/me`. Request a second link and leave it unused.
+3. As staff, correct the candidate's email to a second test mailbox and confirm the update
+   succeeds. Verify that the unused link now receives HTTP 400 `invalid-token` and the signed-in
+   session receives HTTP 401. Request and redeem a link at the corrected address and verify the
+   resulting session receives HTTP 200.
+
+Record the API versions, migration result, and check outcomes without saving tokens or cookies.
+Keep traffic paused if any check fails.
+
 ## Connections
 
 One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of

@@ -2,6 +2,7 @@
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
+use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::registry::{self, CandidateRef, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
@@ -157,6 +158,7 @@ fn attachment(document: Value) -> impl IntoResponse {
             headers(("Content-Disposition" = String, description = "An attachment."))),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn portal_export(
@@ -170,7 +172,7 @@ pub async fn portal_export(
     if cross_site_read(&headers, state.auth.public_origin.as_deref()) {
         return Err(ApiError::CsrfRejected);
     }
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let document = registry::export(
         &mut tx,
         &CandidateRef {

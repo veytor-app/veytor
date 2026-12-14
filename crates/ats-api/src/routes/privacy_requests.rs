@@ -3,6 +3,7 @@
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::email::OutboundEmail;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId};
+use ats_core::portal::PortalAccess;
 use ats_core::portal::emails::{self, ReviewNotification};
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
 use ats_core::privacy::requests::{
@@ -258,6 +259,7 @@ fn notify(state: &AppState, id: Uuid, notification: Option<OutboundEmail>) {
         (status = 403, description = "The request must carry the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The evaluation does not belong to this candidate.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The request is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_portal_request(
@@ -270,7 +272,7 @@ pub async fn create_portal_request(
     let unit = ctx.principal.business_unit_id;
     let candidate_id = ctx.principal.candidate_id;
     let evaluation = input.ai_audit_entry_id.map(AiAuditEntryId::from_uuid);
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
         .await?
         .filter(|candidate| !candidate.is_anonymized())
@@ -348,6 +350,7 @@ pub async fn create_portal_request(
         (status = 200, description = "The request, with the answer when resolved.", body = PortalRequestDetail),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The candidate has no such request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_portal_request(
@@ -355,7 +358,7 @@ pub async fn get_portal_request(
     ctx: PortalContext,
     Path(raw_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let mut request = store::find(
         &mut tx,
         ctx.principal.business_unit_id,

@@ -157,6 +157,9 @@ pub enum ApiError {
     /// A dependency (such as the database) is temporarily unavailable.
     #[error("service unavailable")]
     ServiceUnavailable(#[source] BoxError),
+    /// Portal sign-in spent the link before a temporary failure prevented delivery of the cookie.
+    #[error("portal link consumed")]
+    PortalLinkConsumed(#[source] DbError),
     /// An external service failed.
     #[error("upstream failed")]
     UpstreamFailed(#[source] BoxError),
@@ -212,6 +215,7 @@ impl ApiError {
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
+            Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::UpstreamFailed(_) => &UPSTREAM_FAILED,
             Self::Internal(_) => &INTERNAL_ERROR,
         }
@@ -404,6 +408,8 @@ kinds! {
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
+    PORTAL_LINK_CONSUMED: "portal-link-consumed", SERVICE_UNAVAILABLE, "Portal Link Consumed",
+        "The link was used, but sign-in could not finish. Request a new link.";
     UPSTREAM_FAILED: "upstream-failed", BAD_GATEWAY, "Upstream Failed", GENERIC_5XX_DETAIL;
     INTERNAL_ERROR: "internal-error", INTERNAL_SERVER_ERROR, "Internal Error", GENERIC_5XX_DETAIL;
 }

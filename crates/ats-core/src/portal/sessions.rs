@@ -2,14 +2,14 @@
 //!
 //! The browser holds the session token in the `__Host-talvoro_portal` cookie; the table stores
 //! only its SHA-256. A session belongs to one candidate, ends 2 hours after it was opened and
-//! after 30 minutes without use, both on the injectable clock, and ends at once when its
-//! candidate is anonymized. [`authenticate`] is the system-scope lookup: it hands out the
+//! after 30 minutes without use, both on the injectable clock. It ends at once if the candidate
+//! is anonymized or their email changes. [`authenticate`] is the system-scope lookup: it hands out the
 //! [`PortalPrincipal`] and the tenant scope portal handlers open their transactions with.
 
 use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
-use crate::ai::clock;
+use crate::ai::{Clock, clock};
 use crate::auth::sessions::SessionToken;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
@@ -19,56 +19,99 @@ use crate::repo;
 use crate::repo::micros;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
+const LOCK_CANDIDATE: &str = "\
+SELECT c.organization_id, c.business_unit_id, c.id AS candidate_id
+FROM portal_sessions s
+JOIN candidates c ON c.organization_id = s.organization_id
+    AND c.business_unit_id = s.business_unit_id AND c.id = s.candidate_id
+WHERE s.token_sha256 = $1
+  AND s.idle_expires_at > to_timestamp($2::float8 / 1000000)
+  AND s.absolute_expires_at > to_timestamp($2::float8 / 1000000)
+FOR SHARE OF c";
+
 const FIND: &str = "\
-SELECT s.id, s.organization_id, s.business_unit_id, s.candidate_id, s.evidence_message_id,
+SELECT s.id, s.evidence_message_id,
        (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM s.last_seen_at) * 1000000)::bigint AS last_seen_at,
        (extract(epoch FROM s.idle_expires_at) * 1000000)::bigint AS idle_expires_at,
        (extract(epoch FROM s.absolute_expires_at) * 1000000)::bigint AS absolute_expires_at,
-       c.anonymized_at IS NOT NULL AS anonymized
+       c.anonymized_at IS NOT NULL
+           OR s.email_sha256 IS DISTINCT FROM sha256(convert_to(c.email, 'UTF8')) AS invalid_binding
 FROM portal_sessions s
 JOIN candidates c
   ON c.organization_id = s.organization_id AND c.business_unit_id = s.business_unit_id
  AND c.id = s.candidate_id
-WHERE s.token_sha256 = $1";
+WHERE s.organization_id = $1 AND s.business_unit_id = $2 AND s.candidate_id = $3
+  AND s.token_sha256 = $4";
 
 const EXTEND: &str = "\
 UPDATE portal_sessions
 SET last_seen_at = to_timestamp($2::float8 / 1000000),
     idle_expires_at = to_timestamp($3::float8 / 1000000)
-WHERE id = $1";
+WHERE id = $1 AND organization_id = $4";
 
-const DELETE: &str = "DELETE FROM portal_sessions WHERE id = $1";
+const DELETE: &str = "DELETE FROM portal_sessions WHERE id = $1 AND organization_id = $2";
 
 const PURGE: &str =
     "DELETE FROM portal_sessions WHERE idle_expires_at <= to_timestamp($1::float8 / 1000000)";
 
-/// System scope: the portal session of `token`, if it exists, has not expired at `now`, and its
-/// candidate is not anonymized. An expired session, or one of an anonymized candidate, is
-/// deleted. The idle expiry moves to `now` plus 30 minutes (never past the absolute expiry) when
-/// the last extension is a minute old or more.
+/// System scope: the portal session of `token`, if it exists, has not expired, and its
+/// candidate still has the session's email address and has not been anonymized. Sessions
+/// already expired are left for the purge job. A session found expired or with an invalid
+/// binding after locking the candidate is deleted. The idle expiry moves to `now` plus 30
+/// minutes (never past the absolute expiry) when the last extension is a minute old or more.
 pub async fn authenticate(
     pool: &PgPool,
     token: &SessionToken,
-    now: Timestamp,
+    clock: &dyn Clock,
 ) -> Result<Option<PortalPrincipal>, DbError> {
-    let mut tx = SystemTx::begin(pool).await?;
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    super::bound_candidate_lock_wait(tx.conn(), pool).await?;
+    let token_sha256 = token.hash();
+    let candidate = sqlx::query(LOCK_CANDIDATE)
+        .bind(&token_sha256[..])
+        .bind(micros(clock.now()))
+        .fetch_optional(tx.conn())
+        .await;
+    let candidate = match candidate {
+        Ok(Some(candidate)) => candidate,
+        Ok(None) => {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        Err(err) => {
+            tx.rollback().await?;
+            if super::is_lock_timeout(&err) {
+                return Err(DbError::Unavailable(err));
+            }
+            return Err(err.into());
+        }
+    };
+    let organization_id = OrganizationId::from_uuid(candidate.try_get("organization_id")?);
+    let business_unit_id = BusinessUnitId::from_uuid(candidate.try_get("business_unit_id")?);
+    let candidate_id = CandidateId::from_uuid(candidate.try_get("candidate_id")?);
+    // A correction can delete the session while authentication waits for the candidate lock.
     let Some(row) = sqlx::query(FIND)
-        .bind(&token.hash()[..])
+        .bind(organization_id.as_uuid())
+        .bind(business_unit_id.as_uuid())
+        .bind(candidate_id.as_uuid())
+        .bind(&token_sha256[..])
         .fetch_optional(tx.conn())
         .await?
     else {
         return Ok(None);
     };
+    let now = clock.now();
     let session_id = PortalSessionId::from_uuid(row.try_get("id")?);
     let created_at = timestamp(&row, "created_at")?;
     let last_seen_at = timestamp(&row, "last_seen_at")?;
     let idle_expires_at = timestamp(&row, "idle_expires_at")?;
     let absolute_expires_at = timestamp(&row, "absolute_expires_at")?;
-    let anonymized: bool = row.try_get("anonymized")?;
-    if now >= idle_expires_at || now >= absolute_expires_at || anonymized {
+    let invalid_binding: bool = row.try_get("invalid_binding")?;
+    if now >= idle_expires_at || now >= absolute_expires_at || invalid_binding {
         sqlx::query(DELETE)
             .bind(session_id.as_uuid())
+            .bind(organization_id.as_uuid())
             .execute(tx.conn())
             .await?;
         tx.commit().await?;
@@ -80,15 +123,16 @@ pub async fn authenticate(
             .bind(session_id.as_uuid())
             .bind(micros(now))
             .bind(micros(idle))
+            .bind(organization_id.as_uuid())
             .execute(tx.conn())
             .await?;
     }
     tx.commit().await?;
     Ok(Some(PortalPrincipal {
-        scope: TenantScope::new(OrganizationId::from_uuid(row.try_get("organization_id")?)),
+        scope: TenantScope::new(organization_id),
         session_id,
-        business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
-        candidate_id: CandidateId::from_uuid(row.try_get("candidate_id")?),
+        business_unit_id,
+        candidate_id,
         created_at,
         evidence_message_id: row.try_get("evidence_message_id")?,
     }))
