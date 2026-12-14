@@ -11,6 +11,7 @@ import {
   type CreateApiKey,
   createApiKey,
   createApiKeyBody,
+  isCreateOutcomeUnknown,
   isUnitApiKeyRole,
   revokeApiKey,
 } from "./api-keys";
@@ -144,7 +145,7 @@ describe("api keys queries and writes", () => {
       ),
     ).resolves.toBeUndefined();
     expect(handedKey).toBe(fullKey);
-    expect(calls).toEqual([{ method: "POST", url: "/v1/api-keys", init: { body } }]);
+    expect(calls).toEqual([{ method: "POST", url: "/v1/api-keys", init: { body, signal: expect.any(AbortSignal) } }]);
     // The answer (with the full key) is not cached; only the refetched list may be.
     expect(queryClient.getQueryData(API_KEYS_QUERY_KEY)).toBeUndefined();
     expect(
@@ -155,6 +156,35 @@ describe("api keys queries and writes", () => {
           .map((query) => query.state.data),
       ),
     ).not.toContain(fullKey);
+  });
+
+  it("gives up on a create that does not answer by the deadline and reports an unknown outcome", async () => {
+    let seenSignal: AbortSignal | undefined;
+    const client = {
+      POST: (_url: string, init: { signal: AbortSignal }) => {
+        seenSignal = init.signal;
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason));
+        });
+      },
+    } as unknown as ApiClient;
+    const queryClient = new QueryClient();
+    const body: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+    let handed = false;
+
+    const failure = await createApiKey(
+      queryClient,
+      body,
+      () => {
+        handed = true;
+      },
+      client,
+      5,
+    ).catch((error: unknown) => error);
+
+    expect(isCreateOutcomeUnknown(failure)).toBe(true);
+    expect(seenSignal?.aborted).toBe(true);
+    expect(handed).toBe(false);
   });
 
   it("never puts the full key in the mutation cache, after success or after the observer goes away", async () => {

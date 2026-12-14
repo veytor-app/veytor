@@ -1058,6 +1058,13 @@
         "nameTaken": "A key that is not revoked already has this name.",
         "lockTimeout": "The server is busy. Try again in {{seconds}} seconds.",
         "lockTimeoutGeneric": "The server is busy. Try again in a moment."
+      },
+      "unknownOutcome": {
+        "title": "We could not confirm the key",
+        "description": "The server did not answer in time.",
+        "message": "A key may have been created. The list is refreshed: if a key you did not expect is there, revoke it before you try again.",
+        "back": "Back to the form",
+        "close": "Close"
       }
     },
     "ai": {
