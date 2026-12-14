@@ -15,6 +15,8 @@
 //!   system-scope functions in `ats-core` (session lookup, sign-in lookup, bootstrap, cleanup) open
 //!   one.
 
+use std::time::Duration;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -64,6 +66,35 @@ impl TenantTx {
         })
     }
 
+    /// Begins a guarded transaction (ADR 0007 §1): its first statement sets `READ COMMITTED`, so
+    /// a role or database default of `REPEATABLE READ` cannot give it a snapshot taken before
+    /// its locks, and `lock_timeout` bounds every lock wait before its first lock. A lock that is
+    /// not granted in time fails the statement with [`DbError::LockTimeout`]; dropping the
+    /// transaction then rolls it back and releases every lock it holds.
+    pub async fn begin_guarded(
+        pool: &PgPool,
+        scope: &TenantScope,
+        lock_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "SELECT set_config('talvoro.organization_id', $1, true), \
+                    set_config('lock_timeout', $2, true)",
+        )
+        .bind(scope.organization_id.to_string())
+        .bind(lock_timeout_setting(lock_timeout))
+        .execute(&mut *tx)
+        .await?;
+        Ok(Self {
+            tx,
+            organization_id: scope.organization_id,
+            identity: Uuid::new_v4(),
+        })
+    }
+
     /// The organization every query in this transaction belongs to.
     pub fn organization_id(&self) -> OrganizationId {
         self.organization_id
@@ -81,6 +112,11 @@ impl TenantTx {
     pub(crate) fn identity(&self) -> Uuid {
         self.identity
     }
+}
+
+/// `lock_timeout` in whole milliseconds, at least one: PostgreSQL reads `0` as "no timeout".
+fn lock_timeout_setting(timeout: Duration) -> String {
+    format!("{}ms", timeout.as_millis().max(1))
 }
 
 /// A transaction that may cross tenants. Only named system-scope functions in `ats-core` open
@@ -105,5 +141,17 @@ impl SystemTx {
 
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
         &mut self.tx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lock_timeout_is_never_zero() {
+        assert_eq!(lock_timeout_setting(Duration::from_secs(2)), "2000ms");
+        assert_eq!(lock_timeout_setting(Duration::from_micros(10)), "1ms");
+        assert_eq!(lock_timeout_setting(Duration::ZERO), "1ms");
     }
 }

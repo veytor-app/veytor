@@ -268,8 +268,9 @@ async fn start_session(
     };
     let mut tx = TenantTx::begin(pool, &scope).await?;
     // The organization row before the user row, the order of the team writers (deactivation,
-    // role change), which lock it `FOR UPDATE` and then update the user: holding the user row
-    // first while the session insert waits for the organization row would be a deadlock.
+    // role change), which lock it and then update the user. Their lock is `FOR NO KEY UPDATE`
+    // (ADR 0007 §1), which this `FOR KEY SHARE` does not wait for; a stronger holder would make
+    // it wait here, before it holds the user row that holder goes on to update.
     if !repo::organizations::key_share(&mut tx).await? {
         return Ok(None);
     }

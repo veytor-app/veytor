@@ -28,6 +28,7 @@ This ADR decides how stages are ordered and serialized (A1), how a move enqueues
   - `ats-workers` builds the Underway `Job` (queue name, retry policy, the step) with `EmailSender`, the clock, and the public base URL as the job's state, and implements `StageEntryQueue` for it with `Job::enqueue_using`.
   - `ats-api` builds that `Job` once at start-up, hands one clone to `Workers::start` and puts another in `AppState` as `Arc<dyn StageEntryQueue>`. Both build the queue by name, which registers it once.
 - **The enqueue joins the move's transaction.** `enqueue_using` writes the `underway.task` row on the move's own connection, so a rollback removes the task and a commit makes it visible to the worker. The move function writes the runs first and enqueues last, inside the one `TenantTx`.
+- **Protected database layout.** The queue adapter uses the fixed operations in the [database runbook](../deployment/database.md#setting-up-the-two-roles) for the protected layout. Enqueue still writes to Underway on the original tenant connection and commits with the move. Worker changes require the current active attempt and unexpired lease. Closing the attempt invalidates its lease in the same transaction. The installer binds registration and each enabled queue operation to the authenticated database login and its allowed queues. The protected routines check that binding along with the task and lease. For claim, reclaim, and each lease-holder transition, they apply configured organization and queue scope before taking task or attempt row locks and recheck the locked task before proceeding. For tenant enqueue the protected routine also checks the organization's authority against the typed business identity. A shared producer must carry authority established by the trusted tenant operation in that same transaction. The routine constructs worker input from the authorized organization and typed work identity. The database runbook defines per-dispatch verification of legacy identity, producer authority, scheduling, and retry state. Protected startup and fixed queue operations require committed cutover completion for the local installation, even with the assessment runner disabled.
 - **Tests inspect the queue in SQL.** `ats_core::testing::queued_stage_entry_jobs(pool)` reads `underway.task` filtered on `task_queue_name = 'pipeline.stage_entry'` and returns the transition IDs in the `input` column. The atomicity tests count it after a commit, after a rollback, and after a bulk move of 100.
 - **The worker's scope.** `ats-core` has one named function, `pipeline::automations::run_transition(pool, clock, sender, input)`, which mints a `TenantScope` for `input.organization_id` as the retention sweeper does (ADR 0004 §7) and runs everything below in `TenantTx`s. The job holds no other path to tenant data. A payload that names a transition of another organization finds no row under row-level security and does nothing.
 - **One run per email.** A move writes one run row for each email it will send: a `send_candidate_email` automation writes one run, and a `notify_users` automation writes one run for each recipient (at most 20). The run's ID is therefore the idempotency key of exactly one message, and a failure of one recipient never repeats the emails to the others. Spec §7.5 follows this.
@@ -40,6 +41,49 @@ This ADR decides how stages are ordered and serialized (A1), how a move enqueues
 - **Retry.** The run row counts attempts, and a claim counts one (step 2). A failed send, written with the claim's token, puts the run back to `pending`, or ends it `failed` with `send_failed` when `attempts` is 5. A claim that expired with no result written (a crash, a dropped future, a result write that keeps failing) counts like a failed send, because its attempt was counted at the claim, so no run sends more than 5 times. The function goes through **every** pending run on each attempt, never stops at the first failure, and returns `Retryable` once at the end when any run is still `pending` or was skipped by `SKIP LOCKED`, and success only when none is. So one failing run neither blocks the others nor is left behind when the job's attempts run out. The job's own `RetryPolicy` is `max_attempts` 6, with exponential backoff from 30 seconds to 15 minutes. A step 3 write that updates no row (the run left `sending`, for example because erasure skipped it) is not an error: it leaves the run as it is, and records the delivery when the send succeeded (section 3).
 - **The sweeper.** A crash, a timeout that Underway counts, or an exhausted job can still leave a `pending` run. A sweep, started like the retention sweeper of ADR 0004 §7 and scoped to one tenant at a time, finds transitions that have a deliverable run (`pending`, or `sending` with an expired claim) older than 15 minutes and no live `pipeline.stage_entry` task, and enqueues the job again for each. The check and the enqueue are **not atomic, and need not be**: two overlapping sweeps can enqueue two tasks for one transition, and the claim makes the second delivery a no-op (above). The retry above covers a failing send. The sweep covers a lost job. The tests are: two failing runs and a job that ends before the second one reaches 5 attempts; **two concurrent deliveries of one transition with the first send held, which assert exactly one email** (the fake sender counts them); a fake sender that accepts the message while the step 3 write fails every time, which asserts at most 5 emails and then a `failed` run; and a delivery whose claim expires before its send, which asserts that it sends nothing and that a later delivery with a new token is not overwritten by its late write.
 - **No email under a lock.** The send happens after the guard transaction has committed. The idempotency key is the run's ID. This is the shape of ADR 0007: guard, claim, release, send, write.
+
+**Assessment capability (added by ATS-011 S3).** Ordinary
+`pipeline.stage_entry` work processes ordinary automation runs, including
+when an older transition-wide task is delivered after upgrade. A pending
+`send_assessment` run is excluded from that task's completion and retry
+decision and from ordinary sweeper eligibility. Ordinary live tasks cannot
+cover it. In the move transaction, queue assessment dispatch separately
+when enabled and preserve its run row when dispatch is disabled. This work
+is keyed by organization, transition, and the original run ID and is
+consumed only by capable workers (ADR 0013 A1). An assessment recovery
+sweep selects eligible pending runs for capable workers using the normal
+recovery schedule, considering only live assessment dispatch for that run. In the protected
+layout, each sweep uses the database guide's fixed eligibility operation for
+its authorized queue and organization scope, using the typed work
+identity. Serving logins have no direct read
+access to protected queue data.
+It resumes work from before disablement or upgrade without creating another
+run row. The assessment guard fences duplicate dispatch and preserves
+normal eligibility checks. While no capable worker is available, assessment
+dispatch is parked without charging an attempt or refreshing ordinary jobs.
+
+If a worker loses capability after leasing an assessment task and before the
+domain claim or issuance, complete that delivery as deferred through an
+assessment-specific queue operation. In one transaction it verifies the queue
+and task ID, exact attempt identity, unexpired lease, and current in-progress
+state before closing the dispatch. Check expiry against the live database
+clock after taking the locks that serialize the task and attempt. Ordinary
+task-ID-only success handling
+does not provide this guarantee. A stale or expired lease leaves the queue
+unchanged. Keep the pending run or invitation issuance as the durable recovery
+record. Deferral never claims domain work, increments its counters, or
+returns a retryable job failure.
+
+An acknowledged deferral leaves the live set. For the original business
+identity, a queued dispatch is live while eligible to run later. An
+in-progress dispatch is live only while its current lease remains valid or
+the queue can reclaim it with remaining attempts. An expired lease with no
+attempt left is dead even if its delivery row still reads in progress. If
+the deferral cannot commit, a capable sweep can therefore recover the pending
+record after the final lease expires. The domain claim fences duplicate
+dispatches. Apply the same rule to invitation dispatch using the original
+generation and link version (ADR 0013 A1).
+
 
 ### 3. Lock order for moves, bulk moves, intake and stage changes (A3)
 

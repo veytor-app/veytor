@@ -173,12 +173,13 @@ pub struct Tenant {
     pub invitations: Vec<Invitation>,
     pub candidates: Vec<Candidate>,
     pub jobs: Vec<Job>,
+    pub api_key: ats_core::ids::ApiKeyId,
 }
 
 impl Tenant {
     /// Every ID of this organization a response could carry.
     pub fn ids(&self) -> BTreeSet<String> {
-        let mut ids = BTreeSet::from([self.id.to_string()]);
+        let mut ids = BTreeSet::from([self.id.to_string(), self.api_key.to_string()]);
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
@@ -293,6 +294,23 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
             opening,
         });
     }
+    let mut tx = testing::tenant_tx(pool, id).await;
+    let api_key = ats_core::ids::ApiKeyId::new();
+    ats_core::repo::api_keys::create(
+        &mut tx,
+        &ats_core::repo::api_keys::NewApiKey {
+            id: api_key,
+            token: &ats_core::auth::api_keys::ApiKeyToken::generate(),
+            name: "Isolation fixture",
+            grant: ats_core::auth::permissions::ApiKeyGrant::OrganizationAdmin,
+            created_by: users[0].id,
+            now,
+            expires_at: None,
+        },
+    )
+    .await
+    .expect("seed API key");
+    tx.commit().await.expect("commit API key");
     Tenant {
         id,
         slug,
@@ -301,5 +319,6 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         invitations,
         candidates,
         jobs,
+        api_key,
     }
 }

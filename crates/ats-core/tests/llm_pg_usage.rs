@@ -545,10 +545,11 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // ATS-001 stores one-way hashes of Talvoro's own credentials (ADR 0003 §2-§3), never a
-    // provider key: the Argon2id password hash, the SHA-256 of a session token, and the SHA-256
-    // keys of the login and password reset throttling counters. Nothing else may match.
+    // ATS-001 stores one-way hashes of Veytor's own credentials (ADR 0003 §2-§3), never a
+    // provider key: the Argon2id password hash, the SHA-256 hashes of session tokens and API key
+    // secrets, and the SHA-256 keys of the login and password reset throttling counters.
     let hashes = [
+        "api_keys.secret_hash",
         "login_throttle_windows.key_hash",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
@@ -560,12 +561,15 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.
     let object_keys = ["object_deletions.object_key"];
+    // An integration key's public ID is separate from the secret and cannot authenticate.
+    let public_key_id = "api_keys.key_id";
     let key_columns: Vec<&String> = key_columns
         .iter()
         .filter(|column| {
             !hashes.contains(&column.as_str())
                 && !encrypted.contains(&column.as_str())
                 && !object_keys.contains(&column.as_str())
+                && column.as_str() != public_key_id
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");
@@ -578,5 +582,21 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     .await
     .unwrap();
     assert_eq!(ciphertext_type, "bytea");
+    let integration_key_columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT column_name, data_type FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'api_keys'
+           AND column_name IN ('key_id', 'secret_hash')
+         ORDER BY column_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        integration_key_columns,
+        [
+            ("key_id".to_owned(), "text".to_owned()),
+            ("secret_hash".to_owned(), "bytea".to_owned())
+        ],
+    );
     pool.close().await;
 }

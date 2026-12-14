@@ -23,7 +23,7 @@ use crate::ai::provider::{
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 
 /// The name the JSON Schema is sent under. The provider requires one; it has no meaning.
-pub const SCHEMA_NAME: &str = "talvoro_response";
+pub const SCHEMA_NAME: &str = "veytor_response";
 
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatibleProvider {

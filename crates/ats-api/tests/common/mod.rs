@@ -167,7 +167,7 @@ use ats_core::testing::{CountingPasswords, TestDatabase};
 use axum::extract::ConnectInfo;
 
 /// The public origin every auth test configures.
-pub const ORIGIN: &str = "https://ats.talvoro.test";
+pub const ORIGIN: &str = "https://ats.veytor.test";
 /// A socket peer for requests that do not care about their address.
 pub const PEER: &str = "198.51.100.7";
 
@@ -214,7 +214,35 @@ impl AuthApp {
         trusted_proxies: Vec<ipnet::IpNet>,
         email: Option<Arc<dyn EmailSender>>,
     ) -> Self {
+        Self::build_on(TestDatabase::create().await, trusted_proxies, email).await
+    }
+
+    /// An app on a database whose transactions default to repeatable read.
+    pub async fn with_repeatable_read(email: Option<Arc<dyn EmailSender>>) -> Self {
+        use sqlx::Connection;
         let test_db = TestDatabase::create().await;
+        let mut connection = sqlx::PgConnection::connect_with(&test_db.connect_options())
+            .await
+            .expect("connect to the test database");
+        let name = test_db.name();
+        sqlx::query(&format!(
+            r#"ALTER DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
+        ))
+        .execute(&mut connection)
+        .await
+        .expect("set the database isolation");
+        connection
+            .close()
+            .await
+            .expect("close the setup connection");
+        Self::build_on(test_db, Vec::new(), email).await
+    }
+
+    async fn build_on(
+        test_db: TestDatabase,
+        trusted_proxies: Vec<ipnet::IpNet>,
+        email: Option<Arc<dyn EmailSender>>,
+    ) -> Self {
         let pool = ats_core::db::connect(&test_db.settings())
             .await
             .expect("connect");

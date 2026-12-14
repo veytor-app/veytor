@@ -191,6 +191,8 @@ describe("design rules", () => {
  */
 const USER_CONTENT_FILES = [
   "src/components/ai-settings/ai-settings-page.tsx",
+  "src/components/api-keys/api-keys-page.tsx",
+  "src/components/api-keys/create-api-key-dialog.tsx",
   "src/components/auth/accept-invitation-page.tsx",
   "src/components/business-units/active-unit-card.tsx",
   "src/components/business-units/business-unit-page.tsx",

@@ -23,9 +23,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::AuthContext;
 use crate::auth::portal::PortalContext;
 use crate::auth::scope::BusinessUnitScope;
-use crate::auth::{AuthContext, Principal};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -505,7 +505,9 @@ pub async fn resolve_request(
     if candidate.is_anonymized() {
         return Err(ApiError::CandidateAnonymized);
     }
-    let Principal::User { user_id, .. } = scope.ctx.principal;
+    // The resolver a record names: the signed-in user, or for a key its creator (audit
+    // metadata only; the audit event below names the key itself).
+    let user_id = scope.ctx.responsible_user();
     let now = state.clock.now();
     let request = store::resolve(
         &mut tx,
@@ -521,7 +523,7 @@ pub async fn resolve_request(
     request
         .audit(
             &mut tx,
-            Actor::User(user_id),
+            scope.ctx.actor(),
             AuditEvent::PrivacyRequestResolved { request_id: id },
             TraceId::parse(trace_id(&request_id)),
             now,

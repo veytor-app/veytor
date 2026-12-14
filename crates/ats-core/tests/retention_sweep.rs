@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId};
-use ats_core::privacy::consents::{ConsentAction, ConsentRecord};
+use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentState, ConsentStatus};
 use ats_core::privacy::erasure::{ErasureStatus, Requester};
 use ats_core::privacy::jobs::{self, DELETE_OBJECTS_JOB};
 use ats_core::privacy::registry::CandidateRef;
@@ -234,6 +234,169 @@ async fn consent_expiry_writes_one_expired_row_for_a_grant_that_is_still_the_lat
     );
 }
 
+/// A granted `talent_pool` row must carry an expiry (spec §7.4: for `talent_pool` the grant
+/// sets `expires_at`): the schema rejects a null one, while the purposes without a validity
+/// period, and a withdrawal, keep a null expiry.
+#[tokio::test]
+async fn a_talent_pool_grant_without_expiry_is_rejected_by_the_schema() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "null-expiry-forbidden", root).await;
+    let t0 = start();
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(3650)).await;
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let err = sqlx::query(
+        "INSERT INTO privacy_consents (
+            id, organization_id, business_unit_id, candidate_id, purpose, action,
+            notice_pack_id, notice_version, notice_sha256, locale, source,
+            evidence_message_id, expires_at, occurred_at
+         ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
+            'generic', 1, repeat('a', 64), 'en-US', 'portal',
+            'evidence@ats.veytor.test', NULL, to_timestamp($4::float8 / 1000000))",
+    )
+    .bind(world.org.as_uuid())
+    .bind(world.eu.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(t0.as_microsecond())
+    .execute(&mut *tx)
+    .await
+    .expect_err("a granted talent_pool row without an expiry");
+    let db_err = err.as_database_error().expect("a database error");
+    assert_eq!(db_err.code().as_deref(), Some("23514"), "{err}");
+    assert!(
+        db_err
+            .message()
+            .contains("privacy_consents_talent_pool_grant_expiry"),
+        "{err}"
+    );
+    drop(tx);
+
+    // The other purposes have no validity period, and a withdrawal never carries an expiry:
+    // both keep a null `expires_at`.
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        None,
+        t0,
+    )
+    .await;
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::TalentPool,
+        ConsentAction::Withdrawn,
+        1,
+        None,
+        t0,
+    )
+    .await;
+}
+
+/// The migration that forbids a null expiry refuses to run while such a row already exists,
+/// instead of editing the append-only ledger in place: it fails naming the problem.
+#[tokio::test]
+async fn the_expiry_migration_fails_while_a_null_talent_pool_grant_exists() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "null-expiry-migration", root).await;
+    let t0 = start();
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(3650)).await;
+
+    // The state the database was in before the migration: no constraint, one null grant.
+    sqlx::query(
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_talent_pool_grant_expiry",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::TalentPool,
+        ConsentAction::Granted,
+        1,
+        None,
+        t0,
+    )
+    .await;
+
+    let err = sqlx::raw_sql(include_str!(
+        "../../../migrations/20261217000000_talent_pool_grant_expiry.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect_err("the migration must refuse existing null talent_pool grants");
+    let message = err
+        .as_database_error()
+        .map(|db| db.message().to_owned())
+        .unwrap_or_else(|| err.to_string());
+    assert!(message.contains("talent_pool"), "{message}");
+    assert!(message.contains("null expires_at"), "{message}");
+}
+
+/// Both sides of a `talent_pool` grant's deadline, in Rust and in the sweeper: before it the
+/// grant is active and keeps an otherwise-due candidate; at it the grant has expired, the
+/// sweeper writes the `expired` row, and the retention anonymization runs.
+#[tokio::test]
+async fn the_sweeper_anonymizes_an_otherwise_due_candidate_once_the_talent_pool_grant_expires() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "grant-deadline", root).await;
+    let t0 = start();
+    let expiry = t0 + days(30);
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(10)).await;
+    grant(&world, world.eu, candidate, t0, expiry).await;
+
+    let row = latest(&world, world.eu, candidate, Purpose::TalentPool)
+        .await
+        .unwrap();
+    assert_eq!(
+        ConsentState::of(Some(&row), expiry - days(1), 1, false).status,
+        ConsentStatus::Active
+    );
+    assert_eq!(
+        ConsentState::of(Some(&row), expiry, 1, false).status,
+        ConsentStatus::Expired
+    );
+
+    assert_eq!(
+        sweep_at(&world, expiry - days(1)).await,
+        SweepReport::default()
+    );
+    assert!(
+        anonymized_at(&world, world.eu, candidate).await.is_none(),
+        "the live grant keeps the candidate although retention ended"
+    );
+
+    let report = sweep_at(&world, expiry).await;
+    assert_eq!(report.expired_grants, 1);
+    assert_eq!(report.retention_anonymized, 1);
+    assert_eq!(
+        anonymized_at(&world, world.eu, candidate).await,
+        Some(expiry)
+    );
+    assert_eq!(
+        latest(&world, world.eu, candidate, Purpose::TalentPool)
+            .await
+            .unwrap()
+            .action,
+        ConsentAction::Expired
+    );
+}
+
 #[tokio::test]
 async fn retention_preserves_a_candidate_whose_grant_commits_during_batch_selection() {
     let (_db, pool, root) = database().await;
@@ -291,7 +454,7 @@ async fn retention_preserves_a_candidate_whose_grant_commits_during_batch_select
                 evidence_message_id, expires_at, occurred_at
              ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
                 'generic', 1, repeat('a', 64), 'en-US', 'portal',
-                'evidence@ats.talvoro.test', to_timestamp($4::float8 / 1000000),
+                'evidence@ats.veytor.test', to_timestamp($4::float8 / 1000000),
                 to_timestamp($5::float8 / 1000000))",
         )
         .bind(world.org.as_uuid())
@@ -708,7 +871,7 @@ async fn funnel_counts_survive_every_kind_of_erasure() {
             0 => Requester::Staff(world.owner),
             1 => Requester::Candidate {
                 session_id: candidate.session,
-                evidence_message_id: "sign-in@ats.talvoro.test".to_owned(),
+                evidence_message_id: "sign-in@ats.veytor.test".to_owned(),
             },
             _ => continue,
         };

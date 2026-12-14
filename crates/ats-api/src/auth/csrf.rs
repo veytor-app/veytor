@@ -1,11 +1,28 @@
-//! The `Origin` check (spec §7.1, ADR 0003 §3).
+//! The `Origin` check (spec §7.1, ADR 0003 §3): the order of checks, steps 1 and 2.
 //!
-//! Every `POST`, `PUT`, `PATCH`, and `DELETE` that does not carry a Bearer key, signed in or not,
-//! must carry exactly one `Origin` header equal to `PUBLIC_ORIGIN`; otherwise it gets
-//! `403 csrf-rejected` before its handler runs. This covers the public sign-in route, so login
-//! CSRF is blocked too. Bearer requests carry no ambient credential and skip the check. The
-//! layer wraps matched routes only and checks only methods a route serves (every route is in
-//! the OpenAPI document), so an unknown route is still `404` and a wrong method `405`.
+//! Every `POST`, `PUT`, `PATCH`, and `DELETE` whose accepted principal is not a valid API
+//! key must carry exactly one `Origin` header equal to `PUBLIC_ORIGIN`; otherwise it gets
+//! `403 csrf-rejected` before its handler — and before every authentication error — runs.
+//! Only a request a valid key actually authenticates skips the check, and only when all
+//! three conditions of §7.1 hold: the matched route accepts a key as its principal, the
+//! `Authorization: Bearer` header authenticates a valid key, and the request carries no
+//! Veytor cookie. A mere Bearer header, a key that does not authenticate, a valid key on
+//! a public route, and a key with a session or portal cookie all still need the `Origin`:
+//! principal resolution (step 1) writes nothing, and its outcome only decides whether
+//! this exemption applies. The resolved principal is kept in the request's extensions, so
+//! the handler's `AuthContext` does not look it up again — and records its use only after
+//! this check has passed.
+//!
+//! Which routes accept a key is the two lists below, by matched path and method. A route
+//! in neither list accepts no key (the check fails closed) and the coverage test over the
+//! OpenAPI document in this module fails until it is classified: the routed groups are
+//! exactly the §7.1 ones — public routes, the routes that set or clear the session
+//! cookie, and the privacy portal routes accept no key; every route that authenticates a
+//! session or a key does.
+//!
+//! This covers the public sign-in route, so login CSRF is blocked too. The layer wraps
+//! matched routes only and checks only methods a route serves (every route is in the
+//! OpenAPI document), so an unknown route is still `404` and a wrong method `405`.
 //!
 //! A `GET` that writes (the portal export records a request and an audit row) calls
 //! [`cross_site_read`] itself, because the session cookie is `SameSite=Lax` and so reaches a
@@ -16,32 +33,133 @@ use std::sync::OnceLock;
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::HeaderName;
-use axum::http::header::{AUTHORIZATION, ORIGIN};
+use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::app::AppState;
+use crate::auth::{ResolvedBearer, resolve_bearer};
 use crate::error::ApiError;
 
-/// Rejects an unsafe request without a Bearer key whose `Origin` is not `PUBLIC_ORIGIN`.
+/// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
+/// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
+/// `DeferredSession`. `(method, matched path)` pairs, as served.
+const KEY_ROUTES: [(&str, &str); 26] = [
+    ("POST", "/v1/ai-audit-logs/verify"),
+    ("POST", "/v1/api-keys"),
+    ("DELETE", "/v1/api-keys/{api_key_id}"),
+    ("POST", "/v1/business-units"),
+    ("PATCH", "/v1/business-units/{business_unit_id}"),
+    ("POST", "/v1/business-units/{business_unit_id}/archive"),
+    ("POST", "/v1/business-units/{business_unit_id}/candidates"),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
+    ),
+    ("POST", "/v1/business-units/{business_unit_id}/jobs"),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
+    ),
+    ("POST", "/v1/business-units/{business_unit_id}/unarchive"),
+    ("POST", "/v1/invitations"),
+    ("DELETE", "/v1/invitations/{invitation_id}"),
+    ("POST", "/v1/invitations/{invitation_id}/resend"),
+    ("PUT", "/v1/llm-credentials"),
+    ("DELETE", "/v1/llm-credentials"),
+    ("POST", "/v1/me/password"),
+    ("PATCH", "/v1/organization"),
+    ("PATCH", "/v1/users/{user_id}"),
+    ("POST", "/v1/users/{user_id}/deactivate"),
+    ("PUT", "/v1/users/{user_id}/memberships"),
+    ("POST", "/v1/users/{user_id}/reactivate"),
+];
+
+/// Unsafe operations whose route accepts no key as its principal (§7.1): the other public
+/// routes (they ignore an `Authorization` header), the routes that set or clear the
+/// session cookie and invitation acceptance (they refuse one with `401` after this
+/// check), and every privacy portal route (a portal request is never authenticated by a
+/// key). Their unsafe methods always need the public `Origin`.
+const NON_KEY_ROUTES: [(&str, &str); 12] = [
+    ("POST", "/v1/auth/password-reset"),
+    ("POST", "/v1/auth/password-reset/confirm"),
+    ("POST", "/v1/auth/sessions"),
+    ("DELETE", "/v1/auth/sessions/current"),
+    ("POST", "/v1/invitations/accept"),
+    ("POST", "/v1/invitations/lookup"),
+    ("PUT", "/v1/portal/consents/{purpose}"),
+    ("POST", "/v1/portal/erasure"),
+    ("POST", "/v1/portal/links"),
+    ("POST", "/v1/portal/requests"),
+    ("POST", "/v1/portal/sessions"),
+    ("DELETE", "/v1/portal/sessions/current"),
+];
+
+/// Whether the matched route accepts an API key as its principal: listed as a key route
+/// and not as a non-key route (the coverage test holds the two lists disjoint and
+/// complete over the document).
+fn accepts_api_key(method: &str, path: &str) -> bool {
+    KEY_ROUTES.contains(&(method, path)) && !NON_KEY_ROUTES.contains(&(method, path))
+}
+
+/// Rejects an unsafe request that no Bearer key authenticates and whose `Origin` is not
+/// `PUBLIC_ORIGIN` (§7.1 steps 1–2). A malformed `Authorization` header answers `401`
+/// only after the `Origin` check has passed; with a missing or foreign `Origin` the
+/// answer is `403 csrf-rejected`, whatever the header holds.
 pub async fn require_origin(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let unsafe_method = matches!(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
-    if unsafe_method
-        && serves(&request)
-        && !has_bearer(request.headers())
-        && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
-    {
-        return ApiError::CsrfRejected.into_response();
+    if unsafe_method && serves(&request) {
+        let key = if matched_path(&request)
+            .is_some_and(|path| accepts_api_key(request.method().as_str(), path))
+        {
+            resolve_bearer(request.headers(), &state).await
+        } else {
+            Ok(None)
+        };
+        if !matches!(key, Ok(Some(_)))
+            && !origin_matches(request.headers(), state.auth.public_origin.as_deref())
+        {
+            return ApiError::CsrfRejected.into_response();
+        }
+        match key {
+            Ok(key) => {
+                request.extensions_mut().insert(ResolvedBearer(key));
+            }
+            Err(err) => return err.into_response(),
+        }
     }
     next.run(request).await
+}
+
+fn matched_path(request: &Request) -> Option<&str> {
+    request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str())
 }
 
 /// Whether the matched route serves the request's method, according to the OpenAPI document.
@@ -74,17 +192,6 @@ fn serves(request: &Request) -> bool {
                 request.method().as_str().to_owned(),
             ))
         })
-}
-
-/// Whether the request carries `Authorization: Bearer …`.
-pub fn has_bearer(headers: &HeaderMap) -> bool {
-    headers.get_all(AUTHORIZATION).iter().any(|value| {
-        value
-            .to_str()
-            .ok()
-            .and_then(|v| v.get(..7))
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
-    })
 }
 
 /// Whether a state-changing `GET` comes from another site: its `Sec-Fetch-Site` is present and is
@@ -194,11 +301,39 @@ mod tests {
         assert!(!cross_site_read(&headers(&[]), None));
     }
 
+    /// Every unsafe operation of the document is classified exactly once: a route added
+    /// to the document without a classification here fails this test instead of silently
+    /// accepting (or refusing) API keys.
     #[test]
-    fn bearer_is_recognized_case_insensitively() {
-        assert!(has_bearer(&headers(&[("authorization", "Bearer tlv_x")])));
-        assert!(has_bearer(&headers(&[("authorization", "bearer tlv_x")])));
-        assert!(!has_bearer(&headers(&[("authorization", "Basic abc")])));
-        assert!(!has_bearer(&headers(&[])));
+    fn every_unsafe_operation_accepts_a_key_or_does_not() {
+        let document = crate::openapi::document();
+        let mut classified: Vec<(&str, String)> = Vec::new();
+        for (path, item) in &document.paths.paths {
+            for (method, operation) in [
+                ("POST", &item.post),
+                ("PUT", &item.put),
+                ("PATCH", &item.patch),
+                ("DELETE", &item.delete),
+            ] {
+                if operation.is_some() {
+                    classified.push((method, path.clone()));
+                }
+            }
+        }
+        assert!(!classified.is_empty());
+        for (method, path) in &classified {
+            let in_key = KEY_ROUTES.contains(&(*method, path.as_str()));
+            let in_non_key = NON_KEY_ROUTES.contains(&(*method, path.as_str()));
+            assert!(
+                in_key ^ in_non_key,
+                "{method} {path} is classified {in_key}/{in_non_key}"
+            );
+        }
+        for (method, path) in KEY_ROUTES.iter().chain(NON_KEY_ROUTES.iter()) {
+            assert!(
+                classified.iter().any(|(m, p)| m == method && p == path),
+                "{method} {path} is not a documented operation"
+            );
+        }
     }
 }

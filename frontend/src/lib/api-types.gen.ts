@@ -107,6 +107,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API keys.
+         * @description Every key of the organization, newest first, revoked and expired ones included. Never the key
+         *     itself: the display prefix `tlv_<key_id>` identifies it. Needs `api_keys.manage`.
+         */
+        get: operations["listApiKeys"];
+        put?: never;
+        /**
+         * Create an API key.
+         * @description Returns the full key `tlv_<key_id>_<secret>` in this response only. Its grant is
+         *     organization-wide `admin`, or `recruiter`, `hiring_manager`, or `interviewer` in one business
+         *     unit. Both editions accept the same roles. Needs `api_keys.manage`, which keys never hold.
+         */
+        post: operations["createApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{api_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an API key.
+         * @description Idempotent: revoking a
+         *     revoked key changes nothing and still answers `204`. Needs `api_keys.manage`.
+         */
+        delete: operations["revokeApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-logs": {
         parameters: {
             query?: never;
@@ -1266,7 +1314,7 @@ export interface components {
             /**
              * @description Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.
              *     It is not proof of what was sent, and chain verification never checks it.
-             *     comparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.
+             *     comparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.
              *     While the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.
              */
             input_digest: string;
@@ -1286,7 +1334,7 @@ export interface components {
             provider: string;
             /** @description `ai_scoring` or `interview_recording`. */
             purpose: string;
-            /** @description The request ID of the request or job that made the call, when Talvoro generated it. */
+            /** @description The request ID of the request or job that made the call, when Veytor generated it. */
             request_id?: string | null;
             /** @description SHA-256 of `prev_hash` and the entry's canonical encoding, 64 lowercase hex digits. */
             row_hash: string;
@@ -1304,6 +1352,56 @@ export interface components {
             /** @description Pass it as `cursor` for the next page; `null` on the last page. */
             next_cursor?: string | null;
         };
+        /** @description An API key, without the key itself. */
+        ApiKeyBody: {
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: uuid
+             * @description The user who created the key. The key keeps working when that user is deactivated.
+             */
+            created_by: string;
+            /** @description `tlv_<key_id>`: identifies the key and cannot authenticate. */
+            display_prefix: string;
+            /**
+             * Format: date-time
+             * @description `null` for a key that does not expire.
+             */
+            expires_at?: string | null;
+            grant: components["schemas"]["ApiKeyGrantBody"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Recorded at most once per minute; `null` until the key is first used.
+             */
+            last_used_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description `null` until the key is revoked.
+             */
+            revoked_at?: string | null;
+        };
+        /** @description The grant recorded for an API key. */
+        ApiKeyGrantBody: {
+            /**
+             * Format: uuid
+             * @description The unit of a business unit role; absent or `null` for `admin`.
+             */
+            business_unit_id?: string | null;
+            role: components["schemas"]["ApiKeyRoleName"];
+        };
+        /** @description The organization's API keys. */
+        ApiKeyList: {
+            /** @description Newest first, revoked and expired keys included. */
+            api_keys: components["schemas"]["ApiKeyBody"][];
+        };
+        /**
+         * @description The role recorded for an API key.
+         * @enum {string}
+         */
+        ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
         /** @description Who acted. */
         AuditActor: {
             /**
@@ -1328,7 +1426,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
             subject: components["schemas"]["AuditSubject"];
-            /** @description The request ID of the request that caused it, when Talvoro generated it. */
+            /** @description The request ID of the request that caused it, when Veytor generated it. */
             trace_id?: string | null;
         };
         /** @description A page of the trail. */
@@ -1657,6 +1755,34 @@ export interface components {
              */
             talent_pool_validity_months: number;
         };
+        /** @description A new API key. */
+        CreateApiKey: {
+            /**
+             * Format: date-time
+             * @description An RFC 3339 timestamp in the future; absent or `null` for a key that does not expire.
+             */
+            expires_at?: string | null;
+            grant: components["schemas"]["CreateApiKeyGrant"];
+            /**
+             * @description 1 to 80 characters after trimming, unique among the organization's keys that are not
+             *     revoked.
+             */
+            name: string;
+        };
+        /** @description Organization-wide `admin` or one supported role in a business unit. */
+        CreateApiKeyGrant: {
+            /**
+             * Format: uuid
+             * @description The unit of a business unit role; absent or `null` for `admin`.
+             */
+            business_unit_id?: string | null;
+            role: components["schemas"]["CreateApiKeyRole"];
+        };
+        /**
+         * @description The roles that either edition can issue to an API key.
+         * @enum {string}
+         */
+        CreateApiKeyRole: "admin" | "recruiter" | "hiring_manager" | "interviewer";
         /** @description A new business unit. */
         CreateBusinessUnit: {
             branding_config?: null | components["schemas"]["BrandingConfigBody"];
@@ -1745,6 +1871,15 @@ export interface components {
             ai_audit_entry_id?: string | null;
             kind: components["schemas"]["ReviewKind"];
             message: string;
+        };
+        /** @description A created API key and the full key, shown this once. */
+        CreatedApiKey: {
+            api_key: components["schemas"]["ApiKeyBody"];
+            /**
+             * @description `tlv_<key_id>_<secret>`, returned only in this response:
+             *     it is never stored or shown again.
+             */
+            key: string;
         };
         /** @description The principal that created a job. */
         CreatedByBody: {
@@ -2135,15 +2270,26 @@ export interface components {
             subdivision_code?: string | null;
         };
         /**
-         * @description The signed-in user, their organization, the business units they can read, and their
-         *     permissions.
+         * @description The caller (the signed-in user, or the API key), their organization, the business units
+         *     they can read, and their permissions.
          */
         Me: {
+            /** @description The API key of a request authenticated with one; absent for a signed-in user. */
+            api_key?: components["schemas"]["MeApiKey"];
             business_units: components["schemas"]["MeBusinessUnit"][];
             edition: components["schemas"]["EditionName"];
             organization: components["schemas"]["MeOrganization"];
             permissions: components["schemas"]["MePermissions"];
-            user: components["schemas"]["MeUser"];
+            user?: null | components["schemas"]["MeUser"];
+        };
+        /** @description The API key a request authenticated with. */
+        MeApiKey: {
+            /** @description `tlv_<key_id>`: identifies the key and cannot authenticate. */
+            display_prefix: string;
+            grant: components["schemas"]["ApiKeyGrantBody"];
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description A business unit the signed-in user can read. */
         MeBusinessUnit: {
@@ -3110,6 +3256,210 @@ export interface operations {
             };
         };
     };
+    listApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's keys, without their secrets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyList"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `api_keys.manage`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiKey"];
+            };
+        };
+        responses: {
+            /** @description Created. The only response that carries the full key. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: the grant's business unit is not in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: a key that is not revoked already has this name. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `name.invalid_length`, `name.control_characters`, `grant.business_unit_id.not_allowed`, `grant.business_unit_id.required`, `grant.archived_unit`, `expires_at.invalid`, `expires_at.in_past`; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    revokeApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key's ID (not its key ID). */
+                api_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked, now or before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no key with this ID in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listAuditLogs: {
         parameters: {
             query?: {
@@ -3319,7 +3669,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. */
+            /** @description Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3385,6 +3735,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header. A request with an API key never ends or clears a session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. The session is kept. */
             403: {
@@ -5215,6 +5574,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works. */
             403: {
                 headers: {
@@ -5626,7 +5994,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The signed-in user. */
+            /** @description The signed-in user, or the API key. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5635,7 +6003,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired, ended, or was revoked. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5684,7 +6052,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the request is authenticated by an API key, which never changes its creator's password; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;

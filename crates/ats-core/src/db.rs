@@ -11,6 +11,9 @@ use crate::config::DatabaseSettings;
 /// The SQL files in `migrations/`, embedded in the binary at compile time.
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
+/// SQLSTATE `lock_not_available`: PostgreSQL's answer when `lock_timeout` passes.
+pub const LOCK_NOT_AVAILABLE: &str = "55P03";
+
 /// Database failures. `Display` never includes driver text, host names, or credentials; the
 /// driver error stays reachable through `source()` for the server log.
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +31,10 @@ pub enum DbError {
     /// The database has an applied migration that differs from (or is missing in) the embedded set.
     #[error("applied migration {version} does not match the embedded migrations")]
     Diverged { version: i64 },
+    /// A lock was not granted within the transaction's `lock_timeout` (SQLSTATE `55P03`). The
+    /// transaction is rolled back and wrote nothing; the request may be retried (ADR 0007 §1).
+    #[error("a lock was not granted in time")]
+    LockTimeout,
     /// Any other database failure.
     #[error("a database operation failed")]
     Query(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -43,6 +50,9 @@ impl From<sqlx::Error> for DbError {
             | sqlx::Error::WorkerCrashed => Self::Unavailable(err),
             // The job queue's migrator reports through `sqlx::Error`.
             sqlx::Error::Migrate(migrate) => (*migrate).into(),
+            sqlx::Error::Database(ref db) if db.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {
+                Self::LockTimeout
+            }
             other => Self::Query(Box::new(other)),
         }
     }
@@ -175,6 +185,64 @@ mod tests {
         assert!(
             first.sql.contains("CREATE EXTENSION IF NOT EXISTS vector"),
             "the first migration must enable pgvector"
+        );
+    }
+
+    /// A database error with a given SQLSTATE, as the driver reports one.
+    #[derive(Debug)]
+    struct Coded(&'static str);
+
+    impl std::fmt::Display for Coded {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "planted message for {}", self.0)
+        }
+    }
+
+    impl std::error::Error for Coded {}
+
+    impl sqlx::error::DatabaseError for Coded {
+        fn message(&self) -> &str {
+            "planted message"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(self.0.into())
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    /// Spec §11 S8a item 13 (lock timeout mapping): SQLSTATE `55P03` converts to the lock
+    /// timeout and any other SQLSTATE does not.
+    #[test]
+    fn only_lock_not_available_is_a_lock_timeout() {
+        let convert = |code| DbError::from(sqlx::Error::Database(Box::new(Coded(code))));
+        assert!(matches!(convert("55P03"), DbError::LockTimeout));
+        for other in [
+            "55P02", "55006", "40P01", "40001", "57014", "23505", "XX000",
+        ] {
+            assert!(
+                matches!(convert(other), DbError::Query(_)),
+                "{other} is not a lock timeout"
+            );
+        }
+        assert_eq!(
+            convert("55P03").to_string(),
+            "a lock was not granted in time"
         );
     }
 

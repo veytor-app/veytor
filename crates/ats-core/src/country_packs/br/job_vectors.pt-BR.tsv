@@ -21,6 +21,15 @@ none	Maiores de 18 anos.
 none	Atendimento a gestantes.
 none	A aparência dos relatórios.
 none	A aparencia dos relatorios.
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic o hides a block phrase in pt-BR. A wholly Cyrillic text is lawful text in one script and must not flag, and neither is accented pt-BR prose with no phrase in it.
+generic.sex.preference	Somente h\u{043E}mens.
+none	Мы приветствуем всех кандидатов.
+none	A gestão da equipe valoriza a experiência de todos.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase in pt-BR either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	S\u{0436}mente homens.
+generic.sex.preference	Somente h\u{09E6}mens.
+generic.age.limit	Candidatos com menos de \u{09E9}\u{09EB} anos de idade.
+none	Ser maior de \u{09E7}\u{09EE} anos.
 # Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. The pack adds no knockout rule: the baseline's apply, and so do the pack's rules of scope all.
 generic.knockout.disability	Você tem alguma deficiência?	knockout_question
 generic.knockout.nationality	Você é brasileiro?	knockout_question

@@ -19,7 +19,7 @@ use crate::ai::provider::{
     ProviderRequest, ProviderResponse,
 };
 
-/// Ollama's documented local address. It runs next to Talvoro, over plain HTTP.
+/// Ollama's documented local address. It runs next to Veytor, over plain HTTP.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434";
 
 #[derive(Debug, Clone)]

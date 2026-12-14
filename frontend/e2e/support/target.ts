@@ -17,9 +17,9 @@ import type { E2eAccount } from "./accounts";
 
 /** The environment variables of the remote account. The password never goes on a command line. */
 export const REMOTE_VARIABLES = {
-  organizationSlug: "TALVORO_E2E_ORG_SLUG",
-  email: "TALVORO_E2E_EMAIL",
-  password: "TALVORO_E2E_PASSWORD",
+  organizationSlug: "VEYTOR_E2E_ORG_SLUG",
+  email: "VEYTOR_E2E_EMAIL",
+  password: "VEYTOR_E2E_PASSWORD",
 } as const;
 
 /** The scenarios that are safe to run against a deployed app: only successful sign-ins. */
@@ -44,13 +44,33 @@ function value(env: Environment, name: string): string | undefined {
   return raw === undefined || raw === "" ? undefined : raw;
 }
 
+/** A variable's name followed by its legacy `TALVORO_*` name, when it is a `VEYTOR_*` variable (ADR 0019). */
+function variableNames(name: string): string[] {
+  return name.startsWith("VEYTOR_") ? [name, `TALVORO_${name.slice("VEYTOR_".length)}`] : [name];
+}
+
+/**
+ * A variable's value, treating an empty value as unset. For a `VEYTOR_*` variable that is unset,
+ * the same variable under its legacy `TALVORO_*` name is read instead (ADR 0019), so a runner that
+ * still sets only the old names keeps working.
+ */
+export function readVariable(env: Environment, name: string): string | undefined {
+  return readVariableValues(env, name)[0];
+}
+
+/** Every distinct non-empty value a variable holds under its current and legacy names, current first. */
+export function readVariableValues(env: Environment, name: string): string[] {
+  const values = variableNames(name).map((each) => value(env, each));
+  return [...new Set(values.filter((each): each is string => each !== undefined))];
+}
+
 /** Reads the target from the environment. Throws, naming the missing variables only, when remote mode is incomplete. */
 export function e2eTarget(env: Environment = process.env): E2eTarget {
   const names = Object.values(REMOTE_VARIABLES);
-  if (names.every((name) => value(env, name) === undefined)) {
+  if (names.every((name) => readVariable(env, name) === undefined)) {
     return { kind: "local" };
   }
-  const missing = [...names, "PLAYWRIGHT_BASE_URL"].filter((name) => value(env, name) === undefined);
+  const missing = [...names, "PLAYWRIGHT_BASE_URL"].filter((name) => readVariable(env, name) === undefined);
   if (missing.length > 0) {
     throw new Error(
       `Remote E2E mode needs ${missing.join(", ")}. Set all of ${names.join(", ")} and PLAYWRIGHT_BASE_URL, or none of them for the local run.`,
@@ -69,9 +89,9 @@ export function e2eTarget(env: Environment = process.env): E2eTarget {
     kind: "remote",
     baseURL: origin,
     account: {
-      organizationSlug: value(env, REMOTE_VARIABLES.organizationSlug) as string,
-      email: value(env, REMOTE_VARIABLES.email) as string,
-      password: value(env, REMOTE_VARIABLES.password) as string,
+      organizationSlug: readVariable(env, REMOTE_VARIABLES.organizationSlug) as string,
+      email: readVariable(env, REMOTE_VARIABLES.email) as string,
+      password: readVariable(env, REMOTE_VARIABLES.password) as string,
       organizationName: null,
       displayName: null,
     },

@@ -15,19 +15,45 @@
 //! - every organization's stored name and slug are the expected ones, so a rename persisted and
 //!   reached no other organization;
 //! - the row the step created or changed is stored under the caller's organization, read in
-//!   system scope;
+//!   system scope, with the intended new value, deletion or revocation;
+//! - a step that mails a link produced exactly one new message, to the expected recipient and
+//!   naming the caller's organization, whose token matches the stored row;
 //! - no row of another organization changed (the digest of every tenant table).
+//! - on the single-connection pass, after each step the one physical connection, outside any
+//!   transaction, has neutral tenant and system settings, and it is still the backend recorded
+//!   before the pass;
+//! - the candidate export's collections are exactly the candidate's stored rows;
+//! - a scheduled erasure withdraws the candidate's latest AI-scoring consent; a password change
+//!   stores a hash that verifies the new password and no longer verifies the previous one.
+//!
+//! The pass runs twice per case on fresh switch fixtures over the case's organizations: once on
+//! a pool of one physical connection with the owners in reverse order, so a tenant scope left
+//! on a connection surely reaches the next caller, and once on the shared pool in the original
+//! order. Every fixture and response-subrecord ID the first pass created for the other caller
+//! stays in this caller's foreign-ID set in the second pass, so a shared-pool response cannot
+//! return a peer row of the first pass unnoticed. (The caller's own first-pass rows are its
+//! own organization's and legitimately appear, e.g. its units in `/v1/me`.)
+//! The organizations' AI audit chains are seeded to distinct counts and heads before
+//! either pass, so the verification step can tell the two chains apart.
 //!
 //! A database-free test checks that every documented write is a step or an explicit exclusion
 //! ([`SWITCH_EXCLUSIONS`]), so a later slice cannot add a write without extending the pass.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use ats_core::auth::password::{ITERATIONS, MEMORY_KIB, PARALLELISM, hash_with_params};
-use ats_core::email::RecordingEmailSender;
+use ats_api::background::BackgroundTasks;
+use ats_core::auth::link_token::LinkToken;
+use ats_core::auth::password::{
+    Argon2Passwords, ITERATIONS, MEMORY_KIB, PARALLELISM, PasswordHasher, hash_with_params,
+};
+use ats_core::email::{RecordedEmail, RecordingEmailSender};
 use ats_core::ids::{BusinessUnitId, UserId};
 use ats_core::testing::TenantDigest;
+use axum::Router;
 use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 use super::operations::{assert_others_unchanged, documented_operations, next_peer};
 use crate::common::world::Tenant;
@@ -35,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 39] = [
+pub const SWITCH_STEPS: [(&str, &str); 41] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -70,6 +96,8 @@ pub const SWITCH_STEPS: [(&str, &str); 39] = [
     ("put", "/v1/users/{user_id}/memberships"),
     ("post", "/v1/users/{user_id}/deactivate"),
     ("post", "/v1/users/{user_id}/reactivate"),
+    ("post", "/v1/api-keys"),
+    ("delete", "/v1/api-keys/{api_key_id}"),
     ("put", "/v1/llm-credentials"),
     ("delete", "/v1/llm-credentials"),
     ("post", "/v1/ai-audit-logs/verify"),
@@ -111,6 +139,8 @@ const PASSWORDS: [&str; 3] = [
 struct Caller {
     /// The organization's index in the case.
     index: usize,
+    /// The other caller's organization index in the case.
+    peer_index: usize,
     owner: UserId,
     owner_email: String,
     /// The staff session the next staff step uses.
@@ -120,10 +150,13 @@ struct Caller {
     candidate_email: String,
     job: Option<String>,
     opening: Option<String>,
+    api_key: Option<String>,
     invitation: Option<String>,
     invitation_token: Option<String>,
+    invited_email: String,
     invitee: Option<String>,
     invitee_email: String,
+    reset_token: Option<String>,
     link_token: Option<String>,
     portal_token: Option<String>,
     notice: Option<(u64, String)>,
@@ -143,13 +176,41 @@ enum Auth {
 /// One organization's expected name and slug.
 type Names = BTreeMap<String, (String, String)>;
 
+/// Every row of `table` as JSON, read in system scope.
+async fn rows(pool: &PgPool, table: &str) -> Vec<Value> {
+    ats_core::testing::snapshot(pool, table)
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str(&row).unwrap())
+        .collect()
+}
+
+/// The rows of `table` whose `column` is `value`, read in system scope.
+async fn rows_where(pool: &PgPool, table: &str, column: &str, value: &str) -> Vec<Value> {
+    rows(pool, table)
+        .await
+        .into_iter()
+        .filter(|row| row[column].as_str() == Some(value))
+        .collect()
+}
+
+/// The one row of `table` whose `column` is `value`.
+async fn one_row(pool: &PgPool, table: &str, column: &str, value: &str, what: &str) -> Value {
+    let found = rows_where(pool, table, column, value).await;
+    assert_eq!(
+        found.len(),
+        1,
+        "one {table} row with {column} {value} for {what}"
+    );
+    found.into_iter().next().unwrap()
+}
+
 /// Every organization's stored `(name, slug)`, by ID, read in system scope.
-async fn stored_names(pool: &sqlx::PgPool) -> Names {
-    ats_core::testing::snapshot(pool, "organizations")
+async fn stored_names(pool: &PgPool) -> Names {
+    rows(pool, "organizations")
         .await
         .into_iter()
         .map(|row| {
-            let row: Value = serde_json::from_str(&row).unwrap();
             (
                 row["id"].as_str().unwrap().to_owned(),
                 (
@@ -163,34 +224,295 @@ async fn stored_names(pool: &sqlx::PgPool) -> Names {
 
 /// The organizations of the rows of `table` whose `column` is `value`, read in system scope.
 async fn stored_organizations(
-    pool: &sqlx::PgPool,
+    pool: &PgPool,
     table: &str,
     column: &str,
     value: &str,
 ) -> Vec<String> {
-    ats_core::testing::snapshot(pool, table)
+    rows_where(pool, table, column, value)
         .await
         .into_iter()
-        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
-        .filter(|row| row[column].as_str() == Some(value))
         .map(|row| row["organization_id"].as_str().unwrap().to_owned())
         .collect()
 }
 
-/// The token of the last message sent to `to` with a link to `path`.
-fn mailed_token(email: &RecordingEmailSender, to: &str, path: &str) -> String {
+/// The backend PID and the tenant and system settings of the connection `pool` hands out, read
+/// outside any transaction: acquiring a connection begins none, and a bare `SELECT` commits
+/// none, so a scope a request left at session level is still visible here.
+async fn connection_scope(pool: &PgPool) -> (i32, Option<String>, Option<String>) {
+    let mut connection = pool.acquire().await.expect("acquire the pass's connection");
+    sqlx::query_as(
+        "SELECT pg_backend_pid(), \
+                NULLIF(current_setting('talvoro.organization_id', true), ''), \
+                NULLIF(current_setting('talvoro.system_access', true), '')",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .expect("read the connection scope")
+}
+
+/// Asserts the connection `pool` hands out is the backend `expected_pid` and neither setting
+/// is set: a scope left at session level ends no transaction, and the next transaction setting
+/// its own at transaction level would mask it from request outcomes alone.
+async fn assert_connection_scope_neutral(pool: &PgPool, expected_pid: i32, what: &str) {
+    let (pid, organization, system) = connection_scope(pool).await;
+    assert_eq!(
+        pid, expected_pid,
+        "the single-connection pass stayed on one backend: {what}"
+    );
+    assert_eq!(
+        organization, None,
+        "no tenant scope is left on the connection: {what}"
+    );
+    assert_eq!(
+        system, None,
+        "no system scope is left on the connection: {what}"
+    );
+}
+
+/// Asserts `stored` verifies `current` and no longer verifies `previous`: a fresh hash of the
+/// old password (a new salt) differs from the old hash but still verifies the old password.
+fn assert_password_is(stored: &str, current: &str, previous: &str, what: &str) {
+    let passwords = Argon2Passwords::new();
+    assert!(
+        passwords.verify(current, Some(stored)).matched,
+        "the stored hash verifies the new password: {what}"
+    );
+    assert!(
+        !passwords.verify(previous, Some(stored)).matched,
+        "the stored hash no longer verifies the previous password: {what}"
+    );
+}
+
+/// The messages recorded from index `since` on: the ones a step produced, never earlier ones
+/// (candidate creation already mailed the same address and path as a portal link request).
+fn new_messages(email: &RecordingEmailSender, since: usize) -> Vec<RecordedEmail> {
     let sent = email.sent();
-    let message = sent
+    assert!(sent.len() >= since, "the mailbox only grows");
+    sent[since..].to_vec()
+}
+
+/// The SHA-256 of `token` as lowercase hex, as a snapshot stores a bytea column.
+fn token_hash_hex(token: &str, what: &str) -> String {
+    let parsed = LinkToken::parse(token).unwrap_or_else(|| panic!("a link token for {what}"));
+    parsed
+        .hash()
         .iter()
-        .rev()
-        .find(|sent| {
-            sent.email
-                .to()
-                .iter()
-                .any(|mailbox| mailbox.address() == to)
-        })
-        .unwrap_or_else(|| panic!("no message to {to}"));
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether `row` stores `token` in `column` (a bytea shown as `\x…` hex by a snapshot).
+fn stores_token(row: &Value, column: &str, token: &str, what: &str) -> bool {
+    row[column]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches("\\x")
+        == token_hash_hex(token, what)
+}
+
+/// Asserts `messages` is exactly one new message to `to` naming `organization`, and returns
+/// its link token for `path`.
+fn new_mail_token(
+    messages: &[RecordedEmail],
+    to: &str,
+    organization: &str,
+    path: &str,
+    what: &str,
+) -> String {
+    assert_eq!(
+        messages.len(),
+        1,
+        "exactly one new message for {what}: {} new",
+        messages.len()
+    );
+    let message = &messages[0];
+    assert_eq!(message.email.to().len(), 1, "one recipient for {what}");
+    assert_eq!(
+        message.email.to()[0].address(),
+        to,
+        "the new message goes to the expected recipient for {what}"
+    );
+    assert!(
+        message.email.text_body().contains(organization),
+        "the new message names the caller's organization for {what}"
+    );
     common::team::link_token(message.email.text_body(), path)
+}
+
+/// One app the pass sends through: a pool, its router, and the shared background tasks. The
+/// shared-pool pass clones the case's app; the single-connection pass builds its router on a
+/// pool of one physical connection to the same database.
+struct SwitchApp {
+    pool: PgPool,
+    router: Router,
+    background: BackgroundTasks,
+    /// The backend of the pass's one physical connection, recorded when the pool is built;
+    /// `None` on the shared pool, whose connections are not one backend.
+    backend_pid: Option<i32>,
+}
+
+impl SwitchApp {
+    fn from_auth(app: &AuthApp) -> Self {
+        Self {
+            pool: app.pool.clone(),
+            router: app.router.clone(),
+            background: app.background.clone(),
+            backend_pid: None,
+        }
+    }
+
+    async fn single_connection(app: &AuthApp) -> Self {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(app.test_db.connect_options())
+            .await
+            .expect("connect on one physical connection");
+        let backend_pid = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+            .fetch_one(&pool)
+            .await
+            .expect("record the single connection's backend");
+        let mut state = ats_api::app::AppState::new(pool.clone())
+            .with_clock(app.clock.clone())
+            .with_passwords(app.passwords.clone())
+            .with_auth(ats_api::app::AuthConfig {
+                public_origin: Some(common::ORIGIN.to_owned()),
+                sessions: ats_core::auth::SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            });
+        state.email = app.email.clone();
+        state.background = app.background.clone();
+        state.secrets = Some(common::test_secret_keys());
+        let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+        Self {
+            pool,
+            router,
+            background: app.background.clone(),
+            backend_pid: Some(backend_pid),
+        }
+    }
+}
+
+/// The AI audit state of one organization: entry count, head sequence, and head hash as hex.
+async fn audit_state(pool: &PgPool, organization: &str) -> (u64, i64, String) {
+    let entries = rows_where(
+        pool,
+        "ai_scoring_audit_logs",
+        "organization_id",
+        organization,
+    )
+    .await
+    .len() as u64;
+    let heads = rows_where(
+        pool,
+        "ai_audit_chain_heads",
+        "organization_id",
+        organization,
+    )
+    .await;
+    match heads.first() {
+        Some(head) => (
+            entries,
+            head["chain_seq"].as_i64().unwrap_or_default(),
+            head["row_hash"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_start_matches("\\x")
+                .to_owned(),
+        ),
+        None => (entries, 0, "0".repeat(64)),
+    }
+}
+
+/// Gives the two organizations of `pair` distinct AI audit counts and heads: both are brought
+/// past the larger of their counts, the first to one past it and the second to two past it, by
+/// scoring a candidate of each with the fake AI feature under a granted consent. Returns the
+/// extra IDs each organization gained, by the organization's index in `tenants`.
+async fn seed_audit_heads(
+    app: &AuthApp,
+    tenants: &[Tenant],
+    pair: [usize; 2],
+    n: u32,
+) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut counts = Vec::new();
+    for index in pair {
+        counts.push(
+            rows_where(
+                &app.pool,
+                "ai_scoring_audit_logs",
+                "organization_id",
+                &tenants[index].id.to_string(),
+            )
+            .await
+            .len() as u64,
+        );
+    }
+    let base = counts.iter().copied().max().unwrap_or_default();
+    let mut seeded: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for (position, &index) in pair.iter().enumerate() {
+        let tenant = &tenants[index];
+        let needed = base + 1 + position as u64 - counts[position];
+        assert!(needed >= 1, "the audit seed adds entries for {index}");
+        let mut created = BTreeSet::new();
+        let (unit, candidate) = match tenant.candidates.first() {
+            Some(candidate) => (candidate.unit, candidate.id),
+            None => {
+                let unit = tenant.units[0].id;
+                let candidate = ats_core::testing::insert_candidate(
+                    &app.pool,
+                    tenant.id,
+                    unit,
+                    tenant.users[0].id,
+                    "Switch Audit Candidate",
+                    &format!("switch-audit-{n}-{index}@example.com"),
+                    common::start_time(),
+                )
+                .await;
+                created.insert(candidate.to_string());
+                (unit, candidate)
+            }
+        };
+        let granted_at = ats_core::ai::Clock::now(app.clock.as_ref())
+            .checked_sub(jiff::SignedDuration::from_hours(1))
+            .unwrap();
+        ats_core::testing::ai_feature::append_consent(
+            &app.pool,
+            tenant.id,
+            unit,
+            candidate,
+            ats_core::country_packs::Purpose::AiScoring,
+            ats_core::privacy::consents::ConsentAction::Granted,
+            1,
+            None,
+            granted_at,
+        )
+        .await;
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        let feature = ats_core::testing::ai_feature::ScoringFeature::new(
+            app.pool.clone(),
+            ats_core::testing::ai_feature::fake_gateway(fake, app.clock.clone()),
+            app.clock.clone(),
+        );
+        for _ in 0..needed {
+            let scored = feature
+                .score(
+                    tenant.id,
+                    unit,
+                    candidate,
+                    ats_core::privacy::audit::Actor::System,
+                )
+                .await
+                .expect("score the audit seed candidate");
+            match scored {
+                ats_core::testing::ai_feature::ScoreOutcome::Stored(id) => {
+                    created.insert(id.to_string());
+                }
+                other => panic!("the audit seed was not stored: {other:?}"),
+            }
+        }
+        seeded.insert(index, created);
+    }
+    seeded
 }
 
 impl Caller {
@@ -212,6 +534,7 @@ impl Caller {
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
             ("{job_id}", &self.job, "job"),
+            ("{api_key_id}", &self.api_key, "API key"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
             ("{id}", &self.request, "privacy request"),
@@ -225,7 +548,12 @@ impl Caller {
     }
 }
 
-/// Runs the tenant switches of one case: the owners of `pair` take turns on `app`.
+/// Runs the tenant switches of one case twice over the case's organizations: first on one
+/// physical connection with the owners of `pair` in reverse order, then on the shared pool in
+/// the given order. Each pass creates fresh switch fixtures (owners, units, candidates) in the
+/// case's organizations; creating the organizations themselves again would double the case's
+/// fixture cost for no new coverage. The second pass uses an offset case number so its fixture
+/// addresses and model names cannot collide with the first pass's rows.
 pub async fn run_tenant_switches(
     app: &AuthApp,
     digest: &TenantDigest,
@@ -235,8 +563,67 @@ pub async fn run_tenant_switches(
     n: u32,
 ) {
     let hash = hash_with_params(PASSWORDS[0], MEMORY_KIB, ITERATIONS, PARALLELISM);
+    let seeded = seed_audit_heads(app, tenants, pair, n).await;
+    let single = SwitchApp::single_connection(app).await;
+    let first_pass = run_switch_pass(
+        &single,
+        &hash,
+        digest,
+        email,
+        tenants,
+        [pair[1], pair[0]],
+        n,
+        &seeded,
+        &BTreeMap::new(),
+        "single-connection pass",
+    )
+    .await;
+    single.pool.close().await;
+    // Every fixture and response-subrecord ID the first pass created for a caller stays
+    // foreign to the other caller in the second pass, by organization index.
+    assert!(
+        first_pass.values().all(|created| !created.is_empty()),
+        "the single-connection pass created IDs to carry over for each caller"
+    );
+    let first_pass_created = first_pass;
+    let shared = SwitchApp::from_auth(app);
+    run_switch_pass(
+        &shared,
+        &hash,
+        digest,
+        email,
+        tenants,
+        pair,
+        n.wrapping_add(1_000_003),
+        &seeded,
+        &first_pass_created,
+        "shared-pool pass",
+    )
+    .await;
+}
+
+/// One tenant-switch pass: the owners of `pair`, in that order, take every step in turn on
+/// `app`, on fresh switch fixtures. `seeded` holds the audit-seed IDs by organization index,
+/// and `carried` holds the IDs an earlier pass created, by organization index: a caller's
+/// peer's carried IDs are foreign to every step of this pass.
+/// Returns every caller's created IDs by its organization index, for the next pass to carry.
+#[allow(clippy::too_many_arguments)]
+async fn run_switch_pass(
+    app: &SwitchApp,
+    hash: &str,
+    digest: &TenantDigest,
+    email: &RecordingEmailSender,
+    tenants: &[Tenant],
+    pair: [usize; 2],
+    n: u32,
+    seeded: &BTreeMap<usize, BTreeSet<String>>,
+    carried: &BTreeMap<usize, BTreeSet<String>>,
+    label: &str,
+) -> BTreeMap<usize, BTreeSet<String>> {
     let mut callers = Vec::new();
-    for index in pair {
+    for (position, index) in pair.iter().enumerate() {
+        let index = *index;
+        let peer_index = pair[1 - position];
         let tenant = &tenants[index];
         let owner_email = format!("switch-{n}-{index}@example.com");
         let owner = ats_core::testing::insert_user(
@@ -244,12 +631,17 @@ pub async fn run_tenant_switches(
             tenant.id,
             &owner_email,
             ats_core::auth::OrgRole::Owner,
-            Some(&hash),
+            Some(hash),
         )
         .await;
         let token = common::session_for(&app.pool, tenant.id, owner).await;
+        let mut created = BTreeSet::from([owner.to_string()]);
+        if let Some(extra) = seeded.get(&index) {
+            created.extend(extra.iter().cloned());
+        }
         callers.push(Caller {
             index,
+            peer_index,
             owner,
             owner_email,
             token,
@@ -258,31 +650,45 @@ pub async fn run_tenant_switches(
             candidate_email: format!("switch-candidate-{n}-{index}@example.com"),
             job: None,
             opening: None,
+            api_key: None,
             invitation: None,
             invitation_token: None,
+            invited_email: format!("switch-invited-{n}-{index}@example.com"),
             invitee: None,
             invitee_email: format!("switch-invitee-{n}-{index}@example.com"),
+            reset_token: None,
             link_token: None,
             portal_token: None,
             notice: None,
             request: None,
             model: format!("switch-model-{n}-{index}"),
-            created: BTreeSet::from([owner.to_string()]),
+            created,
         });
     }
     // The names the main pass left (it renames the caller's organization).
     let mut names = stored_names(&app.pool).await;
     let mut before = digest.read(&app.pool).await;
+    if let Some(backend_pid) = app.backend_pid {
+        assert_connection_scope_neutral(
+            &app.pool,
+            backend_pid,
+            &format!("{label} before the pass"),
+        )
+        .await;
+    }
     let mut switches = 0;
     for (step, &(method, path)) in SWITCH_STEPS.iter().enumerate() {
         for turn in 0..callers.len() {
             let (own_callers, other_callers) = callers.split_at_mut(turn);
             let (caller, rest) = other_callers.split_first_mut().unwrap();
-            let other_created: BTreeSet<String> = own_callers
+            let mut other_created: BTreeSet<String> = own_callers
                 .iter()
                 .chain(rest.iter())
                 .flat_map(|other| other.created.iter().cloned())
                 .collect();
+            if let Some(peer_carried) = carried.get(&caller.peer_index) {
+                other_created.extend(peer_carried.iter().cloned());
+            }
             let after = switch(
                 app,
                 email,
@@ -292,11 +698,12 @@ pub async fn run_tenant_switches(
                 (step, method, path),
                 &other_created,
                 n,
+                label,
             )
             .await;
             let after_digest = digest.read(&app.pool).await;
             let what = format!(
-                "switch step {step}: {} {path} as an owner of organization {}",
+                "{label} switch step {step}: {} {path} as an owner of organization {}",
                 method.to_uppercase(),
                 tenants[caller.index].id
             );
@@ -306,14 +713,22 @@ pub async fn run_tenant_switches(
             switches += 1;
         }
     }
-    assert_eq!(switches, 2 * SWITCH_STEPS.len());
+    assert_eq!(switches, 2 * SWITCH_STEPS.len(), "{label}");
+    if let Some(backend_pid) = app.backend_pid {
+        assert_connection_scope_neutral(&app.pool, backend_pid, &format!("{label} after the pass"))
+            .await;
+    }
+    callers
+        .iter()
+        .map(|caller| (caller.index, caller.created.clone()))
+        .collect()
 }
 
 /// One step of one owner: sends its request, checks the answer and the stored rows, and
 /// records what it created. Returns every organization's stored name and slug afterwards.
 #[allow(clippy::too_many_arguments)]
 async fn switch(
-    app: &AuthApp,
+    app: &SwitchApp,
     email: &RecordingEmailSender,
     tenants: &[Tenant],
     caller: &mut Caller,
@@ -321,6 +736,7 @@ async fn switch(
     (step, method, path): (usize, &str, &str),
     other_created: &BTreeSet<String>,
     n: u32,
+    label: &str,
 ) -> Names {
     let own = &tenants[caller.index];
     let own_id = own.id.to_string();
@@ -349,7 +765,8 @@ async fn switch(
         | ("post", "/v1/users/{user_id}/deactivate")
         | ("post", "/v1/users/{user_id}/reactivate")
         | ("post", "/v1/ai-audit-logs/verify") => (Auth::Staff, None, 200),
-        ("delete", "/v1/invitations/{invitation_id}")
+        ("delete", "/v1/api-keys/{api_key_id}")
+        | ("delete", "/v1/invitations/{invitation_id}")
         | ("delete", "/v1/llm-credentials")
         | ("delete", "/v1/auth/sessions/current") => (Auth::Staff, None, 204),
         ("post", "/v1/business-units/{business_unit_id}/candidates") => (
@@ -382,30 +799,54 @@ async fn switch(
         ("post", "/v1/invitations") => (
             Auth::Staff,
             Some(json!({
-                "email": format!("switch-invited-{n}-{}@example.com", caller.index),
+                "email": caller.invited_email,
                 "org_role": "member",
                 "memberships": [{ "business_unit_id": caller.unit(), "role": "recruiter" }],
             })),
             201,
         ),
         ("post", "/v1/invitations/lookup") => {
-            // An invitation of the caller's organization, stored as the invitation API does.
-            let (invitation, token) = ats_core::testing::insert_invitation(
-                &app.pool,
-                own.id,
-                caller.owner,
-                &caller.invitee_email,
-                ats_core::auth::OrgRole::Member,
-                &[(
-                    own.units[0].id,
-                    ats_core::auth::permissions::BusinessUnitRole::Recruiter,
-                )],
-                common::start_time(),
+            // An invitation the invitation API issued to the caller's organization, mailed to
+            // the invitee: the lookup and the acceptance use the token that mail carried.
+            let mail_before_create = email.sent().len();
+            let create = common::send(
+                &app.router,
+                common::session_request(
+                    "POST",
+                    "/v1/invitations",
+                    Some(&caller.token),
+                    Some(&json!({
+                        "email": caller.invitee_email,
+                        "org_role": "member",
+                        "memberships": [{
+                            "business_unit_id": own.units[0].id.to_string(),
+                            "role": "recruiter",
+                        }],
+                    })),
+                ),
             )
             .await;
-            caller.created.insert(invitation.to_string());
-            caller.invitation_token = Some(token.expose().to_owned());
-            (Auth::Public, Some(json!({ "token": token.expose() })), 200)
+            assert_eq!(
+                create.status, 201,
+                "the API-issued lookup invitation: {} {}",
+                create.status, create.text
+            );
+            let invitation = create.json()["id"]
+                .as_str()
+                .expect("a lookup invitation ID")
+                .to_owned();
+            caller.created.insert(invitation.clone());
+            caller.invitation = Some(invitation);
+            app.background.idle().await;
+            let token = new_mail_token(
+                &new_messages(email, mail_before_create),
+                &caller.invitee_email,
+                &names[&own_id].0.clone(),
+                ats_core::auth::invitations::ACCEPT_PATH,
+                &format!("{label} the invitation mailed for the lookup"),
+            );
+            caller.invitation_token = Some(token.clone());
+            (Auth::Public, Some(json!({ "token": token })), 200)
         }
         ("post", "/v1/invitations/accept") => (
             Auth::Public,
@@ -425,6 +866,14 @@ async fn switch(
             Auth::Staff,
             Some(json!([{ "business_unit_id": caller.unit(), "role": "recruiter" }])),
             200,
+        ),
+        ("post", "/v1/api-keys") => (
+            Auth::Staff,
+            Some(json!({
+                "name": "Tenant switch key",
+                "grant": { "role": "recruiter", "business_unit_id": caller.unit() }
+            })),
+            201,
         ),
         ("put", "/v1/llm-credentials") => (
             Auth::Staff,
@@ -470,9 +919,10 @@ async fn switch(
             200,
         ),
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure") => {
-            // Seed another candidate so the staff request creates its own erasure receipt.
+            // Seed another candidate, with a granted AI-scoring consent, so the staff request
+            // creates its own erasure receipt and scheduling withdraws that grant.
             let unit = BusinessUnitId::from_uuid(caller.unit().parse().expect("a unit UUID"));
-            let candidate = ats_core::testing::insert_candidate(
+            let seeded_candidate = ats_core::testing::insert_candidate(
                 &app.pool,
                 own.id,
                 unit,
@@ -481,9 +931,25 @@ async fn switch(
                 &format!("switch-staff-erasure-{n}-{}@example.com", caller.index),
                 common::start_time(),
             )
-            .await
-            .to_string();
+            .await;
+            let candidate = seeded_candidate.to_string();
             caller.created.insert(candidate.clone());
+            let granted_at = common::start_time()
+                .checked_sub(jiff::SignedDuration::from_hours(1))
+                .unwrap();
+            let grant = ats_core::testing::ai_feature::append_consent(
+                &app.pool,
+                own.id,
+                unit,
+                seeded_candidate,
+                ats_core::country_packs::Purpose::AiScoring,
+                ats_core::privacy::consents::ConsentAction::Granted,
+                1,
+                None,
+                granted_at,
+            )
+            .await;
+            caller.created.insert(grant.id.to_string());
             caller.candidate = Some(candidate);
             (Auth::Staff, Some(json!({ "confirm": true })), 200)
         }
@@ -500,21 +966,15 @@ async fn switch(
             Some(json!({ "organization_slug": slug, "email": caller.owner_email })),
             202,
         ),
-        ("post", "/v1/auth/password-reset/confirm") => {
-            // A reset token of the caller's organization, stored as the reset request does.
-            let token = ats_core::testing::insert_password_reset(
-                &app.pool,
-                own.id,
-                caller.owner,
-                common::start_time(),
-            )
-            .await;
-            (
-                Auth::Public,
-                Some(json!({ "token": token.expose(), "new_password": PASSWORDS[2] })),
-                204,
-            )
-        }
+        ("post", "/v1/auth/password-reset/confirm") => (
+            // The token the reset request mailed to the owner captured at that step.
+            Auth::Public,
+            Some(json!({
+                "token": Caller::id(&caller.reset_token, "reset token"),
+                "new_password": PASSWORDS[2],
+            })),
+            204,
+        ),
         ("post", "/v1/auth/sessions") => (
             Auth::Public,
             Some(json!({
@@ -525,6 +985,37 @@ async fn switch(
             200,
         ),
         _ => panic!("no switch request for {method} {path}"),
+    };
+
+    // What this step must newly produce, snapshotted before it runs: the mailbox, the stored
+    // password hash, the candidate's portal links, and both audit chains.
+    let mail_before = email.sent().len();
+    let before_hash = if matches!(path, "/v1/me/password" | "/v1/auth/password-reset/confirm") {
+        ats_core::testing::password_hash(&app.pool, caller.owner).await
+    } else {
+        None
+    };
+    let links_before: BTreeSet<String> = if path == "/v1/portal/links" {
+        rows_where(
+            &app.pool,
+            "portal_links",
+            "candidate_id",
+            &Caller::id(&caller.candidate, "candidate"),
+        )
+        .await
+        .into_iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let audit_before = if path == "/v1/ai-audit-logs/verify" {
+        Some((
+            audit_state(&app.pool, &own_id).await,
+            audit_state(&app.pool, &tenants[caller.peer_index].id.to_string()).await,
+        ))
+    } else {
+        None
     };
 
     let uri = caller.uri(path);
@@ -546,9 +1037,36 @@ async fn switch(
     let response = common::send(&app.router, common::from_peer(request, &peer)).await;
     // Link, reset and invitation messages finish in the background.
     app.background.idle().await;
+    // On the single-connection pass, before this step's own stored-row reads: the one
+    // connection outside any transaction still has neutral scope, on the same backend.
+    if let Some(backend_pid) = app.backend_pid {
+        assert_connection_scope_neutral(
+            &app.pool,
+            backend_pid,
+            &format!("{label} switch step {step}: {method_name} {uri}"),
+        )
+        .await;
+    }
+    let new_msgs = if matches!(
+        path,
+        "/v1/business-units/{business_unit_id}/candidates"
+            | "/v1/invitations"
+            | "/v1/invitations/{invitation_id}/resend"
+            | "/v1/portal/links"
+            | "/v1/auth/password-reset"
+    ) {
+        new_messages(email, mail_before)
+    } else {
+        Vec::new()
+    };
+    let diagnostic = if path == "/v1/api-keys" && response.status == 201 {
+        "[creation response redacted]"
+    } else {
+        &response.text
+    };
     let what = format!(
-        "switch step {step}: {method_name} {uri} as an owner of organization {own_id}: {} {}",
-        response.status, response.text
+        "{label} switch step {step}: {method_name} {uri} as an owner of organization {own_id}: {} {}",
+        response.status, diagnostic
     );
     assert_eq!(response.status.as_u16(), status, "{what}");
     let json = if response.text.is_empty() {
@@ -567,6 +1085,17 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", "/v1/api-keys") => {
+            let key = &json["api_key"];
+            let id = key["id"].as_str().expect("an API key ID").to_owned();
+            assert_eq!(key["grant"]["business_unit_id"], caller.unit(), "{what}");
+            caller.created.insert(id.clone());
+            caller.api_key = Some(id.clone());
+            stored = Some(("api_keys", "id", id));
+        }
+        ("delete", "/v1/api-keys/{api_key_id}") => {
+            stored = Some(("api_keys", "id", Caller::id(&caller.api_key, "API key")));
+        }
         ("get", "/v1/organization") | ("patch", "/v1/organization") => organization_is_own(&json),
         ("get", "/v1/me") => {
             assert_eq!(json["user"]["id"], caller.owner.to_string(), "{what}");
@@ -591,15 +1120,33 @@ async fn switch(
             caller.candidate = Some(id.clone());
             stored = Some(("candidates", "id", id));
         }
-        ("patch", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}")
-        | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
+        ("patch", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}") => {
             let candidate = Caller::id(&caller.candidate, "candidate");
-            let body = if method == "patch" {
-                &json
-            } else {
-                &json["candidate"]
-            };
-            assert_eq!(body["id"], candidate.as_str(), "{what}");
+            assert_eq!(json["id"], candidate.as_str(), "{what}");
+            assert_eq!(json["full_name"], "Switched Candidate", "{what}");
+            stored = Some(("candidates", "id", candidate));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
+            let candidate = Caller::id(&caller.candidate, "candidate");
+            assert_eq!(json["format"], "talvoro.candidate-export", "{what}");
+            assert_eq!(
+                json["controller"]["organization_name"],
+                name.as_str(),
+                "{what}"
+            );
+            assert_eq!(json["candidate"]["id"], candidate.as_str(), "{what}");
+            assert_eq!(
+                json["candidate"]["email"],
+                caller.candidate_email.as_str(),
+                "{what}"
+            );
+            for collection in ["consents", "ai_evaluations", "requests"] {
+                for entry in json[collection].as_array().expect("an export collection") {
+                    caller
+                        .created
+                        .insert(entry["id"].as_str().expect("an export entry ID").to_owned());
+                }
+            }
             stored = Some(("candidates", "id", candidate));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs") => {
@@ -632,6 +1179,7 @@ async fn switch(
         }
         ("post", "/v1/invitations") => {
             let id = json["id"].as_str().expect("an invitation ID").to_owned();
+            assert_eq!(json["email"], caller.invited_email.as_str(), "{what}");
             caller.created.insert(id.clone());
             caller.invitation = Some(id.clone());
             stored = Some(("invitations", "id", id));
@@ -639,6 +1187,7 @@ async fn switch(
         ("post", "/v1/invitations/{invitation_id}/resend") => {
             let invitation = Caller::id(&caller.invitation, "invitation");
             assert_eq!(json["id"], invitation.as_str(), "{what}");
+            assert_eq!(json["email"], caller.invited_email.as_str(), "{what}");
             stored = Some(("invitations", "id", invitation));
         }
         ("delete", "/v1/invitations/{invitation_id}") => {
@@ -652,9 +1201,15 @@ async fn switch(
         ("post", "/v1/invitations/lookup") => {
             assert_eq!(json["organization_name"], name.as_str(), "{what}");
             assert_eq!(json["organization_slug"], slug.as_str(), "{what}");
+            assert_eq!(json["email"], caller.invitee_email.as_str(), "{what}");
         }
         ("post", "/v1/invitations/accept") => {
             organization_is_own(&json["organization"]);
+            assert_eq!(
+                json["user"]["email"],
+                caller.invitee_email.as_str(),
+                "{what}"
+            );
             let id = json["user"]["id"].as_str().expect("a user ID").to_owned();
             caller.created.insert(id.clone());
             caller.invitee = Some(id.clone());
@@ -683,11 +1238,6 @@ async fn switch(
         ("post", "/v1/ai-audit-logs/verify") => {}
         ("post", "/v1/portal/links") => {
             let candidate = Caller::id(&caller.candidate, "candidate");
-            caller.link_token = Some(mailed_token(
-                email,
-                &caller.candidate_email,
-                &common::portal::open_path(&slug),
-            ));
             stored = Some(("portal_links", "candidate_id", candidate));
         }
         ("post", "/v1/portal/sessions") => {
@@ -702,6 +1252,12 @@ async fn switch(
                 name.as_str(),
                 "{what}"
             );
+            let switched_unit = format!("Switched unit {n} {}", caller.index);
+            assert_eq!(
+                json["controller"]["business_unit_name"],
+                switched_unit.as_str(),
+                "{what}"
+            );
             let notice = &json["notices"]["ai_scoring"];
             caller.notice = Some((
                 notice["version"].as_u64().expect("a notice version"),
@@ -711,10 +1267,33 @@ async fn switch(
             stored = Some(("portal_sessions", "candidate_id", candidate));
         }
         ("put", "/v1/portal/consents/{purpose}") => {
+            assert_eq!(json["status"], "active", "{what}");
+            let receipt = &json["receipt"];
+            assert_eq!(receipt["purpose"], "ai_scoring", "{what}");
+            assert_eq!(receipt["action"], "granted", "{what}");
+            assert_eq!(receipt["organization_name"], name.as_str(), "{what}");
+            let switched_unit = format!("Switched unit {n} {}", caller.index);
+            assert_eq!(
+                receipt["business_unit_name"],
+                switched_unit.as_str(),
+                "{what}"
+            );
+            let (version, sha256) = caller.notice.clone().expect("an ai_scoring notice");
+            assert_eq!(receipt["notice"]["version"], version, "{what}");
+            assert_eq!(receipt["notice"]["sha256"], sha256.as_str(), "{what}");
+            caller.created.insert(
+                receipt["consent_id"]
+                    .as_str()
+                    .expect("a consent ID")
+                    .to_owned(),
+            );
             stored = Some((
                 "privacy_consents",
-                "candidate_id",
-                Caller::id(&caller.candidate, "candidate"),
+                "id",
+                receipt["consent_id"]
+                    .as_str()
+                    .expect("a consent ID")
+                    .to_owned(),
             ));
         }
         ("post", "/v1/portal/requests") => {
@@ -787,6 +1366,641 @@ async fn switch(
                 "a {table} row with {column} {value} is stored under another organization: {what}"
             );
         }
+    }
+    // The end state this step intended, read in system scope: the new field value, the
+    // deletion or revocation, the new message and its stored token, or the ended session no
+    // longer authenticating. A step that only returned the right status fails here.
+    match (method, path) {
+        ("patch", "/v1/business-units/{business_unit_id}") => {
+            let row = one_row(&app.pool, "business_units", "id", &caller.unit(), &what).await;
+            let expected = format!("Switched unit {n} {}", caller.index);
+            assert_eq!(row["name"], expected.as_str(), "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/archive") => {
+            let row = one_row(&app.pool, "business_units", "id", &caller.unit(), &what).await;
+            assert!(!row["archived_at"].is_null(), "archived: {what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/unarchive") => {
+            let row = one_row(&app.pool, "business_units", "id", &caller.unit(), &what).await;
+            assert!(row["archived_at"].is_null(), "unarchived: {what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/candidates") => {
+            let token = new_mail_token(
+                &new_msgs,
+                &caller.candidate_email,
+                &name,
+                &common::portal::open_path(&slug),
+                &what,
+            );
+            let links = rows_where(
+                &app.pool,
+                "portal_links",
+                "candidate_id",
+                &Caller::id(&caller.candidate, "candidate"),
+            )
+            .await;
+            let linked = links
+                .iter()
+                .find(|row| stores_token(row, "token_sha256", &token, &what));
+            assert!(
+                linked.is_some(),
+                "the privacy notice token is stored for the caller: {what}"
+            );
+            caller.created.insert(
+                linked.unwrap()["id"]
+                    .as_str()
+                    .expect("a portal link ID")
+                    .to_owned(),
+            );
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}") => {
+            let row = one_row(
+                &app.pool,
+                "candidates",
+                "id",
+                &Caller::id(&caller.candidate, "candidate"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["full_name"], "Switched Candidate", "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
+            let candidate = Caller::id(&caller.candidate, "candidate");
+            // Each collection is exactly the candidate's stored rows, no more and no fewer:
+            // a collection built from another candidate's rows (this pass's peer, or either
+            // caller's candidate of the earlier pass) carries IDs that are not the candidate's.
+            for (collection, table) in [
+                ("consents", "privacy_consents"),
+                ("ai_evaluations", "ai_scoring_audit_logs"),
+                ("requests", "privacy_requests"),
+            ] {
+                let stored_ids: BTreeSet<String> =
+                    rows_where(&app.pool, table, "candidate_id", &candidate)
+                        .await
+                        .into_iter()
+                        .map(|row| row["id"].as_str().unwrap().to_owned())
+                        .collect();
+                let exported_ids: BTreeSet<String> = json[collection]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("an export {collection} collection: {what}"))
+                    .iter()
+                    .map(|entry| {
+                        entry["id"]
+                            .as_str()
+                            .unwrap_or_else(|| panic!("an export {collection} entry ID: {what}"))
+                            .to_owned()
+                    })
+                    .collect();
+                assert_eq!(
+                    exported_ids, stored_ids,
+                    "the export {collection} collection is exactly the candidate's stored rows: {what}"
+                );
+            }
+            // A fresh switch candidate has no consents or evaluations yet, no files, and the
+            // one request this export itself recorded, completed.
+            assert!(
+                json["consents"]
+                    .as_array()
+                    .is_some_and(|entries| entries.is_empty()),
+                "a fresh candidate has no exported consents: {what}"
+            );
+            assert!(
+                json["ai_evaluations"]
+                    .as_array()
+                    .is_some_and(|entries| entries.is_empty()),
+                "a fresh candidate has no exported evaluations: {what}"
+            );
+            assert!(
+                json["files"]
+                    .as_array()
+                    .is_some_and(|entries| entries.is_empty()),
+                "a fresh candidate has no exported files: {what}"
+            );
+            let requests = json["requests"].as_array().expect("export requests");
+            assert_eq!(
+                requests.len(),
+                1,
+                "exactly the export's own request: {what}"
+            );
+            assert_eq!(requests[0]["kind"], "export", "{what}");
+            assert_eq!(requests[0]["status"], "completed", "{what}");
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
+            let row = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["title"], "Switched job", "{what}");
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
+            let job = Caller::id(&caller.job, "job");
+            let stored_ids: BTreeSet<String> =
+                rows_where(&app.pool, "job_openings", "job_id", &job)
+                    .await
+                    .into_iter()
+                    .map(|row| row["id"].as_str().unwrap().to_owned())
+                    .collect();
+            let response_ids: BTreeSet<String> = json["openings"]
+                .as_array()
+                .expect("openings")
+                .iter()
+                .map(|opening| opening["id"].as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(stored_ids, response_ids, "{what}");
+            assert_eq!(stored_ids.len(), 2, "{what}");
+            // The request named the job's opening: it survives, and exactly one ID is new.
+            let original = Caller::id(&caller.opening, "opening");
+            assert!(
+                stored_ids.contains(&original),
+                "the original opening survives the PUT: {what}"
+            );
+            assert!(
+                response_ids.contains(&original),
+                "the original opening is in the response: {what}"
+            );
+            let new_ids: BTreeSet<&String> =
+                stored_ids.iter().filter(|id| *id != &original).collect();
+            assert_eq!(new_ids.len(), 1, "exactly one opening ID is new: {what}");
+        }
+        ("patch", "/v1/users/{user_id}") => {
+            let row = one_row(
+                &app.pool,
+                "users",
+                "id",
+                &Caller::id(&caller.invitee, "invitee"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["display_name"], "Switched Invitee", "{what}");
+        }
+        ("post", "/v1/users/{user_id}/deactivate") => {
+            let row = one_row(
+                &app.pool,
+                "users",
+                "id",
+                &Caller::id(&caller.invitee, "invitee"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "deactivated", "{what}");
+        }
+        ("post", "/v1/users/{user_id}/reactivate") => {
+            let row = one_row(
+                &app.pool,
+                "users",
+                "id",
+                &Caller::id(&caller.invitee, "invitee"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "active", "{what}");
+        }
+        ("put", "/v1/users/{user_id}/memberships") => {
+            let invitee = Caller::id(&caller.invitee, "invitee");
+            let memberships =
+                rows_where(&app.pool, "business_unit_memberships", "user_id", &invitee).await;
+            assert_eq!(memberships.len(), 1, "{what}");
+            assert_eq!(memberships[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(
+                memberships[0]["business_unit_id"],
+                caller.unit().as_str(),
+                "{what}"
+            );
+            assert_eq!(memberships[0]["role"], "recruiter", "{what}");
+        }
+        ("post", "/v1/invitations") => {
+            let token = new_mail_token(
+                &new_msgs,
+                &caller.invited_email,
+                &name,
+                ats_core::auth::invitations::ACCEPT_PATH,
+                &what,
+            );
+            let row = one_row(
+                &app.pool,
+                "invitations",
+                "id",
+                &Caller::id(&caller.invitation, "invitation"),
+                &what,
+            )
+            .await;
+            assert!(
+                stores_token(&row, "token_hash", &token, &what),
+                "the mailed invitation token is the stored one: {what}"
+            );
+            assert_eq!(row["email"], caller.invited_email.as_str(), "{what}");
+            caller.invitation_token = Some(token);
+        }
+        ("post", "/v1/invitations/{invitation_id}/resend") => {
+            let token = new_mail_token(
+                &new_msgs,
+                &caller.invited_email,
+                &name,
+                ats_core::auth::invitations::ACCEPT_PATH,
+                &what,
+            );
+            assert_ne!(
+                caller.invitation_token.as_deref(),
+                Some(token.as_str()),
+                "a resend mails a new token: {what}"
+            );
+            let row = one_row(
+                &app.pool,
+                "invitations",
+                "id",
+                &Caller::id(&caller.invitation, "invitation"),
+                &what,
+            )
+            .await;
+            assert!(
+                stores_token(&row, "token_hash", &token, &what),
+                "the resent token is the stored one: {what}"
+            );
+            caller.invitation_token = Some(token);
+        }
+        ("delete", "/v1/invitations/{invitation_id}") => {
+            let row = one_row(
+                &app.pool,
+                "invitations",
+                "id",
+                &Caller::id(&caller.invitation, "invitation"),
+                &what,
+            )
+            .await;
+            assert!(
+                !row["revoked_at"].is_null(),
+                "the invitation is revoked: {what}"
+            );
+            assert!(
+                row["accepted_at"].is_null(),
+                "the invitation was not accepted: {what}"
+            );
+            let probe = common::send(
+                &app.router,
+                common::session_request(
+                    "POST",
+                    "/v1/invitations/lookup",
+                    None,
+                    Some(&json!({
+                        "token": Caller::id(&caller.invitation_token, "invitation token"),
+                    })),
+                ),
+            )
+            .await;
+            assert_eq!(
+                probe.status.as_u16(),
+                400,
+                "the revoked link is dead: {what}"
+            );
+        }
+        ("post", "/v1/invitations/lookup") => {
+            let row = one_row(
+                &app.pool,
+                "invitations",
+                "id",
+                &Caller::id(&caller.invitation, "invitation"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["email"], caller.invitee_email.as_str(), "{what}");
+            assert!(
+                stores_token(
+                    &row,
+                    "token_hash",
+                    &Caller::id(&caller.invitation_token, "invitation token"),
+                    &what,
+                ),
+                "the looked-up token is the stored one: {what}"
+            );
+        }
+        ("post", "/v1/invitations/accept") => {
+            let row = one_row(
+                &app.pool,
+                "users",
+                "id",
+                &Caller::id(&caller.invitee, "invitee"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["email"], caller.invitee_email.as_str(), "{what}");
+            let invitation = one_row(
+                &app.pool,
+                "invitations",
+                "id",
+                &Caller::id(&caller.invitation, "invitation"),
+                &what,
+            )
+            .await;
+            assert!(
+                !invitation["accepted_at"].is_null(),
+                "the accepted invitation is marked accepted: {what}"
+            );
+        }
+        ("delete", "/v1/api-keys/{api_key_id}") => {
+            let row = one_row(
+                &app.pool,
+                "api_keys",
+                "id",
+                &Caller::id(&caller.api_key, "API key"),
+                &what,
+            )
+            .await;
+            assert!(
+                !row["revoked_at"].is_null(),
+                "the API key is revoked: {what}"
+            );
+        }
+        ("put", "/v1/llm-credentials") => {
+            let stored_llm =
+                rows_where(&app.pool, "llm_credentials", "organization_id", &own_id).await;
+            assert_eq!(stored_llm.len(), 1, "{what}");
+            assert_eq!(stored_llm[0]["model"], caller.model.as_str(), "{what}");
+            assert_eq!(stored_llm[0]["provider"], "anthropic", "{what}");
+        }
+        ("delete", "/v1/llm-credentials") => {
+            let stored_llm =
+                rows_where(&app.pool, "llm_credentials", "organization_id", &own_id).await;
+            assert!(
+                stored_llm.is_empty(),
+                "the LLM credentials are deleted: {what}"
+            );
+        }
+        ("post", "/v1/ai-audit-logs/verify") => {
+            let (expected, peer) = audit_before.expect("the audit states before the verify");
+            assert_eq!(json["verified"], true, "{what}");
+            assert_eq!(json["entries"], expected.0, "{what}");
+            assert_eq!(json["head"]["chain_seq"], expected.1, "{what}");
+            assert_eq!(json["head"]["row_hash"], expected.2.as_str(), "{what}");
+            let erased = json["erased_entries"].as_u64().expect("erased entries");
+            assert!(erased <= expected.0, "{what}");
+            assert!(json.get("first_broken_entry_id").is_none(), "{what}");
+            assert!(json.get("broken_reason").is_none(), "{what}");
+            assert_ne!(expected.1, peer.1, "distinguishable audit heads: {what}");
+            assert_ne!(expected.2, peer.2, "distinguishable audit heads: {what}");
+            assert_ne!(expected.0, peer.0, "distinguishable audit counts: {what}");
+        }
+        ("post", "/v1/portal/links") => {
+            let token = new_mail_token(
+                &new_msgs,
+                &caller.candidate_email,
+                &name,
+                &common::portal::open_path(&slug),
+                &what,
+            );
+            let candidate = Caller::id(&caller.candidate, "candidate");
+            let fresh: Vec<Value> =
+                rows_where(&app.pool, "portal_links", "candidate_id", &candidate)
+                    .await
+                    .into_iter()
+                    .filter(|row| !links_before.contains(row["id"].as_str().unwrap_or_default()))
+                    .collect();
+            assert_eq!(fresh.len(), 1, "one new portal link for the caller: {what}");
+            assert_eq!(fresh[0]["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(
+                fresh[0]["business_unit_id"],
+                caller.unit().as_str(),
+                "{what}"
+            );
+            assert!(
+                stores_token(&fresh[0], "token_sha256", &token, &what),
+                "the mailed portal token is the stored one: {what}"
+            );
+            assert_eq!(
+                fresh[0]["message_id"],
+                new_msgs[0].message_id.as_str(),
+                "{what}"
+            );
+            caller.created.insert(
+                fresh[0]["id"]
+                    .as_str()
+                    .expect("a portal link ID")
+                    .to_owned(),
+            );
+            caller.link_token = Some(token);
+        }
+        ("put", "/v1/portal/consents/{purpose}") => {
+            let row = one_row(
+                &app.pool,
+                "privacy_consents",
+                "id",
+                json["receipt"]["consent_id"]
+                    .as_str()
+                    .expect("a consent ID"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(
+                row["candidate_id"],
+                Caller::id(&caller.candidate, "candidate").as_str(),
+                "{what}"
+            );
+            assert_eq!(row["purpose"], "ai_scoring", "{what}");
+            assert_eq!(row["action"], "granted", "{what}");
+        }
+        ("delete", "/v1/portal/sessions/current") => {
+            let candidate = Caller::id(&caller.candidate, "candidate");
+            let sessions =
+                rows_where(&app.pool, "portal_sessions", "candidate_id", &candidate).await;
+            assert!(sessions.is_empty(), "the portal session is ended: {what}");
+            let probe = common::send(
+                &app.router,
+                common::portal::portal_request(
+                    "GET",
+                    "/v1/portal/me",
+                    caller.portal_token.as_deref(),
+                    None,
+                    &next_peer(),
+                ),
+            )
+            .await;
+            assert_eq!(
+                probe.status.as_u16(),
+                401,
+                "the ended portal session is dead: {what}"
+            );
+        }
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve") => {
+            let row = one_row(
+                &app.pool,
+                "privacy_requests",
+                "id",
+                &Caller::id(&caller.request, "privacy request"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "completed", "{what}");
+            assert_eq!(row["resolution"], "confirmed", "{what}");
+            assert_eq!(row["response"], "Reviewed.", "{what}");
+        }
+        ("post", "/v1/portal/erasure")
+        | ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure") => {
+            let row = one_row(
+                &app.pool,
+                "privacy_requests",
+                "id",
+                json["request_id"].as_str().expect("an erasure request ID"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["kind"], "erasure", "{what}");
+            assert_eq!(row["status"], "scheduled", "{what}");
+            assert_eq!(
+                row["candidate_id"],
+                Caller::id(&caller.candidate, "candidate").as_str(),
+                "{what}"
+            );
+            assert_eq!(row["business_unit_id"], caller.unit().as_str(), "{what}");
+            // Scheduling withdraws every active consent at once: the candidate's latest
+            // AI-scoring ledger entry, by `occurred_at`, is now a withdrawal after its grant.
+            let candidate = Caller::id(&caller.candidate, "candidate");
+            let ledger =
+                rows_where(&app.pool, "privacy_consents", "candidate_id", &candidate).await;
+            let ai_scoring: Vec<&Value> = ledger
+                .iter()
+                .filter(|entry| entry["purpose"] == "ai_scoring")
+                .collect();
+            assert!(
+                ai_scoring.iter().any(|entry| entry["action"] == "granted"),
+                "the candidate had granted ai_scoring before scheduling: {what}"
+            );
+            let latest = ai_scoring
+                .iter()
+                .max_by_key(|entry| entry["occurred_at"].as_str().unwrap_or_default())
+                .expect("an ai_scoring ledger entry");
+            assert_eq!(
+                latest["action"], "withdrawn",
+                "the latest ai_scoring consent entry is a withdrawal right after scheduling: {what}"
+            );
+            assert_eq!(latest["organization_id"], own_id.as_str(), "{what}");
+            assert_eq!(latest["business_unit_id"], caller.unit().as_str(), "{what}");
+            caller.created.insert(
+                latest["id"]
+                    .as_str()
+                    .expect("a consent ledger ID")
+                    .to_owned(),
+            );
+        }
+        ("post", "/v1/me/password") => {
+            let after = ats_core::testing::password_hash(&app.pool, caller.owner).await;
+            assert!(after.is_some(), "the owner keeps a password hash: {what}");
+            assert_ne!(
+                after, before_hash,
+                "the password change stored a new hash: {what}"
+            );
+            assert_password_is(
+                after.as_deref().expect("a stored password hash"),
+                PASSWORDS[1],
+                PASSWORDS[0],
+                &what,
+            );
+        }
+        ("post", "/v1/auth/password-reset") => {
+            let token = new_mail_token(
+                &new_msgs,
+                &caller.owner_email,
+                &name,
+                ats_core::auth::password_reset::RESET_PATH,
+                &what,
+            );
+            let tokens = rows_where(
+                &app.pool,
+                "password_reset_tokens",
+                "user_id",
+                &caller.owner.to_string(),
+            )
+            .await;
+            let matching: Vec<&Value> = tokens
+                .iter()
+                .filter(|row| stores_token(row, "token_hash", &token, &what))
+                .collect();
+            assert_eq!(
+                matching.len(),
+                1,
+                "the mailed reset token is stored: {what}"
+            );
+            assert_eq!(matching[0]["organization_id"], own_id.as_str(), "{what}");
+            caller.created.insert(
+                matching[0]["id"]
+                    .as_str()
+                    .expect("a password reset token ID")
+                    .to_owned(),
+            );
+            caller.reset_token = Some(token);
+        }
+        ("post", "/v1/auth/password-reset/confirm") => {
+            let after = ats_core::testing::password_hash(&app.pool, caller.owner).await;
+            assert!(after.is_some(), "the owner keeps a password hash: {what}");
+            assert_ne!(after, before_hash, "the reset stored a new hash: {what}");
+            assert_password_is(
+                after.as_deref().expect("a stored password hash"),
+                PASSWORDS[2],
+                PASSWORDS[1],
+                &what,
+            );
+            let sessions =
+                rows_where(&app.pool, "sessions", "user_id", &caller.owner.to_string()).await;
+            assert!(
+                !sessions.is_empty() && sessions.iter().all(|row| !row["revoked_at"].is_null()),
+                "the reset revoked every session: {what}"
+            );
+            let tokens = rows_where(
+                &app.pool,
+                "password_reset_tokens",
+                "user_id",
+                &caller.owner.to_string(),
+            )
+            .await;
+            let presented = tokens
+                .iter()
+                .filter(|row| {
+                    stores_token(
+                        row,
+                        "token_hash",
+                        &Caller::id(&caller.reset_token, "reset token"),
+                        &what,
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                presented.len(),
+                1,
+                "the presented reset token is stored: {what}"
+            );
+            let token_row = presented[0];
+            assert!(
+                !token_row["used_at"].is_null(),
+                "the reset token is used: {what}"
+            );
+        }
+        ("delete", "/v1/auth/sessions/current") => {
+            let sessions =
+                rows_where(&app.pool, "sessions", "user_id", &caller.owner.to_string()).await;
+            let signed_out = sessions
+                .iter()
+                .filter(|row| stores_token(row, "token_hash", &caller.token, &what))
+                .collect::<Vec<_>>();
+            assert_eq!(signed_out.len(), 1, "the signed-out session row: {what}");
+            assert!(
+                !signed_out[0]["revoked_at"].is_null(),
+                "the signed-out session is revoked: {what}"
+            );
+            let probe = common::send(
+                &app.router,
+                common::session_request("GET", "/v1/me", Some(&caller.token), None),
+            )
+            .await;
+            assert_eq!(
+                probe.status.as_u16(),
+                401,
+                "the ended session is dead: {what}"
+            );
+        }
+        _ => {}
     }
     stored_names(&app.pool).await
 }

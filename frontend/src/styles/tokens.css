@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Talvoro Design System — Option 2: Nordic Precision (Dev-First & Open-Source)
+   Veytor Design System — Option 2: Nordic Precision (Dev-First & Open-Source)
    Compatible with Tailwind CSS v4 + shadcn/ui (New York style)
    ========================================================================== */
 
@@ -49,7 +49,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  /* Talvoro ATS domain semantic tokens */
+  /* Veytor ATS domain semantic tokens */
   --color-signal: var(--signal);
   --color-signal-foreground: var(--signal-foreground);
   --color-signal-subtle: var(--signal-subtle);

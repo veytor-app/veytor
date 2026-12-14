@@ -89,7 +89,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
 
     assert_eq!(tables_without_isolation(&pool).await, Vec::<String>::new());
 
-    // The tables S1, S4, S6, and S9a, ATS-002 S2, S3, and S5, and ATS-003 S1 create are covered,
+    // The tables S1, S4, S6, S8a1, and S9a, ATS-002 S2, S3, and S5, and ATS-003 S1 create are covered,
     // `organizations` on `id`.
     let protected: Vec<String> = sqlx::query_scalar(
         "SELECT c.relname::text FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
@@ -104,6 +104,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "ai_audit_chain_heads",
             "ai_audit_payloads",
             "ai_scoring_audit_logs",
+            "api_keys",
             "audit_logs",
             "business_unit_memberships",
             "business_units",

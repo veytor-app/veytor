@@ -65,7 +65,7 @@ export function AppSidebar() {
             data-testid="sidebar-home"
           >
             <img
-              src="/talvoro-mark-dark.svg"
+              src="/veytor-mark-dark.svg"
               alt=""
               width={32}
               height={32}
@@ -73,7 +73,7 @@ export function AppSidebar() {
               data-testid="sidebar-mark-light-theme"
             />
             <img
-              src="/talvoro-mark-light.svg"
+              src="/veytor-mark-light.svg"
               alt=""
               width={32}
               height={32}

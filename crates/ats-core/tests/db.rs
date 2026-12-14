@@ -182,7 +182,7 @@ async fn connect_reports_unavailable_when_nothing_listens() {
     drop(listener);
     let settings = DatabaseSettings::from_lookup(|name| match name {
         "DATABASE_URL" => Some(format!("postgres://nobody:secret-pw@127.0.0.1:{port}/none")),
-        "TALVORO_DB_ACQUIRE_TIMEOUT_SECS" => Some("1".into()),
+        "VEYTOR_DB_ACQUIRE_TIMEOUT_SECS" => Some("1".into()),
         _ => None,
     })
     .expect("settings");
@@ -206,14 +206,14 @@ fn settings_name_the_missing_variable_without_printing_values() {
 
     let err = DatabaseSettings::from_lookup(|name| match name {
         "DATABASE_URL" => Some("postgres://u:pw@localhost/db".into()),
-        "TALVORO_DB_MAX_CONNECTIONS" => Some("many-pw".into()),
+        "VEYTOR_DB_MAX_CONNECTIONS" => Some("many-pw".into()),
         _ => None,
     })
     .expect_err("invalid");
     assert_eq!(
         err,
         ConfigError::Invalid {
-            name: "TALVORO_DB_MAX_CONNECTIONS"
+            name: "VEYTOR_DB_MAX_CONNECTIONS"
         }
     );
     assert!(!err.to_string().contains("many-pw"));
@@ -233,7 +233,7 @@ fn settings_name_the_missing_variable_without_printing_values() {
 #[test]
 fn settings_have_documented_defaults_and_redact_the_url() {
     let settings = DatabaseSettings::from_lookup(|name| {
-        (name == "DATABASE_URL").then(|| "postgres://user:hunter2@db.internal/talvoro".into())
+        (name == "DATABASE_URL").then(|| "postgres://user:hunter2@db.internal/veytor".into())
     })
     .expect("settings");
     assert_eq!(settings.max_connections, 10);
@@ -241,4 +241,39 @@ fn settings_have_documented_defaults_and_redact_the_url() {
     let debug = format!("{settings:?}");
     assert!(!debug.contains("hunter2"), "{debug}");
     assert!(!debug.contains("db.internal"), "{debug}");
+}
+
+/// ADR 0007 §1: guarded writes bound each lock wait by `VEYTOR_DB_LOCK_TIMEOUT_MS`, two seconds
+/// unless configured; zero or text is refused.
+#[test]
+fn the_lock_timeout_defaults_to_two_seconds_and_is_configurable() {
+    let url = || Some("postgres://u:pw@localhost/db".to_owned());
+    let settings = DatabaseSettings::from_lookup(|name| match name {
+        "DATABASE_URL" => url(),
+        _ => None,
+    })
+    .expect("settings");
+    assert_eq!(settings.lock_timeout, std::time::Duration::from_secs(2));
+    let settings = DatabaseSettings::from_lookup(|name| match name {
+        "DATABASE_URL" => url(),
+        "VEYTOR_DB_LOCK_TIMEOUT_MS" => Some("750".into()),
+        _ => None,
+    })
+    .expect("settings");
+    assert_eq!(settings.lock_timeout, std::time::Duration::from_millis(750));
+    for bad in ["0", "two", "-1"] {
+        let err = DatabaseSettings::from_lookup(|name| match name {
+            "DATABASE_URL" => url(),
+            "VEYTOR_DB_LOCK_TIMEOUT_MS" => Some(bad.into()),
+            _ => None,
+        })
+        .expect_err("invalid");
+        assert_eq!(
+            err,
+            ConfigError::Invalid {
+                name: "VEYTOR_DB_LOCK_TIMEOUT_MS"
+            },
+            "{bad}"
+        );
+    }
 }

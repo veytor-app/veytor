@@ -37,14 +37,14 @@ const browser = {
  */
 function apiEnvironment(listenPort: number, publicOrigin: string, smtpPort: string): Record<string, string> {
   return {
-    TALVORO_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
+    VEYTOR_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
     // One origin (ADR 0003 §3): the browser talks to the API through the static server, so
     // the API's `PUBLIC_ORIGIN` is the app's origin, its `Origin` check runs for real, and the
     // emailed links open the app under test.
     PUBLIC_ORIGIN: publicOrigin,
     // Plain SMTP to the local Mailpit (loopback only, so no TLS).
     EMAIL_BACKEND: "smtp",
-    EMAIL_FROM: "Talvoro E2E <no-reply@talvoro.test>",
+    EMAIL_FROM: "Veytor E2E <no-reply@veytor.test>",
     SMTP_HOST: "127.0.0.1",
     SMTP_PORT: smtpPort,
     SMTP_TLS: "none",
@@ -115,7 +115,7 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         // the migrations on start; the migrator's database lock runs them one after the other.
         // Started on every local run, so the gate always runs those scenarios. The first run
         // compiles it.
-        command: "cargo run --locked --quiet -p ats-ee --features enterprise --bin talvoro-ee",
+        command: "cargo run --locked --quiet -p ats-ee --features enterprise --bin veytor-ee",
         cwd: "..",
         env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, smtpPort),
         url: `${enterpriseApiOrigin}/healthz`,

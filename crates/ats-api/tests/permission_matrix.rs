@@ -41,8 +41,8 @@ enum Requirement {
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
 /// privacy spec §7.1) list them, and the request to make: on the caller's unit `{u}`, a candidate
-/// `{c}` of that unit, a member user `{target}`, and pending member invitations `{inv}` (resent)
-/// and `{revoked}` of the caller's organization; `{k}` is unique per request.
+/// `{c}` of that unit, a member user `{target}`, pending member invitations `{inv}` (resent)
+/// and `{revoked}`, and an API key `{key}` of the caller's organization. `{k}` is unique per request.
 fn requirement(
     method: &str,
     path: &str,
@@ -392,6 +392,24 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
         ),
+        ("get", "/v1/api-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "GET",
+            "/v1/api-keys",
+            None,
+        ),
+        ("post", "/v1/api-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "POST",
+            "/v1/api-keys",
+            Some(json!({ "name": "{k}", "grant": { "role": "admin" } })),
+        ),
+        ("delete", "/v1/api-keys/{api_key_id}") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "DELETE",
+            "/v1/api-keys/{key}",
+            None,
+        ),
         _ => return None,
     })
 }
@@ -491,7 +509,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         tenant.id,
         unit.id,
         candidate,
-        "matrix@ats.talvoro.test",
+        "matrix@ats.veytor.test",
         common::start_time(),
     )
     .await;
@@ -534,7 +552,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{target}", &target.to_string())
             .replace("{inv}", &invitations[0])
             .replace("{revoked}", &invitations[1])
-            .replace("{review}", &review);
+            .replace("{review}", &review)
+            .replace("{key}", &tenant.api_key.to_string());
         let body = body.map(|body| {
             let text = body
                 .to_string()
@@ -544,9 +563,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
         let response = common::call(&app.router, verb, &uri, &token, body).await;
+        let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
+            "[creation response redacted]"
+        } else {
+            &response.text
+        };
         let what = format!(
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
-            user.role, user.memberships, response.status, response.text
+            user.role, user.memberships, response.status, diagnostic
         );
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),

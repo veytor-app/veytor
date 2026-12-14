@@ -24,9 +24,22 @@ pub fn env_lookup(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// Returns the variable's value, treating an empty value as unset.
+/// The product's own variables carry this prefix.
+const VARIABLE_PREFIX: &str = "VEYTOR_";
+
+/// The prefix the product's variables had before the rename to Veytor (ADR 0019). A deployment
+/// that still sets only the old name keeps working until every setter has moved to `VEYTOR_*`.
+const LEGACY_VARIABLE_PREFIX: &str = "TALVORO_";
+
+/// Returns the variable's value, treating an empty value as unset. For a `VEYTOR_*` variable that
+/// is unset, the same variable under the legacy `TALVORO_*` name is read instead; errors still
+/// name the `VEYTOR_*` variable.
 pub fn lookup_var(lookup: &impl Fn(&str) -> Option<String>, name: &'static str) -> Option<String> {
-    lookup(name).filter(|value| !value.trim().is_empty())
+    let read = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+    read(name).or_else(|| {
+        name.strip_prefix(VARIABLE_PREFIX)
+            .and_then(|rest| read(&format!("{LEGACY_VARIABLE_PREFIX}{rest}")))
+    })
 }
 
 /// Returns the variable's value or [`ConfigError::Missing`].
@@ -95,15 +108,20 @@ pub fn parse_origin(raw: &str, name: &'static str) -> Result<String, ConfigError
 pub struct DatabaseSettings {
     /// Parsed from `DATABASE_URL`. Redacted because it holds the password.
     pub connect_options: Secret<PgConnectOptions>,
-    /// `TALVORO_DB_MAX_CONNECTIONS`, default 10.
+    /// `VEYTOR_DB_MAX_CONNECTIONS`, default 10.
     pub max_connections: u32,
-    /// `TALVORO_DB_ACQUIRE_TIMEOUT_SECS`, default 5 s.
+    /// `VEYTOR_DB_ACQUIRE_TIMEOUT_SECS`, default 5 s.
     pub acquire_timeout: Duration,
+    /// `VEYTOR_DB_LOCK_TIMEOUT_MS`, default 2 s: how long a guarded write (an API key's
+    /// creation or revocation) waits for each lock before it rolls back and answers a retryable
+    /// `503` (ADR 0007 §1).
+    pub lock_timeout: Duration,
 }
 
 impl DatabaseSettings {
     pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
     pub const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+    pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
     /// Settings with the default pool size and acquire timeout.
     pub fn new(connect_options: PgConnectOptions) -> Self {
@@ -111,6 +129,7 @@ impl DatabaseSettings {
             connect_options: Secret::new(connect_options),
             max_connections: Self::DEFAULT_MAX_CONNECTIONS,
             acquire_timeout: Self::DEFAULT_ACQUIRE_TIMEOUT,
+            lock_timeout: Self::DEFAULT_LOCK_TIMEOUT,
         }
     }
 
@@ -131,22 +150,33 @@ impl DatabaseSettings {
 
         let max_connections = parse_var(
             &lookup,
-            "TALVORO_DB_MAX_CONNECTIONS",
+            "VEYTOR_DB_MAX_CONNECTIONS",
             Self::DEFAULT_MAX_CONNECTIONS,
         )?;
         if max_connections == 0 {
             return Err(ConfigError::Invalid {
-                name: "TALVORO_DB_MAX_CONNECTIONS",
+                name: "VEYTOR_DB_MAX_CONNECTIONS",
             });
         }
         let acquire_secs = parse_var(
             &lookup,
-            "TALVORO_DB_ACQUIRE_TIMEOUT_SECS",
+            "VEYTOR_DB_ACQUIRE_TIMEOUT_SECS",
             Self::DEFAULT_ACQUIRE_TIMEOUT.as_secs(),
         )?;
         if acquire_secs == 0 {
             return Err(ConfigError::Invalid {
-                name: "TALVORO_DB_ACQUIRE_TIMEOUT_SECS",
+                name: "VEYTOR_DB_ACQUIRE_TIMEOUT_SECS",
+            });
+        }
+
+        let lock_timeout_ms = parse_var(
+            &lookup,
+            "VEYTOR_DB_LOCK_TIMEOUT_MS",
+            Self::DEFAULT_LOCK_TIMEOUT.as_millis() as u64,
+        )?;
+        if !(1..=i32::MAX as u64).contains(&lock_timeout_ms) {
+            return Err(ConfigError::Invalid {
+                name: "VEYTOR_DB_LOCK_TIMEOUT_MS",
             });
         }
 
@@ -154,6 +184,7 @@ impl DatabaseSettings {
             connect_options: Secret::new(connect_options),
             max_connections,
             acquire_timeout: Duration::from_secs(acquire_secs),
+            lock_timeout: Duration::from_millis(lock_timeout_ms),
         })
     }
 }
@@ -161,6 +192,79 @@ impl DatabaseSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_legacy_talvoro_variable_is_read_when_the_veytor_one_is_unset() {
+        let settings = |vars: &'static [(&'static str, &'static str)]| {
+            DatabaseSettings::from_lookup(move |name| {
+                if name == "DATABASE_URL" {
+                    return Some("postgres://localhost/test".to_owned());
+                }
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            settings(&[("TALVORO_DB_MAX_CONNECTIONS", "7")]).max_connections,
+            7
+        );
+        assert_eq!(
+            settings(&[
+                ("VEYTOR_DB_MAX_CONNECTIONS", "3"),
+                ("TALVORO_DB_MAX_CONNECTIONS", "7"),
+            ])
+            .max_connections,
+            3
+        );
+        assert_eq!(
+            settings(&[
+                ("VEYTOR_DB_MAX_CONNECTIONS", " "),
+                ("TALVORO_DB_MAX_CONNECTIONS", "7"),
+            ])
+            .max_connections,
+            7
+        );
+    }
+
+    #[test]
+    fn an_invalid_legacy_value_is_reported_under_the_veytor_name() {
+        let result = DatabaseSettings::from_lookup(|name| match name {
+            "DATABASE_URL" => Some("postgres://localhost/test".to_owned()),
+            "TALVORO_DB_MAX_CONNECTIONS" => Some("many".to_owned()),
+            _ => None,
+        });
+        assert!(matches!(
+            result,
+            Err(ConfigError::Invalid {
+                name: "VEYTOR_DB_MAX_CONNECTIONS"
+            })
+        ));
+    }
+
+    #[test]
+    fn lock_timeout_fits_the_postgres_millisecond_setting() {
+        let settings = |value: &str| {
+            DatabaseSettings::from_lookup(|name| match name {
+                "DATABASE_URL" => Some("postgres://localhost/test".to_owned()),
+                "VEYTOR_DB_LOCK_TIMEOUT_MS" => Some(value.to_owned()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            settings("2147483647").unwrap().lock_timeout.as_millis(),
+            2147483647
+        );
+        for invalid in ["0", "-1", "2147483648"] {
+            assert!(matches!(
+                settings(invalid),
+                Err(ConfigError::Invalid {
+                    name: "VEYTOR_DB_LOCK_TIMEOUT_MS"
+                })
+            ));
+        }
+    }
 
     #[test]
     fn origins_are_serialized_like_browsers_send_them() {

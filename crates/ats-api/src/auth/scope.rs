@@ -1,6 +1,8 @@
 //! The [`BusinessUnitScope`] extractor (spec §7.2, ADR 0003 §1).
 
-use ats_core::auth::permissions::{AuthError, OrgPermission, Permissions, UnitPermission};
+use ats_core::auth::permissions::{
+    ApiKeyGrant, AuthError, OrgPermission, Permissions, UnitPermission,
+};
 use ats_core::ids::BusinessUnitId;
 use ats_core::repo;
 use ats_core::repo::business_units::BusinessUnit;
@@ -9,7 +11,7 @@ use axum::http::request::Parts;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::AuthContext;
+use crate::auth::{AuthContext, Principal};
 use crate::error::ApiError;
 
 /// The path parameter that names the unit in every route under `/v1/business-units/…`.
@@ -50,6 +52,19 @@ impl FromRequestParts<AppState> for BusinessUnitScope {
         let mut tx = ctx.tenant_tx().await?;
         let unit = repo::business_units::get(&mut tx, id).await?;
         tx.commit().await?;
+        // A business unit key's unit comes before every permission check (§7.2, item
+        // 15): another unit of its organization, active or archived, is `404 not-found`
+        // exactly like a unit of another organization. A user's answers are unchanged.
+        if let Principal::ApiKey {
+            grant: ApiKeyGrant::BusinessUnit {
+                business_unit_id, ..
+            },
+            ..
+        } = ctx.principal
+            && business_unit_id != id
+        {
+            return Err(ApiError::NotFound);
+        }
         let business_unit = resolve(ctx.permissions(), unit)?;
         Ok(Self { ctx, business_unit })
     }
