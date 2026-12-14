@@ -1058,6 +1058,13 @@
         "nameTaken": "Uma chave não revogada já usa este nome.",
         "lockTimeout": "O servidor está ocupado. Tente novamente em {{seconds}} segundos.",
         "lockTimeoutGeneric": "O servidor está ocupado. Tente novamente em instantes."
+      },
+      "unknownOutcome": {
+        "title": "Não foi possível confirmar a chave",
+        "description": "O servidor não respondeu a tempo.",
+        "message": "Uma chave pode ter sido criada. A lista foi atualizada: se houver uma chave inesperada, revogue-a antes de tentar de novo.",
+        "back": "Voltar ao formulário",
+        "close": "Fechar"
       }
     },
     "ai": {

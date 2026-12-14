@@ -13,6 +13,9 @@ import { type APIRequestContext, type Locator, type Page, request } from "@playw
 import { type AppDriver, expect, test } from "./support/app-test";
 import { randomUUID } from "node:crypto";
 
+/** The client deadline of the create request (`CREATE_API_KEY_DEADLINE_MS`), in milliseconds. */
+const CREATE_DEADLINE_MS = 15_000;
+
 /** Arranges and reads keys through the API, as the owner, in an API context of its own. */
 class KeysApi {
   private constructor(private readonly context: APIRequestContext) {}
@@ -389,4 +392,68 @@ test.describe("API keys page", () => {
       await api.dispose();
     }
   });
+
+  for (const committed of [true, false]) {
+    test(`releases the dismissal lock and shows a recoverable state when the create outlives its deadline (key ${committed ? "committed" : "not committed"} on the server)`, async ({
+      app,
+      page,
+    }, testInfo) => {
+      const api = await KeysApi.signIn(app);
+      const name = `E2E key deadline ${committed ? "kept" : "lost"} ${randomUUID().slice(0, 8)}`;
+      const postGate = routeGate();
+      const postHeld = routeGate();
+      let holdingPosts = false;
+
+      try {
+        await page.clock.install();
+        await app.open("/settings/api-keys");
+        await expect(page.getByTestId("api-keys-table")).toBeVisible();
+        await page.route("**/v1/api-keys", async (route) => {
+          if (route.request().method() === "POST" && holdingPosts) {
+            // The server may commit the key; the answer is held past the client deadline.
+            if (committed) {
+              await route.fetch();
+            }
+            postHeld.release();
+            await postGate.promise;
+            await route.abort().catch(() => undefined);
+            return;
+          }
+          await route.continue();
+        });
+
+        await page.getByTestId("api-keys-create-open").click();
+        await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+        await page.getByTestId("field-name").fill(name);
+        holdingPosts = true;
+        await page.getByTestId("api-key-create-submit").click();
+        await postHeld.promise;
+        await expect(page.getByTestId("api-key-create-cancel")).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("api-key-create-dialog")).toBeVisible();
+
+        // The deadline passes: the lock is released and the recovery state replaces the form.
+        await page.clock.fastForward(CREATE_DEADLINE_MS + 1_000);
+        await expect(page.getByTestId("api-key-unknown-outcome")).toBeVisible();
+        await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+        await screenshot(page, `api-keys-unknown-outcome-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+
+        const listed = (await api.list()).some((key) => key.name === name);
+        expect(listed, "the key exists on the server exactly when it was committed").toBe(committed);
+
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("api-key-create-dialog")).toBeHidden();
+        if (committed) {
+          await expect(rowNamed(page, name)).toBeVisible();
+        } else {
+          await expect(rowNamed(page, name)).toHaveCount(0);
+        }
+      } finally {
+        postGate.release();
+        await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+        await api.revokeScenarioKeys().catch(() => undefined);
+        await api.dispose();
+      }
+    });
+  }
 });
