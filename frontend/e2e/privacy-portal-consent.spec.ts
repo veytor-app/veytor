@@ -148,6 +148,29 @@ async function expectSessionEndedPage(app: AppDriver, slug: string, apiRequests:
   await app.expectGlobalCriteria("privacy.home.title", { apiRequests });
 }
 
+/** A candidate's emailed notice link, which opens the portal like any link: works once. */
+async function freshPortalLink(app: AppDriver, account: E2eAccount): Promise<{ link: URL; email: string }> {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const unitId = await owner.createUnit(`Workforce Privacy ${randomUUID().slice(0, 8)}`);
+  const email = uniqueEmail(account, "candidate");
+  await owner.createCandidate(unitId, {
+    fullName: `Ada Candidate ${randomUUID().slice(0, 8)}`,
+    email,
+    locale: app.locale,
+  });
+  await owner.dispose();
+  return { link: await emailedPortalLink(email, account.organizationSlug, 1), email };
+}
+
+/** A `503` problem of the portal's sign-in, as the API sends it for the outcome `type`. */
+function problem503(type: string, title: string) {
+  return {
+    status: 503,
+    contentType: "application/problem+json",
+    body: JSON.stringify({ type: `urn:talvoro:problem:${type}`, title, status: 503 }),
+  };
+}
+
 test.describe("Privacy portal consent", () => {
   test("a candidate asks for a link, opens it, grants AI evaluation, sees the receipt, withdraws it, and signs out", async ({
     app,
@@ -544,5 +567,53 @@ test.describe("Privacy portal consent", () => {
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
     await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.open.title");
+  });
+  test("a retryable sign-in failure keeps the link usable and the retry opens the portal", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    const sessionsUrl = apiUrl(app, "v1/portal/sessions");
+    const { link } = await freshPortalLink(app, account);
+
+    // The API rolled sign-in back and did nothing: the link is still good.
+    let refusals = 1;
+    await page.route(sessionsUrl, (route) =>
+      refusals-- > 0 ? route.fulfill(problem503("service-unavailable", "Service Unavailable")) : route.continue(),
+    );
+    app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
+    await page.goto(link.toString());
+    await expect(page.getByTestId("privacy-open-error")).toContainText(app.t("privacy.open.failed"));
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [sessionsUrl] });
+    await screenshot(page, `privacy-open-retry-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+
+    expect(await answerTo(page, "POST", sessionsUrl, () => page.getByTestId("privacy-open-retry").click())).toBe(200);
+    await expect(page.getByTestId("privacy-portal")).toBeVisible();
+  });
+
+  test("a link spent by a failed sign-in leads to a request for a new link", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    const sessionsUrl = apiUrl(app, "v1/portal/sessions");
+    const { link, email } = await freshPortalLink(app, account);
+
+    await page.route(sessionsUrl, (route) => route.fulfill(problem503("portal-link-consumed", "Portal Link Consumed")));
+    app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
+    await page.goto(link.toString());
+    const consumed = page.getByTestId("privacy-link-consumed");
+    await expect(consumed).toContainText(app.t("privacy.request.linkConsumedTitle"));
+    await expect(consumed).toContainText(app.t("privacy.request.linkConsumedDescription"));
+    await expect(page.getByTestId("privacy-open-retry")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-request-form")).toBeVisible();
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [sessionsUrl] });
+    await screenshot(page, `privacy-link-consumed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+
+    await requestLink(app, account.organizationSlug, email);
   });
 });
