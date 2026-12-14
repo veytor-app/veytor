@@ -202,7 +202,7 @@ async fn the_team_queries_filter_on_the_organization_and_the_unit() {
 
     // sessions
     assert_eq!(
-        repo::sessions::delete_for_user(&mut tx, b_owner, None)
+        repo::sessions::revoke_for_user(&mut tx, b_owner, None, now())
             .await
             .unwrap(),
         0

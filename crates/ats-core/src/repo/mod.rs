@@ -14,6 +14,7 @@ use jiff::Timestamp;
 pub mod ai_audit;
 pub mod api_keys;
 pub mod audit_logs;
+pub mod authorization;
 pub mod business_units;
 pub(crate) mod candidate_data;
 pub mod candidates;

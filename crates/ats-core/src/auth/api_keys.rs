@@ -335,10 +335,7 @@ async fn recheck_caller(
     let Some(session) = session else {
         return Err(KeyWriteError::Unauthenticated);
     };
-    if session.user_id != caller.user_id
-        || now >= session.idle_expires_at
-        || now >= session.absolute_expires_at
-    {
+    if session.user_id != caller.user_id || session.revoked_or_expired(now) {
         return Err(KeyWriteError::Unauthenticated);
     }
     let role = standing.org_role.ok_or(KeyWriteError::Unauthenticated)?;
