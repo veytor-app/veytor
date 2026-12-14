@@ -50,7 +50,7 @@ const FIND: &str = concat!(
 const INSERT: &str = "INSERT INTO privacy_requests (
     organization_id, business_unit_id, candidate_id, id, kind, status, ai_audit_entry_id,
     message, resolution, response, resolved_by, requested_by, created_at, due_at, completed_at,
-    execute_after, idempotency_key
+    execute_after, client_request_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
     to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17)";
@@ -60,7 +60,7 @@ const FIND_BY_KEY: &str = concat!(
     columns!(),
     " FROM privacy_requests
       WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-        AND idempotency_key = $4"
+        AND client_request_id = $4"
 );
 
 const EVALUATION_EXISTS: &str = "SELECT EXISTS (

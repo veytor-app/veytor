@@ -14,8 +14,8 @@ ALTER TABLE portal_sessions ADD COLUMN email_sha256 bytea NOT NULL
     CHECK (octet_length(email_sha256) = 32);
 
 -- A portal privacy request is stored once per client-generated key, within one candidate.
--- The key is not the request's ID: the ID stays server-generated and organization-wide unique.
-ALTER TABLE privacy_requests ADD COLUMN idempotency_key uuid;
-CREATE UNIQUE INDEX privacy_requests_idempotency_key
-    ON privacy_requests (organization_id, candidate_id, idempotency_key)
-    WHERE idempotency_key IS NOT NULL;
+-- The client ID is the Idempotency-Key header; it is not the request's ID: the ID stays server-generated and organization-wide unique.
+ALTER TABLE privacy_requests ADD COLUMN client_request_id uuid;
+CREATE UNIQUE INDEX privacy_requests_client_request_id
+    ON privacy_requests (organization_id, candidate_id, client_request_id)
+    WHERE client_request_id IS NOT NULL;
