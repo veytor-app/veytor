@@ -30,7 +30,7 @@ email-encoding = "0.4"
 hex = "0.4"
 # Object storage: HMAC-SHA256 for SigV4 and local download tokens. Already in the tree through
 # SQLx; used instead of the AWS SDK, which brings aws-lc-rs and a second HTTP stack.
-hmac = "0.12"
+hmac = "0.13"
 # The SMTP sender. Default features off (they pull native-tls); rustls with the `ring` provider
 # and the operating system's roots only (Board decision D6), no `webpki-roots`, no connection pool.
 # No `builder`: it pulls `quoted_printable` (0BSD, not on the licence allow list), so the message
