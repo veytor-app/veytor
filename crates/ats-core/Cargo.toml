@@ -39,7 +39,7 @@ lettre = { version = "0.11", default-features = false, features = ["ring", "rust
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 # Constant-time secret hash comparison (ADR 0003 §4). Already in the tree through other crates.
 subtle = "2"
 sqlx = { workspace = true, features = ["uuid"] }
