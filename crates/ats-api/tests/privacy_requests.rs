@@ -447,10 +447,10 @@ async fn a_request_waiting_to_be_created_cannot_use_a_revoked_session() {
 
 #[tokio::test]
 async fn a_request_read_rechecks_the_session_after_authentication() {
-    use ats_api::auth::portal::optional_portal_session;
+    use ats_api::auth::portal::PortalSession;
     use ats_api::error::ApiError;
     use ats_api::routes::privacy_requests::get_portal_request;
-    use axum::extract::{Path, State};
+    use axum::extract::{FromRequestParts, Path, State};
     use common::portal::portal_request;
 
     let app = AuthApp::new().await;
@@ -462,10 +462,10 @@ async fn a_request_read_rechecks_the_session_after_authentication() {
     let path = format!("/v1/portal/requests/{request_id}");
     let request = portal_request("GET", &path, Some(&cookie), None, PEER);
     let state = common::state(app.pool.clone()).with_clock(app.clock.clone());
-    let ctx = optional_portal_session(request.headers(), &state)
+    let (mut parts, _) = request.into_parts();
+    let ctx = PortalSession::from_request_parts(&mut parts, &state)
         .await
-        .unwrap()
-        .expect("the session authenticates before the correction");
+        .expect("the request carries a portal cookie");
 
     // Complete the correction between the extractor and the read handler.
     let correction = call(

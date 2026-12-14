@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::portal::PortalContext;
+use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -114,9 +114,10 @@ fn confirmed(request: &ErasureRequest) -> Result<(), ApiError> {
 pub async fn portal_erasure(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
     ApiJson(request): ApiJson<ErasureRequest>,
 ) -> Result<Json<ErasureBody>, ApiError> {
+    let ctx = session.admit(&state).await?;
     confirmed(&request)?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let now = state.clock.now();

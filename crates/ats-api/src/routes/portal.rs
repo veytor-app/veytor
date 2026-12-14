@@ -41,7 +41,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::auth::portal::{
-    PortalContext, admit_portal_request, cleared_portal_cookie, optional_portal_session,
+    PortalSession, admit_portal_request, cleared_portal_cookie, optional_portal_session,
     portal_cookie,
 };
 use crate::error::{ApiError, ApiJson, ProblemDetails};
@@ -745,8 +745,9 @@ pub async fn delete_current_portal_session(
 )]
 pub async fn get_portal_me(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
 ) -> Result<Json<PortalMe>, ApiError> {
+    let ctx = session.admit(&state).await?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let me = overview::overview(
         &mut tx,
@@ -891,10 +892,11 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
 pub async fn put_portal_consent(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_purpose): Path<String>,
     ApiJson(request): ApiJson<ConsentDecision>,
 ) -> Result<Json<ConsentDecisionResult>, ApiError> {
+    let ctx = session.admit(&state).await?;
     let purpose = purpose(&raw_purpose)?;
     let request = ConsentRequest {
         decision: match request.action {
@@ -966,9 +968,10 @@ pub async fn put_portal_consent(
 )]
 pub async fn get_portal_consent_receipt(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_id): Path<String>,
 ) -> Result<Json<ConsentReceipt>, ApiError> {
+    let ctx = session.admit(&state).await?;
     let id = Uuid::parse_str(&raw_id)
         .map(ConsentId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;

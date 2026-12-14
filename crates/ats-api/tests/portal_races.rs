@@ -6,6 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ats_core::ai::Clock;
 use ats_core::email::{
     BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
 };
@@ -321,4 +322,80 @@ async fn the_sent_audit_row_is_written_even_when_portal_admission_is_full() {
         })
         .collect();
     assert_eq!(sent.len(), 1, "one row for the link that was emailed");
+}
+
+/// A request body that has sent nothing and never will: the client is slow.
+struct StalledBody {
+    polled: Arc<Notify>,
+}
+
+impl http_body::Body for StalledBody {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        self.polled.notify_one();
+        std::task::Poll::Pending
+    }
+}
+
+async fn session_in(app: &AuthApp, org: &Org, email: &str) -> String {
+    let id = candidate_in(app, org, org.unit, email).await;
+    let (_, token) = testing::insert_portal_session(
+        &app.pool,
+        org.id,
+        org.unit,
+        id,
+        "stalled-body@ats.veytor.test",
+        app.clock.now(),
+    )
+    .await;
+    token.cookie_value().to_owned()
+}
+
+/// The admission permit covers authentication and the guarded transaction, not the wait for a
+/// request body: one session that opens a request and never sends its body holds no capacity, so
+/// another organization's portal request is still served when the gate has a single permit.
+#[tokio::test]
+async fn a_stalled_request_body_holds_no_portal_admission() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let globex = org(&app, "globex").await;
+    let stalled_cookie = session_in(&app, &acme, &unique_email("stalled")).await;
+    let other_cookie = session_in(&app, &globex, &unique_email("other")).await;
+
+    // A pool of two connections admits one portal request at a time.
+    let mut settings = app.test_db.settings();
+    settings.max_connections = 2;
+    let pool = ats_core::db::connect(&settings).await.unwrap();
+    let router = app.router_on(&pool);
+
+    let polled = Arc::new(Notify::new());
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v1/portal/requests")
+        .header("origin", common::ORIGIN)
+        .header(
+            "cookie",
+            format!("{}={stalled_cookie}", common::portal::PORTAL_COOKIE),
+        )
+        .header("content-type", "application/json")
+        .header("idempotency-key", uuid::Uuid::new_v4().to_string())
+        .body(axum::body::Body::new(StalledBody {
+            polled: polled.clone(),
+        }))
+        .unwrap();
+    let stalled = tokio::spawn({
+        let router = router.clone();
+        async move { common::send(&router, common::from_peer(request, common::PEER)).await }
+    });
+    // The handler's extractors have run when the body is first polled.
+    polled.notified().await;
+
+    let served = portal_call(&router, "GET", "/v1/portal/me", &other_cookie, None).await;
+    assert_eq!(served.status, 200, "{}", served.text);
+    stalled.abort();
 }

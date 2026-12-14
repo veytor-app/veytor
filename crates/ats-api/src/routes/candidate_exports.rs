@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use crate::app::AppState;
 use crate::auth::csrf::cross_site_read;
-use crate::auth::portal::PortalContext;
+use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -165,8 +165,9 @@ pub async fn portal_export(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
-    ctx: PortalContext,
+    session: PortalSession,
 ) -> Result<impl IntoResponse, ApiError> {
+    let ctx = session.admit(&state).await?;
     // The export writes a register row and an audit row, and the portal cookie reaches a
     // top-level cross-site `GET` (`SameSite=Lax`), so refuse one before anything is written.
     if cross_site_read(&headers, state.auth.public_origin.as_deref()) {

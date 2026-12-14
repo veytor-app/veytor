@@ -84,6 +84,7 @@ dependencies = [
  "ats-workers",
  "axum",
  "base64 0.22.1",
+ "http-body",
  "http-body-util",
  "ipnet",
  "jiff",

@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::AuthContext;
-use crate::auth::portal::PortalContext;
+use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -291,10 +291,11 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
 pub async fn create_portal_request(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
     headers: HeaderMap,
     ApiJson(input): ApiJson<CreateReviewRequest>,
 ) -> Result<Response, ApiError> {
+    let ctx = session.admit(&state).await?;
     let key = idempotency_key(&headers)?;
     let kind = RequestKind::from(input.kind);
     let unit = ctx.principal.business_unit_id;
@@ -398,9 +399,10 @@ pub async fn create_portal_request(
 )]
 pub async fn get_portal_request(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let ctx = session.admit(&state).await?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let mut request = store::find(
         &mut tx,
