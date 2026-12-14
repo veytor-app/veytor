@@ -364,10 +364,14 @@ impl fmt::Debug for SignInRow {
 ///
 /// Sign-in takes this lock before it stores a session, so a password change, a reset, a
 /// deactivation, or a role change of the user either commits first (and this read sees it) or
-/// waits until the sign-in commits. It is `FOR NO KEY UPDATE` rather than `FOR SHARE` because the
-/// same transaction then updates the row ([`record_sign_in`]): two sign-ins of one user holding
-/// `FOR SHARE` would each wait for the other's lock to update it. It does not conflict with the
-/// `FOR KEY SHARE` that inserting a session takes on the row through its foreign key.
+/// waits until the sign-in commits. A password change takes the same lock in its write
+/// transaction, before it writes the new hash, and rechecks the verified hash and the user's
+/// status under it ([`may_change_password`]), so a reset confirmation or a deactivation that
+/// committed between its verification and its write is seen and refuses the change. It is
+/// `FOR NO KEY UPDATE` rather than `FOR SHARE` because the same transaction then updates the
+/// row ([`record_sign_in`]): two sign-ins of one user holding `FOR SHARE` would each wait for
+/// the other's lock to update it. It does not conflict with the `FOR KEY SHARE` that inserting
+/// a session takes on the row through its foreign key.
 pub async fn lock_for_sign_in(tx: &mut TenantTx, id: UserId) -> Result<Option<SignInRow>, DbError> {
     let organization_id = tx.organization_id();
     let row = sqlx::query(&tenant_sql(LOCK_FOR_SIGN_IN))
@@ -385,6 +389,23 @@ pub async fn lock_for_sign_in(tx: &mut TenantTx, id: UserId) -> Result<Option<Si
         status: UserStatus::parse(&status),
         org_role: OrgRole::parse(&role),
     }))
+}
+
+/// Whether a password change may write: the user row read under its lock exists, the user is
+/// active, and the stored hash is still the one the current password was verified against.
+///
+/// A hash that changed for any reason refuses the change, also a rehash of the same password
+/// by a concurrent sign-in: the user tries the change again. The caller checks the initiating
+/// session under the same lock before it writes.
+pub fn may_change_password(verified_hash: Option<&str>, locked: Option<&SignInRow>) -> bool {
+    match locked {
+        Some(SignInRow {
+            password_hash: Some(hash),
+            status: Some(UserStatus::Active),
+            ..
+        }) => verified_hash == Some(hash.as_str()),
+        _ => false,
+    }
 }
 
 /// A user's status and organization role, read with the row locked `FOR SHARE`.
@@ -469,4 +490,57 @@ pub(crate) struct UnknownValue(pub(crate) &'static str);
 
 fn unknown(column: &'static str) -> DbError {
     DbError::Query(Box::new(UnknownValue(column)))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn status() -> impl Strategy<Value = Option<UserStatus>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(UserStatus::Active)),
+            Just(Some(UserStatus::Deactivated)),
+        ]
+    }
+
+    fn hash() -> impl Strategy<Value = Option<String>> {
+        prop::option::of(prop_oneof![Just("verified".to_owned()), "[a-z$=,]{0,12}"])
+    }
+
+    proptest! {
+        /// A password change may write exactly when the locked row exists, is active, and
+        /// holds the very hash that was verified; the role never decides, and a user with no
+        /// stored hash never matches.
+        #[test]
+        fn a_change_may_write_only_on_the_verified_hash_of_an_active_user(
+            exists in any::<bool>(),
+            verified_hash in hash(),
+            stored_hash in hash(),
+            status in status(),
+            org_role in prop_oneof![
+                Just(None),
+                Just(Some(OrgRole::Owner)),
+                Just(Some(OrgRole::Admin)),
+                Just(Some(OrgRole::Member)),
+            ],
+        ) {
+            let row = SignInRow {
+                password_hash: stored_hash.clone(),
+                status,
+                org_role,
+            };
+            let locked = exists.then_some(&row);
+            let expected = exists
+                && stored_hash.is_some()
+                && verified_hash == stored_hash
+                && status == Some(UserStatus::Active);
+            prop_assert_eq!(
+                may_change_password(verified_hash.as_deref(), locked),
+                expected
+            );
+        }
+    }
 }

@@ -6,7 +6,7 @@
 
 ## 1. Why
 
-Many hiring teams pay for a separate assessment product to ask a few screening questions, to give a short timed technical test, or to collect a behavioral profile. Each one is another vendor, another copy of the candidate's data, and another place where the result has to be pasted back into the ATS by hand. Talvoro builds the three common cases in:
+Many hiring teams pay for a separate assessment product to ask a few screening questions, to give a short timed technical test, or to collect a behavioral profile. Each one is another vendor, another copy of the candidate's data, and another place where the result has to be pasted back into the ATS by hand. Veytor builds the three common cases in:
 
 - a **knockout questionnaire**: a few questions, some of which flag an answer that disqualifies under the job's rules;
 - a **timed technical test**: multiple-choice questions scored automatically, with a time limit that the **server** enforces, so a candidate cannot buy extra time by changing the clock of their computer or by keeping a request open;
@@ -172,7 +172,7 @@ A nullable column on `jobs` (the job requisitions spec §5.1): `{ d, i, s, c }`,
 - **24 blocks** of **4 statements**. In each block, each of the four dimensions D, I, S, C has exactly one statement. The order of the statements inside a block is fixed by the instrument and differs from block to block, so the position never tells the dimension.
 - The candidate picks, in each block, the statement **most** like them and a different one **least** like them. A block answer is `{ most, least }`, two different statement IDs of that block.
 - **Structure in `ats-core`, text in the locale bundles.** `ats_core::assessments::disc::INSTRUMENT_V1` holds the block IDs, the statement IDs (opaque, for example `b07s3`), and each statement's dimension. The statements are short adjective phrases translated in `frontend/src/locales/en-US.json` and `pt-BR.json` under `assessments.disc.v1.<statement_id>`; the server sends only IDs. A test checks that every statement ID has a non-empty text in both bundles and that no bundle key names a dimension.
-- **Original wording.** The statements are written for Talvoro and reviewed with the pack's other `pt-BR` texts; none is copied from a commercial instrument. The instrument is open source, so its key is public: DISC is a self-report and can be steered by a candidate who reads the repository. This is one more reason why it never decides (P3).
+- **Original wording.** The statements are written for Veytor and reviewed with the pack's other `pt-BR` texts; none is copied from a commercial instrument. The instrument is open source, so its key is public: DISC is a self-report and can be steered by a candidate who reads the repository. This is one more reason why it never decides (P3).
 
 ### 6.2 `disc_calculator`
 

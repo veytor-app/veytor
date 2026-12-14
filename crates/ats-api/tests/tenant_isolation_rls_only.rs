@@ -8,7 +8,7 @@
 mod common;
 mod isolation;
 
-use isolation::operations::{SHARD_SEEDS, check_shard};
+use isolation::operations::{SHARD_SEEDS, check_fresh_shard, check_shard};
 
 fn remove_explicit_tenant_filter() {
     ats_core::testing::remove_explicit_tenant_filter();
@@ -46,4 +46,12 @@ fn no_operation_reaches_another_organization_3_of_4() {
 fn no_operation_reaches_another_organization_4_of_4() {
     remove_explicit_tenant_filter();
     check_shard(3);
+}
+
+/// The fresh-seed shard: cases from a seed taken afresh per run (or from
+/// `VEYTOR_ISOLATION_SEED`), printed on failure so the run reproduces with that seed.
+#[test]
+fn no_operation_reaches_another_organization_fresh_seed() {
+    remove_explicit_tenant_filter();
+    check_fresh_shard();
 }

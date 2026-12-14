@@ -17,6 +17,7 @@ import type {
   TestStep,
 } from "@playwright/test/reporter";
 
+import { readVariableValues } from "./target";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -45,14 +46,14 @@ function filesUnder(path: string): string[] {
 }
 
 export default class SecretScanReporter implements Reporter {
-  private readonly secret: Buffer | null;
+  /** The password under each name it is set as (ADR 0019): the current and legacy values can differ. */
+  private readonly secrets: Buffer[];
   private readonly extraPaths: string[];
   private scanRoots: string[] = [];
   readonly leaks: string[] = [];
 
   constructor({ variable, paths = [] }: SecretScanOptions, env: NodeJS.ProcessEnv = process.env) {
-    const value = env[variable];
-    this.secret = value ? Buffer.from(value, "utf8") : null;
+    this.secrets = readVariableValues(env, variable).map((value) => Buffer.from(value, "utf8"));
     this.extraPaths = paths;
   }
 
@@ -71,7 +72,11 @@ export default class SecretScanReporter implements Reporter {
   }
 
   private check(text: string | Buffer | undefined, where: string): void {
-    if (this.secret && text !== undefined && Buffer.from(text).includes(this.secret)) {
+    if (text === undefined) {
+      return;
+    }
+    const bytes = Buffer.from(text);
+    if (this.secrets.some((secret) => bytes.includes(secret))) {
       this.leaks.push(where);
     }
   }
@@ -134,7 +139,7 @@ export default class SecretScanReporter implements Reporter {
   }
 
   async onEnd(_result: FullResult): Promise<{ status?: FullResult["status"] } | undefined> {
-    if (!this.secret) {
+    if (this.secrets.length === 0) {
       return undefined;
     }
     this.scanFiles();

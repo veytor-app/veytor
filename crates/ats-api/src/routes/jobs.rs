@@ -41,7 +41,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, BusinessUnitScope, Principal};
+use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -774,15 +774,11 @@ fn job_id(raw: &str) -> Result<JobId, ApiError> {
 }
 
 fn created_by(ctx: &AuthContext) -> CreatedBy {
-    match ctx.principal {
-        Principal::User { user_id, .. } => CreatedBy::User(user_id),
-    }
+    ctx.created_by()
 }
 
 fn actor(ctx: &AuthContext) -> Actor {
-    match ctx.principal {
-        Principal::User { user_id, .. } => Actor::User(user_id),
-    }
+    ctx.actor()
 }
 
 /// Before a change locks job `id`: the job is in the unit (`404` otherwise, like a job that does

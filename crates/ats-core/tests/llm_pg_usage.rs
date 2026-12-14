@@ -545,7 +545,7 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // ATS-001 stores one-way hashes of Talvoro's own credentials (ADR 0003 §2-§3), never a
+    // ATS-001 stores one-way hashes of Veytor's own credentials (ADR 0003 §2-§3), never a
     // provider key: the Argon2id password hash, the SHA-256 hashes of session tokens and API key
     // secrets, and the SHA-256 keys of the login and password reset throttling counters.
     let hashes = [

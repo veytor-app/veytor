@@ -381,7 +381,7 @@ fn public_origin(state: &AppState) -> &str {
     state.auth.public_origin.as_deref().unwrap_or_default()
 }
 
-/// The request ID, when it is one Talvoro generated: the only form `audit_logs` keeps.
+/// The request ID, when it is one Veytor generated: the only form `audit_logs` keeps.
 fn audit_trace_id(request_id: &Option<Extension<RequestId>>) -> Option<TraceId> {
     TraceId::parse(trace_id(request_id))
 }

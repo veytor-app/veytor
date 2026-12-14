@@ -16,7 +16,7 @@ use uuid::Uuid;
 const WAIT: Duration = Duration::from_secs(10);
 
 fn from() -> Mailbox {
-    Mailbox::with_name("no-reply@talvoro.test", "Talvoro Notifications").unwrap()
+    Mailbox::with_name("no-reply@veytor.test", "Veytor Notifications").unwrap()
 }
 
 /// AC 1: a text and HTML message arrives with its recipients, subject, both parts, the
@@ -42,13 +42,13 @@ async fn a_message_with_text_and_html_arrives_in_mailpit() {
     .with_tags(vec![EmailTag::new("kind", "interview_invite").unwrap()]);
 
     let sent = sender.send(email).await.expect("sent through Mailpit");
-    assert!(sent.message_id.ends_with("@talvoro.test"), "{sent:?}");
+    assert!(sent.message_id.ends_with("@veytor.test"), "{sent:?}");
 
     let message = mailpit.find_by_message_id(&sent.message_id, WAIT).await;
     assert_eq!(message.message_id, sent.message_id);
     assert_eq!(
         message.from,
-        MailpitAddress::new("Talvoro Notifications", "no-reply@talvoro.test")
+        MailpitAddress::new("Veytor Notifications", "no-reply@veytor.test")
     );
     assert_eq!(
         message.to,
@@ -98,7 +98,7 @@ async fn a_message_with_accents_and_an_emoji_round_trips() {
     let clock = Arc::new(ManualClock::new(
         jiff::Timestamp::from_second(1_800_000_000).unwrap(),
     ));
-    let from = Mailbox::with_name("no-reply@talvoro.test", "Talvoro Notifications 📬").unwrap();
+    let from = Mailbox::with_name("no-reply@veytor.test", "Veytor Notifications 📬").unwrap();
     let sender = SmtpSender::new(&mailpit.smtp_settings(), from)
         .unwrap()
         .with_clock(clock);
@@ -120,7 +120,7 @@ async fn a_message_with_accents_and_an_emoji_round_trips() {
     assert_eq!(message.subject, subject);
     assert_eq!(
         message.from,
-        MailpitAddress::new("Talvoro Notifications 📬", "no-reply@talvoro.test")
+        MailpitAddress::new("Veytor Notifications 📬", "no-reply@veytor.test")
     );
     assert_eq!(
         message.to,

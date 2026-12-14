@@ -7,6 +7,7 @@ import {
   FileText,
   Inbox,
   KanbanSquare,
+  KeyRound,
   LayoutGrid,
   LockKeyhole,
   Settings,
@@ -29,6 +30,7 @@ type NavLabelKey = `nav.${
   | "settingsTeam"
   | "settingsBusinessUnits"
   | "settingsRoles"
+  | "settingsApiKeys"
   | "settingsAi"
   | "settingsPrivacy"}`;
 
@@ -108,6 +110,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-roles",
     icon: ShieldCheck,
     access: { org: "roles.read" },
+  },
+  {
+    labelKey: "nav.settingsApiKeys",
+    to: "/settings/api-keys",
+    testId: "nav-settings-api-keys",
+    icon: KeyRound,
+    access: { org: "api_keys.manage" },
   },
   {
     labelKey: "nav.settingsAi",

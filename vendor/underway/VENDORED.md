@@ -27,7 +27,7 @@ These annotations preserve the existing lifetime inference. The crate is exclude
 
 ## Why
 
-`runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Talvoro trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
+`runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
 
 ## Removal
 

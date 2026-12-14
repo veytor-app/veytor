@@ -1,6 +1,6 @@
-# Database roles for a Talvoro deployment
+# Database roles for a Veytor deployment
 
-Talvoro runs on PostgreSQL 17. This page says which database roles a deployment needs and which
+Veytor runs on PostgreSQL 17. This page says which database roles a deployment needs and which
 privileges each one holds. It follows ADR 0003 (tenant isolation) and ADR 0004 §3 (append-only
 records), and decision B5 of the consent and privacy spec (`docs/specs/consent-privacy-and-ai-audit.md` §4).
 
@@ -52,10 +52,10 @@ CREATE ROLE talvoro_owner LOGIN PASSWORD 'change-me' NOSUPERUSER NOBYPASSRLS;
 -- The API and the workers. Not a superuser, no BYPASSRLS, owns nothing.
 CREATE ROLE talvoro_api LOGIN PASSWORD 'change-me-too' NOSUPERUSER NOBYPASSRLS;
 
-CREATE DATABASE talvoro OWNER talvoro_owner;
+CREATE DATABASE veytor OWNER talvoro_owner;
 ```
 
-Then connect to the `talvoro` database as `talvoro_owner` and run:
+Then connect to the `veytor` database as `talvoro_owner` and run:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO talvoro_api;
@@ -69,7 +69,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
 Apply the migrations as the owner, with the API binary's `migrate` command:
 
 ```sh
-DATABASE_URL=postgres://talvoro_owner:…@db.example.com/talvoro ats-api migrate
+DATABASE_URL=postgres://talvoro_owner:…@db.example.com/veytor ats-api migrate
 ```
 
 After the migrations, and again after any upgrade, run these statements as `talvoro_owner`. They
@@ -237,8 +237,8 @@ or runtime role bindings change.
 Run the API and the workers as `talvoro_api`, and let only the owner migrate:
 
 ```sh
-DATABASE_URL=postgres://talvoro_api:…@db.example.com/talvoro
-TALVORO_MIGRATE_ON_START=false
+DATABASE_URL=postgres://talvoro_api:…@db.example.com/veytor
+VEYTOR_MIGRATE_ON_START=false
 ```
 
 Erasure and the retention sweeper (consent and privacy spec §7.6, §7.8) only insert into the
@@ -979,7 +979,7 @@ privileges, the exact executable signatures, and the queue-operation grants
 before commit in protected-roles mode. Missing or inconsistent provisioning fails the installer.
 Check relation and column grants, default privileges, role membership and
 grants reachable through `SET ROLE`, in addition to direct privileges.
-Set `TALVORO_DATABASE_LAYOUT` explicitly to `protected` or `single-role`
+Set `VEYTOR_DATABASE_LAYOUT` explicitly to `protected` or `single-role`
 in every serving deployment. In protected mode, provide an expected
 installation ID from deployment configuration and compare it with the
 installer's database-local binding, using the actual deployed identities.
@@ -1953,13 +1953,13 @@ separate runtime, registry owner, and maintenance roles.
 ## Connections
 
 One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
-`TALVORO_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
+`VEYTOR_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
 theirs while idle (two notification listeners for each of the 7 jobs, and an advisory lock and a
 listener for each of the 3 scheduled jobs' schedulers), and use the other 10 for the jobs that
 run, so they have their own pool and never take a connection the API's requests need. The
-workers' pool does not follow `TALVORO_DB_MAX_CONNECTIONS`.
+workers' pool does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `TALVORO_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers

@@ -14,7 +14,6 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::Principal;
 use crate::auth::portal::PortalContext;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
@@ -202,7 +201,8 @@ pub async fn staff_erasure(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require(OrgPermission::PrivacyManage)?;
     confirmed(&request)?;
-    let Principal::User { user_id, .. } = scope.ctx.principal;
+    // `privacy.manage` is users-only, so a key never reaches this line.
+    let user_id = scope.ctx.user_id().ok_or(ApiError::Forbidden)?;
     let receipt = state
         .erasure
         .erase(

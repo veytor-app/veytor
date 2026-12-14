@@ -2,7 +2,7 @@ How {organization_name} handles your personal data
 ---
 Hello,
 
-{organization_name} ({business_unit_name}) added you as a candidate in Talvoro, its applicant tracking system. The privacy notice below explains what is processed, why, for how long, and your rights.
+{organization_name} ({business_unit_name}) added you as a candidate in Veytor, its applicant tracking system. The privacy notice below explains what is processed, why, for how long, and your rights.
 
 {notice}
 

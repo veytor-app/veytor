@@ -11,7 +11,7 @@
 
 A job description says "strong backend skills" and the match score has little to work with. A hiring manager knows exactly what good looks like: the two engineers already doing the job well. Today that knowledge stays in their head, or it reaches the ATS as a pasted resume, with the person's name, age, school, and photo, which then shapes the search for "more people like them". That is how bias gets copied.
 
-Talvoro lets a hiring manager anchor a job to one to three **reference profiles**: the resume of a current high performer (an internal profile), or a written description of the ideal person (a model profile). Before any AI sees a reference profile, a deterministic pipeline in Talvoro removes the person's name, contact details, age, gender markers, photo, and, where the Country Pack says so, the schools they attended. A person checks the anonymized text and can remove more. Only then does the AI read it, to infer the skills and domain criteria the references share. A recruiter sees every inferred criterion with how many references support it, chooses which ones to use and how much they weigh, and submits them; a second person approves. Only that approval changes how candidates are scored: the job's target criteria gain the approved ones, explanations are generated again, and the job's ranking is recomputed, with a before-and-after view of every move.
+Veytor lets a hiring manager anchor a job to one to three **reference profiles**: the resume of a current high performer (an internal profile), or a written description of the ideal person (a model profile). Before any AI sees a reference profile, a deterministic pipeline in Veytor removes the person's name, contact details, age, gender markers, photo, and, where the Country Pack says so, the schools they attended. A person checks the anonymized text and can remove more. Only then does the AI read it, to infer the skills and domain criteria the references share. A recruiter sees every inferred criterion with how many references support it, chooses which ones to use and how much they weigh, and submits them; a second person approves. Only that approval changes how candidates are scored: the job's target criteria gain the approved ones, explanations are generated again, and the job's ranking is recomputed, with a before-and-after view of every move.
 
 This epic delivers:
 
@@ -648,7 +648,7 @@ Already on `main`: the LLM gateway with `complete`, `embed`, labelled untrusted 
 Beyond the epic's acceptance criteria; none of these is a slice of this epic.
 
 - A preview of the re-ranking on the approval screen, before approving.
-- Selecting a hired Talvoro candidate's resume as an internal reference profile (with that candidate's consent).
+- Selecting a hired Veytor candidate's resume as an internal reference profile (with that candidate's consent).
 - A near-duplicate check of an upload against candidate resumes (the same text after normalization, or a high similarity), beyond the exact-file bar.
 - Name recognition in free text without the uploader's terms, and gender carried by grammar.
 - A notice to the reference person, and per-organization settings for the institution rule.
@@ -669,7 +669,7 @@ Added to `GLOSSARY.md` by this spec's pull request, in a new "Job calibration" s
 - **Anonymization pipeline**: the deterministic rules that remove a reference profile's personal data before it is stored, embedded, or read by an AI.
 - **Applicant resume bar**: the upload check that refuses a reference profile whose bytes are an exact copy of a resume the organization stores for a candidate; a deterrent, backed by the uploader's attestation.
 - **Redaction term**: a word the uploader gives to be removed from a reference profile, such as the person's name. Required for every profile except a model profile attested to describe no real person. It is never stored.
-- **Anonymized text**: a reference profile's text after the anonymization pipeline and any manual redactions; the only form of a reference profile Talvoro keeps or sends to a provider.
+- **Anonymized text**: a reference profile's text after the anonymization pipeline and any manual redactions; the only form of a reference profile Veytor keeps or sends to a provider.
 - **Placeholder**: the marker (`[name]`, `[contact]`, `[education]`, and so on) that replaces a removed span in anonymized text.
 - **Reference embeddings**: the embeddings of the skills and domains extracted from a reference profile.
 - **Inferred criterion**: a skill or domain criterion proposed from the reference profiles, with its support.

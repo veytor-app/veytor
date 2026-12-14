@@ -197,6 +197,36 @@ fn a_phrase_starting_with_a_number_is_found_for_the_digits_of_every_script() {
     }
 }
 
+/// A word that holds the mixed-script wildcard finds the phrases whose first word agrees with
+/// it on every other letter, at the same length: the wildcard works in the first word too.
+#[test]
+fn a_phrase_starting_with_a_wildcard_first_word_is_found() {
+    let rules = parse(
+        PackId("x"),
+        &files(
+            RULES,
+            "# header\nx.sex.only\tmen only\nx.sex.only\twomen only\nx.sex.only\tmust be male\n",
+        ),
+        None,
+    );
+    let starts = |word: &str| {
+        rules
+            .phrases_starting_with(JobLanguage::EnUs, word)
+            .map(|phrase| match &phrase.tokens[0] {
+                PhraseToken::Word(first) => first.as_str(),
+                PhraseToken::Number => "{number}",
+                PhraseToken::End => "{end}",
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(starts("m\u{FFFD}n"), ["men"]);
+    assert_eq!(starts("\u{FFFD}ust"), ["must"]);
+    assert_eq!(starts("m\u{FFFD}\u{FFFD}"), ["men"]);
+    assert_eq!(starts("\u{FFFD}n"), Vec::<&str>::new());
+    assert_eq!(starts("\u{FFFD}en"), ["men"]);
+    assert_eq!(starts("men"), ["men"]);
+}
+
 #[test]
 #[should_panic(expected = "listed twice")]
 fn a_duplicate_rule_fails() {
@@ -262,6 +292,62 @@ fn a_phrase_without_a_word_fails() {
     parse(
         PackId("x"),
         &files(RULES, "# h\nx.sex.only\t{number} - !\n"),
+        None,
+    );
+}
+
+/// ADR 0005 section 7: a phrase may end with `{end}`; the token is loaded like `{number}`.
+#[test]
+fn an_end_anchor_at_the_end_of_a_phrase_parses() {
+    let rules = parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\tare you a parent {end}\n"),
+        None,
+    );
+    let phrases = rules.phrases(JobLanguage::EnUs);
+    assert_eq!(
+        phrases[0].tokens,
+        [
+            PhraseToken::Word("are".into()),
+            PhraseToken::Word("you".into()),
+            PhraseToken::Word("a".into()),
+            PhraseToken::Word("parent".into()),
+            PhraseToken::End,
+        ]
+    );
+    assert_eq!(
+        rules
+            .phrases_starting_with(JobLanguage::EnUs, "are")
+            .count(),
+        1
+    );
+}
+
+/// ADR 0005 section 7, loading: `{end}` as the only token fails.
+#[test]
+#[should_panic(expected = "is the only token")]
+fn an_end_anchor_as_the_only_token_fails() {
+    parse(PackId("x"), &files(RULES, "# h\nx.sex.only\t{end}\n"), None);
+}
+
+/// ADR 0005 section 7, loading: `{end}` twice fails.
+#[test]
+#[should_panic(expected = "twice")]
+fn an_end_anchor_twice_fails() {
+    parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\tmen {end} {end}\n"),
+        None,
+    );
+}
+
+/// ADR 0005 section 7, loading: `{end}` before the last token fails.
+#[test]
+#[should_panic(expected = "not the last token")]
+fn an_end_anchor_before_the_last_token_fails() {
+    parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\t{end} men only\n"),
         None,
     );
 }

@@ -67,7 +67,7 @@ pub struct ApiKeyGrantBody {
 }
 
 /// The grant as the API shows it.
-fn grant_body(grant: StoredGrant) -> ApiKeyGrantBody {
+pub(crate) fn grant_body(grant: StoredGrant) -> ApiKeyGrantBody {
     let role = match grant.role {
         GrantRole::Admin => ApiKeyRoleName::Admin,
         GrantRole::Unit(BusinessUnitRole::Recruiter) => ApiKeyRoleName::Recruiter,
@@ -353,9 +353,11 @@ pub async fn create_api_key(
     let (Some(name), Some(grant), Some(expires_at)) = (name, grant, expires_at) else {
         return Err(ApiError::Validation(errors));
     };
+    // `api_keys.manage` is users-only, so only a session reaches the write.
+    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
     let result = api_keys::issue(
         &state.pool,
-        ctx.session(),
+        &session,
         IssueRequest {
             name: &name,
             grant,
@@ -372,7 +374,7 @@ pub async fn create_api_key(
             event = "api_key.created",
             outcome = "success",
             organization_id = %ctx.organization_id,
-            user_id = %ctx.session().user_id,
+            user_id = %session.user_id,
             api_key_id = %issued.key.id,
             grant = issued.key.grant.role.as_str(),
             business_unit_id = ?issued.key.grant.business_unit_id,
@@ -459,9 +461,11 @@ pub async fn revoke_api_key(
         .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     ctx.require(OrgPermission::ApiKeysManage)?;
+    // `api_keys.manage` is users-only, so only a session reaches the write.
+    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
     let result = api_keys::revoke(
         &state.pool,
-        ctx.session(),
+        &session,
         id,
         Guard {
             clock: state.clock.as_ref(),
@@ -474,7 +478,7 @@ pub async fn revoke_api_key(
             event = "api_key.revoked",
             outcome = "success",
             organization_id = %ctx.organization_id,
-            user_id = %ctx.session().user_id,
+            user_id = %session.user_id,
             api_key_id = %id,
             trace_id = trace_id(&request_id),
             "security event"

@@ -4,7 +4,7 @@ status: proposed
 
 # Consent guard, append-only records, the AI audit hash chain, the privacy portal, and erasure
 
-Talvoro promises that no AI touches a candidate's data without that candidate's own opt-in, and that every AI evaluation leaves a record that cannot be changed without detection. The same candidate may ask at any time for every copy of their personal data to be erased. These promises pull against each other: an append-only, hash-chained log must survive erasure, and the AI Act asks deployers to keep the logs of high-risk systems, while GDPR and LGPD ask them to erase personal data on request.
+Veytor promises that no AI touches a candidate's data without that candidate's own opt-in, and that every AI evaluation leaves a record that cannot be changed without detection. The same candidate may ask at any time for every copy of their personal data to be erased. These promises pull against each other: an append-only, hash-chained log must survive erasure, and the AI Act asks deployers to keep the logs of high-risk systems, while GDPR and LGPD ask them to erase personal data on request.
 
 This ADR decides how the consent guard is enforced, how append-only tables are protected, how the AI audit chain is built and verified, how candidates sign in to the privacy portal, and how erasure and the retention sweeper work. `docs/specs/consent-privacy-and-ai-audit.md` owns product behaviour and follows this ADR on these contracts. It builds on ADR 0003: tenant isolation, `TenantTx` and `SystemTx`, token storage, the `Origin` check, and `Extensions` apply unchanged.
 
@@ -125,7 +125,7 @@ The chained row keeps what the AI Act's record-keeping asks for and holds no per
 - **Separation.** `AuthContext` reads only `__Host-talvoro_session` and `Authorization: Bearer`; `PortalContext` reads only `__Host-talvoro_portal` and refuses a request that carries a Bearer key. Every `/v1/portal/*` route takes `PortalContext`, and no other route does. So a portal session cannot reach a staff handler and a staff session cannot reach a portal handler, whichever cookies the browser holds. The spec's test checks this over every operation in the OpenAPI document.
 - **Cookie:** `__Host-talvoro_portal`, with the staff cookie's attributes (`HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`).
 - **CSRF:** the existing `Origin` check covers every unsafe portal request, because none carries a Bearer key. The link token travels in the request body; the page reads it from the URL fragment, so it reaches no server log.
-- **Evidence.** `EmailSender` sends each link with a Message-ID that Talvoro generates and stores on the link. The session copies it, and each consent row the session writes stores it as `evidence_message_id`. A session opened by a one-time code copies instead the evidence ID that Talvoro minted for that one candidate and that proof, a random value that is never shared by two candidates and whose only link to the challenge is an erasable row (ADR 0010 sections 5 and 7); the challenge has no `message_id` column.
+- **Evidence.** `EmailSender` sends each link with a Message-ID that Veytor generates and stores on the link. The session copies it, and each consent row the session writes stores it as `evidence_message_id`. A session opened by a one-time code copies instead the evidence ID that Veytor minted for that one candidate and that proof, a random value that is never shared by two candidates and whose only link to the challenge is an erasable row (ADR 0010 sections 5 and 7); the challenge has no `message_id` column.
 - **Throttling** reuses the PostgreSQL fixed-window counters of ADR 0003 §2 with their own key prefix, and the same client IP rule.
 - **Recent sign-in** for erasure compares the session's `created_at` with the injectable clock.
 
@@ -161,7 +161,7 @@ The database change, the list of objects to delete, and the job that deletes the
 
 - The job's payload is `{ organization_id, erasure_request_id }`: no object key, no PII. It reads its rows, calls `ObjectStore::delete_permanently` for each (deleting a missing object counts as done), and deletes each row once its object is gone. Underway retries failures. The sweeper re-enqueues the job for any organization whose `object_deletions` rows are older than one day, so a lost job cannot leave an object behind.
 - Object keys contain no PII (spec §4), so the outbox holds none.
-- Until the job runs, a deleted object can still exist for seconds. Signed URLs issued earlier expire within one hour (ATS-000). The receipt is issued at the commit, because from then on Talvoro no longer reads that data.
+- Until the job runs, a deleted object can still exist for seconds. Signed URLs issued earlier expire within one hour (ATS-000). The receipt is issued at the commit, because from then on Veytor no longer reads that data.
 
 **Legal hold.** Under a hold, erasure in one transaction locks the row, writes the `withdrawn` rows, and records the request as `scheduled` with `execute_after`. The sweeper runs the steps above on that date.
 

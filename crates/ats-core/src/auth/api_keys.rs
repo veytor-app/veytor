@@ -9,6 +9,13 @@
 //! So every key matches `tlv_[a-z2-7]{16}_[a-z2-7]{52}`. The full key is shown once, at
 //! creation; only the SHA-256 of the secret's bytes is stored.
 //!
+//! [`resolve`] is the system-scope lookup of ADR 0003 §1 for Bearer authentication: it finds
+//! the row by its key ID, compares the secret hashes in constant time, and refuses a revoked,
+//! expired, or out-of-contract (§5.5) key, writing nothing. [`record_use`] records an accepted
+//! key's use at most once per minute: the `UPDATE` predicate is rechecked by PostgreSQL after
+//! a concurrent update, so exactly one request writes in each one-minute window and the time
+//! never moves backwards.
+//!
 //! [`issue`] and [`revoke`] are the two key writes. Each runs in one guarded transaction
 //! ([`TenantTx::begin_guarded`]) that takes, in this order, the organization row
 //! (`FOR NO KEY UPDATE`), for a revocation the target key's row (`FOR UPDATE`), the caller's
@@ -16,7 +23,7 @@
 //! after the last lock and decides on those rows, never on the permissions the request was
 //! authenticated with: a session that a reset, a password change, a deactivation, or a sign-out
 //! ended, or a caller demoted while the request was in flight, never leaves a stored key or a
-//! revocation behind (ADR 0007 §1). No key authenticates yet: Bearer authentication is S8a2.
+//! revocation behind (ADR 0007 §1).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -25,17 +32,18 @@ use std::time::Duration;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
+use subtle::ConstantTimeEq;
 
 use crate::ai::Clock;
 use crate::auth::permissions::{ApiKeyGrant, BusinessUnitRole, OrgPermission, Permissions};
 use crate::auth::sessions::SessionPrincipal;
 use crate::auth::{OrgRole, UserStatus};
 use crate::db::DbError;
-use crate::ids::{ApiKeyId, BusinessUnitId};
+use crate::ids::{ApiKeyId, BusinessUnitId, OrganizationId, UserId};
 use crate::repo;
 use crate::repo::api_keys::{ApiKey, NewApiKey};
-use crate::tenancy::TenantTx;
+use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// The fixed prefix of every key, so secret scanners and log redaction recognize one.
 pub const PREFIX: &str = "tlv_";
@@ -327,10 +335,7 @@ async fn recheck_caller(
     let Some(session) = session else {
         return Err(KeyWriteError::Unauthenticated);
     };
-    if session.user_id != caller.user_id
-        || now >= session.idle_expires_at
-        || now >= session.absolute_expires_at
-    {
+    if session.user_id != caller.user_id || session.revoked_or_expired(now) {
         return Err(KeyWriteError::Unauthenticated);
     }
     let role = standing.org_role.ok_or(KeyWriteError::Unauthenticated)?;
@@ -344,6 +349,116 @@ async fn recheck_caller(
 /// is organization-wide, so business unit memberships never grant it.
 fn holds_key_management(role: OrgRole) -> bool {
     Permissions::for_user(role, &BTreeMap::new()).has(OrgPermission::ApiKeysManage)
+}
+
+/// An authenticated API key: who the caller is and the scope to open tenant transactions
+/// with. `created_by` is audit metadata only: the key never acts as its creator (§7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiKeyPrincipal {
+    pub scope: TenantScope,
+    pub api_key_id: ApiKeyId,
+    pub grant: ApiKeyGrant,
+    pub created_by: UserId,
+}
+
+impl ApiKeyPrincipal {
+    pub fn organization_id(&self) -> OrganizationId {
+        self.scope.organization_id()
+    }
+}
+
+/// Whether the stored secret hash equals the presented one, compared in constant time
+/// (ADR 0003 §4): `ct_eq` rejects a length mismatch without an early exit on the bytes.
+fn secret_matches(stored: &[u8], presented: &[u8; 32]) -> bool {
+    bool::from(stored.ct_eq(presented.as_slice()))
+}
+
+const FIND: &str = "\
+SELECT id, organization_id, secret_hash, grant_role, business_unit_id, created_by,
+       (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
+       revoked_at IS NOT NULL AS revoked
+FROM api_keys
+WHERE key_id = $1";
+
+/// Records a use of an accepted key, at most once per minute (spec §5.5, item 11). The
+/// predicate names the stored `last_used_at`: a concurrent update commits first and the
+/// rechecked predicate then refuses the second write, and a request whose time is older
+/// than the stored one writes nothing, so the value never moves backwards.
+const TOUCH: &str = "\
+UPDATE api_keys SET last_used_at = to_timestamp($3::float8 / 1000000)
+WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL
+  AND (last_used_at IS NULL
+       OR last_used_at <= to_timestamp($3::float8 / 1000000) - interval '60 seconds')";
+
+/// System scope: the principal of `presented` (the value of an `Authorization: Bearer`
+/// header), if it is a well-formed key whose row exists, whose secret matches, that is
+/// neither revoked nor expired at `now`, and whose stored grant §5.5 allows. Every other
+/// case is `None`, so invalid, revoked, expired, and out-of-contract keys get the same
+/// `401`. This lookup writes nothing: usage is recorded only after the request accepts the
+/// principal ([`record_use`]), never here.
+pub async fn resolve(
+    pool: &PgPool,
+    presented: &str,
+    now: Timestamp,
+) -> Result<Option<ApiKeyPrincipal>, DbError> {
+    let Some(token) = ApiKeyToken::parse(presented) else {
+        return Ok(None);
+    };
+    let mut tx = SystemTx::begin(pool).await?;
+    let row = sqlx::query(FIND)
+        .bind(token.key_id())
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.commit().await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let stored: Vec<u8> = row.try_get("secret_hash")?;
+    let revoked: bool = row.try_get("revoked")?;
+    let expires_at: Option<i64> = row.try_get("expires_at")?;
+    let expired = expires_at.is_some_and(|at| now >= crate::repo::from_micros(at));
+    if revoked || expired || !secret_matches(&stored, &token.secret_hash()) {
+        return Ok(None);
+    }
+    let role: String = row.try_get("grant_role")?;
+    let Some(role) = GrantRole::parse(&role) else {
+        return Ok(None);
+    };
+    let Some(grant) = StoredGrant {
+        role,
+        business_unit_id: row
+            .try_get::<Option<uuid::Uuid>, _>("business_unit_id")?
+            .map(BusinessUnitId::from_uuid),
+    }
+    .supported() else {
+        return Ok(None);
+    };
+    Ok(Some(ApiKeyPrincipal {
+        scope: TenantScope::new(OrganizationId::from_uuid(row.try_get("organization_id")?)),
+        api_key_id: ApiKeyId::from_uuid(row.try_get("id")?),
+        grant,
+        created_by: UserId::from_uuid(row.try_get("created_by")?),
+    }))
+}
+
+/// Records a use of the accepted `key` at `now`, at most once per minute (§5.5). Called
+/// only after authentication accepted the key as the request's principal (§7.1 step 4):
+/// never for a key a request's `Origin` check or authentication rejected, and never for a
+/// key a public route ignored.
+pub async fn record_use(
+    pool: &PgPool,
+    key: &ApiKeyPrincipal,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let mut tx = TenantTx::begin(pool, &key.scope).await?;
+    sqlx::query(TOUCH)
+        .bind(key.organization_id().as_uuid())
+        .bind(key.api_key_id.as_uuid())
+        .bind(crate::repo::micros(now))
+        .execute(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Creates a key for `caller`, whose session the request resolved (spec §7.7, ADR 0007 §1).
@@ -457,6 +572,21 @@ mod tests {
             assert_eq!(parsed.key_id(), token.key_id());
         }
         assert!(ApiKeyToken::generate().secret_hash() != ApiKeyToken::generate().secret_hash());
+    }
+
+    #[test]
+    fn secret_matches_rejects_a_wrong_length_stored_hash() {
+        let presented = [7u8; 32];
+        assert!(secret_matches(&presented, &presented));
+        // 288 exceeds 32 by 256, which truncates to zero as `u8`: a length check
+        // folded into a `u8` would accept this stored hash on its first 32 bytes.
+        let mut stored = vec![7u8; 288];
+        assert!(!secret_matches(&stored, &presented));
+        stored.truncate(31);
+        assert!(!secret_matches(&stored, &presented));
+        let mut other = presented;
+        other[0] = 8;
+        assert!(!secret_matches(&other, &presented));
     }
 
     #[test]
