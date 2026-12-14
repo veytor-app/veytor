@@ -103,7 +103,9 @@ function CreateApiKeyForm({
   // unknown-outcome state, and a create that resolves afterwards is discarded.
   const openedFor = useRef(getIdentityEpoch());
   const onDoneRef = useRef(onDone);
-  onDoneRef.current = onDone;
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
   useEffect(
     () =>
       subscribeIdentityEpoch(() => {
