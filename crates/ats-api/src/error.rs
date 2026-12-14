@@ -294,7 +294,7 @@ impl ApiError {
 impl From<DbError> for ApiError {
     fn from(err: DbError) -> Self {
         match err {
-            DbError::Unavailable(_) => Self::service_unavailable(err),
+            DbError::Unavailable(_) | DbError::BudgetExceeded => Self::service_unavailable(err),
             // A guarded write maps its own timeout with its configured `lock_timeout`; this is
             // the default for any other path.
             DbError::LockTimeout => {

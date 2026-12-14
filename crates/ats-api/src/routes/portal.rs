@@ -657,7 +657,9 @@ pub async fn create_portal_session(
 
 fn after_link_consumed(err: DbError) -> ApiError {
     match err {
-        DbError::Unavailable(_) | DbError::LockTimeout => ApiError::PortalLinkConsumed(err),
+        DbError::Unavailable(_) | DbError::LockTimeout | DbError::BudgetExceeded => {
+            ApiError::PortalLinkConsumed(err)
+        }
         err => err.into(),
     }
 }
