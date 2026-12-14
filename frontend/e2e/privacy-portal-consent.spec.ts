@@ -577,6 +577,8 @@ test.describe("Privacy portal consent", () => {
     await useOwnClientAddress(page);
     const sessionsUrl = apiUrl(app, "v1/portal/sessions");
     const { link } = await freshPortalLink(app, account);
+    // Opening the app first applies the project's locale, which a full page load keeps.
+    await openRequestPage(app, account.organizationSlug);
 
     // The API rolled sign-in back and did nothing: the link is still good.
     let refusals = 1;
@@ -586,7 +588,7 @@ test.describe("Privacy portal consent", () => {
     app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
     await page.goto(link.toString());
     await expect(page.getByTestId("privacy-open-error")).toContainText(app.t("privacy.open.failed"));
-    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [sessionsUrl] });
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
     await screenshot(page, `privacy-open-retry-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     expect(await answerTo(page, "POST", sessionsUrl, () => page.getByTestId("privacy-open-retry").click())).toBe(200);
@@ -602,6 +604,7 @@ test.describe("Privacy portal consent", () => {
     await useOwnClientAddress(page);
     const sessionsUrl = apiUrl(app, "v1/portal/sessions");
     const { link, email } = await freshPortalLink(app, account);
+    await openRequestPage(app, account.organizationSlug);
 
     await page.route(sessionsUrl, (route) => route.fulfill(problem503("portal-link-consumed", "Portal Link Consumed")));
     app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
@@ -611,7 +614,7 @@ test.describe("Privacy portal consent", () => {
     await expect(consumed).toContainText(app.t("privacy.request.linkConsumedDescription"));
     await expect(page.getByTestId("privacy-open-retry")).toHaveCount(0);
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
-    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [sessionsUrl] });
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
     await screenshot(page, `privacy-link-consumed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     await requestLink(app, account.organizationSlug, email);
