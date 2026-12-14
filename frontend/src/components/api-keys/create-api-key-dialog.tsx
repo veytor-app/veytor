@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -30,6 +30,7 @@ import {
 } from "@/lib/api-keys";
 import { isTranslationKey } from "@/lib/i18n";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
+import { getIdentityEpoch, subscribeIdentityEpoch } from "@/lib/session";
 
 import { apiKeyGeneralError } from "./api-key-errors";
 import { type ApiKeyFormInput, apiKeySchema, emptyApiKeyForm } from "./api-key-schema";
@@ -97,6 +98,22 @@ function CreateApiKeyForm({
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // The signed-in identity this form was opened for. When the session moves to another account
+  // (changed in a second tab), the form closes at once, which drops the reveal and the
+  // unknown-outcome state, and a create that resolves afterwards is discarded.
+  const openedFor = useRef(getIdentityEpoch());
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  useEffect(
+    () =>
+      subscribeIdentityEpoch(() => {
+        if (getIdentityEpoch() !== openedFor.current) {
+          onDoneRef.current();
+        }
+      }),
+    [],
+  );
+
   const form = useForm<ApiKeyFormInput, unknown, ApiKeyFormValues>({
     resolver: zodResolver(apiKeySchema),
     defaultValues: emptyApiKeyForm(defaultUnitId),
@@ -114,6 +131,9 @@ function CreateApiKeyForm({
     // drops the (key-free) mutation entry as soon as this form unmounts.
     mutationFn: (values: ApiKeyFormValues) =>
       createApiKey(queryClient, createApiKeyBody(values), (key) => {
+        if (getIdentityEpoch() !== openedFor.current) {
+          return;
+        }
         setCreatedKey(key);
         onDismissalLockedChange(true);
       }),
