@@ -13,6 +13,8 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
 /// SQLSTATE `lock_not_available`: PostgreSQL's answer when `lock_timeout` passes.
 pub const LOCK_NOT_AVAILABLE: &str = "55P03";
+/// SQLSTATE of a statement that passed its `statement_timeout`.
+pub const QUERY_CANCELED: &str = "57014";
 
 /// Database failures. `Display` never includes driver text, host names, or credentials; the
 /// driver error stays reachable through `source()` for the server log.
@@ -31,7 +33,8 @@ pub enum DbError {
     /// The database has an applied migration that differs from (or is missing in) the embedded set.
     #[error("applied migration {version} does not match the embedded migrations")]
     Diverged { version: i64 },
-    /// A lock was not granted within the transaction's `lock_timeout` (SQLSTATE `55P03`). The
+    /// A lock was not granted within the transaction's `lock_timeout` (SQLSTATE `55P03`), or a
+    /// statement passed the portal's transaction budget (`57014`). The
     /// transaction is rolled back and wrote nothing; the request may be retried (ADR 0007 §1).
     #[error("a lock was not granted in time")]
     LockTimeout,
@@ -50,7 +53,12 @@ impl From<sqlx::Error> for DbError {
             | sqlx::Error::WorkerCrashed => Self::Unavailable(err),
             // The job queue's migrator reports through `sqlx::Error`.
             sqlx::Error::Migrate(migrate) => (*migrate).into(),
-            sqlx::Error::Database(ref db) if db.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {
+            sqlx::Error::Database(ref db)
+                if matches!(
+                    db.code().as_deref(),
+                    Some(LOCK_NOT_AVAILABLE | QUERY_CANCELED)
+                ) =>
+            {
                 Self::LockTimeout
             }
             other => Self::Query(Box::new(other)),

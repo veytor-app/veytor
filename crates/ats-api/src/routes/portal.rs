@@ -450,6 +450,10 @@ pub async fn request_portal_link(
         )])
     })?;
     let now = state.clock.now();
+    // Admission comes before the first pool connection, also for the detached work below, so a
+    // burst of link requests cannot take the connections unrelated requests need. The answer to
+    // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
+    let admission = admit_portal_request(&state)?;
     if let Err(retry_after) = PortalLinkThrottle::new(state.pool.clone())
         .take_ip(client_ip, now)
         .await?
@@ -477,10 +481,14 @@ pub async fn request_portal_link(
     let pool = state.pool.clone();
     let slug = request.organization_slug;
     let audit_trace = audit_trace_id(&request_id);
+    let admission_gate = state.portal_admission.clone();
     // Everything that depends on the account happens after the response (decision B1).
     state.background.spawn(async move {
         let domain = message_domain(&origin);
-        let prepared = match links::request(&pool, &slug, &email, now, &domain).await {
+        let stored = links::request(&pool, &slug, &email, now, &domain).await;
+        // Email delivery runs outside the candidate-lock transaction and holds no capacity.
+        drop(admission);
+        let prepared = match stored {
             Ok(LinkRequest::OverLimit) => {
                 tracing::info!(
                     event = "portal.link.requested",
@@ -541,17 +549,22 @@ pub async fn request_portal_link(
                 );
                 continue;
             }
-            let recorded = links::record_sent(
-                &pool,
-                recipient.organization_id,
-                recipient.business_unit_id,
-                recipient.candidate_id,
-                link.link_id,
-                LinkReason::SignIn,
-                now,
-                audit_trace.clone(),
-            )
-            .await;
+            let recorded = match admission_gate.clone().try_acquire_owned() {
+                Ok(_admission) => {
+                    links::record_sent(
+                        &pool,
+                        recipient.organization_id,
+                        recipient.business_unit_id,
+                        recipient.candidate_id,
+                        link.link_id,
+                        LinkReason::SignIn,
+                        now,
+                        audit_trace.clone(),
+                    )
+                    .await
+                }
+                Err(_) => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+            };
             tracing::info!(
                 event = "portal.link.requested",
                 outcome = if recorded.is_ok() { "sent" } else { "sent_not_recorded" },

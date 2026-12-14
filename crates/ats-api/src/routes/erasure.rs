@@ -108,7 +108,7 @@ fn confirmed(request: &ErasureRequest) -> Result<(), ApiError> {
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the erasure may have been recorded. Do not resubmit blindly: retry once; `401` then means the erasure was recorded (the candidate is anonymized and the session ended) or the session expired, and a repeated request never records a second erasure or audit entry.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn portal_erasure(
@@ -148,7 +148,7 @@ pub async fn portal_erasure(
             PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
             PrivacyError::Database(error) => error.into(),
         })?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::info!(
         event = "privacy.erasure",
         status = receipt.status.as_str(),

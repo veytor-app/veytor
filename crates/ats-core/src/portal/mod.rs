@@ -137,6 +137,9 @@ impl PortalPrincipal {
     }
 }
 
+/// The longest any one statement of a portal transaction may run.
+const TRANSACTION_BUDGET: &str = "5s";
+
 /// Bounds how long the rest of the transaction on `conn` waits for a row lock, so a portal
 /// request held up by a candidate write gives up with a lock-timeout error (a retryable
 /// `503`) instead of holding its pool connection. Returns the setting it replaced. With one
@@ -154,6 +157,12 @@ pub(crate) async fn bound_candidate_lock_wait(
         .fetch_one(&mut *conn)
         .await?;
     set_lock_timeout(conn, bound).await?;
+    // The transaction budget: no statement of a portal transaction runs past it, so a stalled
+    // statement cannot hold a pool connection or the candidate lock.
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(TRANSACTION_BUDGET)
+        .execute(conn)
+        .await?;
     Ok(previous)
 }
 

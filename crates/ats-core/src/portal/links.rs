@@ -157,6 +157,12 @@ pub async fn request(
         return Ok(LinkRequest::Prepared(Vec::new()));
     };
     let mut tx = TenantTx::begin(pool, &TenantScope::new(first.organization_id)).await?;
+    // Issuance waits for a candidate lock for a bounded time only; a timeout rolls back and no
+    // link is stored. Nothing is sent from inside this transaction.
+    if let Err(err) = super::bound_candidate_lock_wait(tx.conn(), pool).await {
+        tx.rollback().await?;
+        return Err(err);
+    }
     let mut prepared = Vec::with_capacity(candidates.len());
     for recipient in candidates {
         let (token, link) = new_link(now, message_domain);
