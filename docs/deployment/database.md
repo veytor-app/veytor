@@ -1952,7 +1952,7 @@ separate runtime, registry owner, and maintenance roles.
 
 ## Portal credential migration cutover
 
-When upgrading across [`20261215000000_portal_credential_email.sql`](../../migrations/20261215000000_portal_credential_email.sql),
+When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
 schedule an API maintenance window. The migration invalidates all existing candidate portal
 links and sessions. Candidates must request a new magic link after the upgrade.
 
@@ -1986,6 +1986,19 @@ before restoring traffic.
 
 Record the API versions, migration result, and check outcomes without saving tokens or cookies.
 Keep traffic paused if any check fails.
+
+### Roll back
+
+The migration is one transaction. If `ats-api migrate` fails, the schema and every existing
+credential stay as they were: repair the cause and run it again. Keep the old release stopped
+until it succeeds, because the old release is only safe against the old schema.
+
+After the migration succeeds, the old release cannot serve the database: it stores credentials
+without the email digest, which the new schema refuses. Roll back by restoring the backup taken
+before step 2, then starting the old release. A restore brings back the credentials that
+existed at the backup, so candidates who signed in after the cutover request a new link. To
+stay on the new schema, deploy a fixed forward release instead. Candidates request a new
+magic link either way; no credential issued before the cutover works after it.
 
 ## Connections
 

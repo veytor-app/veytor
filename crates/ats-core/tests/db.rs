@@ -108,7 +108,7 @@ async fn legacy_portal_writer(
         migrations: Cow::Owned(
             db::MIGRATOR
                 .iter()
-                .filter(|migration| migration.version < 20261215000000)
+                .filter(|migration| migration.version < 20261219000000)
                 .cloned()
                 .collect(),
         ),
@@ -245,6 +245,49 @@ async fn migrating_existing_portal_credentials_revokes_them_and_accepts_new_link
         .unwrap()
         .expect("the session opened after the migration authenticates");
     assert_eq!(principal.candidate_id, candidate);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_failed_portal_credential_migration_changes_nothing_and_succeeds_when_repeated() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    let now = "2026-12-12T10:00:00Z".parse().unwrap();
+    let (_legacy, tx) = legacy_portal_writer(&pool, now).await;
+    tx.commit().await.unwrap();
+    let links = testing::snapshot(&pool, "portal_links").await;
+    let sessions = testing::snapshot(&pool, "portal_sessions").await;
+    assert_eq!((links.len(), sessions.len()), (1, 1));
+
+    // A column the migration adds already exists, so it fails after its deletes and its first
+    // ALTER: the whole migration is one transaction and rolls back.
+    sqlx::query("ALTER TABLE portal_sessions ADD COLUMN email_sha256 bytea")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(db::migrate(&pool).await.is_err(), "the migration fails");
+    assert_eq!(testing::snapshot(&pool, "portal_links").await, links);
+    assert_eq!(
+        testing::snapshot(&pool, "portal_sessions").await.len(),
+        sessions.len()
+    );
+    let bound: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'portal_links' AND column_name = 'email_sha256')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!bound, "the first ALTER rolled back with the rest");
+
+    // Repairing the cause and running again completes the cutover.
+    sqlx::query("ALTER TABLE portal_sessions DROP COLUMN email_sha256")
+        .execute(&pool)
+        .await
+        .unwrap();
+    db::migrate(&pool).await.unwrap();
+    assert!(testing::snapshot(&pool, "portal_links").await.is_empty());
+    assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
     pool.close().await;
 }
 
