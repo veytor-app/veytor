@@ -47,19 +47,47 @@ const ROLE_LABEL_KEYS: Record<CreateApiKeyRole, ParseKeys> = {
 /**
  * Creates a key (spec §11 S8b AC 1): name, grant, and optional expiry in `POST /v1/api-keys`. The
  * full key is shown once, in this dialog's reveal panel, with a copy button; it lives only in
- * this component's state, never in the query cache, browser storage, a URL, or a log, and it is
- * gone when the dialog closes.
+ * this component's state, never in the query or mutation cache, browser storage, a URL, or a
+ * log, and it is gone when the dialog closes. Dismissal is refused while the create is pending
+ * (the server may already have created the key, whose only reveal is this panel) and while the
+ * key is revealed, so the reveal can be lost neither to an interruption nor to an accidental
+ * Escape or outside click: the dialog then closes only through Cancel (while idle) or Done.
  */
 export function CreateApiKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [dismissalLocked, setDismissalLocked] = useState(false);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && dismissalLocked) {
+      return;
+    }
+    if (!nextOpen) {
+      setDismissalLocked(false);
+    }
+    onOpenChange(nextOpen);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       {/* Remount for each opening, so a revealed key never survives into the next create. */}
-      {open ? <CreateApiKeyForm key="create" onDone={() => onOpenChange(false)} /> : null}
+      {open ? (
+        <CreateApiKeyForm
+          key="create"
+          onDone={() => {
+            setDismissalLocked(false);
+            onOpenChange(false);
+          }}
+          onDismissalLockedChange={setDismissalLocked}
+        />
+      ) : null}
     </Dialog>
   );
 }
 
-function CreateApiKeyForm({ onDone }: { onDone: () => void }) {
+function CreateApiKeyForm({
+  onDone,
+  onDismissalLockedChange,
+}: {
+  onDone: () => void;
+  onDismissalLockedChange: (locked: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const me = useMe();
@@ -80,13 +108,17 @@ function CreateApiKeyForm({ onDone }: { onDone: () => void }) {
     message === undefined ? undefined : t(isTranslationKey(i18n, message) ? message : FALLBACK_FIELD_ERROR_KEY);
 
   const mutation = useMutation({
-    mutationFn: (values: ApiKeyFormValues) => createApiKey(queryClient, createApiKeyBody(values)),
-    onSuccess: (created) => {
-      setCreatedKey(created.key);
-      // The mutation's own state must not keep the full key either.
-      mutation.reset();
-    },
+    // The key is handed to this component's state inside the mutation function and the mutation
+    // resolves with nothing, so the full key never enters the mutation cache; `gcTime: 0` also
+    // drops the (key-free) mutation entry as soon as this form unmounts.
+    mutationFn: (values: ApiKeyFormValues) =>
+      createApiKey(queryClient, createApiKeyBody(values), (key) => {
+        setCreatedKey(key);
+        onDismissalLockedChange(true);
+      }),
+    gcTime: 0,
     onError: (error) => {
+      onDismissalLockedChange(false);
       if (!isApiError(error)) {
         return;
       }
@@ -115,8 +147,14 @@ function CreateApiKeyForm({ onDone }: { onDone: () => void }) {
     return t(key, { seconds: seconds ?? 0 });
   })();
 
+  // Refused while the create is pending and while the one-time key is on screen. The wrapper
+  // keeps the same lock for its own `onOpenChange`; it is raised synchronously at submit and
+  // at reveal, and released on error or by the explicit Cancel/Done actions.
+  const dismissalLocked = mutation.isPending || createdKey !== null;
+
   const onSubmit = form.handleSubmit((values) => {
     setCopied(false);
+    onDismissalLockedChange(true);
     mutation.mutate(values);
   });
 
@@ -133,7 +171,24 @@ function CreateApiKeyForm({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <DialogContent data-testid="api-key-create-dialog">
+    <DialogContent
+      data-testid="api-key-create-dialog"
+      onEscapeKeyDown={(event) => {
+        if (dismissalLocked) {
+          event.preventDefault();
+        }
+      }}
+      onPointerDownOutside={(event) => {
+        if (dismissalLocked) {
+          event.preventDefault();
+        }
+      }}
+      onInteractOutside={(event) => {
+        if (dismissalLocked) {
+          event.preventDefault();
+        }
+      }}
+    >
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>
           {createdKey !== null ? t("settings.apiKeys.created.title") : t("settings.apiKeys.form.title")}
@@ -297,7 +352,13 @@ function CreateApiKeyForm({ onDone }: { onDone: () => void }) {
           ) : null}
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onDone} data-testid="api-key-create-cancel">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={onDone}
+              data-testid="api-key-create-cancel"
+            >
               {t("settings.apiKeys.form.cancel")}
             </Button>
             <Button type="submit" disabled={mutation.isPending} data-testid="api-key-create-submit">
