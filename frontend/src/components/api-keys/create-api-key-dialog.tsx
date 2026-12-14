@@ -24,6 +24,7 @@ import {
   type CreateApiKeyRole,
   createApiKey,
   createApiKeyBody,
+  isCreateOutcomeUnknown,
   isUnitApiKeyRole,
   MAX_NAME_CHARS,
 } from "@/lib/api-keys";
@@ -133,8 +134,10 @@ function CreateApiKeyForm({
     },
   });
 
+  const outcomeUnknown = mutation.isError && isCreateOutcomeUnknown(mutation.error);
+
   const general = (() => {
-    if (!mutation.isError) {
+    if (!mutation.isError || outcomeUnknown) {
       return null;
     }
     if (
@@ -191,14 +194,37 @@ function CreateApiKeyForm({
     >
       <div className="flex flex-col gap-2 px-6 pt-6">
         <DialogTitle>
-          {createdKey !== null ? t("settings.apiKeys.created.title") : t("settings.apiKeys.form.title")}
+          {outcomeUnknown
+            ? t("settings.apiKeys.unknownOutcome.title")
+            : createdKey !== null
+              ? t("settings.apiKeys.created.title")
+              : t("settings.apiKeys.form.title")}
         </DialogTitle>
         <DialogDescription>
-          {createdKey !== null ? t("settings.apiKeys.created.description") : t("settings.apiKeys.form.description")}
+          {outcomeUnknown
+            ? t("settings.apiKeys.unknownOutcome.description")
+            : createdKey !== null
+              ? t("settings.apiKeys.created.description")
+              : t("settings.apiKeys.form.description")}
         </DialogDescription>
       </div>
 
-      {createdKey !== null ? (
+      {outcomeUnknown ? (
+        <div className="flex flex-col gap-3 px-6 pb-6" data-testid="api-key-unknown-outcome">
+          <p role="alert" className="text-destructive flex items-start gap-2 text-sm font-medium">
+            <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
+            {t("settings.apiKeys.unknownOutcome.message")}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => mutation.reset()} data-testid="api-key-unknown-back">
+              {t("settings.apiKeys.unknownOutcome.back")}
+            </Button>
+            <Button type="button" onClick={onDone} data-testid="api-key-unknown-close">
+              {t("settings.apiKeys.unknownOutcome.close")}
+            </Button>
+          </div>
+        </div>
+      ) : createdKey !== null ? (
         <div className="flex flex-col gap-3 px-6 pb-6" data-testid="api-key-created">
           <div className="flex flex-col gap-2">
             <Label htmlFor="api-key-created-value">{t("settings.apiKeys.created.apiKey")}</Label>
