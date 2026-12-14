@@ -6,7 +6,7 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, apiClient } from "./api-client";
+import { type ApiClient, apiClient, isApiError, NETWORK_ERROR_TYPE } from "./api-client";
 import type { components } from "./api-types.gen";
 
 export type ApiKey = components["schemas"]["ApiKeyBody"];
@@ -99,6 +99,22 @@ export function apiKeysQueryOptions(client: ApiClient = apiClient) {
   });
 }
 
+/** How long the create request may take before the client gives up on it, in milliseconds. */
+export const CREATE_API_KEY_DEADLINE_MS = 15_000;
+
+/**
+ * The create request got no answer (the client deadline passed, or the network failed after the
+ * request left), so the server may or may not have created the key. The list is refreshed and
+ * the caller points the user to revoke any key they did not expect before they try again.
+ */
+export class ApiKeyCreateOutcomeUnknownError extends Error {
+  override readonly name = "ApiKeyCreateOutcomeUnknownError";
+}
+
+export function isCreateOutcomeUnknown(error: unknown): error is ApiKeyCreateOutcomeUnknownError {
+  return error instanceof ApiKeyCreateOutcomeUnknownError;
+}
+
 /**
  * `POST /v1/api-keys`: creates a key, shown this once. The full key is handed to
  * `onCreatedKey` exactly once and is never returned: a caller that lets the key travel
@@ -107,14 +123,32 @@ export function apiKeysQueryOptions(client: ApiClient = apiClient) {
  * list is invalidated in the background, not awaited, so the caller can reveal the key as
  * soon as the POST succeeds. A failed background refresh is recorded on the list query's
  * own state and retried by its next fetch, so its promise is not left unhandled.
+ *
+ * The request has a client deadline. When it passes, or the network fails without an HTTP
+ * answer, the outcome is unknown: the list is refreshed and the call rejects with
+ * `ApiKeyCreateOutcomeUnknownError`.
  */
 export async function createApiKey(
   queryClient: QueryClient,
   body: CreateApiKey,
   onCreatedKey: (key: string) => void,
   client: ApiClient = apiClient,
+  deadlineMs: number = CREATE_API_KEY_DEADLINE_MS,
 ): Promise<void> {
-  const created = await client.POST("/v1/api-keys", { body });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("API key create deadline")), deadlineMs);
+  let created: CreatedApiKey;
+  try {
+    created = await client.POST("/v1/api-keys", { body, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted || (isApiError(error) && error.type === NETWORK_ERROR_TYPE)) {
+      void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
+      throw new ApiKeyCreateOutcomeUnknownError("API key create outcome unknown", { cause: error });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   onCreatedKey(created.key);
   void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
 }
