@@ -251,10 +251,7 @@ fn later_than(now: Timestamp, after: Option<Timestamp>) -> Timestamp {
 
 /// The caller's display name for an email that names its sender: a user session's. An API key's
 /// email names the organization and no person (spec §7.5).
-async fn inviter_name(
-    tx: &mut TenantTx,
-    standing: &Standing,
-) -> Result<Option<String>, ApiError> {
+async fn inviter_name(tx: &mut TenantTx, standing: &Standing) -> Result<Option<String>, ApiError> {
     if standing.is_api_key() {
         return Ok(None);
     }
@@ -275,10 +272,7 @@ struct Prepared {
     inviter_name: Option<String>,
 }
 
-async fn guarded(
-    state: &AppState,
-    ctx: &AuthContext,
-) -> Result<(TenantTx, Standing), ApiError> {
+async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Standing), ApiError> {
     let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
     repo::organizations::lock(&mut tx)
         .await
@@ -300,7 +294,14 @@ async fn create_guards(
     standing: &Standing,
     request: &CreateInvitation,
     observed: Option<Observed>,
-) -> Result<(String, BTreeMap<BusinessUnitId, BusinessUnitRole>, Option<Invitation>), ApiError> {
+) -> Result<
+    (
+        String,
+        BTreeMap<BusinessUnitId, BusinessUnitRole>,
+        Option<Invitation>,
+    ),
+    ApiError,
+> {
     let role = org_role(request.org_role);
     let resolved = if observed.is_none() {
         let resolved = resolve_memberships(tx, &request.memberships).await?;
@@ -464,11 +465,7 @@ async fn create(
 
 /// Step 2 of an issuance: builds the email of `prepared` with `token` and sends it. Each call is
 /// its own issuance, with its own idempotency key.
-async fn deliver(
-    state: &AppState,
-    prepared: &Prepared,
-    token: &LinkToken,
-) -> Result<(), ApiError> {
+async fn deliver(state: &AppState, prepared: &Prepared, token: &LinkToken) -> Result<(), ApiError> {
     let (sender, origin) = mail_setup(state)?;
     let link = token.link(origin, ACCEPT_PATH);
     let email = emails::invitation(&emails::Invitation {
@@ -875,4 +872,42 @@ pub async fn accept_invitation(
     headers.insert(SET_COOKIE, session_cookie(&accepted.token));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        /// A new row's time is strictly later than every earlier row of its address and never
+        /// earlier than the clock, whatever the clock does (spec §7.5).
+        #[test]
+        fn a_new_rows_time_is_strictly_later_than_the_newest(
+            now in 0i64..4_000_000_000_000_000,
+            newest in proptest::option::of(0i64..4_000_000_000_000_000),
+        ) {
+            let now = Timestamp::from_microsecond(now).unwrap();
+            let newest = newest.map(|at| Timestamp::from_microsecond(at).unwrap());
+            let chosen = later_than(now, newest);
+            prop_assert!(chosen.as_microsecond() >= now.as_microsecond());
+            if let Some(newest) = newest {
+                prop_assert!(chosen > newest);
+            }
+            // Whole microseconds: what the repository stores.
+            prop_assert_eq!(chosen.subsec_nanosecond() % 1_000, 0);
+        }
+    }
+
+    #[test]
+    fn a_held_clock_still_moves_each_time_forward_by_a_microsecond() {
+        let now: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+        let first = later_than(now, None);
+        let second = later_than(now, Some(first));
+        let third = later_than(now, Some(second));
+        assert_eq!(first, now);
+        assert_eq!(second.as_microsecond(), first.as_microsecond() + 1);
+        assert_eq!(third.as_microsecond(), first.as_microsecond() + 2);
+    }
 }

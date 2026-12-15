@@ -409,7 +409,8 @@ pub async fn replace_user_memberships(
     Path(raw_id): Path<String>,
     ApiJson(request): ApiJson<Vec<MembershipBody>>,
 ) -> Result<Json<UserBody>, ApiError> {
-    let result = replace_memberships(&state, &caller.0, &raw_id, request, trace_id(&request_id)).await;
+    let result =
+        replace_memberships(&state, &caller.0, &raw_id, request, trace_id(&request_id)).await;
     if credential_accepted(&result) {
         caller.record_accepted(&state).await;
     }

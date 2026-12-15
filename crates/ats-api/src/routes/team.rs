@@ -14,10 +14,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ats_core::auth::OrgRole;
-use ats_core::auth::team::{Actor, CallerError};
 use ats_core::auth::permissions::{BusinessUnitRole, NotGrantable};
-use ats_core::extensions::Edition;
+use ats_core::auth::team::{Actor, CallerError};
 use ats_core::db::DbError;
+use ats_core::extensions::Edition;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, UserId};
 use ats_core::repo;
 use ats_core::repo::business_units::BusinessUnit;
@@ -211,7 +211,8 @@ pub fn path_id(raw: &str) -> Result<Uuid, ApiError> {
 }
 
 /// The conflict of a request that lost against another write of the same address or invitation.
-pub const OVERLAP: &str = "Another request for this address or invitation committed first; repeat the operation.";
+pub const OVERLAP: &str =
+    "Another request for this address or invitation committed first; repeat the operation.";
 
 /// Maps a failed guarded step to its answer: a lost credential is `401`, a lock that was not
 /// granted in time is the retryable `503`.

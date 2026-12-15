@@ -165,10 +165,7 @@ mod tests {
         assert!(email.text_body().contains("2026-12-08 10:00"));
         assert_eq!(
             email.idempotency_key().as_str(),
-            format!(
-                "invitation.{id}.{}.{issuance_id}",
-                sent_at.as_microsecond()
-            )
+            format!("invitation.{id}.{}.{issuance_id}", sent_at.as_microsecond())
         );
         // The key is logged: it never holds the token or the address.
         assert!(!email.idempotency_key().as_str().contains("SECRET"));
