@@ -3,6 +3,7 @@
 use ats_core::auth::permissions::{OrgPermission, UnitPermission};
 use ats_core::email::OutboundEmail;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId};
+use ats_core::portal::PortalAccess;
 use ats_core::portal::emails::{self, ReviewNotification};
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
 use ats_core::privacy::requests::{
@@ -13,8 +14,8 @@ use ats_core::repo::{self, privacy_requests as store};
 use ats_core::tenancy::TenantTx;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
 use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use jiff::Timestamp;
@@ -24,7 +25,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::AuthContext;
-use crate::auth::portal::PortalContext;
+use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -245,36 +246,81 @@ fn notify(state: &AppState, id: Uuid, notification: Option<OutboundEmail>) {
     }
 }
 
+/// The `Idempotency-Key` of a portal request write: a UUID the browser generates once per
+/// submission and reuses on every retry. Without one the request gets a fresh ID and a retry
+/// is a new request, so every client that retries sends it.
+fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    let Some(value) = headers.get("idempotency-key") else {
+        return Ok(Uuid::new_v4());
+    };
+    value
+        .to_str()
+        .ok()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::new(
+                "",
+                "The Idempotency-Key header must be a UUID.",
+            )])
+        })
+}
+
 /// Open a request for human review or to dispute candidate data.
+///
+/// The `Idempotency-Key` header (a UUID, new for each submission) makes a retry safe: a request
+/// is stored once per key, with one audit entry, however many times it is sent.
 #[utoipa::path(
     post,
     path = "/v1/portal/requests",
     tag = "portal",
     operation_id = "createPortalPrivacyRequest",
     request_body = CreateReviewRequest,
+    params(("Idempotency-Key" = Option<String>, Header, format = "uuid",
+        description = "A UUID that is new for each submission and reused on every retry of it. The request is stored once per key; a replay answers `200` with it.")),
     responses(
+        (status = 200, description = "A replay: a request with this `Idempotency-Key` already exists for the candidate, and this is it. Nothing new was stored and no audit entry was written.", body = RequestEntry),
         (status = 201, description = "The new request and its deadline.", body = RequestEntry),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request must carry the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The evaluation does not belong to this candidate.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "The request is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: the `Idempotency-Key` was already used for a different request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The request is invalid, or the `Idempotency-Key` header is not a UUID.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request with the same `Idempotency-Key`. For `outcome-unknown` the connection was lost while saving: the request may exist. Retry with the same `Idempotency-Key`; it stores the request once and answers `200` with it when the first attempt had committed.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_portal_request(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
+    headers: HeaderMap,
     ApiJson(input): ApiJson<CreateReviewRequest>,
 ) -> Result<Response, ApiError> {
+    let ctx = session.admit(&state).await?;
+    let key = idempotency_key(&headers)?;
     let kind = RequestKind::from(input.kind);
     let unit = ctx.principal.business_unit_id;
     let candidate_id = ctx.principal.candidate_id;
     let evaluation = input.ai_audit_entry_id.map(AiAuditEntryId::from_uuid);
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
         .await?
         .filter(|candidate| !candidate.is_anonymized())
         .ok_or(ApiError::Unauthenticated)?;
+    // The candidate is locked, so a replay and its first attempt cannot interleave: a request
+    // stored under the candidate's key is the answer. The key is never the request's ID.
+    if let Some(stored) = store::find_by_key(&mut tx, unit, candidate_id, key).await? {
+        if stored.kind != kind
+            || stored.message.as_deref() != Some(input.message.as_str())
+            || stored.ai_audit_entry_id != evaluation
+        {
+            return Err(ApiError::Conflict {
+                detail: "The Idempotency-Key was already used for a different request.",
+            });
+        }
+        let now = state.clock.now();
+        tx.commit().await.map_err(ApiError::commit_failed)?;
+        return Ok((StatusCode::OK, no_store(RequestEntry::new(stored, now))).into_response());
+    }
     if let Some(evaluation) = evaluation {
         if kind != RequestKind::HumanReview {
             return Err(ApiError::Validation(vec![FieldError::new(
@@ -310,7 +356,7 @@ pub async fn create_portal_request(
         created_at: now,
         completed_at: None,
     };
-    store::insert(&mut tx, &request).await?;
+    store::insert_keyed(&mut tx, &request, Some(key)).await?;
     request
         .audit(
             &mut tx,
@@ -328,7 +374,7 @@ pub async fn create_portal_request(
         id,
     )
     .await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     notify(&state, id, email);
     Ok((
         StatusCode::CREATED,
@@ -348,14 +394,16 @@ pub async fn create_portal_request(
         (status = 200, description = "The request, with the answer when resolved.", body = PortalRequestDetail),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The candidate has no such request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_portal_request(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let mut tx = ctx.tenant_tx().await?;
+    let ctx = session.admit(&state).await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let mut request = store::find(
         &mut tx,
         ctx.principal.business_unit_id,

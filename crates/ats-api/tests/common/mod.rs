@@ -269,6 +269,19 @@ impl AuthApp {
         }
     }
 
+    /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
+    /// sender and background tasks.
+    pub fn router_on(&self, pool: &PgPool) -> Router {
+        router_with(
+            pool,
+            self.clock.clone(),
+            self.passwords.clone(),
+            Vec::new(),
+            self.email.clone(),
+            self.background.clone(),
+        )
+    }
+
     /// Another API instance on the same database and clock.
     pub fn second_instance(&self) -> Router {
         router_with(

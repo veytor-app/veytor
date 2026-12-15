@@ -1429,6 +1429,8 @@
       "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
+      "linkConsumedTitle": "This link was used",
+      "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
       "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue. Nothing was changed."
     },
