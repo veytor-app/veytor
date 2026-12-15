@@ -145,16 +145,20 @@ impl Fx {
         rows
     }
 
+    /// Every invitation row: ID, address, role, token hash, times, and status.
+    async fn invitations_state(&self) -> Vec<String> {
+        self.rows(
+            "SELECT concat_ws('|', id, email, org_role, encode(token_hash, 'hex'), sent_at,
+                    expires_at, accepted_at, revoked_at)
+             FROM invitations WHERE organization_id = $1 ORDER BY created_at, id",
+        )
+        .await
+    }
+
     /// Everything a refused request must leave as it was: invitation rows, users, memberships,
     /// and live sessions.
     async fn snapshot(&self) -> String {
-        let invitations = self
-            .rows(
-                "SELECT concat_ws('|', id, email, org_role, encode(token_hash, 'hex'), sent_at,
-                        expires_at, accepted_at, revoked_at)
-                 FROM invitations WHERE organization_id = $1 ORDER BY created_at, id",
-            )
-            .await;
+        let invitations = self.invitations_state().await;
         let users = self
             .rows(
                 "SELECT concat_ws('|', id, display_name, org_role, status) FROM users
@@ -197,6 +201,19 @@ impl Fx {
         (tx, pid)
     }
 
+    /// A request as the key or as the admin session.
+    async fn via(&self, via: Via, method: &str, uri: &str, body: Option<Value>) -> TestResponse {
+        match via {
+            Via::Key => self.key(method, uri, body).await,
+            Via::Admin => self.session(&self.admin_token, method, uri, body).await,
+        }
+    }
+
+    /// The token of the last email the double received.
+    fn last_token(&self) -> String {
+        self.mail.received().pop().expect("an email").token()
+    }
+
     async fn accepts(&self, token: &str) -> bool {
         team::lookup(&self.app, token).await.status == 200
     }
@@ -209,6 +226,14 @@ impl Fx {
         );
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+enum Via {
+    Key,
+    Admin,
+}
+
+const BOTH: [Via; 2] = [Via::Key, Via::Admin];
 
 fn bearer(key: &str) -> String {
     format!("Bearer {key}")
@@ -578,4 +603,140 @@ async fn a_second_owner_demotes_the_creator_and_the_key_then_renames_them() {
         .await;
     assert_eq!(renamed.status, 200, "{}", renamed.text);
     assert_eq!(renamed.json()["display_name"], "Renamed");
+}
+
+// ---------------------------------------------------------------------------------------------
+// No email under the organization lock, and a failed send changes nothing (item 14 (a), (b)).
+
+#[tokio::test]
+async fn a_failed_send_changes_nothing_and_the_previous_link_keeps_working() {
+    let fx = Fx::new("keys-failed-send").await;
+    for via in BOTH {
+        let address = fx.address(&format!("failed-{via:?}").to_lowercase());
+
+        // A creation whose send is held and then fails: nothing is stored meanwhile, and the
+        // link in the held email never works.
+        let mut held = fx.mail.hold_next();
+        let (response, ()) = tokio::join!(
+            fx.via(via, "POST", "/v1/invitations", Some(invitation_body(&address, "member"))),
+            async {
+                held.held().await;
+                assert!(fx.pending_for(&address).await.is_empty());
+                fx.is_dead(&fx.last_token()).await;
+                held.fail();
+            }
+        );
+        assert_problem(&response, 502, "upstream-failed");
+        assert!(fx.pending_for(&address).await.is_empty());
+        fx.is_dead(&fx.last_token()).await;
+
+        let created = fx
+            .via(via, "POST", "/v1/invitations", Some(invitation_body(&address, "member")))
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let id = created.json()["id"].as_str().unwrap().to_owned();
+        let first = fx.last_token();
+        let before = fx.invitations_state().await;
+
+        // A replacement and a resend that fail leave the invitation as it was.
+        fx.mail.fail_all(true);
+        let replaced = fx
+            .via(via, "POST", "/v1/invitations", Some(invitation_body(&address, "member")))
+            .await;
+        assert_problem(&replaced, 502, "upstream-failed");
+        assert_eq!(fx.invitations_state().await, before);
+        assert!(fx.accepts(&first).await);
+        fx.is_dead(&fx.last_token()).await;
+        let resent = fx
+            .via(via, "POST", &format!("/v1/invitations/{id}/resend"), None)
+            .await;
+        assert_problem(&resent, 502, "upstream-failed");
+        assert_eq!(fx.invitations_state().await, before);
+        assert!(fx.accepts(&first).await);
+        fx.is_dead(&fx.last_token()).await;
+        fx.mail.fail_all(false);
+
+        // A held resend that fails: the previous link works while it is held.
+        let resend_uri = format!("/v1/invitations/{id}/resend");
+        let mut held = fx.mail.hold_next();
+        let (response, ()) = tokio::join!(
+            fx.via(via, "POST", &resend_uri, None),
+            async {
+                held.held().await;
+                assert!(fx.accepts(&first).await);
+                fx.is_dead(&fx.last_token()).await;
+                held.fail();
+            }
+        );
+        assert_problem(&response, 502, "upstream-failed");
+        assert_eq!(fx.invitations_state().await, before);
+    }
+    // No success event for any failed send: only the two creations that worked.
+    assert_eq!(event_lines(&fx, "team.invitation.sent").len(), 2);
+    assert!(event_lines(&fx, "team.invitation.resent").is_empty());
+}
+
+#[tokio::test]
+async fn no_email_is_sent_under_the_organization_lock() {
+    let fx = Fx::new("keys-no-lock-send").await;
+    let member = fx.member("member").await;
+    for via in BOTH {
+        for resend in [false, true] {
+            let held_address = fx.address(&format!("held-{via:?}-{resend}").to_lowercase());
+            let held_uri = if resend {
+                // An invitation to resend; its creation email is delivered at once.
+                let created = fx
+                    .via(via, "POST", "/v1/invitations", Some(invitation_body(&held_address, "member")))
+                    .await;
+                assert_eq!(created.status, 201, "{}", created.text);
+                format!("/v1/invitations/{}/resend", created.json()["id"].as_str().unwrap())
+            } else {
+                "/v1/invitations".to_owned()
+            };
+            let held_body = (!resend).then(|| invitation_body(&held_address, "member"));
+            let mut held = fx.mail.hold_next();
+            let (held_response, ()) = tokio::join!(
+                fx.via(via, "POST", &held_uri, held_body),
+                async {
+                    held.held().await;
+                    // Each of these completes while the first email is held.
+                    let renamed = fx
+                        .session(
+                            &fx.org.owner_token,
+                            "PATCH",
+                            &format!("/v1/users/{member}"),
+                            Some(json!({ "display_name": format!("Name {via:?} {resend}") })),
+                        )
+                        .await;
+                    assert_eq!(renamed.status, 200, "{}", renamed.text);
+                    let other = fx.address(&format!("other-{via:?}-{resend}").to_lowercase());
+                    let sibling = fx
+                        .via(via, "POST", "/v1/invitations", Some(invitation_body(&other, "member")))
+                        .await;
+                    assert_eq!(sibling.status, 201, "{}", sibling.text);
+                    let reset = common::team::public_post(
+                        &fx.app,
+                        "/v1/auth/password-reset",
+                        json!({ "organization_slug": fx.slug, "email": fx.address("member") }),
+                    )
+                    .await;
+                    assert_eq!(reset.status, 202, "{}", reset.text);
+                    fx.app.background.idle().await;
+                    assert!(
+                        fx.mail
+                            .received()
+                            .iter()
+                            .any(|mail| mail.subject == "Reset your Veytor password"),
+                        "the reset email reaches the double while the invitation email is held"
+                    );
+                    held.deliver();
+                }
+            );
+            assert!(
+                held_response.status == 201 || held_response.status == 200,
+                "{}",
+                held_response.text
+            );
+        }
+    }
 }
