@@ -20,6 +20,9 @@ permissions:
 # The tests connect as `talvoro_app`, a role without SUPERUSER and BYPASSRLS, so every test runs
 # under row-level security (ADR 0003 §1, Board decision 1a); DATABASE_ALLOW_RLS_BYPASS is never
 # set. The service's superuser `veytor` is used only by the setup step that creates that role.
+# `talvoro_app` has CREATEROLE so a test can create its own uniquely named login roles (for example
+# a migration owner and a restricted API role) and drop them at the end. On PostgreSQL 17 it can
+# administer only the roles it created, and cannot give them SUPERUSER, BYPASSRLS or REPLICATION.
 env:
   DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
   TEST_DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
@@ -142,7 +145,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
             -c 'CREATE EXTENSION IF NOT EXISTS vector' \
-            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB" \
+            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
