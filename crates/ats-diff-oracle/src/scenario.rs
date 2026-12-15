@@ -13,7 +13,7 @@
 use std::fmt::Write as _;
 
 use reqwest::Method;
-use reqwest::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use serde_json::{Value, json};
 
 use crate::normalize::Normalizer;
@@ -32,6 +32,8 @@ enum As<'a> {
     User(&'a str),
     /// The portal session cookie of a signed-in candidate.
     Portal(&'a str),
+    /// An API key in `Authorization: Bearer`.
+    Key(&'a str),
 }
 
 /// What a request carries besides its method and path.
@@ -104,6 +106,9 @@ impl Run {
             As::Portal(_) => {
                 let _ = writeln!(self.out, "> cookie: portal");
             }
+            As::Key(_) => {
+                let _ = writeln!(self.out, "> authorization: Bearer <api-key>");
+            }
             As::Anonymous => {}
         }
         if request.without_origin {
@@ -126,6 +131,9 @@ impl Run {
             }
             As::Portal(cookie) => {
                 builder = builder.header(COOKIE, format!("__Host-talvoro_portal={cookie}"));
+            }
+            As::Key(key) => {
+                builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
             }
             As::Anonymous => {}
         }
@@ -776,6 +784,7 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(portal_candidate.status, 201, "{}", portal_candidate.body);
     until_more_than(&email, before).await;
+    let notice_token = last_link_token(&email);
     let before = email.sent().len();
     run.call(
         "the candidate asks for a privacy portal link",
@@ -911,6 +920,40 @@ pub async fn run(binary: &Binary) -> String {
             .await;
         assert_eq!(decided.status, 200, "{}", decided.body);
     }
+    let corrected = run
+        .call(
+            "the owner corrects the candidate's email address",
+            owner,
+            Method::PATCH,
+            &format!("/v1/business-units/{engineering}/candidates/{candidate_id}"),
+            Request::json(json!({ "email": "paula.corrected@candidates.example" })),
+        )
+        .await;
+    assert_eq!(corrected.status, 200, "{}", corrected.body);
+    let refused = run
+        .call(
+            "the ended portal session is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/me",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    let refused = run
+        .call(
+            "the ended portal link is refused",
+            As::Anonymous,
+            Method::POST,
+            "/v1/portal/sessions",
+            Request {
+                body: Some(json!({ "token": notice_token })),
+                shown_body: Some(json!({ "token": "<portal-token>" })),
+                without_origin: false,
+            },
+        )
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
     run.call(
         "the candidate signs out of the privacy portal",
         portal,
@@ -949,6 +992,53 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(issued_key.status, 201);
+
+    // Bearer authentication (ATS-001 S8a2): the organization-wide key reads `GET /v1/me`
+    // and creates a business unit without an `Origin`.
+    let admin_key = run
+        .call(
+            "create an organization-wide API key",
+            owner,
+            Method::POST,
+            "/v1/api-keys",
+            Request::json(json!({
+                "name": "Parity admin key",
+                "grant": { "role": "admin" },
+            })),
+        )
+        .await;
+    assert_eq!(admin_key.status, 201, "{}", admin_key.body);
+    let admin_key = admin_key.body["key"]
+        .as_str()
+        .expect("the full key")
+        .to_owned();
+    let admin = As::Key(&admin_key);
+    let me = run
+        .call(
+            "GET /v1/me with the organization-wide API key",
+            admin,
+            Method::GET,
+            "/v1/me",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(me.status, 200, "{}", me.body);
+    let made_unit = run
+        .call(
+            "the organization-wide key creates a business unit without Origin",
+            admin,
+            Method::POST,
+            "/v1/business-units",
+            Request {
+                without_origin: true,
+                ..Request::json(json!({
+                    "name": "Acme Integrations",
+                    "country_code": "DE",
+                }))
+            },
+        )
+        .await;
+    assert_eq!(made_unit.status, 201, "{}", made_unit.body);
 
     // Stops the server.
     run.server = None;

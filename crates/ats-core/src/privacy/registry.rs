@@ -360,7 +360,7 @@ impl CandidateDataProvider for PortalSignIn {
         reference: &'a CandidateRef,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            repo::portal::erase_sign_in(tx, reference.business_unit_id, reference.candidate_id)
+            repo::portal::revoke_sign_in(tx, reference.business_unit_id, reference.candidate_id)
                 .await?;
             Ok(Vec::new())
         })

@@ -268,7 +268,7 @@ pub async fn confirm_password_reset(
     responses(
         (status = 204, description = "The password is changed; every other session of the user has ended."),
         (status = 401, description = "Unauthenticated: no session, or it expired or ended; or Invalid Credentials: the current password is wrong.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the request is authenticated by an API key, which never changes its creator's password; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `new_password.too_short`, `new_password.too_long`, `new_password.equals_email`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (
             status = 429,
@@ -287,7 +287,9 @@ pub async fn change_password(
     ApiJson(request): ApiJson<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
     let trace_id = trace_id(&request_id);
-    let session = *ctx.session();
+    // Self-service writes need a user session (§7.3): an API key gets `403` and changes
+    // nothing, whoever created it.
+    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
@@ -330,8 +332,10 @@ pub async fn change_password(
     let passwords = state.passwords.clone();
     let current = Secret::new(request.current_password);
     let new_password = Secret::new(request.new_password);
+    let stored_for_verify = stored.clone();
     let (verification, hash) = tokio::task::spawn_blocking(move || {
-        let verification: Verification = passwords.verify(current.expose(), stored.as_deref());
+        let verification: Verification =
+            passwords.verify(current.expose(), stored_for_verify.as_deref());
         let hash = verification
             .matched
             .then(|| passwords.hash(new_password.expose()));
@@ -353,10 +357,41 @@ pub async fn change_password(
     let hash = hash
         .expect("hashed when the current password matched")
         .map_err(ApiError::internal)?;
+    // One guarded write: under the user row lock sign-in takes, re-read the stored hash and
+    // the status, and lock this session and read it too, before the new hash is written. A
+    // reset confirmation in flight holds the same lock, so this waits for it and then sees
+    // its hash; a deactivation or the end of this session committed since the verification
+    // is seen the same way. Any refusal answers as a wrong current password, writes nothing,
+    // and leaves the throttle reservation counted.
     let mut tx = ctx.tenant_tx().await?;
+    // The authorization lock is the first lock of this writer (ADR 0014 A1).
+    // Two sessions changing the password concurrently: the second waits here,
+    // then its rechecks below refuse it.
+    repo::authorization::lock_user(&mut tx, session.user_id).await?;
+    let locked = repo::users::lock_for_sign_in(&mut tx, session.user_id).await?;
+    let may_write = repo::users::may_change_password(stored.as_deref(), locked.as_ref())
+        && repo::sessions::lock_times(&mut tx, session.session_id)
+            .await?
+            .is_some_and(|times| times.revoked_at.is_none());
+    if !may_write {
+        tracing::info!(
+            event = "auth.password.changed",
+            outcome = "failure",
+            organization_id = %session.organization_id(),
+            user_id = %session.user_id,
+            trace_id,
+            "security event"
+        );
+        return Err(ApiError::InvalidCredentials);
+    }
     repo::users::set_password_hash(&mut tx, session.user_id, &hash).await?;
-    let sessions_ended =
-        repo::sessions::delete_for_user(&mut tx, session.user_id, Some(session.session_id)).await?;
+    let sessions_ended = repo::sessions::revoke_for_user(
+        &mut tx,
+        session.user_id,
+        Some(session.session_id),
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     throttle.succeeded(reservation).await?;
     tracing::info!(

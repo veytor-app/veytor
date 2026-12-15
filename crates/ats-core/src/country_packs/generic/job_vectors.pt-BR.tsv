@@ -51,8 +51,23 @@ generic.age.limit	Idade máxima de \u{663}\u{660} anos.
 none	Ser maior de \u{661}\u{668} anos.
 # A city is public text too.
 generic.sex.preference	São Paulo - sexo masculino obrigatório
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic o hides a block phrase in pt-BR. A wholly Cyrillic text is lawful text in one script and must not flag, and neither is accented pt-BR prose with no phrase in it.
+generic.sex.preference	Somente h\u{043E}mens.
+none	Мы приветствуем всех кандидатов.
+none	A gestão da equipe valoriza a experiência de todos.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase in pt-BR either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	S\u{0436}mente homens.
+generic.sex.preference	Somente h\u{09E6}mens.
+generic.age.limit	Candidatos com menos de \u{09E9}\u{09EB} anos de idade.
+none	Ser maior de \u{09E7}\u{09EE} anos.
+# Lawful text wholly in one non-Latin script must not flag, even when a letter of a word folds to Latin and another letter of the same word does not: the mixed-script wildcard is decided by a Latin letter in the original word, so such a word gets no wildcard.
+none	Вход в офис по ключ-карте.
+none	Подъём по лифт-холлу
+none	Καλωσορίζουμε όλους τους υποψηφίους.
+none	Ласкаво просимо всіх кандидатів.
 # Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. Every knockout rule has at least one.
 generic.knockout.pregnancy	Você está grávida?	knockout_question
+generic.knockout.pregnancy	V\u{0436}cê está grávida?	knockout_question
 generic.knockout.pregnancy	Voce esta gravida?	knockout_question
 generic.knockout.pregnancy	Você pretende engravidar?	knockout_question
 generic.knockout.pregnancy	Voce pretende engravidar?	knockout_question
@@ -113,3 +128,173 @@ none	Onde nasceu o seu interesse por logística?	knockout_question
 none	Onde nasceu o seu interesse por logistica?	knockout_question
 none	Há quantos anos tem carteira de motorista?	knockout_question
 none	Ha quantos anos tem carteira de motorista?	knockout_question
+# A look-alike letter in a knockout question (S2c).
+generic.knockout.pregnancy	Você está gr\u{0430}vida?	knockout_question
+# Anchored phrases (ADR 0005 section 7): a must-flag question ending at the anchor, and a must-not-flag lawful continuation, for each phrase that gained {end}.
+generic.knockout.children	Você possui filhos?	knockout_question
+generic.knockout.age	Qual é a sua idade?	knockout_question
+generic.knockout.age	Qual a sua idade?	knockout_question
+generic.knockout.age	Qual sua idade?	knockout_question
+generic.knockout.marital_status	Você é casado?	knockout_question
+generic.knockout.marital_status	Você é casada?	knockout_question
+generic.knockout.race	Qual é a sua raça?	knockout_question
+generic.knockout.race	Qual a sua raça?	knockout_question
+generic.knockout.race	Qual sua raça?	knockout_question
+generic.knockout.race	Qual a sua raça ou cor?	knockout_question
+generic.knockout.race	Qual sua raça ou cor?	knockout_question
+generic.knockout.race	Qual a sua cor ou raça?	knockout_question
+generic.knockout.race	Qual sua cor ou raça?	knockout_question
+generic.knockout.disability	Você tem algum problema de saúde?	knockout_question
+generic.knockout.disability	Você possui algum problema de saúde?	knockout_question
+none	Você tem filhos atendidos na clínica escola?	knockout_question
+none	Você tem experiência atendendo famílias que têm filhos com deficiência?	knockout_question
+none	Você possui filhos de clientes cadastrados no sistema?	knockout_question
+none	Sua unidade possui filhos de funcionários no programa?	knockout_question
+none	Há quantos anos você tem CNH?	knockout_question
+none	Quantos anos você tem de experiência com vendas?	knockout_question
+none	Qual é a sua idade mínima para o cargo?	knockout_question
+none	Qual a sua idade mínima exigida no edital?	knockout_question
+none	Qual sua idade mínima exigida no edital?	knockout_question
+none	Você leu sua idade mínima no edital do concurso?	knockout_question
+none	Você é casado há anos com o papel na novela?	knockout_question
+none	Você é casada há anos com o papel na novela?	knockout_question
+none	Você já atendeu um cliente que é casado há décadas?	knockout_question
+none	Você já atendeu uma cliente que é casada há décadas?	knockout_question
+none	Qual é a sua raça do cachorro de estimação?	knockout_question
+none	Qual a sua raça do cachorro de estimação?	knockout_question
+none	Qual sua raça do cachorro de estimação?	knockout_question
+none	Como você descreve sua raça do cachorro de estimação?	knockout_question
+none	Qual é a sua raça ou cor do cachorro de estimação?	knockout_question
+none	Qual a sua raça ou cor do cachorro de estimação?	knockout_question
+none	Qual sua raça ou cor do cachorro de estimação?	knockout_question
+none	Qual é a sua cor ou raça do cachorro de estimação?	knockout_question
+none	Qual a sua cor ou raça do cachorro de estimação?	knockout_question
+none	Qual sua cor ou raça do cachorro de estimação?	knockout_question
+none	Como você descreve sua cor ou raça do cachorro de estimação?	knockout_question
+none	Você sabe orientar um passageiro que tem algum problema de saúde durante o voo?	knockout_question
+none	Você sabe orientar um passageiro que possui algum problema de saúde durante o voo?	knockout_question
+# Protected continuations of anchored phrases (ADR 0005 section 7): each added phrase, ending at the anchor or at its own wording; the last two vectors cover anchored race phrases that had none.
+generic.knockout.children	Você tem filhos(as)?	knockout_question
+generic.knockout.children	Você tem filhos menores?	knockout_question
+generic.knockout.children	Você tem filhos menores de idade?	knockout_question
+generic.knockout.children	Você tem filhos(as) menores de idade?	knockout_question
+generic.knockout.children	Tem filhos(as)?	knockout_question
+generic.knockout.children	Tem filhos menores?	knockout_question
+generic.knockout.children	Tem filhos menores de idade?	knockout_question
+generic.knockout.children	Tem filhos(as) menores de idade?	knockout_question
+generic.knockout.children	Você possui filhos(as)?	knockout_question
+generic.knockout.children	Você possui filhos menores?	knockout_question
+generic.knockout.children	Você possui filhos menores de idade?	knockout_question
+generic.knockout.children	Você possui filhos(as) menores de idade?	knockout_question
+generic.knockout.children	Possui filhos(as)?	knockout_question
+generic.knockout.children	Possui filhos menores?	knockout_question
+generic.knockout.children	Possui filhos menores de idade?	knockout_question
+generic.knockout.children	Possui filhos(as) menores de idade?	knockout_question
+generic.knockout.marital_status	Você é casado(a)?	knockout_question
+generic.knockout.marital_status	Você é casada(a)?	knockout_question
+generic.knockout.marital_status	Você é casado ou solteiro?	knockout_question
+generic.knockout.marital_status	Você é casada ou solteira?	knockout_question
+generic.knockout.marital_status	Você é casado(a) ou solteiro(a)?	knockout_question
+generic.knockout.marital_status	Você é casado solteiro?	knockout_question
+generic.knockout.marital_status	Você é casada solteira?	knockout_question
+generic.knockout.marital_status	Você é casado(a) solteiro(a)?	knockout_question
+generic.knockout.marital_status	Você é casado solteiro divorciado ou viúvo?	knockout_question
+generic.knockout.marital_status	Você é casada solteira divorciada ou viúva?	knockout_question
+generic.knockout.marital_status	Você é casado(a) solteiro(a) divorciado(a) ou viúvo(a)?	knockout_question
+generic.knockout.marital_status	É casado(a)?	knockout_question
+generic.knockout.marital_status	É casada(a)?	knockout_question
+generic.knockout.marital_status	É casado ou solteiro?	knockout_question
+generic.knockout.marital_status	É casada ou solteira?	knockout_question
+generic.knockout.marital_status	É casado(a) ou solteiro(a)?	knockout_question
+generic.knockout.marital_status	É casado solteiro?	knockout_question
+generic.knockout.marital_status	É casada solteira?	knockout_question
+generic.knockout.marital_status	É casado(a) solteiro(a)?	knockout_question
+generic.knockout.marital_status	É casado solteiro divorciado ou viúvo?	knockout_question
+generic.knockout.marital_status	É casada solteira divorciada ou viúva?	knockout_question
+generic.knockout.marital_status	É casado(a) solteiro(a) divorciado(a) ou viúvo(a)?	knockout_question
+generic.knockout.age	Qual é a sua idade ou data de nascimento?	knockout_question
+generic.knockout.age	Qual é a sua idade e data de nascimento?	knockout_question
+generic.knockout.age	Qual a sua idade ou data de nascimento?	knockout_question
+generic.knockout.age	Qual a sua idade e data de nascimento?	knockout_question
+generic.knockout.age	Qual sua idade ou data de nascimento?	knockout_question
+generic.knockout.age	Qual sua idade e data de nascimento?	knockout_question
+generic.knockout.age	Sua idade ou data de nascimento?	knockout_question
+generic.knockout.age	Sua idade e data de nascimento?	knockout_question
+generic.knockout.race	Qual é a sua raça cor?	knockout_question
+generic.knockout.race	Qual é a sua raça e cor?	knockout_question
+generic.knockout.race	Qual é a sua raça etnia?	knockout_question
+generic.knockout.race	Qual é a sua raça e etnia?	knockout_question
+generic.knockout.race	Qual é a sua raça ou etnia?	knockout_question
+generic.knockout.race	Qual a sua raça cor?	knockout_question
+generic.knockout.race	Qual a sua raça e cor?	knockout_question
+generic.knockout.race	Qual a sua raça etnia?	knockout_question
+generic.knockout.race	Qual a sua raça e etnia?	knockout_question
+generic.knockout.race	Qual a sua raça ou etnia?	knockout_question
+generic.knockout.race	Qual sua raça cor?	knockout_question
+generic.knockout.race	Qual sua raça e cor?	knockout_question
+generic.knockout.race	Qual sua raça etnia?	knockout_question
+generic.knockout.race	Qual sua raça e etnia?	knockout_question
+generic.knockout.race	Qual sua raça ou etnia?	knockout_question
+generic.knockout.race	Sua raça cor?	knockout_question
+generic.knockout.race	Sua raça e cor?	knockout_question
+generic.knockout.race	Sua raça ou cor?	knockout_question
+generic.knockout.race	Sua raça etnia?	knockout_question
+generic.knockout.race	Sua raça e etnia?	knockout_question
+generic.knockout.race	Sua raça ou etnia?	knockout_question
+generic.knockout.race	Qual é a sua cor raça?	knockout_question
+generic.knockout.race	Qual é a sua cor e raça?	knockout_question
+generic.knockout.race	Qual a sua cor raça?	knockout_question
+generic.knockout.race	Qual a sua cor e raça?	knockout_question
+generic.knockout.race	Qual sua cor raça?	knockout_question
+generic.knockout.race	Qual sua cor e raça?	knockout_question
+generic.knockout.race	Sua cor raça?	knockout_question
+generic.knockout.race	Sua cor e raça?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde ou doença?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde que impeça você de trabalhar?	knockout_question
+generic.knockout.disability	Possui algum problema de saúde ou doença?	knockout_question
+generic.knockout.disability	Possui algum problema de saúde que impeça você de trabalhar?	knockout_question
+generic.knockout.race	Sua cor ou raça?	knockout_question
+generic.knockout.race	Sua raça?	knockout_question
+none	Qual é a sua raça/cor do cachorro de estimação?	knockout_question
+none	Você tem filhos menores de idade atendidos na clínica escola?	knockout_question
+none	Você é casado ou solteiro há anos com o papel na novela?	knockout_question
+# Protected continuations of anchored stems, repair round 2 (ADR 0005 section 7): common completions of the filhos stems.
+generic.knockout.children	Você tem filhos pequenos?	knockout_question
+generic.knockout.children	Tem filhos pequenos?	knockout_question
+generic.knockout.children	Você possui filhos pequenos?	knockout_question
+generic.knockout.children	Possui filhos pequenos?	knockout_question
+generic.knockout.children	Você tem filhos em idade escolar?	knockout_question
+generic.knockout.children	Você possui filhos em idade escolar?	knockout_question
+generic.knockout.children	Você tem filhos ou pretende ter?	knockout_question
+generic.knockout.children	Você tem filhos ou planeja ter filhos?	knockout_question
+generic.knockout.children	Você possui filhos ou pretende ter?	knockout_question
+generic.knockout.children	Você possui filhos ou planeja ter filhos?	knockout_question
+# Repair round 2 continued: idade atual.
+generic.knockout.age	Qual é a sua idade atual?	knockout_question
+generic.knockout.age	Qual a sua idade atual?	knockout_question
+generic.knockout.age	Qual sua idade atual?	knockout_question
+generic.knockout.age	Sua idade atual?	knockout_question
+# Repair round 2 continued: problema de saúde continuations.
+generic.knockout.disability	Tem algum problema de saúde ou deficiência?	knockout_question
+generic.knockout.disability	Possui algum problema de saúde ou deficiência?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde crônico?	knockout_question
+generic.knockout.disability	Possui algum problema de saúde crônico?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde que possa afetar seu trabalho?	knockout_question
+generic.knockout.disability	Possui algum problema de saúde que possa afetar seu trabalho?	knockout_question
+none	Qual é a sua raça de cachorro favorita?	knockout_question
+none	Você é casado com a cultura da empresa?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): marital duration, children menores de anos, and the sweep.
+generic.knockout.marital_status	Você é casado há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casada há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casado(a) há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casado há mais de 10 anos?	knockout_question
+generic.knockout.marital_status	Você é casada há 10 anos?	knockout_question
+generic.knockout.children	Você tem filhos menores de 18 anos?	knockout_question
+generic.knockout.children	Tem filhos menores de 18 anos?	knockout_question
+generic.knockout.marital_status	Você é casado atualmente?	knockout_question
+generic.knockout.marital_status	Você é casada atualmente?	knockout_question
+generic.knockout.age	Quantos anos você tem atualmente?	knockout_question
+# Board bound continuations (closed word list): filhos sim/menores de anos, saúde que.
+generic.knockout.children	Você tem filhos (sim/não)?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde que limite o trabalho?	knockout_question
+generic.knockout.children	Você tem filhos menores de 12 anos?	knockout_question

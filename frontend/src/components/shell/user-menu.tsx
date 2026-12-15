@@ -39,7 +39,8 @@ export function UserMenu() {
     onSuccess: () => navigate({ to: "/auth/sign-in" }),
   });
 
-  if (!me) {
+  // The app signs in with a session, so `user` is set; only an API key's `Me` has none.
+  if (!me?.user) {
     return null;
   }
   const { user, organization } = me;

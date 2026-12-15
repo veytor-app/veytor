@@ -433,33 +433,33 @@ mod tests {
 
     #[test]
     fn email_from_accepts_a_bare_address_or_a_named_one() {
-        let bare = Mailbox::parse_from(" no-reply@talvoro.test ").unwrap();
-        assert_eq!(bare.address(), "no-reply@talvoro.test");
+        let bare = Mailbox::parse_from(" no-reply@veytor.test ").unwrap();
+        assert_eq!(bare.address(), "no-reply@veytor.test");
         assert_eq!(bare.display_name(), None);
-        let named = Mailbox::parse_from("Talvoro <no-reply@talvoro.test>").unwrap();
-        assert_eq!(named.address(), "no-reply@talvoro.test");
-        assert_eq!(named.display_name(), Some("Talvoro"));
-        let quoted = Mailbox::parse_from("\"Talvoro, Inc.\" <no-reply@talvoro.test>").unwrap();
-        assert_eq!(quoted.display_name(), Some("Talvoro, Inc."));
-        assert_eq!(quoted.domain(), "talvoro.test");
-        assert!(Mailbox::parse_from("Talvoro no-reply@talvoro.test>").is_err());
+        let named = Mailbox::parse_from("Veytor <no-reply@veytor.test>").unwrap();
+        assert_eq!(named.address(), "no-reply@veytor.test");
+        assert_eq!(named.display_name(), Some("Veytor"));
+        let quoted = Mailbox::parse_from("\"Veytor, Inc.\" <no-reply@veytor.test>").unwrap();
+        assert_eq!(quoted.display_name(), Some("Veytor, Inc."));
+        assert_eq!(quoted.domain(), "veytor.test");
+        assert!(Mailbox::parse_from("Veytor no-reply@veytor.test>").is_err());
         assert!(Mailbox::parse_from("<>").is_err());
     }
 
     #[test]
     fn message_ids_are_unique_and_in_the_sender_domain() {
-        let from = Mailbox::new("no-reply@talvoro.test").unwrap();
+        let from = Mailbox::new("no-reply@veytor.test").unwrap();
         let a = new_message_id(&from);
         let b = new_message_id(&from);
         assert_ne!(a, b);
-        assert!(a.ends_with("@talvoro.test"), "{a}");
+        assert!(a.ends_with("@veytor.test"), "{a}");
         assert!(a.bytes().all(|b| b.is_ascii_graphic()) && !a.contains(['<', '>']));
         assert!(is_valid_message_id(&a), "{a}");
     }
 
     #[test]
     fn a_preset_message_id_is_used_and_validated() {
-        let from = Mailbox::new("no-reply@talvoro.test").unwrap();
+        let from = Mailbox::new("no-reply@veytor.test").unwrap();
         let email = || {
             OutboundEmail::new(
                 vec![Mailbox::new("ana@example.com").unwrap()],

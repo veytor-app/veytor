@@ -1,6 +1,6 @@
-//! Talvoro Enterprise Edition modules (Commercial License — see crates/ats-ee/LICENSE).
+//! Veytor Enterprise Edition modules (Commercial License — see crates/ats-ee/LICENSE).
 //!
-//! The `talvoro-ee` binary composes these modules with the Community crates. No Community crate
+//! The `veytor-ee` binary composes these modules with the Community crates. No Community crate
 //! depends on this one (ADR 0003 §5).
 
 pub mod pii;
@@ -28,7 +28,7 @@ mod tests {
         assert_eq!(extensions.edition, Edition::Enterprise);
         assert_eq!(
             extensions.edition.product_name(),
-            "Talvoro Enterprise Edition"
+            "Veytor Enterprise Edition"
         );
         assert_eq!(
             format!("{:?}", extensions.pii_masker),

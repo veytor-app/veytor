@@ -47,7 +47,9 @@ pub struct SweepReport {
 /// System scope: the organizations that have due work at `now`, in ID order. A grant past its
 /// expiry that is still its pair's latest row, a scheduled erasure past its hold, a candidate past
 /// their retention date without a live `talent_pool` grant, or an erasure's outbox row written
-/// and due more than a day ago.
+/// and due more than a day ago. A grant with a null `expires_at` has no expiry and is live, as
+/// in Rust (`ConsentState::of`); granted `talent_pool` rows cannot have one (their expiry is
+/// required by the schema), so there the null case does not occur.
 pub async fn organizations_due(
     pool: &PgPool,
     now: Timestamp,
@@ -61,7 +63,7 @@ WHERE EXISTS (
         SELECT 1 FROM privacy_consents pool
         WHERE pool.organization_id = c.organization_id AND pool.candidate_id = c.id
           AND pool.purpose = 'talent_pool' AND pool.action = 'granted'
-          AND pool.expires_at > to_timestamp($1::float8 / 1000000)
+          AND (pool.expires_at IS NULL OR pool.expires_at > to_timestamp($1::float8 / 1000000))
           AND NOT EXISTS (
             SELECT 1 FROM privacy_consents later
             WHERE later.organization_id = pool.organization_id

@@ -626,7 +626,7 @@ exit 0
 <   "org_role": "member",
 <   "sent_at": "<timestamp>"
 < }
-email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
+email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 
 ## 14. pending invitations
 
@@ -1591,22 +1591,22 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "interview_recording": {
 <       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
-<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Talvoro, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.talvoro.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.talvoro.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
+<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
-<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     }
 <   },
@@ -1663,22 +1663,22 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "interview_recording": {
 <       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
-<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Talvoro, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.talvoro.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.talvoro.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
+<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
-<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     }
 <   },
@@ -1959,7 +1959,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "locale": "en-US",
 <       "pack": "us",
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "occurred_at": "<timestamp>",
@@ -1992,7 +1992,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "locale": "en-US",
 <       "pack": "us",
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "occurred_at": "<timestamp>",
@@ -2003,14 +2003,84 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "withdrawn"
 < }
 
-## 59. the candidate signs out of the privacy portal
+## 59. the owner corrects the candidate's email address
+
+> PATCH /v1/business-units/<id-9>/candidates/<id-31>
+> cookie: session
+> {
+>   "email": "paula.corrected@candidates.example"
+> }
+< 200 application/json
+< {
+<   "anonymized_at": null,
+<   "business_unit_id": "<id-9>",
+<   "consents": {
+<     "ai_scoring": {
+<       "expires_at": null,
+<       "since": "<timestamp>",
+<       "status": "withdrawn"
+<     },
+<     "interview_recording": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "talent_pool": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     }
+<   },
+<   "country_code": null,
+<   "created_at": "<timestamp>",
+<   "email": "paula.corrected@candidates.example",
+<   "full_name": "Paula Portal",
+<   "id": "<id-31>",
+<   "last_activity_at": "<timestamp>",
+<   "locale": "en-US",
+<   "masked_fields": [],
+<   "phone": null,
+<   "retention_until": "<timestamp>"
+< }
+
+## 60. the ended portal session is refused
+
+> GET /v1/portal/me
+> cookie: portal
+< 401 application/problem+json
+< {
+<   "detail": "Sign in to continue. The session is missing, expired, or no longer valid.",
+<   "instance": "/v1/portal/me",
+<   "status": 401,
+<   "title": "Unauthenticated",
+<   "trace_id": "<id-37>",
+<   "type": "urn:talvoro:problem:unauthenticated"
+< }
+
+## 61. the ended portal link is refused
+
+> POST /v1/portal/sessions
+> {
+>   "token": "<portal-token>"
+> }
+< 400 application/problem+json
+< {
+<   "detail": "The link is not valid. It may have expired, been used, or been replaced by a newer one.",
+<   "instance": "/v1/portal/sessions",
+<   "status": 400,
+<   "title": "Invalid Token",
+<   "trace_id": "<id-38>",
+<   "type": "urn:talvoro:problem:invalid-token"
+< }
+
+## 62. the candidate signs out of the privacy portal
 
 > DELETE /v1/portal/sessions/current
 > cookie: portal
 < 204 -
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 60. the owner erases the candidate
+## 63. the owner erases the candidate
 
 > POST /v1/business-units/<id-9>/candidates/<id-31>/erasure
 > cookie: session
@@ -2020,11 +2090,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-37>",
+<   "request_id": "<id-39>",
 <   "status": "scheduled"
 < }
 
-## 61. erasing the candidate again returns the same receipt
+## 64. erasing the candidate again returns the same receipt
 
 > POST /v1/business-units/<id-9>/candidates/<id-31>/erasure
 > cookie: session
@@ -2034,11 +2104,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-37>",
+<   "request_id": "<id-39>",
 <   "status": "scheduled"
 < }
 
-## 62. create an API key
+## 65. create an API key
 
 > POST /v1/api-keys
 > cookie: session
@@ -2060,10 +2130,161 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": "<id-6>",
 <       "role": "recruiter"
 <     },
-<     "id": "<id-38>",
+<     "id": "<id-40>",
 <     "last_used_at": null,
 <     "name": "Edition parity",
 <     "revoked_at": null
 <   },
 <   "key": "<api-key>"
+< }
+
+## 66. create an organization-wide API key
+
+> POST /v1/api-keys
+> cookie: session
+> {
+>   "grant": {
+>     "role": "admin"
+>   },
+>   "name": "Parity admin key"
+> }
+< 201 application/json
+< {
+<   "api_key": {
+<     "created_at": "<timestamp>",
+<     "created_by": "<id-7>",
+<     "display_prefix": "<api-key>",
+<     "expires_at": null,
+<     "grant": {
+<       "business_unit_id": null,
+<       "role": "admin"
+<     },
+<     "id": "<id-41>",
+<     "last_used_at": null,
+<     "name": "Parity admin key",
+<     "revoked_at": null
+<   },
+<   "key": "<api-key>"
+< }
+
+## 67. GET /v1/me with the organization-wide API key
+
+> GET /v1/me
+> authorization: Bearer <api-key>
+< 200 application/json
+< {
+<   "api_key": {
+<     "display_prefix": "<api-key>",
+<     "grant": {
+<       "business_unit_id": null,
+<       "role": "admin"
+<     },
+<     "id": "<id-41>",
+<     "name": "Parity admin key"
+<   },
+<   "business_units": [
+<     {
+<       "archived": false,
+<       "country_code": "BR",
+<       "currency_code": "BRL",
+<       "distance_unit": "km",
+<       "id": "<id-8>",
+<       "is_external_client": true,
+<       "name": "Acme Client Agency Brazil",
+<       "role": null
+<     },
+<     {
+<       "archived": false,
+<       "country_code": "US",
+<       "currency_code": "USD",
+<       "distance_unit": "mi",
+<       "id": "<id-9>",
+<       "is_external_client": false,
+<       "name": "Acme Engineering",
+<       "role": null
+<     },
+<     {
+<       "archived": false,
+<       "country_code": "DE",
+<       "currency_code": "EUR",
+<       "distance_unit": "km",
+<       "id": "<id-6>",
+<       "is_external_client": false,
+<       "name": "Acme Recruiting",
+<       "role": null
+<     }
+<   ],
+<   "edition": "<edition>",
+<   "organization": {
+<     "id": "<id-1>",
+<     "name": "Acme Recruiting",
+<     "slug": "acme"
+<   },
+<   "permissions": {
+<     "business_units": {
+<       "<id-6>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ],
+<       "<id-8>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ],
+<       "<id-9>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ]
+<     },
+<     "organization": [
+<       "organization.read",
+<       "organization.manage",
+<       "users.read",
+<       "users.manage",
+<       "business_units.manage",
+<       "roles.read",
+<       "privacy.read"
+<     ]
+<   },
+<   "user": null
+< }
+
+## 68. the organization-wide key creates a business unit without Origin
+
+> POST /v1/business-units
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "country_code": "DE",
+>   "name": "Acme Integrations"
+> }
+< 201 application/json
+< {
+<   "archived": false,
+<   "archived_at": null,
+<   "branding_config": {},
+<   "country_code": "DE",
+<   "created_at": "<timestamp>",
+<   "currency_code": "EUR",
+<   "distance_unit": "km",
+<   "id": "<id-42>",
+<   "is_external_client": false,
+<   "name": "Acme Integrations",
+<   "privacy_contact_email": null,
+<   "retention_days": null,
+<   "tax_id": null
 < }

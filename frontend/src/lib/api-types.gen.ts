@@ -1031,7 +1031,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Open a request for human review or to dispute candidate data. */
+        /**
+         * Open a request for human review or to dispute candidate data.
+         * @description The `Idempotency-Key` header (a UUID, new for each submission) makes a retry safe: a request
+         *     is stored once per key, with one audit entry, however many times it is sent.
+         */
         post: operations["createPortalPrivacyRequest"];
         delete?: never;
         options?: never;
@@ -1314,7 +1318,7 @@ export interface components {
             /**
              * @description Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.
              *     It is not proof of what was sent, and chain verification never checks it.
-             *     comparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.
+             *     comparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.
              *     While the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.
              */
             input_digest: string;
@@ -1334,7 +1338,7 @@ export interface components {
             provider: string;
             /** @description `ai_scoring` or `interview_recording`. */
             purpose: string;
-            /** @description The request ID of the request or job that made the call, when Talvoro generated it. */
+            /** @description The request ID of the request or job that made the call, when Veytor generated it. */
             request_id?: string | null;
             /** @description SHA-256 of `prev_hash` and the entry's canonical encoding, 64 lowercase hex digits. */
             row_hash: string;
@@ -1426,7 +1430,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
             subject: components["schemas"]["AuditSubject"];
-            /** @description The request ID of the request that caused it, when Talvoro generated it. */
+            /** @description The request ID of the request that caused it, when Veytor generated it. */
             trace_id?: string | null;
         };
         /** @description A page of the trail. */
@@ -2270,15 +2274,26 @@ export interface components {
             subdivision_code?: string | null;
         };
         /**
-         * @description The signed-in user, their organization, the business units they can read, and their
-         *     permissions.
+         * @description The caller (the signed-in user, or the API key), their organization, the business units
+         *     they can read, and their permissions.
          */
         Me: {
+            /** @description The API key of a request authenticated with one; absent for a signed-in user. */
+            api_key?: components["schemas"]["MeApiKey"];
             business_units: components["schemas"]["MeBusinessUnit"][];
             edition: components["schemas"]["EditionName"];
             organization: components["schemas"]["MeOrganization"];
             permissions: components["schemas"]["MePermissions"];
-            user: components["schemas"]["MeUser"];
+            user?: null | components["schemas"]["MeUser"];
+        };
+        /** @description The API key a request authenticated with. */
+        MeApiKey: {
+            /** @description `tlv_<key_id>`: identifies the key and cannot authenticate. */
+            display_prefix: string;
+            grant: components["schemas"]["ApiKeyGrantBody"];
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description A business unit the signed-in user can read. */
         MeBusinessUnit: {
@@ -3658,7 +3673,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. */
+            /** @description Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3724,6 +3739,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header. A request with an API key never ends or clears a session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. The session is kept. */
             403: {
@@ -5554,6 +5578,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works. */
             403: {
                 headers: {
@@ -5965,7 +5998,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The signed-in user. */
+            /** @description The signed-in user, or the API key. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5974,7 +6007,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired, ended, or was revoked. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6023,7 +6056,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the request is authenticated by an API key, which never changes its creator's password; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6218,6 +6251,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     putPortalConsent: {
@@ -6308,6 +6350,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     erasePortalCandidate: {
@@ -6368,6 +6419,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the erasure may have been recorded. Do not resubmit blindly: retry once; `401` then means the erasure was recorded (the candidate is anonymized and the session ended) or the session expired, and a repeated request never records a second erasure or audit entry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     downloadPortalExport: {
@@ -6410,6 +6470,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6486,6 +6555,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: too many portal requests are in progress. Nothing was done; retry the request later. The answer does not depend on the account. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getPortalMe: {
@@ -6524,12 +6602,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     createPortalPrivacyRequest: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A UUID that is new for each submission and reused on every retry of it. The request is stored once per key; a replay answers `200` with it. */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6539,6 +6629,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description A replay: a request with this `Idempotency-Key` already exists for the candidate, and this is it. Nothing new was stored and no audit entry was written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestEntry"];
+                };
+            };
             /** @description The new request and its deadline. */
             201: {
                 headers: {
@@ -6575,7 +6674,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The request is invalid. */
+            /** @description Conflict: the `Idempotency-Key` was already used for a different request. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The request is invalid, or the `Idempotency-Key` header is not a UUID. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6586,6 +6694,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request with the same `Idempotency-Key`. For `outcome-unknown` the connection was lost while saving: the request may exist. Retry with the same `Idempotency-Key`; it stores the request once and answers `200` with it when the first attempt had committed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6636,6 +6753,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6723,6 +6849,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description No cookie is set. For urn:talvoro:problem:service-unavailable, the database confirmed a rollback: retry with the same link. For urn:talvoro:problem:portal-link-consumed, the link is spent or may be (the commit outcome is unknown, or sign-in could not finish after it): request a new link. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     deleteCurrentPortalSession: {
@@ -6754,6 +6889,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

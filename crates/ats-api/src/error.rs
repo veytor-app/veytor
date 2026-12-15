@@ -157,6 +157,14 @@ pub enum ApiError {
     /// A dependency (such as the database) is temporarily unavailable.
     #[error("service unavailable")]
     ServiceUnavailable(#[source] BoxError),
+    /// Portal sign-in spent the link before a temporary failure prevented delivery of the cookie.
+    #[error("portal link consumed")]
+    PortalLinkConsumed(#[source] DbError),
+    /// A privacy write lost its database connection while committing, so it is not known
+    /// whether it took effect. Unlike [`ApiError::ServiceUnavailable`], the client must not
+    /// resubmit blindly: it checks the outcome first (or retries with the same idempotency key).
+    #[error("commit outcome unknown")]
+    OutcomeUnknown(#[source] DbError),
     /// An external service failed.
     #[error("upstream failed")]
     UpstreamFailed(#[source] BoxError),
@@ -166,6 +174,15 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// The answer to a failed commit of a privacy write. A lost connection (`Unavailable`)
+    /// leaves the outcome unknown; any other failure is a rollback the database confirmed.
+    pub fn commit_failed(err: DbError) -> Self {
+        match err {
+            DbError::Unavailable(_) => Self::OutcomeUnknown(err),
+            err => err.into(),
+        }
+    }
+
     pub fn internal(cause: impl Into<BoxError>) -> Self {
         Self::Internal(cause.into())
     }
@@ -212,6 +229,8 @@ impl ApiError {
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
+            Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
+            Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
             Self::UpstreamFailed(_) => &UPSTREAM_FAILED,
             Self::Internal(_) => &INTERNAL_ERROR,
         }
@@ -275,7 +294,7 @@ impl ApiError {
 impl From<DbError> for ApiError {
     fn from(err: DbError) -> Self {
         match err {
-            DbError::Unavailable(_) => Self::service_unavailable(err),
+            DbError::Unavailable(_) | DbError::BudgetExceeded => Self::service_unavailable(err),
             // A guarded write maps its own timeout with its configured `lock_timeout`; this is
             // the default for any other path.
             DbError::LockTimeout => {
@@ -404,6 +423,10 @@ kinds! {
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
+    PORTAL_LINK_CONSUMED: "portal-link-consumed", SERVICE_UNAVAILABLE, "Portal Link Consumed",
+        "The link was used, but sign-in could not finish. Request a new link.";
+    OUTCOME_UNKNOWN: "outcome-unknown", SERVICE_UNAVAILABLE, "Outcome Unknown",
+        "The connection was lost while saving, so the change may or may not have been made. Check before you try again.";
     UPSTREAM_FAILED: "upstream-failed", BAD_GATEWAY, "Upstream Failed", GENERIC_5XX_DETAIL;
     INTERNAL_ERROR: "internal-error", INTERNAL_SERVER_ERROR, "Internal Error", GENERIC_5XX_DETAIL;
 }
@@ -902,6 +925,23 @@ mod tests {
         let other = ApiError::from(DbError::from(sqlx::Error::Protocol("PLANTED".into())));
         assert_eq!(other.status().as_u16(), 500);
         assert!(other.retry_after().is_none());
+    }
+
+    /// A commit that lost its connection has an unknown outcome and is never the plain,
+    /// retryable `service-unavailable`; any failure the database reported rolled back.
+    #[test]
+    fn a_lost_commit_is_an_unknown_outcome_and_a_reported_failure_is_not() {
+        let lost = ApiError::commit_failed(DbError::Unavailable(sqlx::Error::PoolClosed));
+        assert_eq!(lost.status().as_u16(), 503);
+        assert_eq!(lost.problem_type(), "urn:talvoro:problem:outcome-unknown");
+        assert!(lost.retry_after().is_none());
+        let timeout = ApiError::commit_failed(DbError::LockTimeout);
+        assert_eq!(
+            timeout.problem_type(),
+            "urn:talvoro:problem:service-unavailable"
+        );
+        let reported = ApiError::commit_failed(DbError::from(sqlx::Error::Protocol("x".into())));
+        assert_eq!(reported.status().as_u16(), 500);
     }
 
     #[test]

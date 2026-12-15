@@ -2,6 +2,7 @@
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
+use ats_core::portal::PortalAccess;
 use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::erasure::{ErasureReceipt, Requester};
 use ats_core::privacy::registry::{CandidateRef, PrivacyError};
@@ -14,8 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::Principal;
-use crate::auth::portal::PortalContext;
+use crate::auth::portal::PortalSession;
 use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -108,15 +108,18 @@ fn confirmed(request: &ErasureRequest) -> Result<(), ApiError> {
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the erasure may have been recorded. Do not resubmit blindly: retry once; `401` then means the erasure was recorded (the candidate is anonymized and the session ended) or the session expired, and a repeated request never records a second erasure or audit entry.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn portal_erasure(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
     ApiJson(request): ApiJson<ErasureRequest>,
 ) -> Result<Json<ErasureBody>, ApiError> {
+    let ctx = session.admit(&state).await?;
     confirmed(&request)?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let now = state.clock.now();
     let principal = &ctx.principal;
     if principal
@@ -126,7 +129,6 @@ pub async fn portal_erasure(
     {
         return Err(ApiError::RecentSignInRequired);
     }
-    let mut tx = ctx.tenant_tx().await?;
     let receipt = state
         .erasure
         .erase(
@@ -147,7 +149,7 @@ pub async fn portal_erasure(
             PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
             PrivacyError::Database(error) => error.into(),
         })?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::info!(
         event = "privacy.erasure",
         status = receipt.status.as_str(),
@@ -202,7 +204,8 @@ pub async fn staff_erasure(
         .ok_or(ApiError::NotFound)?;
     scope.ctx.require(OrgPermission::PrivacyManage)?;
     confirmed(&request)?;
-    let Principal::User { user_id, .. } = scope.ctx.principal;
+    // `privacy.manage` is users-only, so a key never reaches this line.
+    let user_id = scope.ctx.user_id().ok_or(ApiError::Forbidden)?;
     let receipt = state
         .erasure
         .erase(

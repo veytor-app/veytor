@@ -83,7 +83,7 @@ impl ProviderHttp {
         let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("talvoro/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| HttpClientError)?;
         Ok(Self { client, clock })
@@ -290,7 +290,7 @@ pub fn adapter_for(kind: ProviderKind, http: &ProviderHttp) -> Arc<dyn LlmProvid
 }
 
 /// The base URL each adapter uses when the configuration has none: the provider's documented
-/// endpoint. Ollama runs next to Talvoro, so its documented default is local plain HTTP.
+/// endpoint. Ollama runs next to Veytor, so its documented default is local plain HTTP.
 pub fn default_base_url(kind: ProviderKind) -> Option<&'static str> {
     match kind {
         ProviderKind::OpenAiCompatible => Some(openai::DEFAULT_BASE_URL),

@@ -1,5 +1,5 @@
 //! Bring-your-own-key credentials (Board decision D5). Keys are never stored by this epic and
-//! Talvoro never falls back to a key of its own.
+//! Veytor never falls back to a key of its own.
 
 use std::collections::HashMap;
 use std::sync::Arc;

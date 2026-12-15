@@ -6,14 +6,18 @@
 //! route does, so a portal session never reaches a staff handler and a staff session never
 //! reaches a portal handler, whatever cookies the browser holds.
 
+use std::{fmt, sync::Arc};
+
+use ats_core::ai::Clock;
 use ats_core::auth::sessions::SessionToken;
-use ats_core::portal::{self, PortalPrincipal};
+use ats_core::portal::{self, PortalAccess, PortalPrincipal};
 use ats_core::tenancy::TenantTx;
 use axum::extract::FromRequestParts;
 use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
 use sqlx::PgPool;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::app::AppState;
 use crate::error::ApiError;
@@ -50,32 +54,70 @@ pub fn portal_token(headers: &HeaderMap) -> Option<SessionToken> {
         .and_then(|(_, value)| SessionToken::from_cookie_value(value.trim()))
 }
 
-/// The signed-in candidate of a portal request, read from the portal cookie. Every portal
-/// handler that serves a signed-in candidate opens its [`TenantTx`] through it. The one
+/// The signed-in candidate of a portal request, admitted by [`PortalSession::admit`]. Every
+/// portal handler that serves a signed-in candidate opens its [`TenantTx`] through it. The one
 /// exception is sign-in, `POST /v1/portal/sessions`: the request carries no cookie yet, so it
 /// opens the transaction for the session it has just created.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PortalContext {
     pub principal: PortalPrincipal,
     pool: PgPool,
+    clock: Arc<dyn Clock>,
+    // Hold admission through the guarded handler transaction as well as authentication.
+    _admission: Arc<OwnedSemaphorePermit>,
 }
 
-impl PortalContext {
-    /// A transaction bound to the session's organization.
-    pub async fn tenant_tx(&self) -> Result<TenantTx, ApiError> {
-        Ok(TenantTx::begin(&self.pool, self.principal.scope()).await?)
+impl fmt::Debug for PortalContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PortalContext")
+            .field("principal", &self.principal)
+            .field("pool", &self.pool)
+            .finish_non_exhaustive()
     }
 }
 
-impl FromRequestParts<AppState> for PortalContext {
+impl PortalContext {
+    /// A tenant transaction that revalidates the session and holds the candidate lock.
+    pub async fn tenant_tx(&self, access: PortalAccess) -> Result<TenantTx, ApiError> {
+        self.principal
+            .begin(&self.pool, access, self.clock.as_ref())
+            .await?
+            .ok_or(ApiError::Unauthenticated)
+    }
+}
+
+/// The portal cookie of a request, read without any database work and without admission.
+///
+/// Axum runs request-parts extractors before the body extractor, so an extractor that took an
+/// admission permit would hold it while a slow client sends its body. This one only checks the
+/// request carries a portal cookie; the handler calls [`PortalSession::admit`] after its body is
+/// read, and the permit then covers authentication and the guarded transaction only.
+#[derive(Debug)]
+pub struct PortalSession {
+    token: SessionToken,
+}
+
+impl PortalSession {
+    /// Reserves admission, then authenticates the session.
+    pub async fn admit(self, state: &AppState) -> Result<PortalContext, ApiError> {
+        authenticate_token(self.token, state)
+            .await?
+            .ok_or(ApiError::Unauthenticated)
+    }
+}
+
+impl FromRequestParts<AppState> for PortalSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        optional_portal_session(&parts.headers, state)
-            .await?
+        if parts.headers.contains_key(AUTHORIZATION) {
+            return Err(ApiError::Unauthenticated);
+        }
+        portal_token(&parts.headers)
+            .map(|token| PortalSession { token })
             .ok_or(ApiError::Unauthenticated)
     }
 }
@@ -93,11 +135,31 @@ pub async fn optional_portal_session(
     let Some(token) = portal_token(headers) else {
         return Ok(None);
     };
-    let principal = portal::sessions::authenticate(&state.pool, &token, state.clock.now()).await?;
+    authenticate_token(token, state).await
+}
+
+async fn authenticate_token(
+    token: SessionToken,
+    state: &AppState,
+) -> Result<Option<PortalContext>, ApiError> {
+    let admission = admit_portal_request(state)?;
+    let principal =
+        portal::sessions::authenticate(&state.pool, &token, state.clock.as_ref()).await?;
     Ok(principal.map(|principal| PortalContext {
         principal,
         pool: state.pool.clone(),
+        clock: state.clock.clone(),
+        _admission: Arc::new(admission),
     }))
+}
+
+/// Reserves capacity for portal work before it can acquire a shared pool connection.
+pub(crate) fn admit_portal_request(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
+    state
+        .portal_admission
+        .clone()
+        .try_acquire_owned()
+        .map_err(ApiError::service_unavailable)
 }
 
 #[cfg(test)]

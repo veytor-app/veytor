@@ -119,8 +119,8 @@ describe("locale bundles", () => {
   });
 
   it("never translate brand names (i18n rule 9)", () => {
-    expect(portuguese.get("common.appName")).toBe("Talvoro");
-    expect(english.get("common.appName")).toBe("Talvoro");
+    expect(portuguese.get("common.appName")).toBe("Veytor");
+    expect(english.get("common.appName")).toBe("Veytor");
   });
 
   it("list each locale by its own name in both bundles (i18n rule 3)", () => {

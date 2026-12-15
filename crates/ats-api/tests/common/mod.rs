@@ -167,7 +167,7 @@ use ats_core::testing::{CountingPasswords, TestDatabase};
 use axum::extract::ConnectInfo;
 
 /// The public origin every auth test configures.
-pub const ORIGIN: &str = "https://ats.talvoro.test";
+pub const ORIGIN: &str = "https://ats.veytor.test";
 /// A socket peer for requests that do not care about their address.
 pub const PEER: &str = "198.51.100.7";
 
@@ -267,6 +267,19 @@ impl AuthApp {
             background,
             email,
         }
+    }
+
+    /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
+    /// sender and background tasks.
+    pub fn router_on(&self, pool: &PgPool) -> Router {
+        router_with(
+            pool,
+            self.clock.clone(),
+            self.passwords.clone(),
+            Vec::new(),
+            self.email.clone(),
+            self.background.clone(),
+        )
     }
 
     /// Another API instance on the same database and clock.

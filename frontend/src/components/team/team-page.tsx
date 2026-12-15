@@ -434,7 +434,7 @@ export function TeamPage() {
                     <UserRow
                       key={user.id}
                       user={user}
-                      isSelf={user.id === me?.user.id}
+                      isSelf={user.id === me?.user?.id}
                       manageable={canManageRole(abilities, user.org_role)}
                       unitsById={unitsById}
                       onEdit={(selected) => {

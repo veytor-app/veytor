@@ -184,12 +184,20 @@ INSERT INTO candidates (
     to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000))";
 
 const UPDATE: &str = "\
-UPDATE candidates
+WITH previous AS (
+    SELECT id, email FROM candidates
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+      AND anonymized_at IS NULL
+    FOR UPDATE
+)
+UPDATE candidates AS c
 SET full_name = $4, email = $5, phone = $6, country_code = $7, locale = $8,
     last_activity_at = to_timestamp($9::float8 / 1000000),
     retention_until = to_timestamp($10::float8 / 1000000)
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-  AND anonymized_at IS NULL";
+FROM previous
+WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = previous.id
+RETURNING sha256(convert_to(previous.email, 'UTF8'))
+    IS DISTINCT FROM sha256(convert_to(c.email, 'UTF8'))";
 
 const COUNTRIES: &str = "\
 SELECT country_code FROM candidates
@@ -328,7 +336,8 @@ pub async fn create(
 }
 
 /// Replaces every editable field of one candidate of `unit` that is not anonymized, and sets its
-/// last activity and retention date. `None` when there is no such candidate.
+/// last activity and retention date. An email change revokes the candidate's portal credentials
+/// under the same lock. Returns `None` when there is no such candidate.
 pub async fn update(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -338,7 +347,7 @@ pub async fn update(
     retention_until: Timestamp,
 ) -> Result<Option<Candidate>, WriteError> {
     let organization_id = tx.organization_id();
-    let result = sqlx::query(&tenant_sql(UPDATE))
+    let email_changed: Option<bool> = sqlx::query_scalar(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
@@ -349,10 +358,13 @@ pub async fn update(
         .bind(candidate.locale.as_str())
         .bind(micros(last_activity_at))
         .bind(micros(retention_until))
-        .execute(tx.conn())
+        .fetch_optional(tx.conn())
         .await?;
-    if result.rows_affected() == 0 {
+    let Some(email_changed) = email_changed else {
         return Ok(None);
+    };
+    if email_changed {
+        super::portal::revoke_sign_in(tx, unit, id).await?;
     }
     Ok(get(tx, unit, id).await?)
 }

@@ -70,7 +70,7 @@ impl ResendSender {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(settings.timeout)
-            .user_agent(concat!("talvoro/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| EmailError::NotConfigured)?;
         let mut authorization =
@@ -234,7 +234,7 @@ mod tests {
             base_url: ResendSettings::DEFAULT_BASE_URL.to_owned(),
             timeout: Duration::from_secs(5),
         };
-        let from = Mailbox::new("no-reply@talvoro.test").unwrap();
+        let from = Mailbox::new("no-reply@veytor.test").unwrap();
         assert_eq!(
             ResendSender::direct(&settings, from).unwrap_err(),
             EmailError::NotConfigured
