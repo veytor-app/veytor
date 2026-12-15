@@ -94,10 +94,21 @@ SELECT EXISTS (
       AND s.absolute_expires_at > to_timestamp($5::float8 / 1000000)
 )";
 
+const SESSION_EXPIRED: &str = "\
+SELECT EXISTS (
+    SELECT 1 FROM portal_sessions s
+    WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
+      AND s.candidate_id = $3 AND s.id = $4
+      AND (s.idle_expires_at <= to_timestamp($5::float8 / 1000000)
+           OR s.absolute_expires_at <= to_timestamp($5::float8 / 1000000))
+)";
+
 /// Revalidates a session in the transaction that will serve the request. Read the session in a
 /// fresh statement after locking the candidate, so a correction that committed while waiting
 /// cannot leave a deleted session visible in the lock statement's snapshot. Sample the clock
-/// after taking the lock so a session that expired while waiting is also refused.
+/// after taking the lock so a session that expired while waiting is also refused. A session
+/// that has already expired is refused before the lock is requested, with a plain read, so the
+/// request never queues on the candidate while holding its pool connection.
 pub(crate) async fn session_is_current(
     tx: &mut TenantTx,
     principal: &PortalPrincipal,
@@ -107,6 +118,17 @@ pub(crate) async fn session_is_current(
     let organization = tx.organization_id().as_uuid();
     let unit = principal.business_unit_id.as_uuid();
     let candidate = principal.candidate_id.as_uuid();
+    let expired: bool = sqlx::query_scalar(&tenant_sql(SESSION_EXPIRED))
+        .bind(organization)
+        .bind(unit)
+        .bind(candidate)
+        .bind(principal.session_id.as_uuid())
+        .bind(micros(clock.now()))
+        .fetch_one(tx.conn())
+        .await?;
+    if expired {
+        return Ok(false);
+    }
     let lock = match access {
         PortalAccess::Read => LOCK_CANDIDATE,
         PortalAccess::Write => LOCK_CANDIDATE_FOR_UPDATE,
