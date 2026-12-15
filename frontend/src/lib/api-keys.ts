@@ -115,6 +115,10 @@ export function isCreateOutcomeUnknown(error: unknown): error is ApiKeyCreateOut
   return error instanceof ApiKeyCreateOutcomeUnknownError;
 }
 
+function isKnownRejection(error: unknown): boolean {
+  return isApiError(error) && error.status >= 400;
+}
+
 /**
  * `POST /v1/api-keys`: creates a key, shown this once. The full key is handed to
  * `onCreatedKey` exactly once and is never returned: a caller that lets the key travel
@@ -141,6 +145,11 @@ export async function createApiKey(
   try {
     created = await client.POST("/v1/api-keys", { body, signal: controller.signal });
   } catch (error) {
+    // A non-2xx answer is a known rejection: the server refused the write. Keep it as it is (its
+    // status, field errors and retry hint), even when the deadline aborted the read of its body.
+    if (isKnownRejection(error)) {
+      throw error;
+    }
     if (controller.signal.aborted || (isApiError(error) && error.type === NETWORK_ERROR_TYPE)) {
       void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
       throw new ApiKeyCreateOutcomeUnknownError("API key create outcome unknown", { cause: error });
