@@ -343,3 +343,51 @@ fn password_change_documents_403_for_an_api_key_and_for_csrf() {
         PROBLEM_DETAILS_REF
     );
 }
+
+/// S8a3 item 9: the §7.5 operations state that only a user session issues or manages an
+/// `owner` or `admin` invitation or changes or ends an owner or an admin, and that an API key
+/// acts on `member` users and invitations only; resend, revoke, deactivate, and reactivate list
+/// a `403` with the Problem Details body; the membership lists state their cap.
+#[test]
+fn team_operations_document_what_an_api_key_may_do() {
+    let doc = document();
+    let operations = [
+        ("/v1/invitations", "post"),
+        ("/v1/invitations/{invitation_id}/resend", "post"),
+        ("/v1/invitations/{invitation_id}", "delete"),
+        ("/v1/users/{user_id}", "patch"),
+        ("/v1/users/{user_id}/memberships", "put"),
+        ("/v1/users/{user_id}/deactivate", "post"),
+        ("/v1/users/{user_id}/reactivate", "post"),
+    ];
+    for (path, method) in operations {
+        let operation = &doc["paths"][path][method];
+        let description = operation["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{method} {path}: {operation}"));
+        assert!(
+            description.contains("Only a user session issues or manages an `owner` or `admin`"),
+            "{method} {path}: {description}"
+        );
+        assert!(
+            description.contains("an API key acts on `member` users and `member` invitations only"),
+            "{method} {path}: {description}"
+        );
+        let forbidden = &operation["responses"]["403"];
+        assert_eq!(
+            forbidden["content"]["application/problem+json"]["schema"]["$ref"], PROBLEM_DETAILS_REF,
+            "{method} {path}"
+        );
+        let text = forbidden["description"].as_str().unwrap();
+        assert!(text.contains("users.manage"), "{method} {path}: {text}");
+        assert_eq!(
+            operation["responses"]["503"]["content"]["application/problem+json"]["schema"]["$ref"],
+            PROBLEM_DETAILS_REF,
+            "{method} {path}: a lock timeout is a documented 503"
+        );
+    }
+    assert_eq!(
+        doc["components"]["schemas"]["CreateInvitation"]["properties"]["memberships"]["maxItems"],
+        100
+    );
+}
