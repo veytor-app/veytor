@@ -464,7 +464,7 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         created_at: now(),
         expires_at: now(),
     };
-    let err = repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link).await;
+    let err = repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link, None).await;
     assert!(err.is_err(), "a link must expire after it is created");
     tx.commit().await.ok();
     let mut tx = open(w.a).await;
@@ -472,7 +472,7 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         expires_at: "2026-12-02T10:00:00Z".parse().unwrap(),
         ..link
     };
-    repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link)
+    repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link, None)
         .await
         .unwrap();
     tx.commit().await.unwrap();

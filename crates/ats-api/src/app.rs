@@ -27,6 +27,7 @@ use axum::response::Response;
 use ipnet::IpNet;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
@@ -220,6 +221,7 @@ impl Default for LayerConfig {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub(crate) portal_admission: Arc<Semaphore>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -267,6 +269,10 @@ impl AppState {
     pub fn new(pool: PgPool) -> Self {
         Self {
             erasure: Erasure::new(pool.clone()),
+            // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
+            portal_admission: Arc::new(Semaphore::new(
+                (pool.options().get_max_connections() as usize / 2).max(1),
+            )),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,

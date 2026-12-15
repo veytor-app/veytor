@@ -16,7 +16,7 @@ use ats_core::privacy::consents::ConsentAction;
 use ats_core::repo;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{self, ScoreOutcome, ScoringFeature, append_consent};
-use common::portal::{create_candidate, portal_call};
+use common::portal::{correct_email_during, create_candidate, portal_call};
 use common::team::{Org, assert_problem, error_codes, org};
 use common::{AuthApp, call};
 use jiff::{SignedDuration, Timestamp};
@@ -169,6 +169,71 @@ async fn a_portal_erasure_needs_a_recent_sign_in_and_returns_one_receipt() {
     assert_eq!(items[0]["id"], receipt["request_id"]);
     assert_eq!(items[0]["status"], "completed");
     assert_eq!(items[0]["requested_by"], "candidate");
+}
+
+#[tokio::test]
+async fn a_correction_after_authentication_leaves_the_erasure_register_unchanged() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "erase-corrected").await;
+    for country in ["BR", "US"] {
+        let id = candidate(
+            &app,
+            &org,
+            json!({
+                "full_name": "Ana Example",
+                "email": format!("previous-{}@example.com", country.to_lowercase()),
+                "country_code": country,
+            }),
+        )
+        .await;
+        let token = portal_session(&app, &org, id).await;
+        let me = portal_call(&app.router, "GET", "/v1/portal/me", &token, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let notice = &me.json()["notices"]["ai_scoring"];
+        let granted = portal_call(
+            &app.router,
+            "PUT",
+            "/v1/portal/consents/ai_scoring",
+            &token,
+            Some(json!({
+                "action": "grant",
+                "notice_version": notice["version"],
+                "notice_sha256": notice["sha256"],
+            })),
+        )
+        .await;
+        assert_eq!(granted.status, 200, "{}", granted.text);
+        let corrected = format!("corrected-{}@example.com", country.to_lowercase());
+        let request = || {
+            portal_call(
+                &app.router,
+                "POST",
+                "/v1/portal/erasure",
+                &token,
+                Some(json!({ "confirm": true })),
+            )
+        };
+        let rejected = correct_email_during(&app, &org, id, &corrected, request()).await;
+        assert_problem(&rejected, 401, "unauthenticated");
+        assert_problem(&request().await, 401, "unauthenticated");
+
+        let record = get_candidate(&app, &org, id).await;
+        assert_eq!(record["email"], corrected);
+        assert_eq!(record["full_name"], "Ana Example");
+        assert_eq!(record["consents"]["ai_scoring"]["status"], "active");
+        assert!(record["anonymized_at"].is_null());
+    }
+
+    let register = call(
+        &app.router,
+        "GET",
+        "/v1/privacy-requests?kind=erasure",
+        &org.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(register.status, 200, "{}", register.text);
+    assert_eq!(register.json()["items"], json!([]));
 }
 
 /// AC 1: staff erasure needs `privacy.manage`; under a legal hold (a US resident: one year after

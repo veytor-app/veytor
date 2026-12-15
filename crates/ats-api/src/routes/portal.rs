@@ -17,7 +17,9 @@ use std::fmt;
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
 use ats_core::country_packs::{NoticeKind, Purpose};
+use ats_core::db::DbError;
 use ats_core::ids::ConsentId;
+use ats_core::portal::PortalAccess;
 use ats_core::portal::consents::{self, ConsentError, ConsentRequest, Decision, Receipt};
 use ats_core::portal::emails::{self, PortalEmail, PortalEmailKind};
 use ats_core::portal::links::{self, LinkRequest, RedeemError};
@@ -39,7 +41,8 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::auth::portal::{
-    PortalContext, cleared_portal_cookie, optional_portal_session, portal_cookie,
+    PortalSession, admit_portal_request, cleared_portal_cookie, optional_portal_session,
+    portal_cookie,
 };
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
@@ -402,6 +405,9 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
     }
 }
 
+/// The longest the audit row of an emailed link waits for portal capacity.
+const RECORD_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Request a privacy portal link.
 ///
 /// For each candidate with this email in the organization who is not anonymized, in every
@@ -428,6 +434,7 @@ impl<S: Send + Sync> FromRequestParts<S> for NoAuthorization {
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
+        (status = 503, description = "Service Unavailable: too many portal requests are in progress. Nothing was done; retry the request later. The answer does not depend on the account.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn request_portal_link(
@@ -447,6 +454,10 @@ pub async fn request_portal_link(
         )])
     })?;
     let now = state.clock.now();
+    // Admission comes before the first pool connection, also for the detached work below, so a
+    // burst of link requests cannot take the connections unrelated requests need. The answer to
+    // "no capacity" does not depend on the account, so the uniform `202` is not weakened.
+    let admission = admit_portal_request(&state)?;
     if let Err(retry_after) = PortalLinkThrottle::new(state.pool.clone())
         .take_ip(client_ip, now)
         .await?
@@ -474,10 +485,14 @@ pub async fn request_portal_link(
     let pool = state.pool.clone();
     let slug = request.organization_slug;
     let audit_trace = audit_trace_id(&request_id);
+    let admission_gate = state.portal_admission.clone();
     // Everything that depends on the account happens after the response (decision B1).
     state.background.spawn(async move {
         let domain = message_domain(&origin);
-        let prepared = match links::request(&pool, &slug, &email, now, &domain).await {
+        let stored = links::request(&pool, &slug, &email, now, &domain).await;
+        // Email delivery runs outside the candidate-lock transaction and holds no capacity.
+        drop(admission);
+        let prepared = match stored {
             Ok(LinkRequest::OverLimit) => {
                 tracing::info!(
                     event = "portal.link.requested",
@@ -538,17 +553,29 @@ pub async fn request_portal_link(
                 );
                 continue;
             }
-            let recorded = links::record_sent(
-                &pool,
-                recipient.organization_id,
-                recipient.business_unit_id,
-                recipient.candidate_id,
-                link.link_id,
-                LinkReason::SignIn,
-                now,
-                audit_trace.clone(),
+            // The row is part of the spec (one per candidate actually emailed), so wait for
+            // capacity within a bound instead of dropping it when the gate is momentarily full.
+            let recorded = match tokio::time::timeout(
+                RECORD_ADMISSION_WAIT,
+                admission_gate.clone().acquire_owned(),
             )
-            .await;
+            .await
+            {
+                Ok(Ok(_admission)) => {
+                    links::record_sent(
+                        &pool,
+                        recipient.organization_id,
+                        recipient.business_unit_id,
+                        recipient.candidate_id,
+                        link.link_id,
+                        LinkReason::SignIn,
+                        now,
+                        audit_trace.clone(),
+                    )
+                    .await
+                }
+                _ => Err(DbError::Unavailable(sqlx::Error::PoolTimedOut)),
+            };
             tracing::info!(
                 event = "portal.link.requested",
                 outcome = if recorded.is_ok() { "sent" } else { "sent_not_recorded" },
@@ -586,6 +613,7 @@ pub async fn request_portal_link(
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The link still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "No cookie is set. For urn:talvoro:problem:service-unavailable, the database confirmed a rollback: retry with the same link. For urn:talvoro:problem:portal-link-consumed, the link is spent or may be (the commit outcome is unknown, or sign-in could not finish after it): request a new link.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_portal_session(
@@ -596,14 +624,15 @@ pub async fn create_portal_session(
 ) -> Result<Response, ApiError> {
     let trace = trace_id(&request_id).to_owned();
     let token = LinkToken::parse(&request.token).ok_or(ApiError::InvalidToken)?;
-    let now = state.clock.now();
-    let redeemed = links::redeem(&state.pool, &token, now, audit_trace_id(&request_id))
-        .await
-        .map_err(|err| match err {
-            RedeemError::InvalidToken => ApiError::InvalidToken,
-            RedeemError::CandidateAnonymized { .. } => ApiError::CandidateAnonymized,
-            RedeemError::Database(err) => err.into(),
-        })?;
+    let _admission = admit_portal_request(&state)?;
+    let redeemed = links::redeem(
+        &state.pool,
+        &token,
+        state.clock.as_ref(),
+        audit_trace_id(&request_id),
+    )
+    .await
+    .map_err(redeem_error)?;
     let principal = &redeemed.principal;
     tracing::info!(
         event = "portal.signed_in",
@@ -614,18 +643,43 @@ pub async fn create_portal_session(
         trace_id = trace,
         "security event"
     );
-    // No `PortalContext` here: the request carries no portal cookie yet, so the transaction is
-    // bound to the session `links::redeem` has just created.
-    let mut tx = ats_core::tenancy::TenantTx::begin(&state.pool, principal.scope()).await?;
-    let me = overview::overview(&mut tx, principal, now, public_origin(&state))
-        .await?
-        .ok_or(ApiError::Unauthenticated)?;
-    tx.commit().await?;
+    // The request carries no portal cookie yet. Revalidate the new session under the lock
+    // before loading the overview so a correction cannot change the email between these steps.
+    let mut tx = principal
+        .begin(&state.pool, PortalAccess::Read, state.clock.as_ref())
+        .await
+        .map_err(after_link_consumed)?
+        .ok_or(ApiError::InvalidToken)?;
+    let me = overview::overview(&mut tx, principal, state.clock.now(), public_origin(&state))
+        .await
+        .map_err(after_link_consumed)?
+        .ok_or(ApiError::InvalidToken)?;
+    tx.commit().await.map_err(after_link_consumed)?;
     let mut response = (StatusCode::OK, Json(portal_me(me))).into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(SET_COOKIE, portal_cookie(&redeemed.token));
     response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+/// The answer to a failed redemption. A failed commit may have spent the link, so the client
+/// requests a new one; only a failure before the commit leaves the link usable.
+fn redeem_error(err: RedeemError) -> ApiError {
+    match err {
+        RedeemError::InvalidToken => ApiError::InvalidToken,
+        RedeemError::CandidateAnonymized { .. } => ApiError::CandidateAnonymized,
+        RedeemError::CommitFailed(err) => ApiError::PortalLinkConsumed(err),
+        RedeemError::Database(err) => err.into(),
+    }
+}
+
+fn after_link_consumed(err: DbError) -> ApiError {
+    match err {
+        DbError::Unavailable(_) | DbError::LockTimeout | DbError::BudgetExceeded => {
+            ApiError::PortalLinkConsumed(err)
+        }
+        err => err.into(),
+    }
 }
 
 /// Sign out of the privacy portal.
@@ -645,6 +699,7 @@ pub async fn create_portal_session(
             headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_portal` cookie.")),
         ),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_current_portal_session(
@@ -685,13 +740,15 @@ pub async fn delete_current_portal_session(
     responses(
         (status = 200, description = "The signed-in candidate's overview.", body = PortalMe),
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_portal_me(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
 ) -> Result<Json<PortalMe>, ApiError> {
-    let mut tx = ctx.tenant_tx().await?;
+    let ctx = session.admit(&state).await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let me = overview::overview(
         &mut tx,
         &ctx.principal,
@@ -829,15 +886,17 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
         (status = 409, description = "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_portal_consent(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_purpose): Path<String>,
     ApiJson(request): ApiJson<ConsentDecision>,
 ) -> Result<Json<ConsentDecisionResult>, ApiError> {
+    let ctx = session.admit(&state).await?;
     let purpose = purpose(&raw_purpose)?;
     let request = ConsentRequest {
         decision: match request.action {
@@ -847,7 +906,7 @@ pub async fn put_portal_consent(
         notice_version: request.notice_version,
         notice_sha256: request.notice_sha256,
     };
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let outcome = consents::decide(
         &mut tx,
         &ctx.principal,
@@ -904,17 +963,19 @@ pub async fn put_portal_consent(
         (status = 200, description = "The receipt.", body = ConsentReceipt),
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such ledger row of the signed-in candidate.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_portal_consent_receipt(
     State(state): State<AppState>,
-    ctx: PortalContext,
+    session: PortalSession,
     Path(raw_id): Path<String>,
 ) -> Result<Json<ConsentReceipt>, ApiError> {
+    let ctx = session.admit(&state).await?;
     let id = Uuid::parse_str(&raw_id)
         .map(ConsentId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
-    let mut tx = ctx.tenant_tx().await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let receipt = consents::receipt(&mut tx, &ctx.principal, id, public_origin(&state)).await?;
     tx.commit().await?;
     Ok(Json(receipt_body(receipt.ok_or(ApiError::NotFound)?)))
@@ -992,4 +1053,21 @@ pub(crate) fn send_privacy_notice(state: &AppState, email: PrivacyNoticeEmail) {
             "privacy notice email"
         );
     });
+}
+
+#[cfg(test)]
+mod redeem_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_redemption_commit_asks_for_a_new_link() {
+        let lost = DbError::Unavailable(sqlx::Error::PoolTimedOut);
+        let err = redeem_error(RedeemError::CommitFailed(lost));
+        assert!(matches!(err, ApiError::PortalLinkConsumed(_)), "{err:?}");
+        let before_commit = redeem_error(RedeemError::Database(DbError::LockTimeout));
+        assert!(
+            !matches!(before_commit, ApiError::PortalLinkConsumed(_)),
+            "a rollback before the commit leaves the link usable"
+        );
+    }
 }
