@@ -366,7 +366,7 @@ async fn the_upgrade_keeps_every_legacy_row_and_each_request_keeps_its_own() {
 }
 
 #[tokio::test]
-async fn two_requests_keep_their_own_row_of_one_object_due_at_one_time() {
+async fn two_requests_keep_their_own_row_but_one_deletion_settles_the_deadline() {
     let (_db, pool) = migrated().await;
     let (org, _) = testing::create_organization(&pool, "two-requests").await;
     let first = erasure_request(&pool, org, "two-requests-first").await;
@@ -398,23 +398,21 @@ async fn two_requests_keep_their_own_row_of_one_object_due_at_one_time() {
         ])
     );
 
-    // Each request's job finds and deletes its own row.
+    // The first job deletes the object once and settles every row of that key and deadline,
+    // the second request's row and the standalone row included; the second job finds nothing.
     let root = tempfile::tempdir().unwrap();
     let store = local_store(root.path());
-    for request in [first, second] {
+    for (request, deleted) in [(first, 1), (second, 0)] {
         let input = DeleteObjects {
             organization_id: org.as_uuid(),
             erasure_request_id: request,
         };
         assert_eq!(
             jobs::delete_objects(&pool, Some(store.as_ref()), input).await,
-            Ok(1)
+            Ok(deleted)
         );
     }
-    assert_eq!(
-        intents_of(&pool, org).await,
-        BTreeSet::from([(shared_key(), t0(), None)])
-    );
+    assert_eq!(intents_of(&pool, org).await, BTreeSet::new());
 }
 
 #[tokio::test]
