@@ -18,6 +18,7 @@ use ats_core::auth::permissions::{
     UnitPermission,
 };
 use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken};
+use ats_core::auth::team::Caller;
 use ats_core::extensions::pii::Viewer;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
 use ats_core::privacy::audit::Actor;
@@ -269,6 +270,21 @@ impl AuthContext {
     }
 
     /// The cookie session, or `None` for an API key.
+    /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
+    /// every lock wait bounded by `lock_timeout`.
+    pub async fn guarded_tx(&self, lock_timeout: std::time::Duration) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_guarded(&self.pool, self.credential.scope(), lock_timeout).await?)
+    }
+
+    /// The credential of this request, for the writes that re-read it under the organization
+    /// lock (spec §7.5).
+    pub fn caller(&self) -> Caller {
+        match &self.credential {
+            Credential::Session(session) => Caller::Session(*session),
+            Credential::ApiKey(key) => Caller::ApiKey(*key),
+        }
+    }
+
     pub fn session(&self) -> Option<&SessionPrincipal> {
         match &self.credential {
             Credential::Session(session) => Some(session),
@@ -553,6 +569,29 @@ impl FromRequestParts<AppState> for DeferredSession {
 }
 
 impl DeferredSession {
+    /// Records that the request's credential was accepted: a key's use (at most once a minute)
+    /// or a session's activity, each in a transaction of its own that never holds the
+    /// organization lock (§7.1 step 4, ADR 0007 §1). Call it only after the final credential
+    /// check passed: a request that answers `401` there records nothing.
+    pub async fn record_accepted(&self, state: &AppState) {
+        match &self.0.credential {
+            Credential::Session(session) => {
+                let session = *session;
+                extend_accepted_session(state, &session).await;
+            }
+            Credential::ApiKey(key) => {
+                if let Err(err) = api_keys::record_use(&state.pool, key, state.clock.now()).await {
+                    tracing::warn!(
+                        error = ?crate::safe_cause::SafeCause::of(&err),
+                        organization_id = %key.organization_id(),
+                        api_key_id = %key.api_key_id,
+                        "the key's use was not recorded"
+                    );
+                }
+            }
+        }
+    }
+
     /// Writes activity after the handler's final check accepted the session. For an API
     /// key there is no session to extend. A failed extension is logged and does not change
     /// the response.

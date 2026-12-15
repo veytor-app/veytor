@@ -90,14 +90,15 @@ async fn an_invitation_email_arrives_and_accepting_it_signs_the_new_member_in() 
     assert_eq!(message.to[0].address, "rita.recruiter@example.com");
     assert_eq!(message.subject, "Join acme Inc. on Veytor");
     let token = link_token(&message.text, ACCEPT_PATH);
-    assert_eq!(
-        message.header("X-Talvoro-Idempotency-Key")[0],
-        format!(
-            "invitation.{}.{}",
-            invitation["id"].as_str().unwrap(),
-            common::start_time().as_microsecond()
-        )
+    // One key per issuance: the invitation, its send time, and a random issuance ID.
+    let key = &message.header("X-Talvoro-Idempotency-Key")[0];
+    let prefix = format!(
+        "invitation.{}.{}.",
+        invitation["id"].as_str().unwrap(),
+        common::start_time().as_microsecond()
     );
+    assert!(key.starts_with(&prefix), "{key}");
+    assert!(uuid::Uuid::parse_str(&key[prefix.len()..]).is_ok(), "{key}");
 
     // Only the token's SHA-256 is stored: no column of any table holds the token.
     let rows = testing::snapshot(&app.pool, "invitations").await;
@@ -451,8 +452,9 @@ async fn inviting_follows_the_role_rules_and_reports_every_error() {
         403,
         "forbidden",
     );
-    // A unit of another organization is not found, whoever asks.
-    for token in [&acme.owner_token, &recruiter_token] {
+    // A unit of another organization is not found for whoever may invite: a caller without
+    // `users.manage` gets `403` before any lookup (ADR 0007 §1).
+    for token in [&acme.owner_token] {
         assert_problem(
             &invite(
                 &app,

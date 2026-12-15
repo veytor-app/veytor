@@ -632,7 +632,7 @@ async fn only_a_valid_key_skips_the_origin_check_on_a_key_route() {
 }
 
 #[tokio::test]
-async fn team_operations_are_closed_to_every_key_until_s8a3() {
+async fn team_operations_refuse_keys_that_do_not_authenticate_and_mixed_credentials() {
     use ats_core::auth::permissions::BusinessUnitRole as Role;
 
     let mail = Arc::new(RecordingEmailSender::new());
@@ -672,7 +672,7 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
     expire_keys(&app);
 
     // (method, uri, body) of every §7.5 operation that needs `users.manage`, on member
-    // targets (S8a2 rule 4).
+    // targets (S8a2 rule 4; a valid key's own cases are in `team_keys.rs` since S8a3).
     let member_uri = member.to_string();
     let invitation_uri = format!("/v1/invitations/{invitation_id}");
     let unsafe_ops: Vec<(&str, String, Option<Value>)> = vec![
@@ -698,35 +698,6 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
         ("POST", format!("/v1/users/{member_uri}/deactivate"), None),
         ("POST", format!("/v1/users/{member_uri}/reactivate"), None),
     ];
-
-    // The valid admin key: `403 forbidden` with the correct `Origin` and with none.
-    for (method, uri, body) in &unsafe_ops {
-        for origin in [Some(ORIGIN), None] {
-            let response = key_send(
-                &app,
-                method,
-                uri,
-                Some(&bearer(&admin_key)),
-                None,
-                origin,
-                body.clone(),
-            )
-            .await;
-            assert_problem(&response, 403, "forbidden");
-            assert_no_set_cookie(&response);
-        }
-    }
-    let listed = key_send(
-        &app,
-        "GET",
-        "/v1/invitations",
-        Some(&bearer(&admin_key)),
-        None,
-        None,
-        None,
-    )
-    .await;
-    assert_problem(&listed, 403, "forbidden");
 
     // Each non-authenticating key of item 9 (i) and mixed credentials: `401` with the
     // correct `Origin`, `403 csrf-rejected` with a missing or foreign one (steps 2 then 3).
@@ -828,7 +799,7 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
     );
     assert!(
         mail.sent().is_empty(),
-        "no email for a closed team operation"
+        "no email for a request that does not authenticate"
     );
     let me = common::me(&app.router, &member_token).await;
     assert_eq!(me.status, 200, "{}", me.text);
