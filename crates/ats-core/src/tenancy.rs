@@ -23,6 +23,16 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::OrganizationId;
 
+// Guarded operations read credentials again after acquiring the candidate lock. The
+// second statement must see transactions committed while the lock was unavailable.
+async fn begin_read_committed(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 /// Proof that the holder authenticated as a principal of one organization. Only `ats-core`
 /// creates it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +64,20 @@ pub struct TenantTx {
 impl TenantTx {
     /// Begins a transaction and binds it to the scope's organization for its whole lifetime.
     pub async fn begin(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        Self::bind_scope(pool.begin().await?, scope).await
+    }
+
+    pub(crate) async fn begin_read_committed(
+        pool: &PgPool,
+        scope: &TenantScope,
+    ) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_committed(pool).await?, scope).await
+    }
+
+    async fn bind_scope(
+        mut tx: Transaction<'static, Postgres>,
+        scope: &TenantScope,
+    ) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
             .bind(scope.organization_id.to_string())
             .execute(&mut *tx)
@@ -104,6 +127,10 @@ impl TenantTx {
         Ok(self.tx.commit().await?)
     }
 
+    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+        Ok(self.tx.rollback().await?)
+    }
+
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
         &mut self.tx
     }
@@ -128,7 +155,14 @@ pub(crate) struct SystemTx {
 
 impl SystemTx {
     pub(crate) async fn begin(pool: &PgPool) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        Self::bind_scope(pool.begin().await?).await
+    }
+
+    pub(crate) async fn begin_read_committed(pool: &PgPool) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_committed(pool).await?).await
+    }
+
+    async fn bind_scope(mut tx: Transaction<'static, Postgres>) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
             .execute(&mut *tx)
             .await?;
@@ -137,6 +171,10 @@ impl SystemTx {
 
     pub(crate) async fn commit(self) -> Result<(), DbError> {
         Ok(self.tx.commit().await?)
+    }
+
+    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+        Ok(self.tx.rollback().await?)
     }
 
     pub(crate) fn conn(&mut self) -> &mut PgConnection {

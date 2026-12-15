@@ -16,7 +16,7 @@ use ats_core::email::RecordingEmailSender;
 use ats_core::ids::CandidateId;
 use ats_core::testing;
 use common::AuthApp;
-use common::portal::{create_candidate, portal_call};
+use common::portal::{correct_email_during, create_candidate, portal_call};
 use common::team::{Org, assert_problem, org};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -337,4 +337,21 @@ async fn every_consent_write_waits_for_the_candidate_row_first() {
     let response = write.await.unwrap();
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(p.ledger().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_consent_decision_waiting_on_the_candidate_cannot_use_a_revoked_session() {
+    let p = portal().await;
+    let notice = p.notice("ai_scoring").await;
+    let rejected = correct_email_during(
+        &p.app,
+        &p.acme,
+        p.candidate,
+        "corrected@example.com",
+        p.decide("ai_scoring", "grant", &notice),
+    )
+    .await;
+    assert_problem(&rejected, 401, "unauthenticated");
+    assert!(p.ledger().await.is_empty());
+    assert!(p.trail("consent.granted").await.is_empty());
 }

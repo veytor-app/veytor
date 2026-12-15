@@ -365,13 +365,15 @@ pub async fn insert_portal_session(
     let absolute = crate::ai::clock::add(now, crate::portal::SESSION_ABSOLUTE_TIMEOUT);
     let idle = crate::ai::clock::add(now, crate::portal::SESSION_IDLE_TIMEOUT).min(absolute);
     let mut tx = SystemTx::begin(pool).await.expect("begin");
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO portal_sessions (id, organization_id, business_unit_id, candidate_id,
              token_sha256, evidence_message_id, created_at, last_seen_at, idle_expires_at,
-             absolute_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
+             absolute_expires_at, email_sha256)
+         SELECT $1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
              to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-             to_timestamp($9::float8 / 1000000))",
+             to_timestamp($9::float8 / 1000000), sha256(convert_to(email, 'UTF8'))
+         FROM candidates
+         WHERE organization_id = $2 AND business_unit_id = $3 AND id = $4",
     )
     .bind(id.as_uuid())
     .bind(organization_id.as_uuid())
@@ -384,7 +386,9 @@ pub async fn insert_portal_session(
     .bind(micros(absolute))
     .execute(tx.conn())
     .await
-    .expect("insert portal session");
+    .expect("insert portal session")
+    .rows_affected();
+    assert_eq!(inserted, 1, "the session must have a candidate");
     tx.commit().await.expect("commit");
     (id, token)
 }
