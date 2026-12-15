@@ -335,3 +335,62 @@ async fn a_per_purpose_response_wins_over_registered_fixtures() {
         .unwrap();
     assert_eq!(draft.content.title, "Per Purpose Wins");
 }
+
+#[tokio::test]
+async fn the_salary_is_sent_in_major_units_of_the_currency() {
+    use crate::jobs::{Salary, SalaryPeriod};
+    for (code, min, max, expected, raw) in [
+        (
+            "USD",
+            9_000_000,
+            12_000_000,
+            "90000.00 to 120000.00 USD per year",
+            "9000000",
+        ),
+        (
+            "JPY",
+            5_000_000,
+            6_000_000,
+            "5000000 to 6000000 JPY per year",
+            "",
+        ),
+    ] {
+        let fake = Arc::new(FakeProvider::new());
+        register_fixtures(&fake);
+        let gateway = gateway(fake.clone());
+        let mut content = job(JobLanguage::EnUs);
+        content.currency = Currency::parse(code).unwrap();
+        content.salary = Some(Salary {
+            min_minor_units: min,
+            max_minor_units: max,
+            period: SalaryPeriod::Year,
+        });
+        draft(&gateway, &context(), &content, "brief")
+            .await
+            .unwrap();
+        let request = &fake.requests()[0];
+        let block = request
+            .content
+            .split("label=\"job_fields\"")
+            .nth(1)
+            .unwrap();
+        assert!(block.contains(expected), "{block}");
+        if !raw.is_empty() {
+            assert!(!block.contains(raw), "{block}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_instructions_name_the_english_language_and_carry_no_brief() {
+    let fake = Arc::new(FakeProvider::new());
+    register_fixtures(&fake);
+    let gateway = gateway(fake.clone());
+    let content = job(JobLanguage::EnUs);
+    draft(&gateway, &context(), &content, "Brief canary en")
+        .await
+        .unwrap();
+    let request = &fake.requests()[0];
+    assert!(request.instructions.contains("Output language: en-US"));
+    assert!(!request.instructions.contains("Brief canary en"));
+}

@@ -294,6 +294,21 @@ fn label(name: &'static str) -> Label {
 /// §7.7). Closed values (the workplace type, the contract type and its label, the location
 /// codes, the salary figures, the existing criteria's weights) ride along in `job_fields`;
 /// every free text has its own block.
+/// Renders an amount in minor units as major units with integer arithmetic only (spec P8):
+/// `9000000` with exponent 2 is `90000.00`, and `5000000` with exponent 0 is `5000000`.
+fn major_units(minor: i64, exponent: u8) -> String {
+    if exponent == 0 {
+        return minor.to_string();
+    }
+    let divisor = 10_i64.pow(u32::from(exponent));
+    format!(
+        "{}.{:0width$}",
+        minor / divisor,
+        minor % divisor,
+        width = usize::from(exponent)
+    )
+}
+
 fn untrusted_inputs(content: &JobContent, brief: &str) -> Vec<UntrustedInput> {
     let contract = match content.contract_type.as_deref() {
         Some(id) => {
@@ -311,8 +326,14 @@ fn untrusted_inputs(content: &JobContent, brief: &str) -> Vec<UntrustedInput> {
     let salary = match content.salary {
         Some(salary) => format!(
             "{} to {} {} per {}",
-            salary.min_minor_units,
-            salary.max_minor_units,
+            major_units(
+                salary.min_minor_units,
+                content.currency.minor_unit_exponent()
+            ),
+            major_units(
+                salary.max_minor_units,
+                content.currency.minor_unit_exponent()
+            ),
             content.currency.as_str(),
             salary.period.as_str()
         ),
