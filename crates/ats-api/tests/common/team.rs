@@ -173,3 +173,123 @@ pub fn error_codes(response: &TestResponse) -> Vec<String> {
         .map(|error| error["code"].as_str().unwrap_or("-").to_owned())
         .collect()
 }
+
+// ---------------------------------------------------------------------------------------------
+// An email double that holds chosen sends (spec S8a item 14).
+
+/// One message the double received, in the order it arrived.
+#[derive(Debug, Clone)]
+pub struct Received {
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+    pub idempotency_key: String,
+}
+
+impl Received {
+    /// The invitation token of this message's link.
+    pub fn token(&self) -> String {
+        link_token(&self.text, ats_core::auth::invitations::ACCEPT_PATH)
+    }
+}
+
+/// What the test decides for a held send.
+enum Release {
+    Deliver,
+    Fail,
+}
+
+struct Hold {
+    held: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<Release>,
+}
+
+/// The test's side of a held send.
+pub struct HeldSend {
+    held: Option<tokio::sync::oneshot::Receiver<()>>,
+    release: tokio::sync::oneshot::Sender<Release>,
+}
+
+impl HeldSend {
+    /// Returns once the double holds the send: a signal, never a sleep.
+    pub async fn held(&mut self) {
+        if let Some(held) = self.held.take() {
+            held.await.expect("the double holds the send");
+        }
+    }
+
+    /// Delivers the held send, as a provider that accepts it.
+    pub fn deliver(self) {
+        let _ = self.release.send(Release::Deliver);
+    }
+
+    /// Fails the held send, as an unavailable provider.
+    pub fn fail(self) {
+        let _ = self.release.send(Release::Fail);
+    }
+}
+
+/// Records every send it receives, holds the next sends the test names until the test releases
+/// them, and delivers every other send at once. `fail_all` makes it an unavailable provider.
+#[derive(Default)]
+pub struct HoldingSender {
+    inner: RecordingEmailSender,
+    received: Mutex<Vec<Received>>,
+    holds: Mutex<std::collections::VecDeque<Hold>>,
+    failing: std::sync::atomic::AtomicBool,
+}
+
+impl HoldingSender {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Holds the next send that has not yet been given a hold.
+    pub fn hold_next(&self) -> HeldSend {
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        self.holds.lock().unwrap().push_back(Hold {
+            held: held_tx,
+            release: release_rx,
+        });
+        HeldSend {
+            held: Some(held_rx),
+            release: release_tx,
+        }
+    }
+
+    /// Every send received so far, held or not, delivered or not.
+    pub fn received(&self) -> Vec<Received> {
+        self.received.lock().unwrap().clone()
+    }
+
+    /// Makes every later send fail as an unavailable provider.
+    pub fn fail_all(&self, failing: bool) {
+        self.failing
+            .store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl EmailSender for HoldingSender {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.received.lock().unwrap().push(Received {
+                to: email.to()[0].address().to_owned(),
+                subject: email.subject().to_owned(),
+                text: email.text_body().to_owned(),
+                idempotency_key: email.idempotency_key().as_str().to_owned(),
+            });
+            let hold = self.holds.lock().unwrap().pop_front();
+            if let Some(hold) = hold {
+                let _ = hold.held.send(());
+                match hold.release.await {
+                    Ok(Release::Deliver) => {}
+                    Ok(Release::Fail) | Err(_) => return Err(EmailError::Unavailable),
+                }
+            } else if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(EmailError::Unavailable);
+            }
+            self.inner.send(email).await
+        })
+    }
+}
