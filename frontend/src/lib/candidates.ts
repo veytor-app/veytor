@@ -17,6 +17,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { type ApiClient, type ApiError, apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
 import { VALIDATION_FAILED_TYPE } from "./business-units";
+import { bindToIdentity } from "./session";
 
 export type Candidate = components["schemas"]["CandidateBody"];
 export type CandidateLocale = components["schemas"]["CandidateLocale"];
@@ -107,12 +108,15 @@ export async function createCandidate(
   body: CreateCandidate,
   client: ApiClient = apiClient,
 ): Promise<Candidate> {
+  const sameIdentity = bindToIdentity();
   const candidate = await client.POST("/v1/business-units/{business_unit_id}/candidates", {
     params: { path: { business_unit_id: businessUnitId } },
     body,
   });
-  queryClient.setQueryData(candidateQueryOptions(businessUnitId, candidate.id).queryKey, candidate);
-  await queryClient.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "list"] });
+  sameIdentity(() => queryClient.setQueryData(candidateQueryOptions(businessUnitId, candidate.id).queryKey, candidate));
+  await sameIdentity(() =>
+    queryClient.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "list"] }),
+  );
   return candidate;
 }
 
@@ -180,11 +184,12 @@ export async function resolveReview(
   body: { resolution: ReviewResolution; response: string },
   client: ApiClient = apiClient,
 ): Promise<PrivacyRequest> {
+  const sameIdentity = bindToIdentity();
   const resolved = await client.POST("/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve", {
     params: { path: { business_unit_id: request.business_unit_id, id: request.id } },
     body,
   });
-  await queryClient.invalidateQueries({ queryKey: PRIVACY_REQUESTS_QUERY_KEY });
+  await sameIdentity(() => queryClient.invalidateQueries({ queryKey: PRIVACY_REQUESTS_QUERY_KEY }));
   return resolved;
 }
 
