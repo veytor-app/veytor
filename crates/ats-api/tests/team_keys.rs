@@ -740,3 +740,469 @@ async fn no_email_is_sent_under_the_organization_lock() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Overlapping requests: at most one commits (item 14 (c), (e)), also under repeatable read.
+
+async fn overlap_fixture(slug: &str, repeatable_read: bool) -> Fx {
+    let mail = HoldingSender::new();
+    let email = Some(mail.clone() as Arc<dyn EmailSender>);
+    let app = if repeatable_read {
+        AuthApp::with_repeatable_read(email).await
+    } else {
+        AuthApp::with_email(email.unwrap()).await
+    };
+    Fx::on(app, mail, slug).await
+}
+
+#[tokio::test]
+async fn overlapping_requests_for_one_address_let_one_commit() {
+    for (slug, repeatable_read) in [("keys-overlap", false), ("keys-overlap-rr", true)] {
+        let fx = overlap_fixture(slug, repeatable_read).await;
+
+        // (c) A key's creation observed no row; an admin session invites the same address as
+        // `admin` meanwhile: the key's request answers `409`, the admin invitation is untouched.
+        let address = fx.address("contested");
+        let mut held = fx.mail.hold_next();
+        let (key_response, admin_state) = tokio::join!(
+            fx.key("POST", "/v1/invitations", Some(invitation_body(&address, "member"))),
+            async {
+                held.held().await;
+                let admin = fx
+                    .session(
+                        &fx.admin_token,
+                        "POST",
+                        "/v1/invitations",
+                        Some(invitation_body(&address, "admin")),
+                    )
+                    .await;
+                assert_eq!(admin.status, 201, "{}", admin.text);
+                let state = fx.invitations_state().await;
+                held.deliver();
+                state
+            }
+        );
+        assert_problem(&key_response, 409, "conflict");
+        assert_eq!(fx.invitations_state().await, admin_state);
+        let mails = fx.mail.received();
+        assert_eq!(mails.len(), 2);
+        assert!(fx.accepts(&mails[1].token()).await);
+        fx.is_dead(&mails[0].token()).await;
+
+        // (e) Create A is held; create B for the same address commits; A answers `409`.
+        let address = fx.address("racing");
+        let mut held = fx.mail.hold_next();
+        let (a, ()) = tokio::join!(
+            fx.key("POST", "/v1/invitations", Some(invitation_body(&address, "member"))),
+            async {
+                held.held().await;
+                let b = fx
+                    .session(
+                        &fx.admin_token,
+                        "POST",
+                        "/v1/invitations",
+                        Some(invitation_body(&address, "member")),
+                    )
+                    .await;
+                assert_eq!(b.status, 201, "{}", b.text);
+                held.deliver();
+            }
+        );
+        assert_problem(&a, 409, "conflict");
+        let pending = fx.pending_for(&address).await;
+        assert_eq!(pending.len(), 1);
+        let mails = fx.mail.received();
+        let (a_mail, b_mail) = (&mails[mails.len() - 2], &mails[mails.len() - 1]);
+        assert!(fx.accepts(&b_mail.token()).await);
+        fx.is_dead(&a_mail.token()).await;
+        assert_ne!(a_mail.idempotency_key, b_mail.idempotency_key);
+
+        // A replacement held while another replacement commits.
+        let before = fx.invitations_state().await.len();
+        let mut held = fx.mail.hold_next();
+        let (a, ()) = tokio::join!(
+            fx.key("POST", "/v1/invitations", Some(invitation_body(&address, "member"))),
+            async {
+                held.held().await;
+                let b = fx
+                    .session(
+                        &fx.admin_token,
+                        "POST",
+                        "/v1/invitations",
+                        Some(invitation_body(&address, "member")),
+                    )
+                    .await;
+                assert_eq!(b.status, 201, "{}", b.text);
+                held.deliver();
+            }
+        );
+        assert_problem(&a, 409, "conflict");
+        assert_eq!(fx.invitations_state().await.len(), before + 1);
+        assert_eq!(fx.pending_for(&address).await.len(), 1);
+
+        // Create, commit, and revoke: A observed no row; B commits and is revoked; A answers
+        // `409` and no invitation is pending.
+        let address = fx.address("revoked-meanwhile");
+        let mut held = fx.mail.hold_next();
+        let (a, ()) = tokio::join!(
+            fx.key("POST", "/v1/invitations", Some(invitation_body(&address, "member"))),
+            async {
+                held.held().await;
+                let b = fx
+                    .session(
+                        &fx.admin_token,
+                        "POST",
+                        "/v1/invitations",
+                        Some(invitation_body(&address, "member")),
+                    )
+                    .await;
+                assert_eq!(b.status, 201, "{}", b.text);
+                let revoked = fx
+                    .session(
+                        &fx.admin_token,
+                        "DELETE",
+                        &format!("/v1/invitations/{}", b.json()["id"].as_str().unwrap()),
+                        None,
+                    )
+                    .await;
+                assert_eq!(revoked.status, 204);
+                held.deliver();
+            }
+        );
+        assert_problem(&a, 409, "conflict");
+        assert!(fx.pending_for(&address).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn overlapping_resends_with_the_clock_held_deliver_different_keys() {
+    let fx = Fx::new("keys-resends").await;
+    let address = fx.address("twice");
+    let created = fx
+        .key("POST", "/v1/invitations", Some(invitation_body(&address, "member")))
+        .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/invitations/{id}/resend");
+    let mut held = fx.mail.hold_next();
+    let (first, ()) = tokio::join!(fx.key("POST", &uri, None), async {
+        held.held().await;
+        let second = fx.session(&fx.admin_token, "POST", &uri, None).await;
+        assert_eq!(second.status, 200, "{}", second.text);
+        held.deliver();
+    });
+    assert_problem(&first, 409, "conflict");
+    let mails = fx.mail.received();
+    assert_eq!(mails.len(), 3);
+    assert_ne!(mails[1].idempotency_key, mails[2].idempotency_key);
+    assert!(fx.accepts(&mails[2].token()).await);
+    fx.is_dead(&mails[1].token()).await;
+    fx.is_dead(&mails[0].token()).await;
+}
+
+#[tokio::test]
+async fn each_issuance_has_its_own_key_with_the_clock_held() {
+    let fx = Fx::new("keys-held-clock").await;
+    for via in BOTH {
+        let address = fx.address(&format!("held-{via:?}").to_lowercase());
+        let created = fx
+            .via(via, "POST", "/v1/invitations", Some(invitation_body(&address, "member")))
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let id = created.json()["id"].as_str().unwrap().to_owned();
+        for _ in 0..2 {
+            let resent = fx
+                .via(via, "POST", &format!("/v1/invitations/{id}/resend"), None)
+                .await;
+            assert_eq!(resent.status, 200, "{}", resent.text);
+        }
+        let mails: Vec<_> = fx
+            .mail
+            .received()
+            .into_iter()
+            .filter(|mail| mail.to == address)
+            .collect();
+        assert_eq!(mails.len(), 3);
+        let keys: std::collections::BTreeSet<_> =
+            mails.iter().map(|mail| mail.idempotency_key.clone()).collect();
+        assert_eq!(keys.len(), 3, "{keys:?}");
+        for key in &keys {
+            assert!(key.starts_with(&format!("invitation.{id}.")), "{key}");
+            for token in mails.iter().map(|mail| mail.token()) {
+                assert!(!key.contains(&token));
+            }
+            assert!(!key.contains(&address));
+        }
+        assert!(fx.accepts(&mails[2].token()).await);
+        fx.is_dead(&mails[0].token()).await;
+        fx.is_dead(&mails[1].token()).await;
+    }
+    // Two reset links of one user, with the clock held: two emails, two keys.
+    let member = fx.member("resetting").await;
+    let _ = member;
+    for _ in 0..2 {
+        let reset = common::team::public_post(
+            &fx.app,
+            "/v1/auth/password-reset",
+            json!({ "organization_slug": fx.slug, "email": fx.address("resetting") }),
+        )
+        .await;
+        assert_eq!(reset.status, 202, "{}", reset.text);
+        fx.app.background.idle().await;
+    }
+    let resets: Vec<_> = fx
+        .mail
+        .received()
+        .into_iter()
+        .filter(|mail| mail.subject == "Reset your Veytor password")
+        .collect();
+    assert_eq!(resets.len(), 2);
+    assert_ne!(resets[0].idempotency_key, resets[1].idempotency_key);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The caller is re-read under the lock (items 6 (d), 14 (f), (j), item 11).
+
+#[tokio::test]
+async fn a_credential_lost_during_the_send_refuses_the_write_and_records_no_use() {
+    use ats_core::auth::OrgRole;
+    for loss in ["revoke-key", "demote", "deactivate", "sign-out"] {
+        for kind in ["member", "admin"] {
+            if loss == "revoke-key" && kind == "admin" {
+                continue;
+            }
+            let fx = Fx::new(&format!("keys-loss-{loss}-{kind}")).await;
+            let via = if loss == "revoke-key" { Via::Key } else { Via::Admin };
+            let address = fx.address("lost");
+            let mut held = fx.mail.hold_next();
+            let expected = if loss == "demote" { 403 } else { 401 };
+            let (response, ()) = tokio::join!(
+                fx.via(via, "POST", "/v1/invitations", Some(invitation_body(&address, kind))),
+                async {
+                    held.held().await;
+                    let lost = match loss {
+                        "revoke-key" => {
+                            fx.session(
+                                &fx.org.owner_token,
+                                "DELETE",
+                                &format!("/v1/api-keys/{}", fx.key_id),
+                                None,
+                            )
+                            .await
+                        }
+                        "demote" => {
+                            fx.session(
+                                &fx.org.owner_token,
+                                "PATCH",
+                                &format!("/v1/users/{}", fx.admin),
+                                Some(json!({ "org_role": "member" })),
+                            )
+                            .await
+                        }
+                        "deactivate" => {
+                            fx.session(
+                                &fx.org.owner_token,
+                                "POST",
+                                &format!("/v1/users/{}/deactivate", fx.admin),
+                                None,
+                            )
+                            .await
+                        }
+                        _ => fx.session(&fx.admin_token, "DELETE", "/v1/auth/sessions/current", None).await,
+                    };
+                    assert!(lost.status == 200 || lost.status == 204, "{}", lost.text);
+                    held.deliver();
+                }
+            );
+            let slug = if expected == 401 { "unauthenticated" } else { "forbidden" };
+            assert_problem(&response, expected, slug);
+            assert!(fx.pending_for(&address).await.is_empty());
+            // The email was delivered, and its link never works.
+            assert_eq!(fx.mail.received().len(), 1);
+            fx.is_dead(&fx.last_token()).await;
+            assert!(event_lines(&fx, "team.invitation.sent").is_empty());
+            if loss == "revoke-key" {
+                // A key revoked in flight is never recorded as used.
+                assert_eq!(fx.last_used().await, None);
+            }
+            let _ = OrgRole::Member;
+        }
+    }
+
+    // Control: the same request with the key still valid succeeds and records the use once.
+    let fx = Fx::new("keys-loss-control").await;
+    assert_eq!(fx.last_used().await, None);
+    let created = fx
+        .key("POST", "/v1/invitations", Some(invitation_body(&fx.address("ok"), "member")))
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert!(fx.last_used().await.is_some());
+}
+
+#[tokio::test]
+async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
+    use ats_core::auth::sessions;
+    let fx = Fx::new("keys-locked-writes").await;
+    let now = common::start_time();
+
+    // (a) A promotion in flight: every key write on the promoted user is forbidden afterwards,
+    // and so is a `member` invitation that a privileged one overtook (item 6 (c)).
+    for write in ["rename", "role-member", "memberships", "deactivate", "reactivate"] {
+        let target = fx.member(&format!("promoted-{write}")).await;
+        if write == "reactivate" {
+            let off = fx
+                .session(
+                    &fx.org.owner_token,
+                    "POST",
+                    &format!("/v1/users/{target}/deactivate"),
+                    None,
+                )
+                .await;
+            assert_eq!(off.status, 200);
+        }
+        let (mut tx, pid) = fx.hold_organization().await;
+        let uri = format!("/v1/users/{target}");
+        let request = async {
+            match write {
+                "rename" => fx.key("PATCH", &uri, Some(json!({ "display_name": "X" }))).await,
+                "role-member" => fx.key("PATCH", &uri, Some(json!({ "org_role": "member" }))).await,
+                "memberships" => fx.key("PUT", &format!("{uri}/memberships"), Some(json!([]))).await,
+                "deactivate" => fx.key("POST", &format!("{uri}/deactivate"), None).await,
+                _ => fx.key("POST", &format!("{uri}/reactivate"), None).await,
+            }
+        };
+        let (response, ()) = tokio::join!(request, async {
+            testing::until_someone_waits_on(&fx.app.pool, pid).await;
+            repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        });
+        assert_problem(&response, 403, "forbidden");
+        let rows = fx
+            .rows(&format!(
+                "SELECT concat_ws('|', org_role, display_name, status) FROM users
+                 WHERE organization_id = $1 AND id = '{target}'"
+            ))
+            .await;
+        let expected = if write == "reactivate" {
+            "admin|Promoted|deactivated"
+        } else {
+            "admin|Promoted|active"
+        };
+        assert_eq!(rows, vec![expected.to_owned()], "{write}");
+    }
+    // The promotion is committed first: the same answer.
+    let target = fx.member("promoted-before").await;
+    {
+        let mut tx = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
+        repo::organizations::lock(&mut tx).await.unwrap();
+        repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let response = fx
+        .key("PATCH", &format!("/v1/users/{target}"), Some(json!({ "display_name": "X" })))
+        .await;
+    assert_problem(&response, 403, "forbidden");
+
+    // (c) A privileged invitation in flight for the address of a key's `member` invitation.
+    for role in ["owner", "admin"] {
+        let address = fx.address(&format!("privileged-{role}"));
+        let (mut tx, pid) = fx.hold_organization().await;
+        let before = fx.mail.received().len();
+        let key_request = fx.key("POST", "/v1/invitations", Some(invitation_body(&address, "member")));
+        let (response, ()) = tokio::join!(key_request, async {
+            testing::until_someone_waits_on(&fx.app.pool, pid).await;
+            let owner = ats_core::ids::InvitationId::new();
+            let token = ats_core::auth::link_token::LinkToken::generate();
+            repo::invitations::insert(
+                &mut tx,
+                &repo::invitations::NewInvitation {
+                    id: owner,
+                    email: &address,
+                    org_role: if role == "owner" { OrgRole::Owner } else { OrgRole::Admin },
+                    memberships: &std::collections::BTreeMap::new(),
+                    invited_by: fx.org.owner,
+                    token_hash: token.hash(),
+                    now,
+                    expires_at: ats_core::auth::invitations::expiry(now),
+                },
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        });
+        assert_problem(&response, 403, "forbidden");
+        assert_eq!(fx.mail.received().len(), before, "no email for the key's request");
+        let pending = fx.pending_for(&address).await;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["org_role"], role);
+    }
+
+    // (d) The caller's credential lost while the write waits: a revoked key and an ended
+    // session both get `401`, and nothing changes.
+    let writes: [(&str, String, Option<Value>); 4] = {
+        let target = fx.member("lost-credential").await;
+        let uri = format!("/v1/users/{target}");
+        [
+            ("PATCH", uri.clone(), Some(json!({ "display_name": "X" }))),
+            ("PUT", format!("{uri}/memberships"), Some(json!([]))),
+            ("POST", format!("{uri}/deactivate"), None),
+            ("POST", format!("{uri}/reactivate"), None),
+        ]
+    };
+    for (method, uri, body) in writes {
+        for credential in ["key", "session"] {
+            let user = testing::insert_user(
+                &fx.app.pool,
+                fx.org.id,
+                &fx.address(&format!("c-{credential}-{}", uuid::Uuid::new_v4().simple())),
+                OrgRole::Admin,
+                None,
+            )
+            .await;
+            let token = testing::insert_session(&fx.app.pool, fx.org.id, user, now).await;
+            let principal = sessions::resolve(&fx.app.pool, &token, now)
+                .await
+                .unwrap()
+                .unwrap();
+            let (key_id, key) = create_key(&fx.app, &fx.org.owner_token, json!({ "role": "admin" })).await;
+            let before = fx.snapshot().await;
+            let (mut tx, pid) = fx.hold_organization().await;
+            let request = async {
+                if credential == "key" {
+                    key_request(&fx.app, &key, method, &uri, body.clone()).await
+                } else {
+                    fx.session(token.cookie_value(), method, &uri, body.clone()).await
+                }
+            };
+            let (response, ()) = tokio::join!(request, async {
+                testing::until_someone_waits_on(&fx.app.pool, pid).await;
+                if credential == "key" {
+                    repo::api_keys::revoke(
+                        &mut tx,
+                        ats_core::ids::ApiKeyId::from_uuid(uuid::Uuid::parse_str(&key_id).unwrap()),
+                        now,
+                    )
+                    .await
+                    .unwrap();
+                } else {
+                    repo::sessions::revoke(&mut tx, principal.session_id, now)
+                        .await
+                        .unwrap();
+                }
+                tx.commit().await.unwrap();
+            });
+            assert_problem(&response, 401, "unauthenticated");
+            // The only change is the revoked credential itself.
+            let after = fx.snapshot().await;
+            if credential == "key" {
+                assert_eq!(after, before, "{method} {uri}");
+            } else {
+                let strip = |snapshot: &str| snapshot.lines().take(3).collect::<Vec<_>>().join("\n");
+                assert_eq!(strip(&after), strip(&before), "{method} {uri}");
+            }
+        }
+    }
+}
