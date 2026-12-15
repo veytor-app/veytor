@@ -381,7 +381,7 @@ impl AuditEvent {
                 outcome,
                 finding_rule_ids,
             } => json!({
-                "llm_purpose": "job.architect",
+                "llm_purpose": crate::jobs::architect::PURPOSE,
                 "provider": provider,
                 "model": model,
                 "prompt_version": prompt_version,

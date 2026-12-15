@@ -112,8 +112,8 @@ impl FakeProvider {
     }
 
     /// Answers calls with `purpose` whose trusted instructions contain `marker` with
-    /// `response` (ADR 0005 §5). Scripted steps keep their precedence, then a marker match,
-    /// then the per-purpose response. The marker is matched in the instructions only, which
+    /// `response` (ADR 0005 §5). Scripted steps keep their precedence, then the per-purpose
+    /// response, then a marker match. The marker is matched in the instructions only, which
     /// are server text: untrusted input can never pick the answer.
     pub fn respond_for_marker(&self, purpose: &'static str, marker: &str, response: Value) {
         self.lock()
@@ -168,14 +168,19 @@ impl FakeProvider {
             }
             None => {
                 let value = state
-                    .marker_responses
-                    .iter()
-                    .find(|(purpose, marker, _)| {
-                        *purpose == request.purpose
-                            && request.instructions.contains(marker.as_str())
+                    .responses
+                    .get(request.purpose)
+                    .cloned()
+                    .or_else(|| {
+                        state
+                            .marker_responses
+                            .iter()
+                            .find(|(purpose, marker, _)| {
+                                *purpose == request.purpose
+                                    && request.instructions.contains(marker.as_str())
+                            })
+                            .map(|(_, _, response)| response.clone())
                     })
-                    .map(|(_, _, response)| response.clone())
-                    .or_else(|| state.responses.get(request.purpose).cloned())
                     .unwrap_or_else(|| minimal_instance(&request.schema, &request.schema));
                 Ok((value.to_string(), None))
             }

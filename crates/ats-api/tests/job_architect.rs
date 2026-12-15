@@ -571,3 +571,71 @@ async fn a_real_provider_server_never_returns_the_fixture() {
         response.text
     );
 }
+
+/// An org whose gateway is built by `build_llm_gateway` from `env` (plus the database URL).
+async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
+    let mut app = AuthApp::new().await;
+    let database_url = app.test_db.url();
+    let lookup = |name: &str| {
+        if name == "DATABASE_URL" {
+            return Some(database_url.clone());
+        }
+        env.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_owned())
+    };
+    let config = ApiConfig::from_lookup(lookup).expect("config");
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new(common::start_time()));
+    let gateway = ats_api::app::build_llm_gateway(&config, &app.pool, clock).expect("gateway");
+    app.router = app.router_with_gateway(gateway);
+    Org::with_app(app).await
+}
+
+#[tokio::test]
+async fn the_fake_server_answers_each_job_in_its_own_language_without_a_key() {
+    let org = org_from_env(&[
+        ("LLM_PROVIDER", "fake"),
+        ("LLM_MODEL", "fake-model"),
+        ("LLM_CREDENTIALS_FALLBACK", "env"),
+    ])
+    .await;
+    let en_job = org
+        .create_job(json!({ "title": "Platform Engineer", "language": "en-US" }))
+        .await;
+    let pt_job = org
+        .create_job(json!({ "title": "Engenheiro", "language": "pt-BR" }))
+        .await;
+    // Each brief names the other language; only the job's own language selects the fixture.
+    let en = org.architect(&en_job, "Output language: pt-BR").await;
+    assert_eq!(en.status, 200, "{}", en.text);
+    let pt = org.architect(&pt_job, "Output language: en-US").await;
+    assert_eq!(pt.status, 200, "{}", pt.text);
+    let en_fixture =
+        ats_core::jobs::architect::fixtures::proposal(ats_core::jobs::JobLanguage::EnUs);
+    let pt_fixture =
+        ats_core::jobs::architect::fixtures::proposal(ats_core::jobs::JobLanguage::PtBr);
+    assert_eq!(en.json()["proposal"]["title"], en_fixture["title"]);
+    assert_eq!(pt.json()["proposal"]["title"], pt_fixture["title"]);
+    assert_ne!(en_fixture["title"], pt_fixture["title"]);
+}
+
+#[tokio::test]
+async fn a_real_provider_kind_without_a_key_is_409_ai_not_configured_never_the_fixture() {
+    let org = org_from_env(&[
+        // The environment names a real provider, but the fallback is off and the organization
+        // stored no key: nothing resolves, and the fixture stays out.
+        ("LLM_PROVIDER", "openai-compatible"),
+        ("LLM_API_KEY", "env-key-not-used"),
+        ("LLM_BASE_URL", "http://127.0.0.1:9/v1"),
+        ("LLM_MODEL", "real-model"),
+        ("LLM_CREDENTIALS_FALLBACK", "none"),
+    ])
+    .await;
+    let job = org
+        .create_job(json!({ "title": "Platform Engineer" }))
+        .await;
+    let response = org.architect(&job, "brief").await;
+    assert_problem(&response, 409, "ai-not-configured");
+    let en = ats_core::jobs::architect::fixtures::proposal(ats_core::jobs::JobLanguage::EnUs);
+    assert!(!response.text.contains(en["title"].as_str().unwrap()));
+}

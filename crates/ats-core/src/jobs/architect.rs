@@ -26,8 +26,8 @@ pub mod fixtures {
     /// The committed fixture for `language`, as a JSON value.
     pub fn proposal(language: JobLanguage) -> Value {
         let text = match language {
-            JobLanguage::EnUs => include_str!("architect/fixtures/job_architect.en-US.json"),
-            JobLanguage::PtBr => include_str!("architect/fixtures/job_architect.pt-BR.json"),
+            JobLanguage::EnUs => include_str!("../country_packs/generic/job_architect.en-US.json"),
+            JobLanguage::PtBr => include_str!("../country_packs/generic/job_architect.pt-BR.json"),
         };
         serde_json::from_str(text).expect("the committed Job Architect fixtures are valid JSON")
     }
@@ -94,7 +94,8 @@ pub struct Generation {
 
 /// A draft that the gateway answered but whose proposal failed the server's own checks (a
 /// scorecard attribute naming a criterion index the proposal does not have, or a text outside
-/// the content limits of §5.1). It maps like a schema violation: the provider's answer was
+/// the content limits of §5.1; the output schema already rejects blank required texts, so the
+/// gateway's repair attempt covers those). It maps like a schema violation: the provider's answer was
 /// unusable, and the repair attempt already happened inside the gateway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidProposal;
@@ -148,8 +149,8 @@ pub fn output_schema() -> JsonSchema {
         "required": ["title", "description", "criteria", "knockout_questions", "scorecard_template"],
         "additionalProperties": false,
         "properties": {
-            "title": {"type": "string", "minLength": 1, "maxLength": 200},
-            "description": {"type": "string", "maxLength": 20000},
+            "title": {"type": "string", "minLength": 1, "maxLength": super::MAX_TITLE_CHARS, "pattern": "\\S"},
+            "description": {"type": "string", "maxLength": super::MAX_DESCRIPTION_CHARS},
             "criteria": {
                 "type": "array",
                 "minItems": MIN_PROPOSAL_CRITERIA,
@@ -159,8 +160,8 @@ pub fn output_schema() -> JsonSchema {
                     "required": ["name"],
                     "additionalProperties": false,
                     "properties": {
-                        "name": {"type": "string", "minLength": 1, "maxLength": 120},
-                        "description": {"type": "string", "maxLength": 500},
+                        "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS, "pattern": "\\S"},
+                        "description": {"type": "string", "maxLength": super::MAX_ITEM_DESCRIPTION_CHARS},
                         "weight": {"type": "integer", "minimum": 0, "maximum": 10000},
                         "must_have": {"type": "boolean"}
                     }
@@ -174,7 +175,7 @@ pub fn output_schema() -> JsonSchema {
                     "required": ["question", "disqualifying_answer"],
                     "additionalProperties": false,
                     "properties": {
-                        "question": {"type": "string", "minLength": 1, "maxLength": 300},
+                        "question": {"type": "string", "minLength": 1, "maxLength": super::MAX_QUESTION_CHARS, "pattern": "\\S"},
                         "disqualifying_answer": {"enum": ["yes", "no"]}
                     }
                 }
@@ -193,9 +194,9 @@ pub fn output_schema() -> JsonSchema {
                             "required": ["name"],
                             "additionalProperties": false,
                             "properties": {
-                                "name": {"type": "string", "minLength": 1, "maxLength": 120},
-                                "description": {"type": "string", "maxLength": 500},
-                                "criterion_index": {"type": "integer", "minimum": 0, "maximum": 9}
+                                "name": {"type": "string", "minLength": 1, "maxLength": super::MAX_NAME_CHARS, "pattern": "\\S"},
+                                "description": {"type": "string", "maxLength": super::MAX_ITEM_DESCRIPTION_CHARS},
+                                "criterion_index": {"type": "integer", "minimum": 0, "maximum": MAX_PROPOSAL_CRITERIA - 1}
                             }
                         }
                     }
@@ -349,6 +350,14 @@ fn untrusted_inputs(content: &JobContent, brief: &str) -> Vec<UntrustedInput> {
     vec![
         UntrustedInput::new(label("brief"), brief.to_owned()),
         UntrustedInput::new(label("job_fields"), job_fields),
+        UntrustedInput::new(
+            label("job_city"),
+            content
+                .location
+                .city
+                .clone()
+                .unwrap_or_else(|| "none".to_owned()),
+        ),
         UntrustedInput::new(label("job_title"), content.title.clone()),
         UntrustedInput::new(label("description"), content.description.clone()),
         UntrustedInput::new(label("criteria"), criteria),

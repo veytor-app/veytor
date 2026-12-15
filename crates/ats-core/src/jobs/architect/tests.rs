@@ -293,3 +293,45 @@ fn a_scorecard_index_outside_the_criteria_is_invalid() {
     let raw: RawProposal = serde_json::from_value(value).unwrap();
     assert_eq!(finalize(raw, &job(JobLanguage::EnUs)), Err(InvalidProposal));
 }
+
+#[tokio::test]
+async fn the_city_travels_only_as_its_own_delimited_block() {
+    let fake = Arc::new(FakeProvider::new());
+    register_fixtures(&fake);
+    let gateway = gateway(fake.clone());
+    let mut content = job(JobLanguage::EnUs);
+    content.location.city = Some("Boulder City Canary".to_owned());
+    draft(&gateway, &context(), &content, "brief")
+        .await
+        .unwrap();
+    let request = &fake.requests()[0];
+    assert!(!request.instructions.contains("Boulder City Canary"));
+    assert!(
+        request.content.contains("label=\"job_city\""),
+        "{}",
+        request.content
+    );
+    assert!(request.content.contains("Boulder City Canary"));
+    let block = request.content.split("label=\"job_city\"").nth(1).unwrap();
+    assert!(block.contains("Boulder City Canary"));
+
+    content.location.city = None;
+    draft(&gateway, &context(), &content, "brief")
+        .await
+        .unwrap();
+    let request = &fake.requests()[1];
+    let block = request.content.split("label=\"job_city\"").nth(1).unwrap();
+    assert!(block.contains("none"));
+}
+
+#[tokio::test]
+async fn a_per_purpose_response_wins_over_registered_fixtures() {
+    let fake = Arc::new(FakeProvider::new());
+    register_fixtures(&fake);
+    fake.respond_for(PURPOSE, marker_response("Per Purpose Wins"));
+    let gateway = gateway(fake.clone());
+    let draft = draft(&gateway, &context(), &job(JobLanguage::PtBr), "brief")
+        .await
+        .unwrap();
+    assert_eq!(draft.content.title, "Per Purpose Wins");
+}
