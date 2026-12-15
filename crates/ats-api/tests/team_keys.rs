@@ -857,11 +857,11 @@ async fn no_email_is_sent_under_the_organization_lock() {
 
 async fn overlap_fixture(slug: &str, repeatable_read: bool) -> Fx {
     let mail = HoldingSender::new();
-    let email = Some(mail.clone() as Arc<dyn EmailSender>);
+    let email = mail.clone() as Arc<dyn EmailSender>;
     let app = if repeatable_read {
-        AuthApp::with_repeatable_read(email).await
+        AuthApp::with_repeatable_read(Some(email)).await
     } else {
-        AuthApp::with_email(email.unwrap()).await
+        AuthApp::with_email(email).await
     };
     Fx::on(app, mail, slug).await
 }
@@ -1421,7 +1421,7 @@ async fn a_caller_without_the_permission_never_waits_and_authorized_writes_time_
     let id = created.json()["id"].as_str().unwrap().to_owned();
     let mails = fx.mail.received().len();
 
-    let (mut tx, _) = fx.hold_organization().await;
+    let (tx, _) = fx.hold_organization().await;
     for (method, uri, body) in [
         (
             "POST",
