@@ -257,7 +257,7 @@ async fn a_talent_pool_grant_without_expiry_is_rejected_by_the_schema() {
             evidence_message_id, expires_at, occurred_at
          ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
             'generic', 1, repeat('a', 64), 'en-US', 'portal',
-            'evidence@ats.talvoro.test', NULL, to_timestamp($4::float8 / 1000000))",
+            'evidence@ats.veytor.test', NULL, to_timestamp($4::float8 / 1000000))",
     )
     .bind(world.org.as_uuid())
     .bind(world.eu.as_uuid())
@@ -454,7 +454,7 @@ async fn retention_preserves_a_candidate_whose_grant_commits_during_batch_select
                 evidence_message_id, expires_at, occurred_at
              ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
                 'generic', 1, repeat('a', 64), 'en-US', 'portal',
-                'evidence@ats.talvoro.test', to_timestamp($4::float8 / 1000000),
+                'evidence@ats.veytor.test', to_timestamp($4::float8 / 1000000),
                 to_timestamp($5::float8 / 1000000))",
         )
         .bind(world.org.as_uuid())
@@ -871,7 +871,7 @@ async fn funnel_counts_survive_every_kind_of_erasure() {
             0 => Requester::Staff(world.owner),
             1 => Requester::Candidate {
                 session_id: candidate.session,
-                evidence_message_id: "sign-in@ats.talvoro.test".to_owned(),
+                evidence_message_id: "sign-in@ats.veytor.test".to_owned(),
             },
             _ => continue,
         };

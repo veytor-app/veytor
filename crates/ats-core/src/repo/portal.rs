@@ -7,17 +7,24 @@
 
 use jiff::Timestamp;
 
+use crate::ai::Clock;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, PortalLinkId, PortalSessionId};
-use crate::repo::{micros, record_query, tenant_sql};
+use crate::portal::{PortalAccess, PortalPrincipal};
+use crate::repo::{micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
 const INSERT_LINK: &str = "\
 INSERT INTO portal_links (
     id, organization_id, business_unit_id, candidate_id, token_sha256, message_id, created_at,
-    expires_at
-) VALUES ($4, $1, $2, $3, $5, $6, to_timestamp($7::float8 / 1000000),
-    to_timestamp($8::float8 / 1000000))";
+    expires_at, email_sha256
+)
+SELECT $4, $1, $2, $3, $5, $6, to_timestamp($7::float8 / 1000000),
+       to_timestamp($8::float8 / 1000000), sha256(convert_to(email, 'UTF8'))
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND anonymized_at IS NULL AND email IS NOT NULL AND ($9::text IS NULL OR email = $9)
+FOR SHARE";
 
 const DELETE_SESSION: &str = "\
 DELETE FROM portal_sessions
@@ -37,15 +44,17 @@ pub struct NewLink {
 }
 
 /// Stores a magic link for one candidate of `unit` in the transaction's organization.
+/// If an address was already selected for delivery, it must still match under the candidate
+/// lock. Returns whether the link was stored.
 pub async fn insert_link(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
     link: &NewLink,
-) -> Result<(), DbError> {
+    recipient_email: Option<&str>,
+) -> Result<bool, DbError> {
     let organization_id = tx.organization_id();
-    record_query(INSERT_LINK);
-    sqlx::query(INSERT_LINK)
+    let inserted = sqlx::query(&tenant_sql(INSERT_LINK))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
@@ -54,9 +63,71 @@ pub async fn insert_link(
         .bind(&link.message_id)
         .bind(micros(link.created_at))
         .bind(micros(link.expires_at))
+        .bind(recipient_email)
         .execute(tx.conn())
+        .await?
+        .rows_affected();
+    Ok(inserted == 1)
+}
+
+const LOCK_CANDIDATE: &str = "\
+SELECT id FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND anonymized_at IS NULL
+FOR SHARE";
+
+const LOCK_CANDIDATE_FOR_UPDATE: &str = "\
+SELECT id FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+  AND anonymized_at IS NULL
+FOR UPDATE";
+
+const CURRENT_SESSION: &str = "\
+SELECT EXISTS (
+    SELECT 1 FROM portal_sessions s
+    JOIN candidates c ON c.organization_id = s.organization_id
+        AND c.business_unit_id = s.business_unit_id AND c.id = s.candidate_id
+    WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
+      AND s.candidate_id = $3 AND s.id = $4
+      AND s.email_sha256 = sha256(convert_to(c.email, 'UTF8'))
+      AND s.idle_expires_at > to_timestamp($5::float8 / 1000000)
+      AND s.absolute_expires_at > to_timestamp($5::float8 / 1000000)
+)";
+
+/// Revalidates a session in the transaction that will serve the request. Read the session in a
+/// fresh statement after locking the candidate, so a correction that committed while waiting
+/// cannot leave a deleted session visible in the lock statement's snapshot. Sample the clock
+/// after taking the lock so a session that expired while waiting is also refused.
+pub(crate) async fn session_is_current(
+    tx: &mut TenantTx,
+    principal: &PortalPrincipal,
+    access: PortalAccess,
+    clock: &dyn Clock,
+) -> Result<bool, DbError> {
+    let organization = tx.organization_id().as_uuid();
+    let unit = principal.business_unit_id.as_uuid();
+    let candidate = principal.candidate_id.as_uuid();
+    let lock = match access {
+        PortalAccess::Read => LOCK_CANDIDATE,
+        PortalAccess::Write => LOCK_CANDIDATE_FOR_UPDATE,
+    };
+    let locked = sqlx::query(&tenant_sql(lock))
+        .bind(organization)
+        .bind(unit)
+        .bind(candidate)
+        .fetch_optional(tx.conn())
         .await?;
-    Ok(())
+    if locked.is_none() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(&tenant_sql(CURRENT_SESSION))
+        .bind(organization)
+        .bind(unit)
+        .bind(candidate)
+        .bind(principal.session_id.as_uuid())
+        .bind(micros(clock.now()))
+        .fetch_one(tx.conn())
+        .await?)
 }
 
 /// Deletes one session of one candidate of `unit`. Returns whether it existed.
@@ -78,8 +149,8 @@ pub async fn delete_session(
     Ok(deleted == 1)
 }
 
-/// Ends all portal sessions and removes the sign-in links of an erased candidate.
-pub(crate) async fn erase_sign_in(
+/// Ends all portal sessions and removes sign-in links. The caller holds the candidate lock.
+pub(crate) async fn revoke_sign_in(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,

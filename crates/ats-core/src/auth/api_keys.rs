@@ -335,10 +335,7 @@ async fn recheck_caller(
     let Some(session) = session else {
         return Err(KeyWriteError::Unauthenticated);
     };
-    if session.user_id != caller.user_id
-        || now >= session.idle_expires_at
-        || now >= session.absolute_expires_at
-    {
+    if session.user_id != caller.user_id || session.revoked_or_expired(now) {
         return Err(KeyWriteError::Unauthenticated);
     }
     let role = standing.org_role.ok_or(KeyWriteError::Unauthenticated)?;
@@ -384,14 +381,20 @@ FROM api_keys
 WHERE key_id = $1";
 
 /// Records a use of an accepted key, at most once per minute (spec §5.5, item 11). The
-/// predicate names the stored `last_used_at`: a concurrent update commits first and the
-/// rechecked predicate then refuses the second write, and a request whose time is older
-/// than the stored one writes nothing, so the value never moves backwards.
+/// row is claimed `FOR NO KEY UPDATE SKIP LOCKED` inside the statement, so a row another
+/// transaction holds (a revocation, a concurrent write) is skipped at once and the request
+/// never waits on it: the use is simply not recorded this time, and the next due request
+/// writes it. The claim rechecks the due predicate on the committed row: a concurrent
+/// update that commits first makes the second write a no-op, and a request whose time is
+/// older than the stored one writes nothing, so the value never moves backwards.
 const TOUCH: &str = "\
 UPDATE api_keys SET last_used_at = to_timestamp($3::float8 / 1000000)
-WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL
-  AND (last_used_at IS NULL
-       OR last_used_at <= to_timestamp($3::float8 / 1000000) - interval '60 seconds')";
+WHERE id IN (
+    SELECT id FROM api_keys
+    WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL
+      AND (last_used_at IS NULL
+           OR last_used_at <= to_timestamp($3::float8 / 1000000) - interval '60 seconds')
+    FOR NO KEY UPDATE SKIP LOCKED)";
 
 /// System scope: the principal of `presented` (the value of an `Authorization: Bearer`
 /// header), if it is a well-formed key whose row exists, whose secret matches, that is
@@ -444,7 +447,8 @@ pub async fn resolve(
     }))
 }
 
-/// Records a use of the accepted `key` at `now`, at most once per minute (§5.5). Called
+/// Records a use of the accepted `key` at `now`, at most once per minute (§5.5). It never
+/// waits for a row another transaction holds: that use is skipped (see `TOUCH`). Called
 /// only after authentication accepted the key as the request's principal (§7.1 step 4):
 /// never for a key a request's `Origin` check or authentication rejected, and never for a
 /// key a public route ignored.

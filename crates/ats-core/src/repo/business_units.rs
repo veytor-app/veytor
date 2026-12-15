@@ -91,13 +91,15 @@ FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2"
 );
 
-const GET_FOR_UPDATE: &str = concat!(
+// Retention updates hold this lock while waiting for candidates. Key-share locks for
+// references to the unit (such as portal audit rows) must be able to proceed.
+const GET_FOR_NO_KEY_UPDATE: &str = concat!(
     "SELECT ",
     columns!(),
     "
 FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2
-FOR UPDATE"
+FOR NO KEY UPDATE"
 );
 
 const INSERT: &str = "\
@@ -143,7 +145,7 @@ WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 /// module's functions and proves they filter on both the organization and the unit.
 pub const UNIT_QUERIES: [&str; 9] = [
     GET,
-    GET_FOR_UPDATE,
+    GET_FOR_NO_KEY_UPDATE,
     INSERT,
     UPDATE,
     ARCHIVE,
@@ -206,13 +208,13 @@ pub async fn get(tx: &mut TenantTx, id: BusinessUnitId) -> Result<Option<Busines
     fetch_unit(tx, GET, id).await
 }
 
-/// [`get`], with the unit's row locked until the transaction ends: it waits for an uncommitted
-/// change of the unit and reads the unit as that change left it.
+/// [`get`] with a `FOR NO KEY UPDATE` lock held until the transaction ends. This waits for
+/// an uncommitted change to the unit while allowing foreign-key checks to reference it.
 pub async fn get_for_update(
     tx: &mut TenantTx,
     id: BusinessUnitId,
 ) -> Result<Option<BusinessUnit>, DbError> {
-    fetch_unit(tx, GET_FOR_UPDATE, id).await
+    fetch_unit(tx, GET_FOR_NO_KEY_UPDATE, id).await
 }
 
 async fn fetch_unit(

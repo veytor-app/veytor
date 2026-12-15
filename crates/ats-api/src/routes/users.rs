@@ -276,6 +276,9 @@ pub async fn update_user(
         })?,
         None => user.display_name.clone(),
     };
+    // The authorization lock comes before the organization row (ADR 0014 A1):
+    // a role change reduces or changes the user's authorization.
+    repo::authorization::lock_user(&mut tx, user.id).await?;
     repo::organizations::lock(&mut tx).await?;
     if new_role != OrgRole::Owner {
         keep_an_owner(&mut tx, &user).await?;
@@ -349,6 +352,7 @@ pub async fn replace_user_memberships(
     let memberships = memberships
         .validate(user.org_role, state.extensions.edition, "")
         .map_err(ApiError::Validation)?;
+    repo::authorization::lock_user(&mut tx, user.id).await?;
     repo::organizations::lock(&mut tx).await?;
     repo::memberships::replace_for_user(&mut tx, user.id, &memberships, state.clock.now()).await?;
     let updated = user_body(&ctx, &mut tx, user.id).await?;
@@ -386,6 +390,7 @@ pub async fn replace_user_memberships(
     ),
 )]
 pub async fn deactivate_user(
+    State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     ctx: AuthContext,
     Path(raw_id): Path<String>,
@@ -398,10 +403,12 @@ pub async fn deactivate_user(
             detail: SELF_DEACTIVATION,
         });
     }
+    repo::authorization::lock_user(&mut tx, user.id).await?;
     repo::organizations::lock(&mut tx).await?;
     keep_an_owner(&mut tx, &user).await?;
     repo::users::set_status(&mut tx, user.id, UserStatus::Deactivated).await?;
-    let sessions_ended = repo::sessions::delete_for_user(&mut tx, user.id, None).await?;
+    let sessions_ended =
+        repo::sessions::revoke_for_user(&mut tx, user.id, None, state.clock.now()).await?;
     let updated = user_body(&ctx, &mut tx, user.id).await?;
     tx.commit().await?;
     tracing::info!(

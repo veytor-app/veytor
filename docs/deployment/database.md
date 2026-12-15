@@ -1,6 +1,6 @@
-# Database roles for a Talvoro deployment
+# Database roles for a Veytor deployment
 
-Talvoro runs on PostgreSQL 17. This page says which database roles a deployment needs and which
+Veytor runs on PostgreSQL 17. This page says which database roles a deployment needs and which
 privileges each one holds. It follows ADR 0003 (tenant isolation) and ADR 0004 §3 (append-only
 records), and decision B5 of the consent and privacy spec (`docs/specs/consent-privacy-and-ai-audit.md` §4).
 
@@ -52,10 +52,10 @@ CREATE ROLE talvoro_owner LOGIN PASSWORD 'change-me' NOSUPERUSER NOBYPASSRLS;
 -- The API and the workers. Not a superuser, no BYPASSRLS, owns nothing.
 CREATE ROLE talvoro_api LOGIN PASSWORD 'change-me-too' NOSUPERUSER NOBYPASSRLS;
 
-CREATE DATABASE talvoro OWNER talvoro_owner;
+CREATE DATABASE veytor OWNER talvoro_owner;
 ```
 
-Then connect to the `talvoro` database as `talvoro_owner` and run:
+Then connect to the `veytor` database as `talvoro_owner` and run:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO talvoro_api;
@@ -69,7 +69,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE talvoro_owner IN SCHEMA public
 Apply the migrations as the owner, with the API binary's `migrate` command:
 
 ```sh
-DATABASE_URL=postgres://talvoro_owner:…@db.example.com/talvoro ats-api migrate
+DATABASE_URL=postgres://talvoro_owner:…@db.example.com/veytor ats-api migrate
 ```
 
 After the migrations, and again after any upgrade, run these statements as `talvoro_owner`. They
@@ -237,8 +237,8 @@ or runtime role bindings change.
 Run the API and the workers as `talvoro_api`, and let only the owner migrate:
 
 ```sh
-DATABASE_URL=postgres://talvoro_api:…@db.example.com/talvoro
-TALVORO_MIGRATE_ON_START=false
+DATABASE_URL=postgres://talvoro_api:…@db.example.com/veytor
+VEYTOR_MIGRATE_ON_START=false
 ```
 
 Erasure and the retention sweeper (consent and privacy spec §7.6, §7.8) only insert into the
@@ -979,7 +979,7 @@ privileges, the exact executable signatures, and the queue-operation grants
 before commit in protected-roles mode. Missing or inconsistent provisioning fails the installer.
 Check relation and column grants, default privileges, role membership and
 grants reachable through `SET ROLE`, in addition to direct privileges.
-Set `TALVORO_DATABASE_LAYOUT` explicitly to `protected` or `single-role`
+Set `VEYTOR_DATABASE_LAYOUT` explicitly to `protected` or `single-role`
 in every serving deployment. In protected mode, provide an expected
 installation ID from deployment configuration and compare it with the
 installer's database-local binding, using the actual deployed identities.
@@ -1950,16 +1950,66 @@ above in the same startup and deployment validation. To enable the runner on
 a single-role installation, first configure
 separate runtime, registry owner, and maintenance roles.
 
+## Portal credential migration cutover
+
+When upgrading across [`20261219000000_portal_credential_email.sql`](../../migrations/20261219000000_portal_credential_email.sql),
+schedule an API maintenance window. The migration invalidates all existing candidate portal
+links and sessions. Candidates must request a new magic link after the upgrade.
+
+1. Stop routing new requests to every old API instance. Drain all in-flight requests, including
+   portal sign-in and staff candidate updates. Disable automatic restarts of the old release and
+   confirm every old API process has exited before starting the migration.
+2. With the API stopped, run the new release's `ats-api migrate` as the database owner. Confirm
+   it succeeds and apply the post-upgrade grants above. Keep API traffic stopped if this step fails.
+3. Start only the new API version with the API role and `VEYTOR_MIGRATE_ON_START=false`. Keep
+   public traffic paused and use a private route to run the checks against the new instances.
+   When the checks pass, route traffic only to the new version. Keep the old version stopped.
+   It does not enforce the new portal credential binding and cannot safely serve against the
+   migrated database.
+
+### Verify the upgrade
+
+Rehearse the cutover in staging and repeat these checks during the deployment with a test
+candidate and mailboxes you control. Before the cutover, keep one unused magic link and one
+signed-in session. Verify that the session can read `GET /v1/portal/me` and that neither
+credential will expire during the checks. After starting the new API, check these outcomes
+before restoring traffic.
+
+1. The old link fails with HTTP 400 and problem type `invalid-token` on
+   `POST /v1/portal/sessions`. The old session receives HTTP 401 on `GET /v1/portal/me`.
+2. Request and redeem a fresh magic link for the candidate's current address. Verify that the
+   new session receives HTTP 200 on `GET /v1/portal/me`. Request a second link and leave it unused.
+3. As staff, correct the candidate's email to a second test mailbox and confirm the update
+   succeeds. Verify that the unused link now receives HTTP 400 `invalid-token` and the signed-in
+   session receives HTTP 401. Request and redeem a link at the corrected address and verify the
+   resulting session receives HTTP 200.
+
+Record the API versions, migration result, and check outcomes without saving tokens or cookies.
+Keep traffic paused if any check fails.
+
+### Roll back
+
+The migration is one transaction. If `ats-api migrate` fails, the schema and every existing
+credential stay as they were: repair the cause and run it again. Keep the old release stopped
+until it succeeds, because the old release is only safe against the old schema.
+
+After the migration succeeds, the old release cannot serve the database: it stores credentials
+without the email digest, which the new schema refuses. Roll back by restoring the backup taken
+before step 2, then starting the old release. A restore brings back the credentials that
+existed at the backup, so candidates who signed in after the cutover request a new link. To
+stay on the new schema, deploy a fixed forward release instead. Candidates request a new
+magic link either way; no credential issued before the cutover works after it.
+
 ## Connections
 
 One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
-`TALVORO_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
+`VEYTOR_DB_MAX_CONNECTIONS` (default 10), and the job workers', of 30. The workers hold 20 of
 theirs while idle (two notification listeners for each of the 7 jobs, and an advisory lock and a
 listener for each of the 3 scheduled jobs' schedulers), and use the other 10 for the jobs that
 run, so they have their own pool and never take a connection the API's requests need. The
-workers' pool does not follow `TALVORO_DB_MAX_CONNECTIONS`.
+workers' pool does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 
-One API process therefore opens up to `TALVORO_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 30 connections: 40 with the
 default. Size the server's `max_connections` for that per API process, counting the old and the
 new processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves for superusers

@@ -31,6 +31,7 @@ import { Route as AppJobsIndexRouteImport } from './routes/_app/jobs/index'
 import { Route as AppJobsJobIdRouteImport } from './routes/_app/jobs/$jobId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAiRouteImport } from './routes/_app/settings/ai'
+import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/api-keys'
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
@@ -150,6 +151,11 @@ const AppSettingsAiRoute = AppSettingsAiRouteImport.update({
   path: '/ai',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsApiKeysRoute = AppSettingsApiKeysRouteImport.update({
+  id: '/api-keys',
+  path: '/api-keys',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsBusinessUnitsRoute =
   AppSettingsBusinessUnitsRouteImport.update({
     id: '/business-units',
@@ -209,6 +215,7 @@ export interface FileRoutesByFullPath {
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
+  '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
@@ -236,6 +243,7 @@ export interface FileRoutesByTo {
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
+  '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
@@ -268,6 +276,7 @@ export interface FileRoutesById {
   '/_app/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/_app/jobs/$jobId': typeof AppJobsJobIdRoute
   '/_app/settings/ai': typeof AppSettingsAiRoute
+  '/_app/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/roles': typeof AppSettingsRolesRoute
@@ -300,6 +309,7 @@ export interface FileRouteTypes {
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
     | '/settings/ai'
+    | '/settings/api-keys'
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
@@ -327,6 +337,7 @@ export interface FileRouteTypes {
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
     | '/settings/ai'
+    | '/settings/api-keys'
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
@@ -358,6 +369,7 @@ export interface FileRouteTypes {
     | '/_app/candidates/$candidateId'
     | '/_app/jobs/$jobId'
     | '/_app/settings/ai'
+    | '/_app/settings/api-keys'
     | '/_app/settings/business-units'
     | '/_app/settings/privacy'
     | '/_app/settings/roles'
@@ -532,6 +544,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAiRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/api-keys': {
+      id: '/_app/settings/api-keys'
+      path: '/api-keys'
+      fullPath: '/settings/api-keys'
+      preLoaderRoute: typeof AppSettingsApiKeysRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/business-units': {
       id: '/_app/settings/business-units'
       path: '/business-units'
@@ -586,6 +605,7 @@ declare module '@tanstack/react-router' {
 
 interface AppSettingsRouteRouteChildren {
   AppSettingsAiRoute: typeof AppSettingsAiRoute
+  AppSettingsApiKeysRoute: typeof AppSettingsApiKeysRoute
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRolesRoute: typeof AppSettingsRolesRoute
@@ -595,6 +615,7 @@ interface AppSettingsRouteRouteChildren {
 
 const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsAiRoute: AppSettingsAiRoute,
+  AppSettingsApiKeysRoute: AppSettingsApiKeysRoute,
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRolesRoute: AppSettingsRolesRoute,

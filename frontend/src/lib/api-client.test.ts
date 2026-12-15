@@ -241,7 +241,7 @@ describe("createApiClient", () => {
 
   it("drops undocumented members of a Problem Details body", async () => {
     const problem = {
-      type: "https://talvoro.dev/problems/job-closed",
+      type: "https://veytor.dev/problems/job-closed",
       title: "Job is closed",
       status: 409,
       detail: "The job stopped accepting applications.",

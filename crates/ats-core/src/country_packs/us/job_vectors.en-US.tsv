@@ -68,3 +68,10 @@ us.knockout.disability	Do you have any disability or impairment?	knockout_questi
 us.knockout.disability	Do you have any disabilities or impairments?	knockout_question
 us.knockout.disability	Do you have any disabilities, medical conditions, or injuries?	knockout_question
 none	Do you have any disability or workers' compensation claims experience?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): disability affecting.
+us.knockout.disability	Do you have a disability affecting your mobility?	knockout_question
+us.knockout.disability	Do you have any disability affecting your mobility?	knockout_question
+us.knockout.disability	Do you have any disabilities affecting your mobility?	knockout_question
+# Board bound continuations (closed word list): disability that/of.
+us.knockout.disability	Do you have a disability or medical condition that would limit your ability to do this job?	knockout_question
+us.knockout.disability	Do you have a disability of any kind?	knockout_question

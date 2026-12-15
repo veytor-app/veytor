@@ -784,6 +784,7 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(portal_candidate.status, 201, "{}", portal_candidate.body);
     until_more_than(&email, before).await;
+    let notice_token = last_link_token(&email);
     let before = email.sent().len();
     run.call(
         "the candidate asks for a privacy portal link",
@@ -919,6 +920,40 @@ pub async fn run(binary: &Binary) -> String {
             .await;
         assert_eq!(decided.status, 200, "{}", decided.body);
     }
+    let corrected = run
+        .call(
+            "the owner corrects the candidate's email address",
+            owner,
+            Method::PATCH,
+            &format!("/v1/business-units/{engineering}/candidates/{candidate_id}"),
+            Request::json(json!({ "email": "paula.corrected@candidates.example" })),
+        )
+        .await;
+    assert_eq!(corrected.status, 200, "{}", corrected.body);
+    let refused = run
+        .call(
+            "the ended portal session is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/me",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    let refused = run
+        .call(
+            "the ended portal link is refused",
+            As::Anonymous,
+            Method::POST,
+            "/v1/portal/sessions",
+            Request {
+                body: Some(json!({ "token": notice_token })),
+                shown_body: Some(json!({ "token": "<portal-token>" })),
+                without_origin: false,
+            },
+        )
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
     run.call(
         "the candidate signs out of the privacy portal",
         portal,

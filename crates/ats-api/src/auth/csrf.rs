@@ -6,7 +6,7 @@
 //! Only a request a valid key actually authenticates skips the check, and only when all
 //! three conditions of §7.1 hold: the matched route accepts a key as its principal, the
 //! `Authorization: Bearer` header authenticates a valid key, and the request carries no
-//! Talvoro cookie. A mere Bearer header, a key that does not authenticate, a valid key on
+//! Veytor cookie. A mere Bearer header, a key that does not authenticate, a valid key on
 //! a public route, and a key with a session or portal cookie all still need the `Origin`:
 //! principal resolution (step 1) writes nothing, and its outcome only decides whether
 //! this exemption applies. The resolved principal is kept in the request's extensions, so

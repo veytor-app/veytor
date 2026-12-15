@@ -1,8 +1,8 @@
 {
   "common": {
-    "appName": "Talvoro",
+    "appName": "Veytor",
     "description": "Recrutamento com IA, de código aberto e com consentimento em primeiro lugar, feito para times globais de engenharia e de pessoas.",
-    "titleTemplate": "{{page}} · Talvoro",
+    "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
       "AE": "Emirados Árabes Unidos",
@@ -269,14 +269,15 @@
     "settings": "Configurações",
     "settingsTeam": "Equipe",
     "settingsRoles": "Papéis",
+    "settingsApiKeys": "Chaves de API",
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsAi": "Provedor de IA",
     "settingsPrivacy": "Privacidade"
   },
   "shell": {
-    "home": "Início do Talvoro",
+    "home": "Início do Veytor",
     "navigationLabel": "Navegação principal",
-    "mobileNavigationDescription": "Links para todas as páginas da área de trabalho do Talvoro.",
+    "mobileNavigationDescription": "Links para todas as páginas da área de trabalho do Veytor.",
     "toggleSidebar": "Recolher ou expandir a barra lateral",
     "breadcrumbLabel": "Trilha de navegação",
     "commandPalette": {
@@ -303,7 +304,7 @@
   },
   "overview": {
     "empty": {
-      "title": "Boas-vindas ao Talvoro",
+      "title": "Boas-vindas ao Veytor",
       "description": "Sua área de recrutamento está pronta. Vagas, candidatos e entrevistas vão aparecer aqui."
     },
     "unit": {
@@ -984,6 +985,88 @@
         "cancel": "Cancelar"
       }
     },
+    "apiKeys": {
+      "description": "Chaves que permitem que ferramentas externas atuem na sua organização. Uma chave é exibida por completo apenas uma vez, quando é criada.",
+      "loading": "Carregando chaves de API",
+      "loadFailed": "Não foi possível carregar as chaves de API.",
+      "retry": "Tentar novamente",
+      "create": {
+        "open": "Nova chave de API"
+      },
+      "columns": {
+        "name": "Nome",
+        "grant": "Permissão",
+        "created": "Criada",
+        "lastUsed": "Último uso",
+        "expires": "Expira em",
+        "status": "Situação",
+        "actions": "Ações"
+      },
+      "status": {
+        "active": "Ativa",
+        "revoked": "Revogada",
+        "expired": "Expirada"
+      },
+      "neverUsed": "Nunca",
+      "noExpiry": "Não expira",
+      "empty": {
+        "title": "Nenhuma chave de API ainda",
+        "description": "Crie uma chave para permitir que uma ferramenta externa atue na sua organização."
+      },
+      "form": {
+        "title": "Nova chave de API",
+        "description": "Escolha um nome, o que a chave pode fazer e quando ela expira. A chave completa é exibida uma vez, logo após a criação.",
+        "name": "Nome",
+        "role": "Permissão",
+        "roleHintAdmin": "Atua em toda a organização.",
+        "roleHintUnit": "Atua apenas na unidade de negócio escolhida.",
+        "businessUnit": "Unidade de negócio",
+        "noUnits": "Ainda não há unidades de negócio ativas.",
+        "expiresAt": "Validade (opcional)",
+        "expiresHint": "Deixe vazio para uma chave sem validade.",
+        "cancel": "Cancelar",
+        "create": "Criar chave",
+        "creating": "Criando…"
+      },
+      "validation": {
+        "nameRequired": "Informe um nome.",
+        "nameTooLong": "Use no máximo 80 caracteres.",
+        "nameControlCharacters": "Remova os caracteres especiais do nome.",
+        "unitRequired": "Escolha uma unidade de negócio.",
+        "expiryInPast": "A validade deve estar no futuro."
+      },
+      "created": {
+        "title": "Chave de API criada",
+        "description": "Copie a chave agora e guarde-a em segurança. Ela é exibida por completo apenas desta vez; depois disso, apenas o seu prefixo fica visível.",
+        "apiKey": "Chave de API",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "done": "Concluir"
+      },
+      "actions": {
+        "revoke": "Revogar {{name}}"
+      },
+      "revokeDialog": {
+        "title": "Revogar {{name}}?",
+        "description": "As solicitações com esta chave param de funcionar imediatamente. Isso não pode ser desfeito.",
+        "confirm": "Revogar",
+        "cancel": "Cancelar"
+      },
+      "errors": {
+        "failed": "Isso não funcionou. Tente novamente em instantes.",
+        "forbidden": "Seu papel não permite esta alteração.",
+        "nameTaken": "Uma chave não revogada já usa este nome.",
+        "lockTimeout": "O servidor está ocupado. Tente novamente em {{seconds}} segundos.",
+        "lockTimeoutGeneric": "O servidor está ocupado. Tente novamente em instantes."
+      },
+      "unknownOutcome": {
+        "title": "Não foi possível confirmar a chave",
+        "description": "O servidor não respondeu a tempo.",
+        "message": "Uma chave pode ter sido criada. A lista foi atualizada: se houver uma chave inesperada, revogue-a antes de tentar de novo.",
+        "back": "Voltar ao formulário",
+        "close": "Fechar"
+      }
+    },
     "ai": {
       "description": "O provedor de LLM que os recursos de IA da sua organização usam, com a sua própria chave de API. A chave é armazenada criptografada e nunca é exibida de novo.",
       "loading": "Carregando o provedor de IA…",
@@ -1077,7 +1160,7 @@
     },
     "signIn": {
       "title": "Entrar",
-      "description": "Entre no seu espaço de trabalho do Talvoro.",
+      "description": "Entre no seu espaço de trabalho do Veytor.",
       "submit": "Entrar",
       "submitting": "Entrando…",
       "forgotPasswordLink": "Esqueceu a senha?",
@@ -1124,7 +1207,7 @@
       "description": "Você foi convidado para esta organização. Escolha o nome que sua equipe verá e uma senha.",
       "checking": "Verificando seu convite…",
       "lookupFailedDescription": "Não foi possível verificar seu convite.",
-      "lookupFailed": "O Talvoro não está acessível agora. Verifique sua conexão e tente novamente.",
+      "lookupFailed": "O Veytor não está acessível agora. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente",
       "organization": "Organização",
       "haveAccount": "Já tem uma conta? Entre",
@@ -1150,7 +1233,7 @@
       "backHome": "Ir para a Visão geral"
     },
     "unavailable": {
-      "title": "O Talvoro não está acessível",
+      "title": "O Veytor não está acessível",
       "description": "Não foi possível verificar sua sessão. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente"
     },
@@ -1284,6 +1367,22 @@
       },
       "response": {
         "invalid": "Escreva uma resposta de 1 a 4.000 caracteres."
+      },
+      "name": {
+        "invalid_length": "Use de 1 a 80 caracteres.",
+        "control_characters": "Remova os caracteres especiais do nome."
+      },
+      "grant": {
+        "business_unit_id": {
+          "required": "Escolha uma unidade de negócio para este papel.",
+          "not_allowed": "Uma chave de administrador de toda a organização atua em toda a organização e não tem unidade de negócio."
+        },
+        "unsupported_role": "Este papel não pode ser concedido a uma chave de API.",
+        "archived_unit": "Esta unidade de negócio está arquivada. Escolha uma unidade ativa."
+      },
+      "expires_at": {
+        "invalid": "Informe uma data e hora válidas.",
+        "in_past": "A validade deve estar no futuro."
       }
     }
   },
@@ -1328,6 +1427,8 @@
       "sentDescription": "Se esta organização tiver uma candidatura com esse e-mail, enviamos para ele um link do portal de privacidade. O link funciona uma vez, por 24 horas.",
       "invalidLinkTitle": "Este link não funciona",
       "invalidLinkDescription": "O link está incompleto, expirou ou já foi usado. Peça um novo abaixo.",
+      "linkConsumedTitle": "Este link já foi usado",
+      "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",
       "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado."
     },
@@ -1341,7 +1442,7 @@
     "home": {
       "title": "Sua privacidade",
       "description": "Veja quem trata os seus dados, leia o aviso de privacidade e decida quais usos opcionais dos seus dados você permite.",
-      "wordmark": "Portal de privacidade do Talvoro",
+      "wordmark": "Portal de privacidade do Veytor",
       "loading": "Carregando o seu resumo de privacidade…",
       "loadFailed": "Não foi possível carregar o seu resumo de privacidade.",
       "retry": "Tentar de novo",

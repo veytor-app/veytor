@@ -387,7 +387,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                                 .unwrap()
                         );
                         assert_eq!(
-                            repo::sessions::delete_for_user(&mut tx, user, keep)
+                            repo::sessions::revoke_for_user(&mut tx, user, keep, now)
                                 .await
                                 .unwrap(),
                             1
@@ -401,7 +401,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                                 .unwrap()
                         );
                         assert_eq!(
-                            repo::sessions::delete_for_user(&mut tx, user, None)
+                            repo::sessions::revoke_for_user(&mut tx, user, None, now)
                                 .await
                                 .unwrap(),
                             1
@@ -409,7 +409,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                     }
                     SessionChange::SignOut => {
                         assert!(
-                            repo::sessions::delete(&mut tx, caller.session_id)
+                            repo::sessions::revoke(&mut tx, caller.session_id, now)
                                 .await
                                 .unwrap()
                         );

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 64" width="260" height="64" fill="none">
+  <g transform="translate(0,0)">
+    <path d="M6.75 13H16.75L35.25 51H25.25L6.75 13Z" fill="#09090B"/>
+    <path d="M47.25 13H57.25L38.25 52L33.25 41.76L47.25 13Z" fill="#0D9488"/>
+  </g>
+  <text x="72" y="45" fill="#09090B" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="38" font-weight="700" letter-spacing="-1.2">Veytor</text>
+</svg>

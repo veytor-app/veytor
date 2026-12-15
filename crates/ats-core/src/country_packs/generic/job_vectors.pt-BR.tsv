@@ -283,3 +283,18 @@ generic.knockout.disability	Tem algum problema de saúde que possa afetar seu tr
 generic.knockout.disability	Possui algum problema de saúde que possa afetar seu trabalho?	knockout_question
 none	Qual é a sua raça de cachorro favorita?	knockout_question
 none	Você é casado com a cultura da empresa?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): marital duration, children menores de anos, and the sweep.
+generic.knockout.marital_status	Você é casado há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casada há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casado(a) há mais de cinco anos?	knockout_question
+generic.knockout.marital_status	Você é casado há mais de 10 anos?	knockout_question
+generic.knockout.marital_status	Você é casada há 10 anos?	knockout_question
+generic.knockout.children	Você tem filhos menores de 18 anos?	knockout_question
+generic.knockout.children	Tem filhos menores de 18 anos?	knockout_question
+generic.knockout.marital_status	Você é casado atualmente?	knockout_question
+generic.knockout.marital_status	Você é casada atualmente?	knockout_question
+generic.knockout.age	Quantos anos você tem atualmente?	knockout_question
+# Board bound continuations (closed word list): filhos sim/menores de anos, saúde que.
+generic.knockout.children	Você tem filhos (sim/não)?	knockout_question
+generic.knockout.disability	Tem algum problema de saúde que limite o trabalho?	knockout_question
+generic.knockout.children	Você tem filhos menores de 12 anos?	knockout_question

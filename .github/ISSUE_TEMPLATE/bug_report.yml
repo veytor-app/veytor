@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a reproducible bug in Talvoro (English only)
+description: Report a reproducible bug in Veytor (English only)
 labels: ["bug", "triage"]
 body:
   - type: textarea

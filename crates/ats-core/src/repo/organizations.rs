@@ -74,7 +74,8 @@ pub async fn rename(tx: &mut TenantTx, name: &str) -> Result<bool, DbError> {
 ///
 /// The lock is `FOR NO KEY UPDATE` (ADR 0007 §1): it conflicts with every other holder of this
 /// lock, but not with the `FOR KEY SHARE` that an insert referencing the organization takes, so a
-/// sign-in or a password reset request never waits for a team or key write.
+/// sign-in or a password reset request never waits for a team or key write. Foreign-key checks
+/// can also take key-share locks while an organization writer waits on a candidate.
 pub async fn lock(tx: &mut TenantTx) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(LOCK))

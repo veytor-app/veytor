@@ -34,7 +34,7 @@ fn values(organization: &str) -> NoticeValues {
         privacy_contact: format!("privacy@{}.example", organization.to_lowercase()),
         retention_days: 180,
         portal_url: format!(
-            "https://talvoro.example/privacy/{}",
+            "https://veytor.example/privacy/{}",
             organization.to_lowercase()
         ),
     }

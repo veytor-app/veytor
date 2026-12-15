@@ -14,7 +14,7 @@ use common::get;
 fn config_for(test_db: &TestDatabase) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "DATABASE_URL" => Some(test_db.url()),
-        "TALVORO_MIGRATE_ON_START" => Some("true".to_owned()),
+        "VEYTOR_MIGRATE_ON_START" => Some("true".to_owned()),
         _ => None,
     })
     .expect("config");

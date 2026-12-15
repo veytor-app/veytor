@@ -26,7 +26,7 @@ pub struct Invitation<'a> {
 pub fn invitation(invitation: &Invitation<'_>) -> Result<OutboundEmail, EmailError> {
     let text = format!(
         "Hello,\n\n\
-         {inviter} invited you to join {organization} on Talvoro.\n\n\
+         {inviter} invited you to join {organization} on Veytor.\n\n\
          Accept the invitation and choose your password here:\n{link}\n\n\
          This link works once and expires on {expires} (UTC). If you did not expect this \
          invitation, you can ignore this email.\n",
@@ -37,7 +37,7 @@ pub fn invitation(invitation: &Invitation<'_>) -> Result<OutboundEmail, EmailErr
     );
     OutboundEmail::new(
         vec![Mailbox::new(invitation.to)?],
-        format!("Join {} on Talvoro", invitation.organization_name),
+        format!("Join {} on Veytor", invitation.organization_name),
         text,
         IdempotencyKey::new(&format!(
             "invitation.{}.{}",
@@ -67,7 +67,7 @@ pub struct PasswordReset<'a> {
 pub fn password_reset(reset: &PasswordReset<'_>) -> Result<OutboundEmail, EmailError> {
     let text = format!(
         "Hello {name},\n\n\
-         Someone asked to reset the password of your Talvoro account in {organization}.\n\n\
+         Someone asked to reset the password of your Veytor account in {organization}.\n\n\
          Choose a new password here:\n{link}\n\n\
          This link works once and expires in one hour. Setting a new password signs you out \
          everywhere. If you did not ask for this, you can ignore this email; your password \
@@ -78,7 +78,7 @@ pub fn password_reset(reset: &PasswordReset<'_>) -> Result<OutboundEmail, EmailE
     );
     OutboundEmail::new(
         vec![Mailbox::new(reset.to)?],
-        "Reset your Talvoro password",
+        "Reset your Veytor password",
         text,
         IdempotencyKey::new(&format!(
             "password-reset.{}.{}",
@@ -124,7 +124,7 @@ mod tests {
             expires_at: "2026-12-08T10:00:00Z".parse().unwrap(),
         })
         .unwrap();
-        assert_eq!(email.subject(), "Join Acme on Talvoro");
+        assert_eq!(email.subject(), "Join Acme on Veytor");
         assert!(email.text_body().contains(LINK));
         assert!(
             email

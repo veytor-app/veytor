@@ -420,11 +420,23 @@ async fn deactivation_ends_every_session_before_the_response() {
         let response = common::me(&t.app.router, token).await;
         assert_problem(&response, 401, "unauthenticated");
     }
+    // The sessions are revoked: their rows stay for the purge, flagged, and no
+    // other user's session is flagged.
     let rows = testing::snapshot(&t.app.pool, "sessions").await;
-    assert!(
-        !rows
-            .iter()
-            .any(|row| row.contains(&t.recruiter.to_string())),
+    for row in rows
+        .iter()
+        .filter(|row| row.contains(&t.recruiter.to_string()))
+    {
+        assert!(
+            !row.contains("\"revoked_at\":null"),
+            "a deactivated user's session is not revoked: {row}"
+        );
+    }
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.contains(&t.recruiter.to_string()))
+            .count(),
+        2,
         "{rows:?}"
     );
     let sign_in = common::sign_in(&t.app.router, "acme", "rec@example.com", PASSWORD).await;
