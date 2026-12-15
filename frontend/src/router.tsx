@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { createQueryClient } from "@/lib/query-client";
-import { watchSessionExpiry } from "@/lib/session";
+import { watchSessionExpiry, watchSessionIdentity } from "@/lib/session";
 
 import { routeTree } from "./routeTree.gen";
 
@@ -22,6 +22,8 @@ export function getRouter() {
   });
 
   if (typeof window !== "undefined") {
+    // Another account signing in from a second tab must not show this tab the first one's data.
+    watchSessionIdentity(queryClient);
     // AC 6: a session that ends while the app is open sends the user to sign-in, once, with the
     // path they were opening as `redirect`.
     watchSessionExpiry(queryClient, () => {
