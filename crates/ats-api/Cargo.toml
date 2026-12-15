@@ -13,7 +13,7 @@ axum = { workspace = true }
 # `TRUSTED_PROXY_CIDRS`. Already in the tree through reqwest.
 ipnet = "2"
 # Timestamps from the injectable clock. Already in the tree through Underway.
-jiff = "0.1"
+jiff = "1.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }

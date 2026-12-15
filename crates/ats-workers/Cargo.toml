@@ -15,6 +15,6 @@ underway = { workspace = true }
 
 [dev-dependencies]
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
-jiff = "0.1"
+jiff = "1.1"
 tokio = { workspace = true }
 uuid = { workspace = true }

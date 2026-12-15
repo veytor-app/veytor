@@ -20,7 +20,7 @@ base64 = "0.22"
 # AES-256-GCM for stored third-party secrets (ADR 0003 §6). Already in the tree through rustls.
 ring = "0.17"
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
-jiff = "0.1"
+jiff = "1.1"
 # Default features off: no HTTP or file resolution of remote `$ref`s, so no HTTP client.
 jsonschema = { version = "0.20", default-features = false }
 # RFC 2047 encoded words and base64 body wrapping for the messages the SMTP sender composes.

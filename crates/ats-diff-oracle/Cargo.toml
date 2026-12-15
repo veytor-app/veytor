@@ -12,7 +12,7 @@ publish = false
 # The loopback stand-in for the email provider.
 axum = { workspace = true }
 # Recognizes RFC 3339 timestamps in responses.
-jiff = "0.1"
+jiff = "1.1"
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
