@@ -10,7 +10,9 @@
  */
 import { type APIRequestContext, type Locator, type Page, request } from "@playwright/test";
 
+import { otherAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { signInThroughApi } from "./support/session";
 import { randomUUID } from "node:crypto";
 
 /** The client deadline of the create request (`CREATE_API_KEY_DEADLINE_MS`), in milliseconds. */
@@ -244,6 +246,86 @@ test.describe("API keys page", () => {
 
       await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
       await screenshot(page, `api-keys-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+    } finally {
+      if (createdId) {
+        await api.revoke(createdId).catch(() => undefined);
+      }
+      await api.dispose();
+    }
+  });
+
+  test("another organization's session in a second tab clears this tab's keys and its revealed key", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key identity ${randomUUID().slice(0, 8)}`;
+    let createdId: string | undefined;
+
+    try {
+      await api.revokeScenarioKeys();
+      await app.open("/settings/api-keys");
+      await page.getByTestId("api-keys-create-open").click();
+      await page.getByTestId("field-name").fill(name);
+      const created = await submitCreate(app);
+      createdId = created.api_key.id;
+      await expect(page.getByTestId("api-key-created-value")).toBeVisible();
+      await expect(rowNamed(page, name)).toBeVisible();
+
+      // In the same browser, another tab signs in as the owner of a second organization. This tab
+      // gets no 401: it learns of the change when it checks the session again.
+      const second = await page.context().newPage();
+      await signInThroughApi(second, app.monitor.appOrigin, otherAccountFor(testInfo.project.name));
+      await second.close();
+      // The synthetic visibilitychange triggers the window-focus refetch of the session query,
+      // which is how a tab learns of the change without a 401.
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+
+      await expect(page.getByTestId("api-key-create-dialog")).toHaveCount(0);
+      await expect(page.getByTestId("api-key-created-value")).toHaveCount(0);
+      await expect(rowNamed(page, name)).toHaveCount(0);
+      await expect(page.getByText(created.api_key.display_prefix)).toHaveCount(0);
+      await expect(page.getByTestId("page-settings-api-keys")).toBeVisible();
+    } finally {
+      if (createdId) {
+        await api.revoke(createdId).catch(() => undefined);
+      }
+      await api.dispose();
+    }
+  });
+
+  test("another organization's session in a second tab closes an open revoke dialog", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const api = await KeysApi.signIn(app);
+    const name = `E2E key identity revoke ${randomUUID().slice(0, 8)}`;
+    let createdId: string | undefined;
+
+    try {
+      await api.revokeScenarioKeys();
+      await app.open("/settings/api-keys");
+      await page.getByTestId("api-keys-create-open").click();
+      await page.getByTestId("field-name").fill(name);
+      const created = await submitCreate(app);
+      createdId = created.api_key.id;
+      await page.getByTestId("api-key-created-done").click();
+
+      const row = rowNamed(page, name);
+      await row.getByTestId("api-key-revoke").click();
+      const dialog = page.getByTestId("api-key-revoke-dialog");
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(name)).toBeVisible();
+
+      const second = await page.context().newPage();
+      await signInThroughApi(second, app.monitor.appOrigin, otherAccountFor(testInfo.project.name));
+      await second.close();
+      // The synthetic visibilitychange triggers the window-focus refetch of the session query.
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText(name)).toHaveCount(0);
+      await expect(page.getByTestId("page-settings-api-keys")).toBeVisible();
     } finally {
       if (createdId) {
         await api.revoke(createdId).catch(() => undefined);
