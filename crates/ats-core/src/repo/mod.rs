@@ -22,6 +22,7 @@ pub mod invitations;
 pub mod jobs;
 pub mod llm_credentials;
 pub mod memberships;
+pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
 pub mod password_resets;

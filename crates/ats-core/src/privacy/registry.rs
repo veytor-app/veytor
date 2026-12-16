@@ -187,6 +187,13 @@ impl CandidateDataProvider for Candidates {
                         "full_name": candidate.full_name,
                         "email": candidate.email,
                         "phone": candidate.phone,
+                        "linkedin_url": candidate.linkedin_url,
+                        // The tax ID itself is never stored: the export says only that one is
+                        // on file, and of which kind.
+                        "tax_id": candidate.tax_id.as_ref().map(|tax_id| json!({
+                            "kind": tax_id.kind,
+                            "on_file": true,
+                        })),
                         "country_code": candidate.country.map(|country| country.to_string()),
                         "locale": candidate.locale.as_str(),
                         "created_at": candidate.created_at.to_string(),

@@ -1,0 +1,230 @@
+//! `IDENTITY_DIGEST_KEY` and the keyed digests of ADR 0010 section 2.
+
+use std::fmt;
+
+use base64::Engine as _;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use sqlx::PgPool;
+use subtle::ConstantTimeEq;
+
+use super::ProofKind;
+use crate::config::{ConfigError, env_lookup, lookup_var};
+use crate::ids::OrganizationId;
+use crate::secret::Secret;
+
+/// The variable that holds the key: 32 random bytes, base64.
+pub const KEY_VARIABLE: &str = "IDENTITY_DIGEST_KEY";
+
+const DOMAIN: &str = "talvoro/identity/v1";
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// `u32_be(len(x)) ‖ x`: every input of a digest is length-prefixed, so two different inputs never
+/// encode to the same bytes.
+fn field(out: &mut Vec<u8>, value: &[u8]) {
+    let len = u32::try_from(value.len()).expect("a digest input is shorter than 4 GiB");
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(value);
+}
+
+fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes a key of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().into()
+}
+
+/// A keyed digest of an identity key (32 bytes). It is not personal data on its own, but it is
+/// still never logged: its `Debug` shows nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Digest([u8; 32]);
+
+impl Digest {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The digest `bytes` hold, if it is 32 bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        <[u8; 32]>::try_from(bytes).ok().map(Self)
+    }
+}
+
+impl fmt::Debug for Digest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Digest([REDACTED])")
+    }
+}
+
+/// Why the digest key cannot be used. Never carries the key.
+#[derive(Debug, thiserror::Error)]
+pub enum KeyError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// The key is valid but is not the one that made the stored digests (`identity_key_check`).
+    /// There is no rotation in this release: running with another key would make an existing tax
+    /// ID look free and would hide phone-derived rows from erasure.
+    #[error("IDENTITY_DIGEST_KEY is not the key this database was first started with")]
+    Mismatch,
+    #[error("the identity key check could not be read: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+/// The organization-independent root of every identity digest. Cloning it is cheap; `Debug` shows
+/// nothing.
+#[derive(Clone)]
+pub struct DigestKeys {
+    root: Secret<[u8; 32]>,
+}
+
+impl PartialEq for DigestKeys {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.root.expose().ct_eq(other.root.expose()))
+    }
+}
+
+impl Eq for DigestKeys {}
+
+impl fmt::Debug for DigestKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DigestKeys([REDACTED])")
+    }
+}
+
+impl DigestKeys {
+    /// Reads `IDENTITY_DIGEST_KEY` from the environment and checks it against the database. The
+    /// API, every worker and every command that computes an identity digest call this before
+    /// they accept work, and get the key from nowhere else.
+    pub async fn load(pool: &PgPool) -> Result<Self, KeyError> {
+        Self::load_with(pool, env_lookup).await
+    }
+
+    /// [`Self::load`] with another variable source (a test's). The check against the database is
+    /// the same.
+    pub async fn load_with(
+        pool: &PgPool,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, KeyError> {
+        let keys = Self::parse(&lookup)?;
+        keys.check(pool).await?;
+        Ok(keys)
+    }
+
+    /// Reads and validates `IDENTITY_DIGEST_KEY` from `lookup` without touching a database:
+    /// the startup configuration check. A missing or malformed key is a [`ConfigError`] that
+    /// never carries the value.
+    pub fn configured_key(
+        lookup: &impl Fn(&str) -> Option<String>,
+    ) -> Result<Secret<String>, ConfigError> {
+        let raw = Secret::new(lookup_var(lookup, KEY_VARIABLE).ok_or(ConfigError::Missing {
+            name: KEY_VARIABLE,
+        })?);
+        Self::decode(&raw)?;
+        Ok(raw)
+    }
+
+    fn parse(lookup: &impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        Self::decode(&Self::configured_key(lookup)?)
+    }
+
+    fn decode(raw: &Secret<String>) -> Result<Self, ConfigError> {
+        let invalid = ConfigError::Invalid { name: KEY_VARIABLE };
+        let bytes = Secret::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(raw.expose().trim())
+                .map_err(|_| invalid.clone())?,
+        );
+        let root = <[u8; 32]>::try_from(bytes.expose().as_slice()).map_err(|_| invalid)?;
+        Ok(Self {
+            root: Secret::new(root),
+        })
+    }
+
+    /// The first start writes the key check; every start compares it in constant time. Two
+    /// processes that start together converge on the stored value.
+    async fn check(&self, pool: &PgPool) -> Result<(), KeyError> {
+        let mut message = Vec::new();
+        field(&mut message, DOMAIN.as_bytes());
+        field(&mut message, b"check");
+        let expected = hmac(self.root.expose(), &message);
+        sqlx::query(
+            "INSERT INTO identity_key_check (singleton, check_value) VALUES (true, $1)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&expected[..])
+        .execute(pool)
+        .await?;
+        let stored: Vec<u8> =
+            sqlx::query_scalar("SELECT check_value FROM identity_key_check WHERE singleton")
+                .fetch_one(pool)
+                .await?;
+        if bool::from(stored.ct_eq(&expected[..])) {
+            Ok(())
+        } else {
+            Err(KeyError::Mismatch)
+        }
+    }
+
+    /// `K_org(label)`: a key for one purpose of one organization.
+    fn organization_key(&self, label: &str, organization: OrganizationId) -> [u8; 32] {
+        let mut message = Vec::new();
+        field(&mut message, DOMAIN.as_bytes());
+        field(&mut message, label.as_bytes());
+        message.extend_from_slice(organization.as_uuid().as_bytes());
+        hmac(self.root.expose(), &message)
+    }
+
+    /// The digest of a person tax ID: `kind` is the pack's lowercase ASCII kind, `normalized` what
+    /// the pack normalized.
+    pub fn tax_id_digest(
+        &self,
+        organization: OrganizationId,
+        kind: &str,
+        normalized: &str,
+    ) -> Digest {
+        let mut message = Vec::new();
+        field(&mut message, kind.as_bytes());
+        field(&mut message, normalized.as_bytes());
+        Digest(hmac(&self.organization_key("tax-id", organization), &message))
+    }
+
+    /// Whether `stored` is the digest of the key `current` that the candidate holds now: the
+    /// check of a portal link or session against the key it proved. A candidate that holds no key
+    /// of that kind (`None`) matches nothing.
+    pub fn proves_current_key(
+        &self,
+        organization: OrganizationId,
+        kind: ProofKind,
+        current: Option<&str>,
+        stored: &[u8],
+    ) -> bool {
+        current.is_some_and(|current| {
+            let expected = self.proof_key_digest(organization, kind, current);
+            bool::from(expected.as_bytes().ct_eq(stored))
+        })
+    }
+
+    /// The digest that binds a portal link or session to the key it proved: `normalized` is the
+    /// email or the E.164 number as stored.
+    pub fn proof_key_digest(
+        &self,
+        organization: OrganizationId,
+        kind: ProofKind,
+        normalized: &str,
+    ) -> Digest {
+        let mut message = Vec::new();
+        field(&mut message, kind.as_str().as_bytes());
+        field(&mut message, normalized.as_bytes());
+        Digest(hmac(
+            &self.organization_key("proof-key", organization),
+            &message,
+        ))
+    }
+
+    /// A key for tests of digests that must differ by key.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn parse_for_tests(encoded: &str) -> Result<Self, ConfigError> {
+        let encoded = encoded.to_owned();
+        Self::parse(&move |name| (name == KEY_VARIABLE).then(|| encoded.clone()))
+    }
+}

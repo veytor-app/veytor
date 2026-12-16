@@ -16,7 +16,8 @@ pub(crate) async fn anonymize(
     now: Timestamp,
 ) -> Result<(), DbError> {
     const ANONYMIZE: &str = "UPDATE candidates
-SET full_name = NULL, email = NULL, phone = NULL, country_code = NULL, locale = DEFAULT,
+SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
+    linkedin_url = NULL, country_code = NULL, locale = DEFAULT,
     anonymized_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
     sqlx::query(&tenant_sql(ANONYMIZE))
@@ -27,6 +28,21 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND a
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// The phone numbers the given candidates of the transaction's organization hold, for the number
+/// locks of a batch. The caller holds the candidates' locks.
+pub(crate) async fn phones(
+    tx: &mut TenantTx,
+    candidates: &[CandidateId],
+) -> Result<Vec<String>, DbError> {
+    const PHONES: &str = "SELECT phone FROM candidates
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2) AND phone IS NOT NULL";
+    Ok(sqlx::query_scalar(&tenant_sql(PHONES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidates.iter().map(|id| id.as_uuid()).collect::<Vec<_>>())
+        .fetch_all(tx.conn())
+        .await?)
 }
 
 /// Which candidates a sweeper step works on (consent and privacy spec §7.8).

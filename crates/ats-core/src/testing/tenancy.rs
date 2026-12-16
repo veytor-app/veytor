@@ -410,15 +410,28 @@ pub async fn insert_portal_session(
     let absolute = crate::ai::clock::add(now, crate::portal::SESSION_ABSOLUTE_TIMEOUT);
     let idle = crate::ai::clock::add(now, crate::portal::SESSION_IDLE_TIMEOUT).min(absolute);
     let mut tx = SystemTx::begin(pool).await.expect("begin");
+    let email: Option<String> = sqlx::query_scalar(
+        "SELECT email FROM candidates
+         WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(business_unit_id.as_uuid())
+    .bind(candidate_id.as_uuid())
+    .fetch_one(tx.conn())
+    .await
+    .expect("the session must have a candidate");
+    let digest = crate::testing::digest_keys().proof_key_digest(
+        organization_id,
+        crate::candidates::identity::ProofKind::Email,
+        &email.expect("a test session is opened for a candidate with an email"),
+    );
     let inserted = sqlx::query(
         "INSERT INTO portal_sessions (id, organization_id, business_unit_id, candidate_id,
              token_sha256, evidence_message_id, created_at, last_seen_at, idle_expires_at,
-             absolute_expires_at, email_sha256)
-         SELECT $1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
+             absolute_expires_at, proof_kind, proof_key_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
              to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-             to_timestamp($9::float8 / 1000000), sha256(convert_to(email, 'UTF8'))
-         FROM candidates
-         WHERE organization_id = $2 AND business_unit_id = $3 AND id = $4",
+             to_timestamp($9::float8 / 1000000), 'email', $10)",
     )
     .bind(id.as_uuid())
     .bind(organization_id.as_uuid())
@@ -429,6 +442,7 @@ pub async fn insert_portal_session(
     .bind(micros(now))
     .bind(micros(idle))
     .bind(micros(absolute))
+    .bind(digest.as_bytes())
     .execute(tx.conn())
     .await
     .expect("insert portal session")
@@ -697,7 +711,8 @@ pub async fn anonymize_candidate(
     let mut tx = SystemTx::begin(pool).await.expect("begin");
     sqlx::query(
         "UPDATE candidates
-         SET full_name = NULL, email = NULL, phone = NULL,
+         SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL,
+             tax_id_digest = NULL, linkedin_url = NULL,
              anonymized_at = to_timestamp($2::float8 / 1000000)
          WHERE id = $1",
     )

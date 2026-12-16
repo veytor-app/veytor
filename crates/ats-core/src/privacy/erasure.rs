@@ -22,6 +22,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::candidates;
+use crate::candidates::identity::DigestKeys;
 use crate::country_packs::{CountryCode, Purpose};
 use crate::db::DbError;
 use crate::ids::{CandidateId, ConsentId, PortalSessionId, UserId};
@@ -121,6 +122,7 @@ impl ErasureReceipt {
 #[derive(Clone)]
 pub struct Erasure {
     pool: PgPool,
+    keys: DigestKeys,
     providers: &'static [&'static dyn CandidateDataProvider],
     deletions: Arc<Mutex<Option<DeleteObjectsJob>>>,
 }
@@ -135,8 +137,8 @@ impl std::fmt::Debug for Erasure {
 
 impl Erasure {
     /// Erasure through every registered provider, enqueueing on `pool`'s job queue.
-    pub fn new(pool: PgPool) -> Self {
-        Self::with_providers(pool, PROVIDERS)
+    pub fn new(pool: PgPool, keys: DigestKeys) -> Self {
+        Self::with_providers(pool, keys, PROVIDERS)
     }
 
     /// Erasure through `providers` instead of the registry, for tests that store objects.
@@ -145,18 +147,25 @@ impl Erasure {
         pool: PgPool,
         providers: &'static [&'static dyn CandidateDataProvider],
     ) -> Self {
-        Self::with_providers(pool, providers)
+        Self::with_providers(pool, crate::testing::digest_keys(), providers)
     }
 
     fn with_providers(
         pool: PgPool,
+        keys: DigestKeys,
         providers: &'static [&'static dyn CandidateDataProvider],
     ) -> Self {
         Self {
             pool,
+            keys,
             providers,
             deletions: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// The keys the number locks of a batch are derived from.
+    pub(crate) fn keys(&self) -> &DigestKeys {
+        &self.keys
     }
 
     /// The pool this erasure enqueues on.

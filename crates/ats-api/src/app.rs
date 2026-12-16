@@ -11,6 +11,7 @@ use ats_core::ai::{
 };
 use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
+use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::config::{
     ConfigError, DatabaseSettings, env_lookup, lookup_var, parse_origin, parse_var,
 };
@@ -21,6 +22,7 @@ use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
@@ -81,6 +83,10 @@ pub struct ApiConfig {
     /// `RETENTION_SWEEP_SCHEDULE`: when the daily retention sweep runs, as a five-field cron
     /// expression in UTC. Default `0 3 * * *` (consent and privacy spec §7.8).
     pub retention_sweep_schedule: String,
+    /// `IDENTITY_DIGEST_KEY`: 32 random bytes, base64 (ADR 0010 section 2). Required: the API
+    /// refuses to start without a valid one, and refuses to run with one that is not the key the
+    /// database was first started with.
+    pub identity_digest_key: Secret<String>,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -175,6 +181,7 @@ impl ApiConfig {
             LayerConfig::default().max_body_bytes,
         )?;
         Ok(Self {
+            identity_digest_key: DigestKeys::configured_key(&lookup)?,
             database,
             listen_addr,
             migrate_on_start,
@@ -255,6 +262,10 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
+    /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
+    /// from here.
+    pub digest_keys: DigestKeys,
     /// The LLM gateway (ADR 0005 §5): built once at startup from the configuration, the pool,
     /// and this state's clock, with one adapter per real provider kind and the fake provider
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
@@ -280,9 +291,10 @@ impl std::fmt::Debug for AppState {
 impl AppState {
     /// Community state with the system clock, Argon2id passwords, and the default
     /// [`AuthConfig`] (no `PUBLIC_ORIGIN`), without object storage.
-    pub fn new(pool: PgPool) -> Self {
+    pub fn new(pool: PgPool, digest_keys: DigestKeys) -> Self {
         Self {
-            erasure: Erasure::new(pool.clone()),
+            erasure: Erasure::new(pool.clone(), digest_keys.clone()),
+            digest_keys,
             // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
             portal_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).max(1),
@@ -422,6 +434,10 @@ pub enum StartupError {
          without SUPERUSER and BYPASSRLS, or set DATABASE_ALLOW_RLS_BYPASS=true to accept the risk"
     )]
     RlsBypass(&'static str),
+    /// `IDENTITY_DIGEST_KEY` is not the key this database was first started with, or the key
+    /// check cannot be read (ADR 0010 section 2).
+    #[error(transparent)]
+    IdentityKey(#[from] KeyError),
     /// A stored secret names a key version `SECRETS_ENCRYPTION_KEYS` does not configure
     /// (ADR 0003 §6).
     #[error(transparent)]
@@ -584,7 +600,22 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
-        let mut state = AppState::new(pool)
+        let digest_keys = {
+            let raw = config.identity_digest_key.clone();
+            match DigestKeys::load_with(&pool, |name| {
+                (name == ats_core::candidates::identity::KEY_VARIABLE)
+                    .then(|| raw.expose().clone())
+            })
+            .await
+            {
+                Ok(keys) => keys,
+                Err(err) => {
+                    pool.close().await;
+                    return Err(err.into());
+                }
+            }
+        };
+        let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout);
         state.storage = storage;
@@ -623,6 +654,7 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let settings = WorkerSettings {
+            digest_keys: self.state.digest_keys.clone(),
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,

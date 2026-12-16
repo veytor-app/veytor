@@ -28,6 +28,7 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 
 use crate::ai::Clock;
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
@@ -90,6 +91,8 @@ pub enum PortalAccess {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalPrincipal {
     scope: TenantScope,
+    /// Checks the session's binding to the key it proved (ADR 0010 section 6).
+    keys: DigestKeys,
     pub session_id: PortalSessionId,
     pub business_unit_id: BusinessUnitId,
     pub candidate_id: CandidateId,
@@ -126,6 +129,10 @@ impl PortalPrincipal {
         // The bound is for the candidate lock only: the operation's own writes wait as usual.
         set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
         Ok(Some(tx))
+    }
+
+    pub(crate) fn keys(&self) -> &DigestKeys {
+        &self.keys
     }
 
     pub fn scope(&self) -> &TenantScope {

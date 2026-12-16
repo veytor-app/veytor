@@ -18,17 +18,21 @@ use std::fmt;
 use std::collections::BTreeMap;
 
 use ats_core::auth::permissions::UnitPermission;
-use ats_core::candidates::{self, CandidateDraft, ListCursor, ValidCandidate};
+use ats_core::candidates::identity::KeyKind;
+use ats_core::candidates::{
+    self, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
+};
 use ats_core::country_packs::{CountryCode, NoticeKind, NoticeLocale, NoticeValues, Purpose};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::CandidateId;
 use ats_core::portal::{links, message_domain, portal_path};
 use ats_core::privacy::audit::{
-    Actor, AuditEvent, CandidateField, NewAuditEntry, Subject, TraceId,
+    Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, Subject,
+    TraceId,
 };
 use ats_core::privacy::consents::{self, ConsentState};
 use ats_core::repo;
-use ats_core::repo::candidates::{Candidate, CreatedBy, WriteError};
+use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -39,15 +43,12 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
-use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::error::{ApiError, ApiJson, FieldError, KeyConflict, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::masking::PersonMasker;
 use crate::routes::patch::present;
 use crate::routes::portal::{ConsentSummary, PrivacyNoticeEmail, send_privacy_notice};
-
-const EMAIL_TAKEN: &str =
-    "Another candidate of this business unit who is not anonymized has this email.";
 
 /// The default and the largest page of the list.
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -92,11 +93,19 @@ pub struct CandidateBody {
     /// `null` once anonymized. Shortened to the given name and the last name's initial for a
     /// masked caller.
     pub full_name: Option<String>,
-    /// `null` once anonymized, or when masked for the caller (listed in `masked_fields`).
+    /// `null` when not given, once anonymized, or when masked for the caller (listed in
+    /// `masked_fields`).
     pub email: Option<String>,
     /// E.164. `null` when not given, once anonymized, or when masked for the caller (listed in
     /// `masked_fields`).
     pub phone: Option<String>,
+    /// The person tax ID on file: its kind, never its value. `null` when none is on file, once
+    /// anonymized, or when masked for the caller (listed in `masked_fields`).
+    pub tax_id: Option<TaxIdOnFile>,
+    /// The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once
+    /// anonymized, or when masked for the caller (listed in `masked_fields`). Veytor never
+    /// requests it.
+    pub linkedin_url: Option<String>,
     /// Country of residence, ISO 3166-1 alpha-2. Selects the second privacy profile.
     pub country_code: Option<String>,
     pub locale: CandidateLocale,
@@ -117,9 +126,48 @@ pub struct CandidateBody {
     pub consents: ConsentSummary,
     /// The fields masked for the caller, written as `null`. Always empty in the Community
     /// Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-    /// `email` and `phone` here and a `full_name` shortened to the given name and the last
-    /// name's initial.
+    /// `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
+    /// given name and the last name's initial.
     pub masked_fields: Vec<String>,
+}
+
+/// A person tax ID that is on file. The value itself is never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TaxIdOnFile {
+    /// The kind of the country pack, such as `cpf`.
+    pub kind: String,
+    /// Always `true`.
+    pub on_file: bool,
+}
+
+/// A tax ID to validate and keep as a keyed digest.
+// `Debug` never shows the value (REL-08).
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaxIdRequest {
+    /// A person tax ID kind of the country pack of the candidate's country (else the unit's),
+    /// such as `cpf`.
+    pub kind: String,
+    /// The number, in any usual spelling. Validated by the pack, checksum included, and never
+    /// stored or returned.
+    pub value: String,
+}
+
+impl fmt::Debug for TaxIdRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaxIdRequest")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<TaxIdRequest> for TaxIdInput {
+    fn from(request: TaxIdRequest) -> Self {
+        Self::Value {
+            kind: request.kind,
+            value: request.value,
+        }
+    }
 }
 
 impl fmt::Debug for CandidateBody {
@@ -130,6 +178,8 @@ impl fmt::Debug for CandidateBody {
             .field("full_name", &"[REDACTED]")
             .field("email", &"[REDACTED]")
             .field("phone", &"[REDACTED]")
+            .field("tax_id", &self.tax_id.as_ref().map(|_| "[REDACTED]"))
+            .field("linkedin_url", &"[REDACTED]")
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
             .field("anonymized_at", &self.anonymized_at)
@@ -156,11 +206,25 @@ pub struct CreateCandidate {
     /// 1 to 200 characters after trimming.
     pub full_name: String,
     /// A valid address; stored lowercased. Unique in the business unit among candidates who are
-    /// not anonymized.
-    pub email: String,
-    /// E.164, such as `+14155550123`.
+    /// not anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and
+    /// `linkedin_url`; with none the request is `422 candidate.identity_required`.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// A phone number. Stored in E.164, such as `+14155550123`; a national number is read in
+    /// `phone_country_code`, else `country_code`, else the unit's country. Unique in the
+    /// business unit among candidates who are not anonymized.
     #[serde(default)]
     pub phone: Option<String>,
+    /// The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored.
+    #[serde(default)]
+    pub phone_country_code: Option<String>,
+    /// A person tax ID. Unique in the business unit among candidates who are not anonymized.
+    #[serde(default)]
+    pub tax_id: Option<TaxIdRequest>,
+    /// A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
+    /// canonical form and unique in the business unit among candidates who are not anonymized.
+    #[serde(default)]
+    pub linkedin_url: Option<String>,
     /// Country of residence, ISO 3166-1 alpha-2, uppercase.
     #[serde(default)]
     pub country_code: Option<String>,
@@ -178,7 +242,8 @@ impl fmt::Debug for CreateCandidate {
     }
 }
 
-/// Changes to a candidate. Every member is optional; a missing member keeps its value.
+/// Changes to a candidate. Every member is optional; a missing member keeps its value, and
+/// `null` clears a key while another remains (`422 candidate.identity_required` otherwise).
 // `Debug` never shows the name, email, or phone (REL-08).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -186,13 +251,26 @@ pub struct UpdateCandidate {
     #[serde(default)]
     #[schema(nullable = false)]
     pub full_name: Option<String>,
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub email: Option<String>,
+    /// `null` removes the email.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub email: Option<Option<String>>,
     /// `null` removes the phone.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub phone: Option<Option<String>>,
+    /// The country a national `phone` of this request is read in. Not stored.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub phone_country_code: Option<String>,
+    /// `null` removes the tax ID. A missing member keeps the one on file.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<TaxIdRequest>)]
+    pub tax_id: Option<Option<TaxIdRequest>>,
+    /// `null` removes the profile URL.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub linkedin_url: Option<Option<String>>,
     /// `null` removes the country of residence.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
@@ -227,17 +305,88 @@ pub struct ListCandidatesQuery {
     pub include_anonymized: Option<bool>,
 }
 
-fn validate(draft: CandidateDraft) -> Result<ValidCandidate, ApiError> {
-    candidates::validate(draft)
-        .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
+fn validate(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    draft: CandidateDraft,
+) -> Result<ValidCandidate, ApiError> {
+    let unit_country = CountryCode::parse(&scope.business_unit.country_code)
+        .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
+    candidates::validate(
+        draft,
+        &ValidationContext {
+            organization: scope.ctx.organization_id,
+            unit_country,
+            keys: &state.digest_keys,
+        },
+    )
+    .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))
 }
 
-fn write_error(err: WriteError) -> ApiError {
-    match err {
-        WriteError::EmailTaken => ApiError::Conflict {
-            detail: EMAIL_TAKEN,
+/// The PII field that governs what a caller sees of a key (ADR 0010 section 3).
+fn pii_field(key: KeyKind) -> PiiField {
+    match key {
+        KeyKind::Email => PiiField::Email,
+        KeyKind::Phone => PiiField::Phone,
+        KeyKind::TaxId => PiiField::PersonalTaxId,
+        KeyKind::LinkedinUrl => PiiField::ProfileUrl,
+    }
+}
+
+/// The collisions the caller may see: a key is listed, with its holder, only when the caller sees
+/// that key unmasked and has `candidates.read` in the unit (ADR 0010 section 3). The same list
+/// answers the read-then-write check and the unique-index backstop, so a masked caller learns
+/// from a conflict nothing it could not read from the candidate.
+fn visible_conflicts(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    holders: Vec<KeyHolder>,
+) -> Vec<KeyConflict> {
+    if scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::CandidatesRead)
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let masker = PersonMasker {
+        masker: state.extensions.pii_masker.as_ref(),
+        viewer: scope.ctx.viewer(),
+        business_unit: scope.business_unit.id,
+    };
+    holders
+        .into_iter()
+        .filter(|holder| masker.reveals(pii_field(holder.key)))
+        .map(|holder| KeyConflict {
+            key: holder.key.as_str().to_owned(),
+            candidate_id: holder.candidate_id.as_uuid(),
+        })
+        .collect()
+}
+
+/// The `409` for a unique index that fired (two writes at the same moment). The failed
+/// transaction is gone, so the holders are read again in a new one; the key whose index fired
+/// is listed only when its holder is found and the caller may see it.
+async fn backstop_conflict(
+    scope: &BusinessUnitScope,
+    state: &AppState,
+    except: Option<CandidateId>,
+    valid: &ValidCandidate,
+) -> ApiError {
+    let holders = async {
+        let mut tx = scope.ctx.tenant_tx().await?;
+        let holders =
+            repo::candidates::conflicts(&mut tx, scope.business_unit.id, except, valid.into())
+                .await?;
+        drop(tx);
+        Ok::<_, ApiError>(holders)
+    }
+    .await;
+    match holders {
+        Ok(holders) => ApiError::CandidateKeyHeld {
+            conflicts: visible_conflicts(state, scope, holders),
         },
-        WriteError::Database(err) => err.into(),
+        Err(err) => err,
     }
 }
 
@@ -292,6 +441,12 @@ fn changed_fields(before: &ValidCandidate, after: &ValidCandidate) -> Vec<Candid
     if before.phone != after.phone {
         fields.push(CandidateField::Phone);
     }
+    if before.tax_id != after.tax_id {
+        fields.push(CandidateField::TaxId);
+    }
+    if before.linkedin_url != after.linkedin_url {
+        fields.push(CandidateField::LinkedinUrl);
+    }
     if before.country != after.country {
         fields.push(CandidateField::CountryCode);
     }
@@ -299,6 +454,46 @@ fn changed_fields(before: &ValidCandidate, after: &ValidCandidate) -> Vec<Candid
         fields.push(CandidateField::Locale);
     }
     fields
+}
+
+/// Writes `candidate.contact_key_changed` for each of the email and the phone that `after` adds,
+/// changes or clears relative to `before` (`None` for a new candidate): the key kind and the
+/// change, never a value (ADR 0010 section 5).
+async fn audit_contact_keys(
+    tx: &mut TenantTx,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+    before: Option<&ValidCandidate>,
+    after: &ValidCandidate,
+    request_id: &Option<Extension<RequestId>>,
+    now: jiff::Timestamp,
+) -> Result<(), ApiError> {
+    let keys = [
+        (
+            ContactKey::Email,
+            before.and_then(|before| before.email.as_ref()),
+            after.email.as_ref(),
+        ),
+        (
+            ContactKey::Phone,
+            before.and_then(|before| before.phone.as_ref()),
+            after.phone.as_ref(),
+        ),
+    ];
+    for (key, old, new) in keys {
+        if let Some(change) = ContactKeyChange::between(old, new) {
+            audit(
+                tx,
+                scope,
+                candidate,
+                AuditEvent::CandidateContactKeyChanged { key, change },
+                request_id,
+                now,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// The consent summaries of `found` (candidates of the scope's unit) at `now`.
@@ -374,12 +569,31 @@ fn body(
         candidate.phone.as_deref(),
         &mut masked_fields,
     );
+    let tax_id = masker
+        .optional_field(
+            PiiField::PersonalTaxId,
+            "tax_id",
+            candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()),
+            &mut masked_fields,
+        )
+        .map(|kind| TaxIdOnFile {
+            kind,
+            on_file: true,
+        });
+    let linkedin_url = masker.optional_field(
+        PiiField::ProfileUrl,
+        "linkedin_url",
+        candidate.linkedin_url.as_deref(),
+        &mut masked_fields,
+    );
     CandidateBody {
         id: candidate.id.as_uuid(),
         business_unit_id: candidate.business_unit_id.as_uuid(),
         full_name,
         email,
         phone,
+        tax_id,
+        linkedin_url,
         country_code: candidate.country.map(|code| code.as_str().to_owned()),
         locale: candidate.locale.into(),
         created_at: candidate.created_at.to_string(),
@@ -393,8 +607,10 @@ fn body(
 
 /// Create a candidate.
 ///
-/// Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy
-/// profile of the unit's country and the candidate's `country_code`.
+/// Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:
+/// `email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates
+/// who are not anonymized. `retention_until` comes from the effective privacy profile of the
+/// unit's country and the candidate's `country_code`.
 #[utoipa::path(
     post,
     path = "/v1/business-units/{business_unit_id}/candidates",
@@ -407,8 +623,8 @@ fn body(
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: a candidate of this unit who is not anonymized has this email.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_candidate(
@@ -420,15 +636,22 @@ pub async fn create_candidate(
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesManage)?;
-    let valid = validate(CandidateDraft {
-        full_name: request.full_name,
-        email: request.email,
-        phone: request.phone,
-        country_code: request.country_code,
-        locale: request
-            .locale
-            .map(|locale| NoticeLocale::from(locale).as_str().to_owned()),
-    })?;
+    let valid = validate(
+        &state,
+        &scope,
+        CandidateDraft {
+            full_name: request.full_name,
+            email: request.email,
+            phone: request.phone,
+            phone_country_code: request.phone_country_code,
+            tax_id: request.tax_id.map(TaxIdInput::from),
+            linkedin_url: request.linkedin_url,
+            country_code: request.country_code,
+            locale: request
+                .locale
+                .map(|locale| NoticeLocale::from(locale).as_str().to_owned()),
+        },
+    )?;
     let now = state.clock.now();
     let mut tx = scope.ctx.tenant_tx().await?;
     // The unit's country as of this transaction, not the scope's earlier read. Holding the unit
@@ -441,7 +664,23 @@ pub async fn create_candidate(
             .await?
             .ok_or(ApiError::NotFound)?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
-    let candidate = repo::candidates::create(
+    // The number lock is the last lock of the transaction (ADR 0010 section 5).
+    repo::number_locks::lock(
+        &mut tx,
+        &state.digest_keys,
+        valid.phone.iter().map(String::as_str),
+    )
+    .await?;
+    let holders =
+        repo::candidates::conflicts(&mut tx, scope.business_unit.id, None, (&valid).into())
+            .await?;
+    if !holders.is_empty() {
+        drop(tx);
+        return Err(ApiError::CandidateKeyHeld {
+            conflicts: visible_conflicts(&state, &scope, holders),
+        });
+    }
+    let candidate = match repo::candidates::create(
         &mut tx,
         scope.business_unit.id,
         CandidateId::new(),
@@ -451,7 +690,14 @@ pub async fn create_candidate(
         retention_until,
     )
     .await
-    .map_err(write_error)?;
+    {
+        Ok(candidate) => candidate,
+        Err(WriteError::KeyHeld(_)) => {
+            drop(tx);
+            return Err(backstop_conflict(&scope, &state, None, &valid).await);
+        }
+        Err(WriteError::Database(err)) => return Err(err.into()),
+    };
     audit(
         &mut tx,
         &scope,
@@ -461,22 +707,27 @@ pub async fn create_candidate(
         now,
     )
     .await?;
+    audit_contact_keys(&mut tx, &scope, candidate.id, None, &valid, &request_id, now).await?;
     // The privacy notice goes to the candidate because their data was not collected from them
     // (GDPR art. 14). Its link is stored with the candidate; the email is sent after the
-    // response.
-    let notice_email = match (&state.email, &state.auth.public_origin) {
-        (Some(_), Some(origin)) => {
+    // response. A candidate with no email gets no link: the notice outcome of a candidate
+    // without one is the privacy notice work of the phone path.
+    let notice_email = match (&state.email, &state.auth.public_origin, valid.email.as_deref()) {
+        (Some(_), Some(origin), Some(email)) => {
             let organization = repo::organizations::current(&mut tx)
                 .await?
                 .ok_or(ApiError::Unauthenticated)?;
             let link = links::create_for_candidate(
                 &mut tx,
+                &state.digest_keys,
                 scope.business_unit.id,
                 candidate.id,
+                Some(email),
                 now,
                 &message_domain(origin),
             )
-            .await?;
+            .await?
+            .ok_or_else(|| ApiError::internal("a candidate with an email has no link"))?;
             let unit_country = CountryCode::parse(&unit_country).ok_or_else(|| {
                 ApiError::internal("a business unit holds an unknown country code")
             })?;
@@ -507,7 +758,7 @@ pub async fn create_candidate(
                 organization_slug: organization.slug,
                 organization_name: organization.name,
                 business_unit_name: scope.business_unit.name.clone(),
-                to: valid.email.clone(),
+                to: email.to_owned(),
                 locale: valid.locale,
                 notice,
                 link,
@@ -666,7 +917,7 @@ pub async fn get_candidate(
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `candidates.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such candidate in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: another candidate of this unit who is not anonymized has this email.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed, with the codes of `createCandidate`.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -691,22 +942,33 @@ pub async fn update_candidate(
     let Some(stored) = current.fields() else {
         return Err(ApiError::CandidateAnonymized);
     };
-    let valid = validate(CandidateDraft {
-        full_name: request.full_name.unwrap_or(stored.full_name.clone()),
-        email: request.email.unwrap_or(stored.email.clone()),
-        phone: request.phone.unwrap_or(stored.phone.clone()),
-        country_code: request
-            .country_code
-            .unwrap_or(stored.country.map(|code| code.as_str().to_owned())),
-        locale: Some(
-            request
-                .locale
-                .map(NoticeLocale::from)
-                .unwrap_or(stored.locale)
-                .as_str()
-                .to_owned(),
-        ),
-    })?;
+    let valid = validate(
+        &state,
+        &scope,
+        CandidateDraft {
+            full_name: request.full_name.unwrap_or(stored.full_name.clone()),
+            email: request.email.unwrap_or(stored.email.clone()),
+            phone: request.phone.unwrap_or(stored.phone.clone()),
+            phone_country_code: request.phone_country_code,
+            // A missing member keeps the tax ID on file as it is: only its digest is stored.
+            tax_id: match request.tax_id {
+                None => stored.tax_id.clone().map(TaxIdInput::Stored),
+                Some(tax_id) => tax_id.map(TaxIdInput::from),
+            },
+            linkedin_url: request.linkedin_url.unwrap_or(stored.linkedin_url.clone()),
+            country_code: request
+                .country_code
+                .unwrap_or(stored.country.map(|code| code.as_str().to_owned())),
+            locale: Some(
+                request
+                    .locale
+                    .map(NoticeLocale::from)
+                    .unwrap_or(stored.locale)
+                    .as_str()
+                    .to_owned(),
+            ),
+        },
+    )?;
     let now = state.clock.now();
     if valid == stored {
         let summaries =
@@ -729,10 +991,34 @@ pub async fn update_candidate(
         &valid,
         now,
     )?;
-    let candidate = repo::candidates::update(&mut tx, unit, id, &valid, now, retention_until)
-        .await
-        .map_err(write_error)?
-        .ok_or(ApiError::NotFound)?;
+    // The candidate is locked; the number locks of the old and the new phone come last, in
+    // ascending key order (ADR 0010 section 5).
+    repo::number_locks::lock(
+        &mut tx,
+        &state.digest_keys,
+        stored
+            .phone
+            .iter()
+            .chain(valid.phone.iter())
+            .map(String::as_str),
+    )
+    .await?;
+    let holders = repo::candidates::conflicts(&mut tx, unit, Some(id), (&valid).into()).await?;
+    if !holders.is_empty() {
+        drop(tx);
+        return Err(ApiError::CandidateKeyHeld {
+            conflicts: visible_conflicts(&state, &scope, holders),
+        });
+    }
+    let (candidate, _) =
+        match repo::candidates::update(&mut tx, unit, id, &valid, now, retention_until).await {
+            Ok(updated) => updated.ok_or(ApiError::NotFound)?,
+            Err(WriteError::KeyHeld(_)) => {
+                drop(tx);
+                return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
+            }
+            Err(WriteError::Database(err)) => return Err(err.into()),
+        };
     audit(
         &mut tx,
         &scope,
@@ -744,6 +1030,7 @@ pub async fn update_candidate(
         now,
     )
     .await?;
+    audit_contact_keys(&mut tx, &scope, id, Some(&stored), &valid, &request_id, now).await?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await?;

@@ -23,6 +23,18 @@ pub use tenancy::{
 
 use std::str::FromStr;
 
+use crate::candidates::identity::DigestKeys;
+
+/// The base64 identity digest key of the test suites (ADR 0010 section 2). Every process of a
+/// test uses it, so the stored digests and the checks agree.
+pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
+
+/// The digest keys of the test suites, without the check against a database: a unit test of a
+/// digest has none. A test that starts a process uses [`DigestKeys::load_with`].
+pub fn digest_keys() -> DigestKeys {
+    DigestKeys::parse_for_tests(TEST_IDENTITY_DIGEST_KEY).expect("the test key is valid")
+}
+
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection};
 

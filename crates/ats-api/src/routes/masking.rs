@@ -12,6 +12,15 @@ pub(crate) struct PersonMasker<'a> {
 }
 
 impl PersonMasker<'_> {
+    /// Whether the caller sees `field` unmasked. A value is not needed: masking depends on the
+    /// viewer, the unit and the field.
+    pub fn reveals(&self, field: PiiField) -> bool {
+        self.masker
+            .mask(self.viewer, self.business_unit, field, "x")
+            .into_option()
+            .is_some()
+    }
+
     /// The value to serialize as `name`: `None` when masked, with `name` added to
     /// `masked_fields`.
     pub fn field(

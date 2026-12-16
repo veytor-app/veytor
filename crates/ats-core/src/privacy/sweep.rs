@@ -240,13 +240,20 @@ async fn erase_batches(
     let mut outcome = BatchOutcome::default();
     let mut skipped: Vec<CandidateId> = Vec::new();
     loop {
-        let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
+        let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
         let batch =
             repo::candidate_data::lock_sweep_batch(&mut tx, step, now, BATCH_SIZE, &skipped)
                 .await?;
         if batch.is_empty() {
             return Ok(outcome);
         }
+        // The candidate locks are held; now the number locks of every phone in the batch, in
+        // ascending key order (ADR 0010 section 9). Two batches that share numbers across units
+        // then queue on the same lock first and cannot each hold one and wait for the other.
+        let candidates: Vec<CandidateId> = batch.iter().map(|(_, id)| *id).collect();
+        let phones = repo::candidate_data::phones(&mut tx, &candidates).await?;
+        repo::number_locks::lock(&mut tx, erasure.keys(), phones.iter().map(String::as_str))
+            .await?;
         let mut erased = 0;
         let mut failed = None;
         for (business_unit_id, candidate_id) in batch {

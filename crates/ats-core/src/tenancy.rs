@@ -67,7 +67,10 @@ impl TenantTx {
         Self::bind_scope(pool.begin().await?, scope).await
     }
 
-    pub(crate) async fn begin_read_committed(
+    /// [`Self::begin`] with `READ COMMITTED` as the transaction's first statement. The writes
+    /// that add, change or clear a phone use it (ADR 0010 section 5, **Isolation**): the number
+    /// lock and the checks under it must see each other's commits.
+    pub async fn begin_read_committed(
         pool: &PgPool,
         scope: &TenantScope,
     ) -> Result<Self, DbError> {

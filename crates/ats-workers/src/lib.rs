@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
+use ats_core::candidates::identity::DigestKeys;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -147,6 +148,11 @@ pub fn retention_sweep_schedule(cron: &str) -> Result<ZonedSchedule, WorkerError
 
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
+    /// The identity digest keys, loaded and checked against the database by
+    /// [`DigestKeys::load`] before the workers start (ADR 0010 section 2): the erasure and
+    /// purge jobs compute phone digests, and a key that is not the one that made the stored
+    /// digests would hide a number from them.
+    pub digest_keys: DigestKeys,
     /// Decides what has expired, and when consent expiry, scheduled erasures, and retention are
     /// due.
     pub clock: Arc<dyn Clock>,
@@ -172,20 +178,15 @@ impl std::fmt::Debug for WorkerSettings {
 impl WorkerSettings {
     /// The system clock, no object storage, the default retention sweep schedule, and due
     /// deletions on the database clock.
-    pub fn new() -> Self {
+    pub fn new(digest_keys: DigestKeys) -> Self {
         Self {
+            digest_keys,
             clock: Arc::new(SystemClock),
             storage: None,
             deletions_due: DueClock::Database,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
-    }
-}
-
-impl Default for WorkerSettings {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -234,20 +235,21 @@ impl std::fmt::Debug for Workers {
 impl Workers {
     /// Builds every job, records each job's schedule, and starts its worker (and, for a
     /// scheduled job, its scheduler) on `pool`. The database must be migrated.
-    pub async fn start(pool: PgPool) -> Result<Self, WorkerError> {
-        Self::start_with(pool, WorkerSettings::new()).await
+    pub async fn start(pool: PgPool, digest_keys: DigestKeys) -> Result<Self, WorkerError> {
+        Self::start_with(pool, WorkerSettings::new(digest_keys)).await
     }
 
     /// [`Self::start`] with an injectable clock, for tests.
     pub async fn start_with_clock(
         pool: PgPool,
+        digest_keys: DigestKeys,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, WorkerError> {
         Self::start_with(
             pool,
             WorkerSettings {
                 clock,
-                ..WorkerSettings::new()
+                ..WorkerSettings::new(digest_keys)
             },
         )
         .await
@@ -292,7 +294,7 @@ impl Workers {
             .schedule(&every_five_minutes, &EnqueueDueDeletions {})
             .await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
-            Erasure::new(pool.clone()),
+            Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
         )
         .await?;

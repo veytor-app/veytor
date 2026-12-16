@@ -23,6 +23,9 @@ use crate::ids::{
 pub enum AuditAction {
     CandidateCreated,
     CandidateUpdated,
+    /// A write added, changed or cleared a candidate's email or phone (ADR 0010 section 5): the
+    /// key kind and the change, never a value.
+    CandidateContactKeyChanged,
     ConsentGranted,
     ConsentWithdrawn,
     ConsentExpired,
@@ -45,9 +48,10 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
+        Self::CandidateContactKeyChanged,
         Self::ConsentGranted,
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
@@ -72,6 +76,7 @@ impl AuditAction {
         match self {
             Self::CandidateCreated => "candidate.created",
             Self::CandidateUpdated => "candidate.updated",
+            Self::CandidateContactKeyChanged => "candidate.contact_key_changed",
             Self::ConsentGranted => "consent.granted",
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
@@ -218,6 +223,52 @@ pub enum CandidateField {
     Phone,
     CountryCode,
     Locale,
+    TaxId,
+    LinkedinUrl,
+}
+
+/// How a write changed one contact key (ADR 0010 section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKeyChange {
+    Added,
+    Changed,
+    Cleared,
+}
+
+impl ContactKeyChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Changed => "changed",
+            Self::Cleared => "cleared",
+        }
+    }
+
+    /// How a key went from `before` to `after`, or `None` when it did not change.
+    pub fn between<T: PartialEq>(before: Option<&T>, after: Option<&T>) -> Option<Self> {
+        match (before, after) {
+            (None, None) => None,
+            (None, Some(_)) => Some(Self::Added),
+            (Some(_), None) => Some(Self::Cleared),
+            (Some(before), Some(after)) => (before != after).then_some(Self::Changed),
+        }
+    }
+}
+
+/// The two keys whose change is audited and announced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKey {
+    Email,
+    Phone,
+}
+
+impl ContactKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Phone => "phone",
+        }
+    }
 }
 
 impl CandidateField {
@@ -228,6 +279,8 @@ impl CandidateField {
             Self::Phone => "phone",
             Self::CountryCode => "country_code",
             Self::Locale => "locale",
+            Self::TaxId => "tax_id",
+            Self::LinkedinUrl => "linkedin_url",
         }
     }
 }
@@ -254,6 +307,11 @@ pub enum AuditEvent {
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
+    },
+    /// The key kind and how it changed. The actor is the row's actor.
+    CandidateContactKeyChanged {
+        key: ContactKey,
+        change: ContactKeyChange,
     },
     ConsentGranted {
         purpose: Purpose,
@@ -351,6 +409,7 @@ impl AuditEvent {
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
+            Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
@@ -391,6 +450,9 @@ impl AuditEvent {
             }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+            }
+            Self::CandidateContactKeyChanged { key, change } => {
+                json!({ "key": key.as_str(), "change": change.as_str() })
             }
             Self::ConsentGranted {
                 purpose,
@@ -632,6 +694,7 @@ mod tests {
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
+                AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
                 AuditEvent::ConsentGranted { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: PortalSessionId::new() },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: Some(PortalSessionId::new()) },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: None },
@@ -650,7 +713,7 @@ mod tests {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed"].contains(&text)
             };
             for event in events {
                 let details = event.details();
