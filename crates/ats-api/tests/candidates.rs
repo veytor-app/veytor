@@ -920,8 +920,7 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
     )
     .await
     .unwrap()
-    .unwrap()
-    .0;
+    .unwrap();
 
     let (unit, waited) = commit_during(
         &org.app.pool,
