@@ -85,6 +85,10 @@ WHERE EXISTS (
         WHERE later.organization_id = g.organization_id AND later.candidate_id = g.candidate_id
           AND later.purpose = g.purpose AND later.occurred_at > g.occurred_at))
   OR EXISTS (
+    SELECT 1 FROM candidates c
+    WHERE c.organization_id = o.id AND c.anonymized_at IS NULL
+      AND c.privacy_notice_status = 'pending')
+  OR EXISTS (
     SELECT 1 FROM object_deletions d
     WHERE d.organization_id = o.id AND d.erasure_request_id IS NOT NULL
       AND GREATEST(d.created_at, d.due_at) <= to_timestamp($2::float8 / 1000000))

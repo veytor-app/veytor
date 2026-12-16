@@ -19,6 +19,7 @@ use ats_core::privacy::jobs::{
     RETENTION_SWEEP_JOB, RetentionSweep, RetentionSweepJob, SWEEP_ORGANIZATION_JOB,
     SweepOrganizationJob,
 };
+use ats_core::privacy::notice::Dispatcher;
 use ats_core::repo::object_deletions::DueClock;
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,8 @@ pub struct WorkerSettings {
     pub deletions_due: DueClock,
     /// When [`RETENTION_SWEEP_JOB`] runs.
     pub retention_sweep: ZonedSchedule,
+    /// Email delivery and recovery for candidate privacy notices.
+    pub notice_dispatcher: Option<Dispatcher>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -184,6 +187,7 @@ impl WorkerSettings {
             clock: Arc::new(SystemClock),
             storage: None,
             deletions_due: DueClock::Database,
+            notice_dispatcher: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -191,8 +195,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (7 jobs), and an advisory lock and a listener per scheduler of a scheduled job (3).
-pub const IDLE_CONNECTIONS: u32 = 2 * 7 + 2 * 3;
+/// worker (up to 8 jobs), and an advisory lock and a listener per scheduler of a scheduled job (3).
+pub const IDLE_CONNECTIONS: u32 = 2 * 8 + 2 * 3;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -209,6 +213,7 @@ pub struct Workers {
     retention_sweep: RetentionSweepJob,
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
+    deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     handles: Vec<JobHandle>,
 }
 
@@ -293,9 +298,18 @@ impl Workers {
         enqueue_due_deletions
             .schedule(&every_five_minutes, &EnqueueDueDeletions {})
             .await?;
+        let dispatcher = settings.notice_dispatcher.map(|mut dispatcher| {
+            dispatcher.pool = pool.clone();
+            dispatcher
+        });
+        let deliver_notice = match dispatcher.clone() {
+            Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
+            None => None,
+        };
         let sweep_organization = privacy_jobs::sweep_organization_job(
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
+            dispatcher,
         )
         .await?;
         let retention_sweep =
@@ -304,7 +318,7 @@ impl Workers {
         retention_sweep
             .schedule(&settings.retention_sweep, &RetentionSweep {})
             .await?;
-        let handles = vec![
+        let mut handles = vec![
             noop.start(),
             purge_rate_windows.start(),
             delete_objects.start(),
@@ -313,6 +327,9 @@ impl Workers {
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
         ];
+        if let Some(job) = &deliver_notice {
+            handles.push(job.start());
+        }
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -322,6 +339,7 @@ impl Workers {
             retention_sweep,
             delete_due_objects,
             enqueue_due_deletions,
+            deliver_notice,
             handles,
         })
     }
@@ -359,6 +377,11 @@ impl Workers {
     /// The [`ENQUEUE_DUE_DELETIONS_JOB`] job, for enqueueing a run outside its schedule.
     pub fn enqueue_due_deletions(&self) -> &EnqueueDueDeletionsJob {
         &self.enqueue_due_deletions
+    }
+
+    /// The queue for an attempt created by a candidate write.
+    pub fn deliver_notice(&self) -> Option<&privacy_jobs::DeliverNoticeJob> {
+        self.deliver_notice.as_ref()
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),

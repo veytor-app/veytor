@@ -1556,3 +1556,67 @@ async fn a_change_of_a_contact_key_writes_one_audit_row_without_the_value() {
         }
     }
 }
+
+#[tokio::test]
+async fn staff_can_record_an_outstanding_notice_once() {
+    let org = Org::new().await;
+    let candidate = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Ana Souza", "phone": "+5511987654321" }),
+        )
+        .await;
+    let path = format!("{}/privacy-notice", uri(org.us_unit, &candidate));
+    let invalid = org
+        .call(
+            &org.owner,
+            "POST",
+            &path,
+            Some(json!({"received_via": "letter", "given_on": "2026-11-29"})),
+        )
+        .await;
+    assert_validation(&invalid, "/given_on", "given_on.out_of_range");
+
+    let record = json!({"received_via": "letter", "given_on": "2026-11-30"});
+    let response = org
+        .call(&org.owner, "POST", &path, Some(record.clone()))
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json()["privacy_notice"]["status"], "recorded");
+    assert_eq!(response.json()["privacy_notice"]["outcome"], "letter");
+    let duplicate = org.call(&org.owner, "POST", &path, Some(record)).await;
+    assert_problem(&duplicate, 409, "conflict");
+}
+
+#[tokio::test]
+async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_31() {
+    let org = Org::new().await;
+    let candidate = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Ana Souza", "email": "ana@example.com" }),
+        )
+        .await;
+    assert_eq!(candidate["privacy_notice"]["status"], "pending");
+    assert_eq!(candidate["privacy_notice"]["overdue"], false);
+    org.app.clock.set("2026-12-31T10:00:00Z".parse().unwrap());
+    let detail = org
+        .call(&org.owner, "GET", &uri(org.us_unit, &candidate), None)
+        .await;
+    assert_eq!(detail.status, 200, "{}", detail.text);
+    assert_eq!(
+        detail.json()["privacy_notice"]["due_at"],
+        "2026-12-30T10:00:00Z"
+    );
+    assert_eq!(detail.json()["privacy_notice"]["overdue"], true);
+    let list = org
+        .call(
+            &org.owner,
+            "GET",
+            &format!("/v1/business-units/{}/candidates", org.us_unit),
+            None,
+        )
+        .await;
+    assert_eq!(list.status, 200, "{}", list.text);
+    assert_eq!(list.json()["items"][0]["privacy_notice"]["overdue"], true);
+}

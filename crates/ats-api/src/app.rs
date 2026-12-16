@@ -253,6 +253,7 @@ pub struct AppState {
     /// Work requests start without waiting for it (password reset emails). Shutdown waits for
     /// it.
     pub background: BackgroundTasks,
+    pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -308,6 +309,7 @@ impl AppState {
             auth: AuthConfig::default(),
             email: None,
             background: BackgroundTasks::new(),
+            deliver_notice: None,
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             llm_gateway: None,
@@ -660,7 +662,7 @@ impl PreparedApi {
     /// in-flight requests, stops the workers, and closes the pool. The job queue schema must
     /// exist: run the migrations first, at startup or with `ats-api migrate`.
     pub async fn serve(
-        self,
+        mut self,
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
@@ -670,6 +672,7 @@ impl PreparedApi {
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
+            notice_dispatcher: self.state.notice_dispatcher(),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -678,6 +681,7 @@ impl PreparedApi {
                 return Err(err.into());
             }
         };
+        self.state.deliver_notice = workers.deliver_notice().cloned();
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");

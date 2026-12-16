@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 27] = [
+const KEY_ROUTES: [(&str, &str); 28] = [
     ("POST", "/v1/ai-audit-logs/verify"),
     ("POST", "/v1/api-keys"),
     ("DELETE", "/v1/api-keys/{api_key_id}"),
@@ -64,6 +64,10 @@ const KEY_ROUTES: [(&str, &str); 27] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
     ("POST", "/v1/business-units/{business_unit_id}/jobs"),
     (

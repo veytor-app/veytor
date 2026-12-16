@@ -26,11 +26,11 @@ use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::{
-    Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, Subject,
-    TraceId,
+    Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, ReceivedVia,
+    Subject, TraceId,
 };
 use ats_core::privacy::consents::{self, ConsentState};
-use ats_core::privacy::notice::{self, AuditContext as NoticeAudit};
+use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus, PublicNotice};
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
 use ats_core::tenancy::TenantTx;
@@ -532,8 +532,8 @@ fn notice_audit(
     }
 }
 
-/// Sends the notice attempt a committed write queued, after the response, when email is
-/// configured. Without email, or when this task is lost, the daily notice sweep sends it.
+/// Dispatches an attempt for a router running without the durable workers (in-process tests).
+/// The serving application enqueues the attempt in the candidate's transaction.
 fn send_notice(
     state: &AppState,
     scope: &BusinessUnitScope,
@@ -541,6 +541,9 @@ fn send_notice(
     attempt: Option<uuid::Uuid>,
     request_id: &Option<Extension<RequestId>>,
 ) {
+    if state.deliver_notice.is_some() {
+        return;
+    }
     let (Some(attempt), Some(dispatcher)) = (attempt, state.notice_dispatcher()) else {
         return;
     };
@@ -558,6 +561,19 @@ fn send_notice(
             "privacy notice email"
         );
     });
+}
+
+async fn enqueue_notice(
+    state: &AppState,
+    tx: &mut TenantTx,
+    unit: ats_core::ids::BusinessUnitId,
+    candidate: CandidateId,
+    attempt: Option<uuid::Uuid>,
+) -> Result<(), ApiError> {
+    if let (Some(job), Some(attempt)) = (&state.deliver_notice, attempt) {
+        ats_core::privacy::jobs::enqueue_notice(job, tx, unit, candidate, attempt).await?;
+    }
+    Ok(())
 }
 
 /// The consent summaries of `found` (candidates of the scope's unit) at `now`.
@@ -801,6 +817,14 @@ pub async fn create_candidate(
         now,
     )
     .await?;
+    enqueue_notice(
+        &state,
+        &mut tx,
+        scope.business_unit.id,
+        candidate.id,
+        attempt,
+    )
+    .await?;
     // The record as the transaction leaves it, with its notice.
     let candidate = repo::candidates::get(&mut tx, scope.business_unit.id, candidate.id)
         .await?
@@ -930,6 +954,114 @@ pub async fn get_candidate(
     tx.commit().await?;
     let consents = summary_of(&summaries, candidate.id);
     Ok(Json(body(&scope, &state, candidate, consents)))
+}
+
+/// How and when staff gave an outstanding privacy notice outside Veytor.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordPrivacyNotice {
+    #[schema(example = "letter")]
+    received_via: String,
+    #[schema(format = "date")]
+    given_on: String,
+}
+
+/// Record an outstanding privacy notice. Requires `candidates.manage` in the unit.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+    tag = "candidates",
+    operation_id = "recordCandidatePrivacyNotice",
+    params(
+        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
+        ("candidate_id" = String, Path, format = "uuid", description = "The candidate's ID."),
+    ),
+    request_body = RecordPrivacyNotice,
+    responses(
+        (status = 200, description = "The candidate with the recorded notice.", body = CandidateBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The caller lacks candidates.manage or failed the origin check.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such candidate in the business unit.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "The candidate already received the notice or is not owed one.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 410, description = "The candidate was anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid date or delivery method.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn record_privacy_notice(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_id)): Path<(String, String)>,
+    ApiJson(request): ApiJson<RecordPrivacyNotice>,
+) -> Result<Json<CandidateBody>, ApiError> {
+    let id = candidate_id(&raw_id)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesManage)?;
+    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut candidate = repo::candidates::get_for_update(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if candidate.is_anonymized() {
+        return Err(ApiError::CandidateAnonymized);
+    }
+    let via = ReceivedVia::parse(&request.received_via).ok_or_else(|| {
+        ApiError::Validation(vec![FieldError::with_code(
+            "/received_via",
+            "received_via.invalid",
+            "Select how the notice was given.",
+        )])
+    })?;
+    let now = state.clock.now();
+    let utc = jiff::tz::TimeZone::UTC;
+    let date = request.given_on.parse::<jiff::civil::Date>().ok();
+    let given_on = date
+        .filter(|date| candidate.created_at.to_zoned(utc.clone()).date() <= *date)
+        .filter(|date| *date <= now.to_zoned(utc.clone()).date())
+        .and_then(|date| date.at(0, 0, 0, 0).to_zoned(utc).ok())
+        .map(|date| date.timestamp())
+        .ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::with_code(
+                "/given_on",
+                "given_on.out_of_range",
+                "Use a date from candidate creation through today.",
+            )])
+        })?;
+    let recorded = notice::record(
+        &mut tx,
+        unit,
+        id,
+        via,
+        given_on,
+        &notice_audit(&scope, &request_id),
+        now,
+    )
+    .await
+    .map_err(|error| match error {
+        notice::RecordError::AlreadyGiven => ApiError::Conflict {
+            detail: "The privacy notice was already given.",
+        },
+        notice::RecordError::NotOwed => ApiError::Conflict {
+            detail: "The candidate is not owed a privacy notice.",
+        },
+        notice::RecordError::Database(error) => error.into(),
+    })?;
+    candidate.privacy_notice = Some(PublicNotice {
+        status: NoticeStatus::Recorded,
+        outcome: recorded.outcome,
+        at: recorded.at,
+        due_at: recorded.due_at,
+    });
+    let summaries =
+        consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
+    tx.commit().await?;
+    Ok(Json(body(
+        &scope,
+        &state,
+        candidate,
+        summary_of(&summaries, id),
+    )))
 }
 
 /// Update a candidate.
@@ -1069,7 +1201,8 @@ pub async fn update_candidate(
     audit_contact_keys(&mut tx, &scope, id, Some(&stored), &valid, &request_id, now).await?;
     // A change of the email may end the attempt the notice is on, or reopen a notice that went to
     // the old address, in this transaction; the email is sent after the commit.
-    let attempt = if stored.email == valid.email {
+    let contact_changed = stored.email != valid.email || stored.phone != valid.phone;
+    let attempt = if !contact_changed {
         None
     } else {
         notice::after_change(
@@ -1085,9 +1218,14 @@ pub async fn update_candidate(
         )
         .await?
     };
-    let candidate = repo::candidates::get(&mut tx, unit, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
+    let candidate = if contact_changed {
+        repo::candidates::get(&mut tx, unit, id)
+            .await?
+            .ok_or(ApiError::NotFound)?
+    } else {
+        candidate
+    };
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await?;

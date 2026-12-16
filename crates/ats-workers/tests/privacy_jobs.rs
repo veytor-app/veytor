@@ -76,6 +76,7 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
     let sweep = jobs::sweep_organization_job(
         Erasure::new(pool.clone(), testing::digest_keys()),
         clock.clone(),
+        None,
     )
     .await
     .unwrap();

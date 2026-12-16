@@ -15,13 +15,78 @@ use uuid::Uuid;
 
 use crate::ai::Clock;
 use crate::db::DbError;
-use crate::ids::OrganizationId;
+use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::erasure::Erasure;
-use crate::privacy::sweep;
+use crate::privacy::{notice, sweep};
 use crate::repo;
 use crate::repo::object_deletions::{Claimant, DueClock};
 use crate::storage::ObjectStore;
 use crate::tenancy::{TenantScope, TenantTx};
+
+/// Delivers one fenced candidate privacy notice attempt.
+pub const DELIVER_NOTICE_JOB: &str = "privacy.deliver_notice";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct DeliverNotice {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub candidate_id: Uuid,
+    pub attempt_id: Uuid,
+}
+
+pub type DeliverNoticeJob = Job<DeliverNotice, ()>;
+
+/// Registers the durable queue used by candidate writes.
+pub async fn deliver_notice_job(
+    dispatcher: notice::Dispatcher,
+) -> Result<DeliverNoticeJob, underway::job::Error> {
+    let pool = dispatcher.pool.clone();
+    Job::builder()
+        .step(move |_cx, input: DeliverNotice| {
+            let dispatcher = dispatcher.clone();
+            async move {
+                dispatcher
+                    .dispatch(
+                        OrganizationId::from_uuid(input.organization_id),
+                        BusinessUnitId::from_uuid(input.business_unit_id),
+                        CandidateId::from_uuid(input.candidate_id),
+                        Some(input.attempt_id),
+                        None,
+                    )
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "dispatching the privacy notice failed".to_owned(),
+                        )
+                    })?;
+                To::done()
+            }
+        })
+        .name(DELIVER_NOTICE_JOB)
+        .pool(pool)
+        .build()
+        .await
+}
+
+/// Records the task in the same transaction that created its attempt.
+pub async fn enqueue_notice(
+    job: &DeliverNoticeJob,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    attempt: Uuid,
+) -> Result<(), DbError> {
+    let input = DeliverNotice {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+        attempt_id: attempt,
+    };
+    job.enqueue_using(tx.conn(), &input)
+        .await
+        .map_err(|error| DbError::Query(Box::new(error)))?;
+    Ok(())
+}
 
 /// Deletes the stored objects an erasure queued in `object_deletions`.
 pub const DELETE_OBJECTS_JOB: &str = "privacy.delete_objects";
@@ -215,21 +280,28 @@ pub async fn delete_objects_job(
 pub async fn sweep_organization_job(
     erasure: Erasure,
     clock: Arc<dyn Clock>,
+    dispatcher: Option<notice::Dispatcher>,
 ) -> Result<SweepOrganizationJob, underway::job::Error> {
     let pool = erasure.pool().clone();
     Job::builder()
         .step(move |_cx, input: SweepOrganization| {
-            let (erasure, clock) = (erasure.clone(), clock.clone());
+            let (erasure, clock, dispatcher) = (erasure.clone(), clock.clone(), dispatcher.clone());
             async move {
-                sweep::sweep_organization(
-                    &erasure,
-                    OrganizationId::from_uuid(input.organization_id),
-                    clock.now(),
-                )
-                .await
-                .map_err(|_| {
-                    underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
-                })?;
+                let organization = OrganizationId::from_uuid(input.organization_id);
+                sweep::sweep_organization(&erasure, organization, clock.now())
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
+                    })?;
+                if let Some(dispatcher) = dispatcher {
+                    notice::sweep(&dispatcher, organization)
+                        .await
+                        .map_err(|_| {
+                            underway::task::Error::Retryable(
+                                "sweeping privacy notices failed".to_owned(),
+                            )
+                        })?;
+                }
                 To::done()
             }
         })

@@ -550,7 +550,8 @@ pub enum Dispatched {
     Late,
 }
 
-/// What [`dispatch`] needs besides the candidate.
+/// Dispatches candidate notices through a configured email sender.
+#[derive(Clone)]
 pub struct Dispatcher {
     pub pool: PgPool,
     pub keys: DigestKeys,
