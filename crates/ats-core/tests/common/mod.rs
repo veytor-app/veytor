@@ -339,6 +339,7 @@ impl Harness {
         let clock = Arc::new(ManualClock::new(start()).holding(REQUEST_TIMEOUT));
         let store = Arc::new(InMemoryUsageStore::new());
         let config = ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
             provider: case.kind,
             // Always the mock server: no test uses a provider's default URL.
             base_url: Some(mock.url(case.base_path)),

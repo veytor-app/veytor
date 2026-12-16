@@ -322,6 +322,41 @@
         ],
         "type": "string"
       },
+      "ArchitectBody": {
+        "description": "The answer of the AI Job Architect operation (spec §7.7).",
+        "properties": {
+          "compliance": {
+            "$ref": "#/components/schemas/ComplianceBody",
+            "description": "The legal guardrail's findings on the proposal, as if it were the job's content."
+          },
+          "generation": {
+            "$ref": "#/components/schemas/GenerationBody"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ProposalBody"
+          }
+        },
+        "required": [
+          "proposal",
+          "compliance",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "ArchitectRequest": {
+        "additionalProperties": false,
+        "description": "A brief for the AI Job Architect: what the role is for, in the person's own words (spec\n§7.7). Staff free text: it never appears in logs, Problem Details, or `audit_logs` details.",
+        "properties": {
+          "brief": {
+            "description": "1 to 4,000 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brief"
+        ],
+        "type": "object"
+      },
       "AuditActor": {
         "description": "Who acted.",
         "properties": {
@@ -2078,6 +2113,33 @@
         ],
         "type": "object"
       },
+      "GenerationBody": {
+        "description": "How one AI Job Architect call was answered.",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "description": "The prompt version that produced the proposal.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "The provider kind name, such as `fake` or `openai-compatible`.",
+            "type": "string"
+          },
+          "usage_record_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "prompt_version",
+          "usage_record_id"
+        ],
+        "type": "object"
+      },
       "HeadcountBody": {
         "description": "How many openings the job has, by status.",
         "properties": {
@@ -3573,6 +3635,41 @@
           "title",
           "status",
           "detail"
+        ],
+        "type": "object"
+      },
+      "ProposalBody": {
+        "description": "A job proposal drafted by the AI Job Architect. IDs are assigned by the server; the weights\nsum to exactly 100. Nothing is stored until a person applies it with `PATCH`.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionBody"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Plain text, never HTML.",
+            "type": "string"
+          },
+          "knockout_questions": {
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionBody"
+            },
+            "type": "array"
+          },
+          "scorecard_template": {
+            "$ref": "#/components/schemas/ScorecardTemplateBody"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "criteria",
+          "knockout_questions",
+          "scorecard_template"
         ],
         "type": "object"
       },
@@ -6882,6 +6979,150 @@
           }
         },
         "summary": "Update a draft job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit, and the job must be a `draft`. The brief and the job's\nfields go to the LLM gateway as delimited untrusted input; the proposal comes back in the\njob's language with normalized weights and its guardrail report. Nothing is stored on the\njob. Every call the gateway was reached for writes one `job.ai_draft_generated` audit row\nwithout the brief or proposal text (ADR 0005 §3).",
+        "operationId": "architectJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchitectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchitectBody"
+                }
+              }
+            },
+            "description": "The drafted proposal, its guardrail report, and the generation record. Nothing is stored on the job."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "AI Not Configured: the organization has no usable LLM configuration; or Job State Conflict: the job is not a draft. `detail` names which."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large: the rendered prompt exceeds the configured input limit."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `brief.invalid_length`; or the brief is missing, unknown members are present, or a field has the wrong type."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited or Budget Exhausted: the gateway's rate limit or token budget is reached. `Retry-After` says when to retry."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt."
+          }
+        },
+        "summary": "Drafts a job proposal with the AI Job Architect.",
         "tags": [
           "jobs"
         ]

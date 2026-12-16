@@ -85,6 +85,7 @@ pub fn fake_gateway(fake: Arc<FakeProvider>, clock: Arc<dyn Clock>) -> LlmGatewa
         ..GatewaySettings::default()
     };
     let config = ProviderConfig {
+        endpoint_source: crate::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: FAKE_MODEL.to_owned(),

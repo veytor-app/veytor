@@ -142,6 +142,11 @@ pub enum ApiError {
     RateLimited { retry_after: Duration },
     #[error("budget exhausted")]
     BudgetExhausted { retry_after: Duration },
+    /// The organization has no usable LLM configuration for the AI Job Architect (job
+    /// requisitions spec §4, §7.7): the gateway's `NotConfigured` on that route. The page
+    /// links to the AI provider settings.
+    #[error("ai not configured")]
+    AiNotConfigured,
     /// A readiness check failed. Carries only check names and pass/fail.
     #[error("not ready")]
     NotReady { checks: Vec<Check> },
@@ -226,6 +231,7 @@ impl ApiError {
             Self::JobStateConflict { .. } => &JOB_STATE_CONFLICT,
             Self::RateLimited { .. } => &RATE_LIMITED,
             Self::BudgetExhausted { .. } => &BUDGET_EXHAUSTED,
+            Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
@@ -419,6 +425,8 @@ kinds! {
         "Too many requests. Retry after the time given in the Retry-After header.";
     BUDGET_EXHAUSTED: "budget-exhausted", TOO_MANY_REQUESTS, "Budget Exhausted",
         "The usage budget for this period is exhausted. Retry after the time given in the Retry-After header.";
+    AI_NOT_CONFIGURED: "ai-not-configured", CONFLICT, "AI Not Configured",
+        "This organization has no AI provider configured. An administrator can add one in the AI provider settings.";
     NOT_READY: "not-ready", SERVICE_UNAVAILABLE, "Not Ready", GENERIC_5XX_DETAIL;
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";

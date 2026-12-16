@@ -486,6 +486,30 @@ export interface paths {
         patch: operations["updateJob"];
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drafts a job proposal with the AI Job Architect.
+         * @description Needs `jobs.manage` in the unit, and the job must be a `draft`. The brief and the job's
+         *     fields go to the LLM gateway as delimited untrusted input; the proposal comes back in the
+         *     job's language with normalized weights and its guardrail report. Nothing is stored on the
+         *     job. Every call the gateway was reached for writes one `job.ai_draft_generated` audit row
+         *     without the brief or proposal text (ADR 0005 §3).
+         */
+        post: operations["architectJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
         parameters: {
             query?: never;
@@ -1422,6 +1446,21 @@ export interface components {
          * @enum {string}
          */
         ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        /** @description The answer of the AI Job Architect operation (spec §7.7). */
+        ArchitectBody: {
+            /** @description The legal guardrail's findings on the proposal, as if it were the job's content. */
+            compliance: components["schemas"]["ComplianceBody"];
+            generation: components["schemas"]["GenerationBody"];
+            proposal: components["schemas"]["ProposalBody"];
+        };
+        /**
+         * @description A brief for the AI Job Architect: what the role is for, in the person's own words (spec
+         *     §7.7). Staff free text: it never appears in logs, Problem Details, or `audit_logs` details.
+         */
+        ArchitectRequest: {
+            /** @description 1 to 4,000 characters. */
+            brief: string;
+        };
         /** @description Who acted. */
         AuditActor: {
             /**
@@ -2112,6 +2151,16 @@ export interface components {
              */
             start?: number;
         };
+        /** @description How one AI Job Architect call was answered. */
+        GenerationBody: {
+            model: string;
+            /** @description The prompt version that produced the proposal. */
+            prompt_version: string;
+            /** @description The provider kind name, such as `fake` or `openai-compatible`. */
+            provider: string;
+            /** Format: uuid */
+            usage_record_id: string;
+        };
         /** @description How many openings the job has, by status. */
         HeadcountBody: {
             /** Format: int32 */
@@ -2687,6 +2736,18 @@ export interface components {
             trace_id?: string;
             /** @description A stable URI that identifies the problem type, such as `urn:talvoro:problem:not-found`. */
             type: string;
+        };
+        /**
+         * @description A job proposal drafted by the AI Job Architect. IDs are assigned by the server; the weights
+         *     sum to exactly 100. Nothing is stored until a person applies it with `PATCH`.
+         */
+        ProposalBody: {
+            criteria: components["schemas"]["CriterionBody"][];
+            /** @description Plain text, never HTML. */
+            description: string;
+            knockout_questions: components["schemas"]["KnockoutQuestionBody"][];
+            scorecard_template: components["schemas"]["ScorecardTemplateBody"];
+            title: string;
         };
         /**
          * @description A consent purpose.
@@ -4867,6 +4928,116 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    architectJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchitectRequest"];
+            };
+        };
+        responses: {
+            /** @description The drafted proposal, its guardrail report, and the generation record. Nothing is stored on the job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchitectBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AI Not Configured: the organization has no usable LLM configuration; or Job State Conflict: the job is not a draft. `detail` names which. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large: the rendered prompt exceeds the configured input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `brief.invalid_length`; or the brief is missing, unknown members are present, or a field has the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited or Budget Exhausted: the gateway's rate limit or token budget is reached. `Retry-After` says when to retry. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -12,7 +12,8 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 
 use crate::ai::{
-    BoxFuture, CredentialResolver, EnvCredentialResolver, LlmError, ProviderConfig, ProviderKind,
+    BoxFuture, CredentialResolver, EndpointSource, EnvCredentialResolver, LlmError, ProviderConfig,
+    ProviderKind,
 };
 use crate::business_units::FieldIssue;
 use crate::config::{ConfigError, env_lookup, lookup_var, parse_base_url};
@@ -299,6 +300,41 @@ impl CredentialsFallback {
     }
 }
 
+/// `LLM_PRIVATE_ENDPOINTS`: whether an endpoint an organization stored may name a loopback,
+/// private, link-local, or otherwise non-public address (ADR 0005 §5). It never applies to the
+/// operator's `LLM_BASE_URL` or the providers' default endpoints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PrivateEndpoints {
+    /// Refused: the call fails as an upstream failure. The default.
+    #[default]
+    Deny,
+    /// Allowed, for installations whose provider runs on a private network.
+    Allow,
+}
+
+impl PrivateEndpoints {
+    pub const VARIABLE: &str = "LLM_PRIVATE_ENDPOINTS";
+
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(env_lookup)
+    }
+
+    /// Unset, empty, or `deny`: [`Self::Deny`]; `allow`: [`Self::Allow`]; anything else is
+    /// invalid.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        match lookup_var(&lookup, Self::VARIABLE)
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("deny") => Ok(Self::Deny),
+            Some("allow") => Ok(Self::Allow),
+            Some(_) => Err(ConfigError::Invalid {
+                name: Self::VARIABLE,
+            }),
+        }
+    }
+}
+
 /// Resolves each organization's stored configuration (spec §7.9). With none stored it falls
 /// back to the environment configuration only when constructed with one
 /// (`LLM_CREDENTIALS_FALLBACK=env`). A stored key that does not decrypt (another
@@ -364,6 +400,7 @@ impl DbCredentialResolver {
         Ok(Some(ProviderConfig {
             provider: stored.provider,
             base_url: stored.base_url,
+            endpoint_source: EndpointSource::Stored,
             model: stored.model,
             api_key,
             embedding_model: stored.embedding_model,

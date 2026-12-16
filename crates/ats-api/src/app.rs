@@ -5,7 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ats_core::ai::{Clock, EnvCredentialResolver, GatewaySettings, SystemClock};
+use ats_core::ai::{
+    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, LlmGateway, PgUsageStore,
+    ProviderHttp, ProviderKind, SystemClock, adapter_for,
+};
 use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
 use ats_core::config::{
@@ -14,7 +17,8 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
-use ats_core::llm_credentials::{CredentialsFallback, StoredKeyCheckError};
+use ats_core::jobs::architect;
+use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secrets::SecretKeys;
@@ -52,6 +56,9 @@ pub struct ApiConfig {
     /// `LLM_CREDENTIALS_FALLBACK` (`env` or `none`), default `none`: whether an organization
     /// without stored LLM credentials uses the `LLM_PROVIDER` configuration (spec §7.9).
     pub llm_credentials_fallback: CredentialsFallback,
+    /// `LLM_PRIVATE_ENDPOINTS` (`deny` or `allow`), default `deny`: whether an endpoint an
+    /// organization stored may name a non-public address (ADR 0005 §5).
+    pub llm_private_endpoints: PrivateEndpoints,
     /// `SECRETS_ENCRYPTION_KEYS`: the keys that encrypt stored third-party secrets such as BYOK
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
@@ -175,6 +182,7 @@ impl ApiConfig {
             llm: EnvCredentialResolver::from_lookup(&lookup)?,
             llm_limits: GatewaySettings::from_lookup(&lookup)?,
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
+            llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             email: EmailSettings::from_lookup(&lookup)?,
             storage: StorageSettings::from_lookup(&lookup)?,
@@ -247,6 +255,11 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// The LLM gateway (ADR 0005 §5): built once at startup from the configuration, the pool,
+    /// and this state's clock, with one adapter per real provider kind and the fake provider
+    /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
+    /// a route that needs it then answers as unconfigured.
+    pub llm_gateway: Option<LlmGateway>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -258,6 +271,7 @@ impl std::fmt::Debug for AppState {
             .field("auth", &self.auth)
             .field("email", &self.email.is_some())
             .field("secrets", &self.secrets)
+            .field("llm_gateway", &self.llm_gateway.is_some())
             .field("lock_timeout", &self.lock_timeout)
             .finish_non_exhaustive()
     }
@@ -284,7 +298,13 @@ impl AppState {
             background: BackgroundTasks::new(),
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            llm_gateway: None,
         }
+    }
+
+    pub fn with_llm_gateway(mut self, gateway: LlmGateway) -> Self {
+        self.llm_gateway = Some(gateway);
+        self
     }
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
@@ -406,6 +426,51 @@ pub enum StartupError {
     /// (ADR 0003 §6).
     #[error(transparent)]
     SecretKeyMissing(ats_core::llm_credentials::MissingKeyVersion),
+    /// The HTTP client every LLM provider adapter shares cannot be built (for example, no
+    /// usable TLS root certificate).
+    #[error(transparent)]
+    LlmHttp(#[from] ats_core::ai::HttpClientError),
+}
+
+/// Builds the one LLM gateway the API keeps in its state (ADR 0005 §5): the environment's
+/// gateway limits, [`ats_core::llm_credentials::DbCredentialResolver`] over `pool` with the
+/// configured fallback and key ring, the Postgres usage store, and `clock`. One adapter per
+/// real provider kind is installed, because a stored organization configuration may name any
+/// of them; the fake provider, with the committed Job Architect fixtures registered, is
+/// installed only when `LLM_PROVIDER=fake`, so a server configured with a real provider can
+/// never answer from a fixture.
+pub fn build_llm_gateway(
+    config: &ApiConfig,
+    pool: &PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<LlmGateway, StartupError> {
+    let mut http = ProviderHttp::new(clock.clone())?;
+    if config.llm_private_endpoints == PrivateEndpoints::Deny {
+        http = http.deny_private_endpoints()?;
+    }
+    let resolver =
+        ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())
+            .with_fallback(config.llm_credentials_fallback, config.llm.clone());
+    let mut gateway = LlmGateway::new(
+        config.llm_limits.clone(),
+        Arc::new(resolver),
+        Arc::new(PgUsageStore::new(pool.clone())),
+        clock,
+    );
+    for kind in [
+        ProviderKind::OpenAiCompatible,
+        ProviderKind::Anthropic,
+        ProviderKind::Gemini,
+        ProviderKind::Ollama,
+    ] {
+        gateway = gateway.with_provider(adapter_for(kind, &http));
+    }
+    if config.llm.provider() == Some(ProviderKind::Fake) {
+        let fake = Arc::new(FakeProvider::new());
+        architect::register_fixtures(&fake);
+        gateway = gateway.with_provider(fake);
+    }
+    Ok(gateway)
 }
 
 impl From<StoredKeyCheckError> for StartupError {
@@ -525,6 +590,13 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        match build_llm_gateway(config, &state.pool, state.clock.clone()) {
+            Ok(gateway) => state.llm_gateway = Some(gateway),
+            Err(err) => {
+                state.pool.close().await;
+                return Err(err);
+            }
+        }
         Ok(Self {
             state,
             layers: config.layers,

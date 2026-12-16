@@ -202,6 +202,17 @@ impl AuthApp {
         Self::build(Vec::new(), Some(email)).await
     }
 
+    /// An app whose router carries `gateway` instead of the default fake one.
+    pub async fn with_llm_gateway(gateway: ats_core::ai::LlmGateway) -> Self {
+        Self::build_on_gateway(
+            TestDatabase::create().await,
+            Vec::new(),
+            None,
+            Some(gateway),
+        )
+        .await
+    }
+
     /// An app behind the trusted proxies `trusted_proxies` that sends email through `email`.
     pub async fn with_proxies_and_email(
         trusted_proxies: Vec<ipnet::IpNet>,
@@ -243,6 +254,15 @@ impl AuthApp {
         trusted_proxies: Vec<ipnet::IpNet>,
         email: Option<Arc<dyn EmailSender>>,
     ) -> Self {
+        Self::build_on_gateway(test_db, trusted_proxies, email, None).await
+    }
+
+    async fn build_on_gateway(
+        test_db: TestDatabase,
+        trusted_proxies: Vec<ipnet::IpNet>,
+        email: Option<Arc<dyn EmailSender>>,
+        gateway: Option<ats_core::ai::LlmGateway>,
+    ) -> Self {
         let pool = ats_core::db::connect(&test_db.settings())
             .await
             .expect("connect");
@@ -250,13 +270,14 @@ impl AuthApp {
         let clock = Arc::new(ManualClock::new(start_time()));
         let passwords = CountingPasswords::new(Argon2Passwords::new());
         let background = BackgroundTasks::new();
-        let router = router_with(
+        let router = router_with_gateway(
             &pool,
             clock.clone(),
             passwords.clone(),
             trusted_proxies,
             email.clone(),
             background.clone(),
+            gateway,
         );
         Self {
             test_db,
@@ -269,28 +290,43 @@ impl AuthApp {
         }
     }
 
-    /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
-    /// sender and background tasks.
-    pub fn router_on(&self, pool: &PgPool) -> Router {
-        router_with(
-            pool,
-            self.clock.clone(),
-            self.passwords.clone(),
-            Vec::new(),
-            self.email.clone(),
-            self.background.clone(),
-        )
-    }
-
-    /// Another API instance on the same database and clock.
-    pub fn second_instance(&self) -> Router {
-        router_with(
+    /// A router on this app's database, clock, and passwords carrying `gateway`.
+    pub fn router_with_gateway(&self, gateway: ats_core::ai::LlmGateway) -> Router {
+        router_with_gateway(
             &self.pool,
             self.clock.clone(),
             self.passwords.clone(),
             Vec::new(),
             self.email.clone(),
             self.background.clone(),
+            Some(gateway),
+        )
+    }
+
+    /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
+    /// sender and background tasks.
+    pub fn router_on(&self, pool: &PgPool) -> Router {
+        router_with_gateway(
+            pool,
+            self.clock.clone(),
+            self.passwords.clone(),
+            Vec::new(),
+            self.email.clone(),
+            self.background.clone(),
+            None,
+        )
+    }
+
+    /// Another API instance on the same database and clock.
+    pub fn second_instance(&self) -> Router {
+        router_with_gateway(
+            &self.pool,
+            self.clock.clone(),
+            self.passwords.clone(),
+            Vec::new(),
+            self.email.clone(),
+            self.background.clone(),
+            None,
         )
     }
 
@@ -320,32 +356,61 @@ pub fn auth_router(
     passwords: Arc<CountingPasswords<Argon2Passwords>>,
     trusted_proxies: Vec<ipnet::IpNet>,
 ) -> Router {
-    router_with(
+    router_with_gateway(
         pool,
         clock,
         passwords,
         trusted_proxies,
         None,
         BackgroundTasks::new(),
+        None,
     )
 }
 
-fn router_with(
+/// The LLM gateway every [`AuthApp`] router carries unless a test installs its own: the
+/// deterministic fake provider (ADR 0005 §5) over the Postgres usage store, with the test
+/// clock, so the AI Job Architect answers the committed fixtures without a real key.
+pub fn default_test_gateway(pool: &PgPool, clock: Arc<ManualClock>) -> ats_core::ai::LlmGateway {
+    use ats_core::ai::{
+        Clock, FakeProvider, GatewaySettings, LlmGateway, PgUsageStore, ProviderConfig,
+        ProviderKind, StaticCredentialResolver,
+    };
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(StaticCredentialResolver::new(ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
+            provider: ProviderKind::Fake,
+            base_url: None,
+            model: "fake-model".to_owned(),
+            api_key: Secret::default(),
+            embedding_model: None,
+        })),
+        Arc::new(PgUsageStore::new(pool.clone())),
+        clock as Arc<dyn Clock>,
+    )
+    .with_provider(fake)
+}
+
+fn router_with_gateway(
     pool: &PgPool,
     clock: Arc<ManualClock>,
     passwords: Arc<CountingPasswords<Argon2Passwords>>,
     trusted_proxies: Vec<ipnet::IpNet>,
     email: Option<Arc<dyn EmailSender>>,
     background: BackgroundTasks,
+    gateway: Option<ats_core::ai::LlmGateway>,
 ) -> Router {
     let mut state = AppState::new(pool.clone())
-        .with_clock(clock)
+        .with_clock(clock.clone())
         .with_passwords(passwords)
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
             sessions: SessionSettings::default(),
             trusted_proxies,
-        });
+        })
+        .with_llm_gateway(gateway.unwrap_or_else(|| default_test_gateway(pool, clock)));
     state.email = email;
     state.background = background;
     state.secrets = Some(test_secret_keys());

@@ -124,7 +124,7 @@ ORDER BY lower(display_name), id"
 
 const RECORD_SIGN_IN: &str = "\
 UPDATE users
-SET last_sign_in_at = to_timestamp($3::float8 / 1000000),
+SET last_sign_in_at = GREATEST(last_sign_in_at, to_timestamp($3::float8 / 1000000)),
     password_hash = COALESCE($4, password_hash)
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 

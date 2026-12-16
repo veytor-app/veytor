@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
-import type { ApiClient } from "./api-client";
+import { type ApiClient, ApiError, createApiClient } from "./api-client";
 import {
   API_KEYS_QUERY_KEY,
   type ApiKey,
@@ -185,6 +185,71 @@ describe("api keys queries and writes", () => {
     expect(isCreateOutcomeUnknown(failure)).toBe(true);
     expect(seenSignal?.aborted).toBe(true);
     expect(handed).toBe(false);
+  });
+
+  it("keeps a known 503 with its retry hint when the deadline aborts the read of its error body", async () => {
+    const client = createApiClient({
+      origin: "http://localhost",
+      fetch: (request) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            request.signal.addEventListener("abort", () => controller.error(request.signal.reason));
+          },
+        });
+        return Promise.resolve(
+          new Response(body, {
+            status: 503,
+            headers: { "content-type": "application/problem+json", "retry-after": "7" },
+          }),
+        );
+      },
+    });
+    const body: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+
+    const failure = await createApiKey(new QueryClient(), body, () => undefined, client, 5).catch(
+      (error: unknown) => error,
+    );
+
+    expect(isCreateOutcomeUnknown(failure)).toBe(false);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 503, retryAfterSeconds: 7 });
+  });
+
+  it("reports an unknown outcome, and hands no key over, when the body of a 2xx answer cannot be read", async () => {
+    const client = createApiClient({
+      origin: "http://localhost",
+      fetch: () => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new TypeError("connection reset"));
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 201, headers: { "content-type": "application/json" } }));
+      },
+    });
+    const queryClient = new QueryClient();
+    const body: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+    let handed = false;
+
+    const failure = await createApiKey(
+      queryClient,
+      body,
+      () => {
+        handed = true;
+      },
+      client,
+    ).catch((error: unknown) => error);
+
+    expect(isCreateOutcomeUnknown(failure)).toBe(true);
+    expect(handed).toBe(false);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state),
+      ),
+    ).not.toContain("tlv_");
   });
 
   it("never puts the full key in the mutation cache, after success or after the observer goes away", async () => {
