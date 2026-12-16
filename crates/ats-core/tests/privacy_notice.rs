@@ -12,7 +12,10 @@ use ats_core::candidates::identity::{DigestKeys, ProofKind};
 use ats_core::candidates::{CandidateDraft, ValidCandidate, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
 use ats_core::db;
-use ats_core::email::{EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail};
+use ats_core::email::{
+    EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail, SmtpSender,
+    SmtpSettings, SmtpTls,
+};
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::privacy::audit::{Actor, ReceivedVia};
 use ats_core::privacy::notice::{
@@ -279,12 +282,18 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
         release: Notify::new(),
     });
     let d = Arc::new(dispatcher(&w, gate.clone()));
-    let first = {
-        let d = d.clone();
-        let (org, unit) = (w.org, w.unit);
-        tokio::spawn(async move { d.dispatch(org, unit, id, attempt, None).await })
-    };
-    gate.entered.notified().await;
+    let job = ats_core::privacy::jobs::deliver_notice_job(d.as_ref().clone())
+        .await
+        .unwrap();
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    ats_core::privacy::jobs::enqueue_notice(&job, &mut tx, w.unit, id, attempt.unwrap())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let worker = job.start();
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .expect("the queued attempt reached the provider");
     // The sweep and a second dispatch find the claim and make no call.
     assert_eq!(
         d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
@@ -299,44 +308,82 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
     assert!(state(&w, id).await.claim.is_some());
     gate.release.notify_one();
-    assert_eq!(first.await.unwrap().unwrap(), Dispatched::Sent);
+    worker.shutdown().await.unwrap();
     assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
     assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
 }
 
 #[tokio::test]
 async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() {
-    // The provider accepts the message, and the reply is lost: the sender reports a failure on
-    // its side after it recorded the message.
-    struct LostReply(RecordingEmailSender);
-    impl EmailSender for LostReply {
-        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
-            Box::pin(async move {
-                self.0.send(email).await.map(|_| ())?;
-                Err(EmailError::Unavailable)
-            })
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        socket
+            .get_mut()
+            .write_all(b"220 local ESMTP\r\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "DATA\r\n" {
+                socket
+                    .get_mut()
+                    .write_all(b"354 Enter mail\r\n")
+                    .await
+                    .unwrap();
+                break;
+            }
+            assert!(
+                line.starts_with("EHLO ")
+                    || line.starts_with("MAIL FROM:")
+                    || line.starts_with("RCPT TO:")
+            );
+            socket.get_mut().write_all(b"250 OK\r\n").await.unwrap();
         }
-    }
+        // Accept the full message, then close before sending its final SMTP reply.
+        let mut accepted = String::new();
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == ".\r\n" {
+                break;
+            }
+            accepted.push_str(&line);
+        }
+        accepted
+    });
     let w = world().await;
     let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
-    let sender = Arc::new(LostReply(RecordingEmailSender::new()));
-    let d = dispatcher(&w, sender.clone());
+    let sender = SmtpSender::new(
+        &SmtpSettings {
+            host: "127.0.0.1".to_owned(),
+            port,
+            tls: SmtpTls::None,
+            credentials: None,
+            timeout: Duration::from_secs(2),
+        },
+        Mailbox::new("notices@example.com").unwrap(),
+    )
+    .unwrap();
+    let d = dispatcher(&w, Arc::new(sender));
     assert_eq!(
         d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
         Dispatched::Uncertain
     );
-    let mail = sender.0.sent().pop().expect("one accepted message");
+    let accepted = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the test SMTP server received the message")
+        .unwrap();
     let attempt_id = attempt.expect("an attempt to send");
-    assert!(
-        mail.message_id
-            .starts_with(&format!("{}@", attempt_id.simple()))
-    );
-    assert!(
-        mail.email
-            .idempotency_key()
-            .as_str()
-            .ends_with(&attempt_id.to_string())
-    );
+    assert!(accepted.contains(&format!("Message-ID: <{}@", attempt_id.simple())));
+    assert!(accepted.contains(&format!("privacy_notice.{attempt_id}")));
     let ambiguous = state(&w, id).await;
     assert_eq!(ambiguous.status, Some(NoticeStatus::Ambiguous));
     assert!(
@@ -347,7 +394,10 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
     // The sweep never retries it, and staff see it as owed.
     let report = notice::sweep(&d, w.org).await.unwrap();
     assert_eq!(report, notice::SweepReport::default());
-    assert_eq!(sender.0.sent().len(), 1, "one provider call in all");
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Skipped,
+    );
     assert!(ambiguous.is_overdue(start() + Duration::from_secs(31 * 86400)));
     // Staff give the notice another way and record it.
     let mut tx = testing::tenant_tx(&w.pool, w.org).await;

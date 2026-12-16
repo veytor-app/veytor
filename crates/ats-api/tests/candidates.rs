@@ -1628,6 +1628,18 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
     assert_eq!(sender.0.load(Ordering::SeqCst), 1);
     let day_31 = "2026-12-31T10:00:00Z".parse().unwrap();
     org.app.clock.set(day_31);
+    let dispatcher = ats_core::privacy::notice::Dispatcher {
+        pool: org.app.pool.clone(),
+        keys: testing::digest_keys(),
+        sender: sender.clone(),
+        clock: org.app.clock.clone(),
+        public_origin: common::ORIGIN.to_owned(),
+    };
+    let sweep = ats_core::privacy::notice::sweep(&dispatcher, org.id)
+        .await
+        .unwrap();
+    assert_eq!(sweep.retry, 1);
+    assert_eq!(sender.0.load(Ordering::SeqCst), 2);
     let user = testing::insert_user(
         &org.app.pool,
         org.id,
