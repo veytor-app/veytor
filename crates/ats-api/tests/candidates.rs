@@ -1570,6 +1570,34 @@ async fn staff_can_record_an_outstanding_notice_once() {
         )
         .await;
     let path = format!("{}/privacy-notice", uri(org.us_unit, &candidate));
+    let manager = org
+        .member(
+            "manager@example.com",
+            org.us_unit,
+            BusinessUnitRole::HiringManager,
+        )
+        .await;
+    let in_other_unit = org
+        .created(
+            org.de_unit,
+            json!({ "full_name": "Jo March", "phone": "+491701234567" }),
+        )
+        .await;
+    let foreign_path = format!(
+        "/v1/business-units/{}/candidates/{}/privacy-notice",
+        org.us_unit,
+        in_other_unit["id"].as_str().unwrap()
+    );
+    let record = json!({"received_via": "letter", "given_on": "2026-11-30"});
+    let missing = org
+        .call(&manager, "POST", &foreign_path, Some(record.clone()))
+        .await;
+    assert_problem(&missing, 404, "not-found");
+    let forbidden = org
+        .call(&manager, "POST", &path, Some(record.clone()))
+        .await;
+    assert_problem(&forbidden, 403, "forbidden");
+
     let invalid = org
         .call(
             &org.owner,
@@ -1580,7 +1608,6 @@ async fn staff_can_record_an_outstanding_notice_once() {
         .await;
     assert_validation(&invalid, "/given_on", "given_on.out_of_range");
 
-    let record = json!({"received_via": "letter", "given_on": "2026-11-30"});
     let response = org
         .call(&org.owner, "POST", &path, Some(record.clone()))
         .await;

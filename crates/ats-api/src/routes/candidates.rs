@@ -1105,9 +1105,6 @@ pub async fn record_privacy_notice(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    scope
-        .ctx
-        .require_in(unit, UnitPermission::CandidatesManage)?;
     let mut tx = scope.ctx.tenant_tx().await?;
     let mut candidate = repo::candidates::get_for_update(&mut tx, unit, id)
         .await?

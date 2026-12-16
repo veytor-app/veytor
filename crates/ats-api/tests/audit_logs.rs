@@ -55,6 +55,7 @@ async fn act(app: &AuthApp, sender: &RecordingEmailSender, acme: &Org) -> String
     )
     .await;
     assert_eq!(updated.status, 200, "{}", updated.text);
+    app.background.idle().await;
     tick();
     let link = request_link(app, &acme.slug, &email, "198.51.100.7").await;
     assert_eq!(link.status, 202);
@@ -109,14 +110,18 @@ async fn every_action_of_the_slice_writes_one_row_listed_newest_first() {
             "portal.link_sent",
         ]
     );
-    // The update changed a field and added a phone: two rows at the same moment, ordered by ID.
-    let mut update_rows = actions[4..6].to_vec();
+    // The update changed fields, added a phone, and emailed the holder at the same clock instant.
+    let mut update_rows = actions[4..7].to_vec();
     update_rows.sort_unstable();
     assert_eq!(
         update_rows,
-        ["candidate.contact_key_changed", "candidate.updated"]
+        [
+            "candidate.contact_key_changed",
+            "candidate.updated",
+            "key_notice.sent"
+        ]
     );
-    let mut oldest = actions[6..].to_vec();
+    let mut oldest = actions[7..].to_vec();
     oldest.sort_unstable();
     assert_eq!(
         oldest,
@@ -157,6 +162,10 @@ async fn every_action_of_the_slice_writes_one_row_listed_newest_first() {
         json!({ "fields": ["full_name", "phone"] })
     );
     assert_eq!(by_action("candidate.created")["details"], json!({}));
+    assert_eq!(
+        by_action("key_notice.sent")["details"],
+        json!({ "key": "phone", "channel": "email" })
+    );
     let reasons: BTreeSet<&str> = items
         .iter()
         .filter(|item| item["action"] == "portal.link_sent")
@@ -200,8 +209,8 @@ async fn the_trail_filters_and_pages() {
     };
     let all = ids(&trail(&app, &acme.owner_token, "").await);
     // Per candidate: created, two contact key changes (email, phone), updated, two links, the
-    // privacy notice sent, signed in, granted, withdrawn.
-    assert_eq!(all.len(), 20);
+    // privacy notice sent, the key change notice sent, signed in, granted, withdrawn.
+    assert_eq!(all.len(), 22);
 
     let about_first = trail(
         &app,
@@ -209,7 +218,7 @@ async fn the_trail_filters_and_pages() {
         &format!("?subject_kind=candidate&subject_id={first}"),
     )
     .await;
-    assert_eq!(ids(&about_first).len(), 10);
+    assert_eq!(ids(&about_first).len(), 11);
     assert!(
         about_first.json()["items"]
             .as_array()
