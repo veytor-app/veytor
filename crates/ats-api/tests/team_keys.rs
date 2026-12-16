@@ -241,6 +241,44 @@ async fn quickly<T>(future: impl std::future::Future<Output = T>) -> T {
         .expect("a request that needs no lock returns while the organization is locked")
 }
 
+/// A user's row, memberships, and sessions, as text rows ordered by kind.
+async fn target_state(fx: &Fx, target: UserId) -> Vec<String> {
+    fx.rows(&format!(
+        "SELECT concat_ws('|', 'user', org_role, display_name, status) FROM users
+           WHERE organization_id = $1 AND id = '{target}'
+         UNION ALL
+         SELECT concat_ws('|', 'membership', business_unit_id, role)
+           FROM business_unit_memberships
+           WHERE organization_id = $1 AND user_id = '{target}'
+         UNION ALL
+         SELECT concat_ws('|', 'session', id, revoked_at) FROM sessions
+           WHERE organization_id = $1 AND user_id = '{target}'
+         ORDER BY 1"
+    ))
+    .await
+}
+
+/// The write of `write` on `target` with the fixture's admin key.
+async fn user_write(fx: &Fx, write: &str, target: UserId) -> TestResponse {
+    let uri = format!("/v1/users/{target}");
+    match write {
+        "rename" => {
+            fx.key("PATCH", &uri, Some(json!({ "display_name": "X" })))
+                .await
+        }
+        "role-member" => {
+            fx.key("PATCH", &uri, Some(json!({ "org_role": "member" })))
+                .await
+        }
+        "memberships" => {
+            fx.key("PUT", &format!("{uri}/memberships"), Some(json!([])))
+                .await
+        }
+        "deactivate" => fx.key("POST", &format!("{uri}/deactivate"), None).await,
+        _ => fx.key("POST", &format!("{uri}/reactivate"), None).await,
+    }
+}
+
 fn bearer(key: &str) -> String {
     format!("Bearer {key}")
 }
@@ -293,17 +331,43 @@ fn invitation_body(email: &str, role: &str) -> Value {
 /// One subscriber for the whole binary: a scoped one would miss events whose call sites another
 /// test's thread registered first. Each test reads the lines of its own organization.
 fn logs() -> &'static CapturedLogs {
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
     static LOGS: std::sync::OnceLock<CapturedLogs> = std::sync::OnceLock::new();
     LOGS.get_or_init(|| {
         let logs = CapturedLogs::default();
-        let subscriber = tracing_subscriber::fmt()
+        let format = tracing_subscriber::fmt::layer()
             .with_writer(logs.clone())
             .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .finish();
+            .with_filter(tracing_subscriber::filter::LevelFilter::INFO);
+        let counter = StatementCounter.with_filter(
+            tracing_subscriber::filter::Targets::new()
+                .with_target("sqlx::query", tracing::Level::DEBUG),
+        );
+        let subscriber = tracing_subscriber::registry().with(format).with(counter);
         tracing::subscriber::set_global_default(subscriber).expect("one global subscriber");
         logs
     })
+}
+
+thread_local! {
+    /// The statements this test's thread has run (a test runs on one thread).
+    static STATEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts every statement the pool runs on the test's thread (item 14 (n)).
+struct StatementCounter;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StatementCounter {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            STATEMENTS.with(|count| count.set(count.get() + 1));
+        }
+    }
+}
+
+fn statements() -> u64 {
+    STATEMENTS.with(std::cell::Cell::get)
 }
 
 /// The log lines of one security event of `fx`'s organization.
@@ -313,6 +377,17 @@ fn event_lines(fx: &Fx, event: &str) -> Vec<String> {
         .contents()
         .lines()
         .filter(|line| line.contains(&format!("event=\"{event}\"")) && line.contains(&organization))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every `team.user.*` security event line of `fx`'s organization.
+fn user_events(fx: &Fx) -> Vec<String> {
+    let organization = format!("organization_id={}", fx.org.id);
+    logs()
+        .contents()
+        .lines()
+        .filter(|line| line.contains("event=\"team.user.") && line.contains(&organization))
         .map(str::to_owned)
         .collect()
 }
@@ -512,6 +587,14 @@ async fn a_key_never_grants_organization_wide_power() {
         ),
         (
             "POST",
+            "/v1/invitations".into(),
+            Some(invitation_body(
+                &format!("  {}  ", pending_owner.to_uppercase()),
+                "member",
+            )),
+        ),
+        (
+            "POST",
             format!("/v1/invitations/{admin_invitation}/resend"),
             None,
         ),
@@ -556,6 +639,24 @@ async fn a_key_never_grants_organization_wide_power() {
             Some(json!({ "display_name": "Renamed" })),
         ),
         (
+            "PATCH",
+            format!("/v1/users/{owner}"),
+            Some(json!({ "org_role": "member" })),
+        ),
+        // A deactivated admin: every write is as forbidden as on an active one.
+        (
+            "PATCH",
+            format!("/v1/users/{sleeping}"),
+            Some(json!({ "display_name": "Renamed" })),
+        ),
+        (
+            "PATCH",
+            format!("/v1/users/{sleeping}"),
+            Some(json!({ "org_role": "member" })),
+        ),
+        ("PUT", format!("/v1/users/{sleeping}/memberships"), Some(json!([]))),
+        ("POST", format!("/v1/users/{sleeping}/deactivate"), None),
+        (
             "PUT",
             format!("/v1/users/{admin_user}/memberships"),
             Some(json!([])),
@@ -593,6 +694,21 @@ async fn a_key_never_grants_organization_wide_power() {
         )
         .await;
     assert_problem(&expired, 403, "forbidden");
+    for variant in [
+        pending_owner.clone(),
+        format!("  {}  ", pending_owner.to_uppercase()),
+        format!("  {}  ", pending_admin.to_uppercase()),
+    ] {
+        let expired = fx
+            .key(
+                "POST",
+                "/v1/invitations",
+                Some(invitation_body(&variant, "member")),
+            )
+            .await;
+        assert_problem(&expired, 403, "forbidden");
+    }
+    assert_eq!(fx.mail.received().len(), mails, "no email for any of them");
     fx.app.clock.set(common::start_time());
 
     // A pending privileged invitation of another organization changes nothing.
@@ -1199,86 +1315,78 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
     let fx = Fx::new("keys-locked-writes").await;
     let now = common::start_time();
 
-    // (a) A promotion in flight: every key write on the promoted user is forbidden afterwards,
-    // and so is a `member` invitation that a privileged one overtook (item 6 (c)).
-    for write in [
-        "rename",
-        "role-member",
-        "memberships",
-        "deactivate",
-        "reactivate",
-    ] {
-        let target = fx.member(&format!("promoted-{write}")).await;
-        if write == "reactivate" {
-            let off = fx
-                .session(
-                    &fx.org.owner_token,
-                    "POST",
-                    &format!("/v1/users/{target}/deactivate"),
-                    None,
-                )
-                .await;
-            assert_eq!(off.status, 200);
-        }
-        let (mut tx, pid) = fx.hold_organization().await;
-        let uri = format!("/v1/users/{target}");
-        let request = async {
-            match write {
-                "rename" => {
-                    fx.key("PATCH", &uri, Some(json!({ "display_name": "X" })))
-                        .await
-                }
-                "role-member" => {
-                    fx.key("PATCH", &uri, Some(json!({ "org_role": "member" })))
-                        .await
-                }
-                "memberships" => {
-                    fx.key("PUT", &format!("{uri}/memberships"), Some(json!([])))
-                        .await
-                }
-                "deactivate" => fx.key("POST", &format!("{uri}/deactivate"), None).await,
-                _ => fx.key("POST", &format!("{uri}/reactivate"), None).await,
+    // (a) A promotion in flight, and (b) a promotion committed first: every key write on the
+    // promoted user is forbidden, and the user's role, name, status, memberships, and sessions
+    // are as the promotion left them.
+    for first in [false, true] {
+        for write in [
+            "rename",
+            "role-member",
+            "memberships",
+            "deactivate",
+            "reactivate",
+        ] {
+            let target = fx.member(&format!("promoted-{first}-{write}")).await;
+            let session = testing::insert_session(&fx.app.pool, fx.org.id, target, now).await;
+            drop(session);
+            if write == "reactivate" {
+                let off = fx
+                    .session(
+                        &fx.org.owner_token,
+                        "POST",
+                        &format!("/v1/users/{target}/deactivate"),
+                        None,
+                    )
+                    .await;
+                assert_eq!(off.status, 200);
             }
-        };
-        let (response, ()) = tokio::join!(request, async {
-            testing::until_someone_waits_on(&fx.app.pool, pid).await;
-            repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-        });
-        assert_problem(&response, 403, "forbidden");
-        let rows = fx
-            .rows(&format!(
-                "SELECT concat_ws('|', org_role, display_name, status) FROM users
-                 WHERE organization_id = $1 AND id = '{target}'"
-            ))
-            .await;
-        let expected = if write == "reactivate" {
-            "admin|Promoted|deactivated"
-        } else {
-            "admin|Promoted|active"
-        };
-        assert_eq!(rows, vec![expected.to_owned()], "{write}");
+            if first {
+                let mut tx = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
+                repo::organizations::lock(&mut tx).await.unwrap();
+                repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                let promoted = target_state(&fx, target).await;
+                let response = user_write(&fx, write, target).await;
+                assert_problem(&response, 403, "forbidden");
+                assert_eq!(target_state(&fx, target).await, promoted, "{write}: promotion first");
+            } else {
+                let before = target_state(&fx, target).await;
+                let (mut tx, pid) = fx.hold_organization().await;
+                let (response, ()) = tokio::join!(user_write(&fx, write, target), async {
+                    testing::until_someone_waits_on(&fx.app.pool, pid).await;
+                    repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
+                        .await
+                        .unwrap();
+                    tx.commit().await.unwrap();
+                });
+                assert_problem(&response, 403, "forbidden");
+                let after = target_state(&fx, target).await;
+                let user_row = after.iter().find(|row| row.starts_with("user|")).unwrap();
+                let expected = if write == "reactivate" {
+                    "user|admin|Promoted|deactivated"
+                } else {
+                    "user|admin|Promoted|active"
+                };
+                assert_eq!(user_row, expected, "{write}: promotion in flight");
+                // Only the user row changed: the memberships and sessions are as they were.
+                let kept = |rows: &[String]| {
+                    rows.iter()
+                        .filter(|row| !row.starts_with("user|"))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(kept(&after), kept(&before), "{write}");
+                assert!(
+                    after
+                        .iter()
+                        .any(|row| row.starts_with("membership|")),
+                    "{write}: the membership is still there"
+                );
+            }
+        }
     }
-    // The promotion is committed first: the same answer.
-    let target = fx.member("promoted-before").await;
-    {
-        let mut tx = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
-        repo::organizations::lock(&mut tx).await.unwrap();
-        repo::users::update(&mut tx, target, "Promoted", OrgRole::Admin)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-    }
-    let response = fx
-        .key(
-            "PATCH",
-            &format!("/v1/users/{target}"),
-            Some(json!({ "display_name": "X" })),
-        )
-        .await;
-    assert_problem(&response, 403, "forbidden");
 
     // (c) A privileged invitation in flight for the address of a key's `member` invitation.
     for role in ["owner", "admin"] {
@@ -1356,6 +1464,7 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
             let (key_id, key) =
                 create_key(&fx.app, &fx.org.owner_token, json!({ "role": "admin" })).await;
             let before = fx.snapshot().await;
+            let events_before = user_events(&fx);
             let (mut tx, pid) = fx.hold_organization().await;
             let request = async {
                 if credential == "key" {
@@ -1383,6 +1492,7 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
                 tx.commit().await.unwrap();
             });
             assert_problem(&response, 401, "unauthenticated");
+            assert_eq!(user_events(&fx), events_before, "no team.user.* event");
             // The only change is the revoked credential itself.
             let after = fx.snapshot().await;
             if credential == "key" {
@@ -1988,4 +2098,199 @@ async fn an_invitation_request_that_lost_its_credential_while_waiting_sends_noth
             assert_eq!(fx.mail.received().len(), mails, "{loss} {operation}");
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bounded work under the locks (item 14 (n)): the statements a request runs do not grow with
+// its membership list.
+
+const CAP: usize = 100;
+
+fn memberships_of(units: &[ats_core::ids::BusinessUnitId]) -> Value {
+    json!(
+        units
+            .iter()
+            .map(|unit| json!({ "business_unit_id": unit, "role": "recruiter" }))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// The organization's first unit and `extra` more.
+async fn units(fx: &Fx, total: usize) -> Vec<ats_core::ids::BusinessUnitId> {
+    let mut units = vec![fx.org.unit];
+    for index in 1..total {
+        units.push(
+            testing::create_business_unit(&fx.app.pool, fx.org.id, &format!("Bounded {index}"))
+                .await,
+        );
+    }
+    units
+}
+
+/// The statements of the first and of the second transaction of one `POST /v1/invitations`: the
+/// send is held between them.
+async fn issuance_statements(fx: &Fx, via: Via, address: &str, memberships: Value) -> (u64, u64) {
+    let mut held = fx.mail.hold_next();
+    let request = fx.via(
+        via,
+        "POST",
+        "/v1/invitations",
+        Some(json!({ "email": address, "org_role": "member", "memberships": memberships })),
+    );
+    tokio::pin!(request);
+    let start = statements();
+    let first;
+    tokio::select! {
+        _ = &mut request => panic!("the send is held"),
+        () = held.held() => { first = statements() - start; }
+    }
+    held.deliver();
+    let response = request.await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    (first, statements() - start - first)
+}
+
+#[tokio::test]
+async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
+    let fx = Fx::new("keys-bounded").await;
+    let units = units(&fx, CAP + 50).await;
+    let stored_long: Vec<_> = units
+        .iter()
+        .map(|unit| (*unit, BusinessUnitRole::Recruiter))
+        .collect();
+    assert!(stored_long.len() > CAP);
+    let competing = fx.member("competing").await;
+
+    // `POST /v1/invitations`, from an admin session and with the key: two transactions with the
+    // same statements for one entry and for the cap, and a competing owner write is served.
+    for via in BOTH {
+        let label = format!("{via:?}").to_lowercase();
+        // A first request writes the key's due `last_used_at`; the counted ones do not.
+        let warm = fx.address(&format!("warm-{label}"));
+        issuance_statements(&fx, via, &warm, json!([])).await;
+        let one = issuance_statements(
+            &fx,
+            via,
+            &fx.address(&format!("one-{label}")),
+            memberships_of(&units[..1]),
+        )
+        .await;
+        let address = fx.address(&format!("cap-{label}"));
+        let mut held = fx.mail.hold_next();
+        let request = fx.via(
+            via,
+            "POST",
+            "/v1/invitations",
+            Some(json!({
+                "email": address,
+                "org_role": "member",
+                "memberships": memberships_of(&units[..CAP]),
+            })),
+        );
+        tokio::pin!(request);
+        let start = statements();
+        let first;
+        tokio::select! {
+            _ = &mut request => panic!("the send is held"),
+            () = held.held() => { first = statements() - start; }
+        }
+        held.deliver();
+        let competing_uri = format!("/v1/users/{competing}");
+        let (response, renamed) = tokio::join!(
+            request,
+            fx.session(
+                &fx.org.owner_token,
+                "PATCH",
+                &competing_uri,
+                Some(json!({ "display_name": format!("Renamed {label}") })),
+            )
+        );
+        assert_eq!(response.status, 201, "{}", response.text);
+        assert_eq!(renamed.status, 200, "a competing write gets the lock: {}", renamed.text);
+        assert!(one.0 > 0 && one.1 > 0, "the counter sees both transactions: {one:?}");
+        assert_eq!(first, one.0, "{via:?}: the first transaction");
+        // The second transaction is counted on its own, without the competing write.
+        let again = issuance_statements(
+            &fx,
+            via,
+            &fx.address(&format!("cap2-{label}")),
+            memberships_of(&units[..CAP]),
+        )
+        .await;
+        assert_eq!(again, one, "{via:?}: both transactions, one entry or {CAP}");
+    }
+
+    // `PUT /v1/users/{id}/memberships`.
+    let member = fx.member("replaced").await;
+    for via in BOTH {
+        let uri = format!("/v1/users/{member}/memberships");
+        let warm = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..1]))).await;
+        assert_eq!(warm.status, 200, "{}", warm.text);
+        let start = statements();
+        let one = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..1]))).await;
+        assert_eq!(one.status, 200, "{}", one.text);
+        let one_count = statements() - start;
+        let start = statements();
+        let competing_uri = format!("/v1/users/{competing}");
+        let (many, renamed) = tokio::join!(
+            fx.via(via, "PUT", &uri, Some(memberships_of(&units[..CAP]))),
+            fx.session(
+                &fx.org.owner_token,
+                "PATCH",
+                &competing_uri,
+                Some(json!({ "display_name": format!("Again {via:?}") })),
+            )
+        );
+        assert_eq!(many.status, 200, "{}", many.text);
+        assert_eq!(renamed.status, 200, "{}", renamed.text);
+        let many_count = statements() - start;
+        // The competing write adds its own statements: count the request alone again.
+        let start = statements();
+        let alone = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..CAP]))).await;
+        assert_eq!(alone.status, 200, "{}", alone.text);
+        assert!(one_count > 0, "the counter sees the transaction");
+        assert_eq!(statements() - start, one_count, "{via:?}: PUT");
+        assert!(many_count >= one_count);
+    }
+
+    // `POST /v1/invitations/accept`: one entry, the cap, and a longer list stored directly.
+    let mut counts = Vec::new();
+    for (label, list) in [("one", 1), ("cap", CAP)] {
+        let created = fx
+            .key(
+                "POST",
+                "/v1/invitations",
+                Some(json!({
+                    "email": fx.address(&format!("accept-{label}")),
+                    "org_role": "member",
+                    "memberships": memberships_of(&units[..list]),
+                })),
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let token = fx.last_token();
+        let start = statements();
+        let accepted = team::accept(&fx.app, &token, "Accepted Person", "a long password here").await;
+        assert_eq!(accepted.status, 200, "{}", accepted.text);
+        counts.push(statements() - start);
+    }
+    let (_, token) = testing::insert_invitation(
+        &fx.app.pool,
+        fx.org.id,
+        fx.org.owner,
+        &fx.address("accept-long"),
+        OrgRole::Member,
+        &stored_long,
+        common::start_time(),
+    )
+    .await;
+    let start = statements();
+    let accepted = team::accept(&fx.app, token.expose(), "Accepted Person", "a long password here").await;
+    assert_eq!(accepted.status, 200, "{}", accepted.text);
+    counts.push(statements() - start);
+    assert!(counts[0] > 0, "the counter sees the acceptance");
+    assert!(
+        counts.iter().all(|count| *count == counts[0]),
+        "the same statements for one entry, the cap, and a longer stored list: {counts:?}"
+    );
 }
