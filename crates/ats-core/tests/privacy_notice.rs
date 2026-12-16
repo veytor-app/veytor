@@ -1,0 +1,699 @@
+//! ATS-002 I1 criterion 9 and the folded-in follow-up of spec PR #98 (consent spec §7.12, ADR 0010
+//! §7) on a real PostgreSQL 17 database: the privacy notice of a candidate whose data was not
+//! collected from them. Each attempt is claimed before the provider is called, bound to the
+//! address it went to only on acceptance, and settled under the candidate's lock.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use ats_core::ai::clock::ManualClock;
+use ats_core::candidates::identity::{DigestKeys, ProofKind};
+use ats_core::candidates::{CandidateDraft, ValidCandidate, ValidationContext, validate};
+use ats_core::country_packs::CountryCode;
+use ats_core::db;
+use ats_core::email::{EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail};
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
+use ats_core::privacy::audit::{Actor, ReceivedVia};
+use ats_core::privacy::notice::{
+    self, AuditContext, Dispatched, Dispatcher, NoticeOutcome, NoticeStatus, RecordError,
+};
+use ats_core::repo;
+use ats_core::repo::candidates::CreatedBy;
+use ats_core::storage::BoxFuture;
+use ats_core::testing::{self, TestDatabase};
+use jiff::Timestamp;
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+fn start() -> Timestamp {
+    "2026-12-01T10:00:00Z".parse().unwrap()
+}
+
+struct World {
+    _db: TestDatabase,
+    pool: PgPool,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    user: UserId,
+    clock: Arc<ManualClock>,
+    keys: DigestKeys,
+}
+
+async fn world() -> World {
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "acme").await;
+    let user = testing::insert_user(
+        &pool,
+        org,
+        "owner@acme.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    World {
+        _db: db,
+        pool,
+        org,
+        unit,
+        user,
+        clock: Arc::new(ManualClock::new(start())),
+        keys: testing::digest_keys(),
+    }
+}
+
+fn candidate(w: &World, email: Option<&str>, phone: Option<&str>) -> ValidCandidate {
+    validate(
+        CandidateDraft {
+            full_name: "Ana Souza".to_owned(),
+            email: email.map(str::to_owned),
+            phone: phone.map(str::to_owned),
+            phone_country_code: None,
+            tax_id: None,
+            linkedin_url: Some(format!(
+                "https://www.linkedin.com/in/ana-{}",
+                Uuid::new_v4().simple()
+            )),
+            country_code: None,
+            locale: None,
+        },
+        &ValidationContext {
+            organization: w.org,
+            unit_country: CountryCode::parse("US").unwrap(),
+            keys: &w.keys,
+        },
+    )
+    .unwrap()
+}
+
+fn audit_context() -> AuditContext {
+    AuditContext {
+        actor: Actor::System,
+        trace_id: None,
+    }
+}
+
+/// Creates a candidate and gives it its notice state, as the create route does. Returns the ID
+/// and the attempt to send.
+async fn create(
+    w: &World,
+    email: Option<&str>,
+    phone: Option<&str>,
+) -> (CandidateId, Option<Uuid>) {
+    let valid = candidate(w, email, phone);
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let created = repo::candidates::create(
+        &mut tx,
+        w.unit,
+        CandidateId::new(),
+        &valid,
+        CreatedBy::User(w.user),
+        start(),
+        start(),
+    )
+    .await
+    .unwrap();
+    let attempt = notice::on_created(
+        &mut tx,
+        &w.keys,
+        w.unit,
+        created.id,
+        valid.email.as_deref(),
+        valid.phone.is_some(),
+        &audit_context(),
+        start(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (created.id, attempt)
+}
+
+/// Changes the candidate's email as the update route does, in one transaction.
+async fn change_email(w: &World, id: CandidateId, email: Option<&str>) -> Option<Uuid> {
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let stored = repo::candidates::get_for_update(&mut tx, w.unit, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .fields()
+        .unwrap();
+    let changed = ValidCandidate {
+        email: email.map(str::to_owned),
+        ..stored.clone()
+    };
+    repo::candidates::update(
+        &mut tx,
+        w.unit,
+        id,
+        &changed,
+        w.clock.now_for_tests(),
+        start(),
+    )
+    .await
+    .unwrap();
+    let attempt = notice::after_change(
+        &mut tx,
+        &w.keys,
+        w.unit,
+        id,
+        stored.email.as_deref(),
+        email,
+        stored.phone.is_some(),
+        &audit_context(),
+        w.clock.now_for_tests(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    attempt
+}
+
+trait ClockNow {
+    fn now_for_tests(&self) -> Timestamp;
+}
+
+impl ClockNow for Arc<ManualClock> {
+    fn now_for_tests(&self) -> Timestamp {
+        ats_core::ai::Clock::now(self.as_ref())
+    }
+}
+
+async fn state(w: &World, id: CandidateId) -> notice::NoticeState {
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let state = repo::privacy_notice::get(&mut tx, w.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    state
+}
+
+fn dispatcher(w: &World, sender: Arc<dyn EmailSender>) -> Dispatcher {
+    Dispatcher {
+        pool: w.pool.clone(),
+        keys: w.keys.clone(),
+        sender,
+        clock: w.clock.clone(),
+        public_origin: "https://ats.veytor.test".to_owned(),
+    }
+}
+
+fn digest_of(w: &World, email: &str) -> ats_core::candidates::identity::Digest {
+    w.keys.proof_key_digest(w.org, ProofKind::Email, email)
+}
+
+/// The text of every message the provider accepted, with its recipient.
+fn recipients(sender: &RecordingEmailSender) -> Vec<String> {
+    sender
+        .sent()
+        .iter()
+        .map(|sent| sent.email.to()[0].address().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_first_attempt_is_pending_until_the_provider_accepts_and_then_binds_the_address() {
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let attempt = attempt.expect("an attempt to send");
+    let before = state(&w, id).await;
+    assert_eq!(before.status, Some(NoticeStatus::Pending));
+    assert!(before.address.is_none());
+
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+    let outcome = d
+        .dispatch(w.org, w.unit, id, Some(attempt), None)
+        .await
+        .unwrap();
+    assert_eq!(outcome, Dispatched::Sent);
+    assert_eq!(recipients(&sender), ["ana@example.com"]);
+    let after = state(&w, id).await;
+    assert_eq!(after.status, Some(NoticeStatus::Sent));
+    assert_eq!(after.outcome, Some(NoticeOutcome::Email));
+    assert_eq!(
+        after.address,
+        Some(("email".to_owned(), digest_of(&w, "ana@example.com")))
+    );
+    assert!(after.attempt.is_none() && after.claim.is_none());
+    assert_eq!(after.due_at, before.due_at, "the deadline never moves");
+    // The email carries the notice and a portal link that works once.
+    let body = sender.sent()[0].email.text_body().to_owned();
+    assert!(body.contains("/privacy/acme/open#token="), "{body}");
+    // The trail holds the closed outcome, no address and no digest.
+    let trail = testing::snapshot(&w.pool, "audit_logs").await.join("\n");
+    assert!(trail.contains("privacy_notice.sent"), "{trail}");
+    assert!(!trail.contains("ana@example.com"), "{trail}");
+}
+
+#[tokio::test]
+async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
+    // The task a write queues and the daily sweep both reach the same attempt while the first
+    // provider call is still in flight.
+    struct Gate {
+        calls: AtomicUsize,
+        entered: Notify,
+        release: Notify,
+    }
+    impl EmailSender for Gate {
+        fn send(&self, _email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.entered.notify_one();
+                self.release.notified().await;
+                Ok(SentEmail {
+                    message_id: "m@ats.veytor.test".to_owned(),
+                })
+            })
+        }
+    }
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let gate = Arc::new(Gate {
+        calls: AtomicUsize::new(0),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let d = Arc::new(dispatcher(&w, gate.clone()));
+    let first = {
+        let d = d.clone();
+        let (org, unit) = (w.org, w.unit);
+        tokio::spawn(async move { d.dispatch(org, unit, id, attempt, None).await })
+    };
+    gate.entered.notified().await;
+    // The sweep and a second dispatch find the claim and make no call.
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Skipped
+    );
+    let report = notice::sweep(&d, w.org).await.unwrap();
+    assert_eq!(
+        report.skipped + report.sent,
+        0,
+        "the claimed notice is not listed: {report:?}"
+    );
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    assert!(state(&w, id).await.claim.is_some());
+    gate.release.notify_one();
+    assert_eq!(first.await.unwrap().unwrap(), Dispatched::Sent);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
+}
+
+#[tokio::test]
+async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() {
+    // The provider accepts the message, and the reply is lost: the sender reports a failure on
+    // its side after it recorded the message.
+    struct LostReply(RecordingEmailSender);
+    impl EmailSender for LostReply {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                self.0.send(email).await.map(|_| ())?;
+                Err(EmailError::Unavailable)
+            })
+        }
+    }
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let sender = Arc::new(LostReply(RecordingEmailSender::new()));
+    let d = dispatcher(&w, sender.clone());
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Uncertain
+    );
+    let ambiguous = state(&w, id).await;
+    assert_eq!(ambiguous.status, Some(NoticeStatus::Ambiguous));
+    assert!(
+        ambiguous.address.is_none(),
+        "an uncertain send binds no address"
+    );
+    assert!(ambiguous.claim.is_none());
+    // The sweep never retries it, and staff see it as owed.
+    let report = notice::sweep(&d, w.org).await.unwrap();
+    assert_eq!(report, notice::SweepReport::default());
+    assert_eq!(sender.0.sent().len(), 1, "one provider call in all");
+    assert!(ambiguous.is_overdue(start() + Duration::from_secs(31 * 86400)));
+    // Staff give the notice another way and record it.
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    repo::candidates::get_for_update(&mut tx, w.unit, id)
+        .await
+        .unwrap();
+    let recorded = notice::record(
+        &mut tx,
+        w.unit,
+        id,
+        ReceivedVia::PhoneCall,
+        start(),
+        &audit_context(),
+        start(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(recorded.status, Some(NoticeStatus::Recorded));
+    assert_eq!(recorded.outcome, Some(NoticeOutcome::PhoneCall));
+    // A second record is refused.
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    repo::candidates::get_for_update(&mut tx, w.unit, id)
+        .await
+        .unwrap();
+    let again = notice::record(
+        &mut tx,
+        w.unit,
+        id,
+        ReceivedVia::Letter,
+        start(),
+        &audit_context(),
+        start(),
+    )
+    .await;
+    assert!(matches!(again, Err(RecordError::AlreadyGiven)));
+}
+
+#[tokio::test]
+async fn a_failing_provider_leaves_the_notice_pending_and_the_next_sweep_sends_the_same_attempt() {
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let sender = Arc::new(RecordingEmailSender::new());
+    sender.fail_next(EmailError::Rejected { permanent: false });
+    let d = dispatcher(&w, sender.clone());
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Retry
+    );
+    let pending = state(&w, id).await;
+    assert_eq!(pending.status, Some(NoticeStatus::Pending));
+    assert!(
+        pending.address.is_none(),
+        "no covered address after a failure"
+    );
+    assert!(pending.claim.is_none());
+    assert_eq!(pending.attempt.as_ref().map(|a| a.id), attempt);
+    let report = notice::sweep(&d, w.org).await.unwrap();
+    assert_eq!(report.sent, 1, "{report:?}");
+    let sent = state(&w, id).await;
+    assert_eq!(sent.status, Some(NoticeStatus::Sent));
+    assert_eq!(recipients(&sender), ["ana@example.com"]);
+}
+
+#[tokio::test]
+async fn a_correction_before_the_acceptance_gives_the_notice_to_the_corrected_address_and_the_late_acceptance_writes_nothing()
+ {
+    // The first attempt is claimed and its provider call is in flight when the email is corrected.
+    struct Gate {
+        inner: RecordingEmailSender,
+        entered: Notify,
+        release: Notify,
+        first: AtomicUsize,
+    }
+    impl EmailSender for Gate {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                if self.first.fetch_add(1, Ordering::SeqCst) == 0 {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                self.inner.send(email).await
+            })
+        }
+    }
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("typo@example.com"), None).await;
+    let gate = Arc::new(Gate {
+        inner: RecordingEmailSender::new(),
+        entered: Notify::new(),
+        release: Notify::new(),
+        first: AtomicUsize::new(0),
+    });
+    let d = Arc::new(dispatcher(&w, gate.clone()));
+    let first = {
+        let d = d.clone();
+        let (org, unit) = (w.org, w.unit);
+        tokio::spawn(async move { d.dispatch(org, unit, id, attempt, None).await })
+    };
+    gate.entered.notified().await;
+    // The correction commits while the first call is in flight, and replaces the attempt.
+    let second_attempt = change_email(&w, id, Some("fixed@example.com"))
+        .await
+        .expect("a replacement attempt");
+    assert_ne!(Some(second_attempt), attempt);
+    gate.release.notify_one();
+    assert_eq!(first.await.unwrap().unwrap(), Dispatched::Late);
+    // The late acceptance wrote no status and no digest.
+    let mid = state(&w, id).await;
+    assert_eq!(mid.status, Some(NoticeStatus::Pending));
+    assert!(mid.address.is_none());
+    assert_eq!(
+        mid.attempt.as_ref().map(|a| a.digest.clone()),
+        Some(digest_of(&w, "fixed@example.com"))
+    );
+    // The replacement reaches the corrected address, and the binding names it.
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, Some(second_attempt), None)
+            .await
+            .unwrap(),
+        Dispatched::Sent
+    );
+    assert_eq!(
+        recipients(&gate.inner),
+        ["typo@example.com", "fixed@example.com"]
+    );
+    assert_eq!(
+        state(&w, id).await.address,
+        Some(("email".to_owned(), digest_of(&w, "fixed@example.com")))
+    );
+}
+
+#[tokio::test]
+async fn a_correction_or_an_erasure_before_the_final_check_makes_no_provider_call() {
+    let w = world().await;
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+
+    // A correction committed before the task runs: the attempt it was queued with is gone.
+    let (corrected, stale) = create(&w, Some("typo@example.com"), None).await;
+    let current = change_email(&w, corrected, Some("fixed@example.com")).await;
+    assert_eq!(
+        d.dispatch(w.org, w.unit, corrected, stale, None)
+            .await
+            .unwrap(),
+        Dispatched::Skipped
+    );
+    assert!(
+        sender.sent().is_empty(),
+        "a stale attempt makes no provider request"
+    );
+    // The current attempt still goes out, to the corrected address only.
+    assert_eq!(
+        d.dispatch(w.org, w.unit, corrected, current, None)
+            .await
+            .unwrap(),
+        Dispatched::Sent
+    );
+    assert_eq!(recipients(&sender), ["fixed@example.com"]);
+
+    // An erasure committed before the task runs.
+    let (erased, attempt) = create(&w, Some("erased@example.com"), None).await;
+    testing::anonymize_candidate(&w.pool, erased, start()).await;
+    assert_eq!(
+        d.dispatch(w.org, w.unit, erased, attempt, None)
+            .await
+            .unwrap(),
+        Dispatched::Skipped
+    );
+    assert_eq!(sender.sent().len(), 1, "no request for an erased candidate");
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    assert!(
+        repo::privacy_notice::get(&mut tx, w.unit, erased)
+            .await
+            .unwrap()
+            .is_none(),
+        "an erased candidate has no notice columns"
+    );
+}
+
+#[tokio::test]
+async fn a_candidate_without_an_email_is_undelivered_and_an_email_added_later_sends_it_once() {
+    let w = world().await;
+    let (id, attempt) = create(&w, None, Some("+14155550123")).await;
+    assert!(attempt.is_none());
+    let undelivered = state(&w, id).await;
+    assert_eq!(undelivered.status, Some(NoticeStatus::Undelivered));
+    assert_eq!(undelivered.outcome, Some(NoticeOutcome::ChannelUnavailable));
+    let (bare, _) = create(&w, None, None).await;
+    // The same candidate has a linkedin key only: no phone, so no address at all.
+    assert_eq!(
+        state(&w, bare).await.outcome,
+        Some(NoticeOutcome::NoAddress)
+    );
+    // Overdue from the original deadline for a notice that is still owed.
+    let thirty_one_days = start() + Duration::from_secs(31 * 86400);
+    assert!(undelivered.is_overdue(thirty_one_days));
+
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+    let added = change_email(&w, id, Some("ana@example.com")).await;
+    assert!(added.is_some());
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, added, None).await.unwrap(),
+        Dispatched::Sent
+    );
+    // Sent once: nothing sends it again.
+    assert_eq!(
+        notice::sweep(&d, w.org).await.unwrap(),
+        notice::SweepReport::default()
+    );
+    assert_eq!(sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn clearing_the_email_of_a_pending_first_attempt_with_a_phone_on_record_settles_in_the_same_transaction()
+ {
+    let w = world().await;
+    let (id, _) = create(&w, Some("ana@example.com"), Some("+14155550123")).await;
+    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Pending));
+    let none = change_email(&w, id, None).await;
+    assert!(none.is_none(), "nothing to send");
+    let settled = state(&w, id).await;
+    assert_eq!(settled.status, Some(NoticeStatus::Undelivered));
+    assert_eq!(settled.outcome, Some(NoticeOutcome::ChannelUnavailable));
+    assert!(settled.attempt.is_none());
+    let trail = testing::snapshot(&w.pool, "audit_logs").await.join("\n");
+    assert!(trail.contains("privacy_notice.undelivered"), "{trail}");
+}
+
+#[tokio::test]
+async fn a_notice_sent_on_day_one_and_corrected_on_day_forty_reads_overdue_until_the_replacement_is_accepted()
+ {
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("old@example.com"), None).await;
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Sent
+    );
+    let original_deadline = state(&w, id).await.due_at;
+    w.clock.advance(Duration::from_secs(40 * 86400));
+    let replacement = change_email(&w, id, Some("new@example.com")).await;
+    let reopened = state(&w, id).await;
+    assert_eq!(reopened.status, Some(NoticeStatus::Pending));
+    assert_eq!(reopened.due_at, original_deadline, "the original deadline");
+    assert!(reopened.address.is_none() && reopened.reopened_at.is_some());
+    let now = ats_core::ai::Clock::now(w.clock.as_ref());
+    assert!(reopened.is_overdue(now), "overdue at once");
+    // A failing sender keeps it pending, and overdue.
+    sender.fail_next(EmailError::Rejected { permanent: false });
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, replacement, None)
+            .await
+            .unwrap(),
+        Dispatched::Retry
+    );
+    assert!(state(&w, id).await.is_overdue(now));
+    // The replacement is accepted: no longer owed.
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, replacement, None)
+            .await
+            .unwrap(),
+        Dispatched::Sent
+    );
+    let done = state(&w, id).await;
+    assert!(!done.is_overdue(now));
+    assert_eq!(done.reopened_at, None);
+    assert_eq!(recipients(&sender), ["old@example.com", "new@example.com"]);
+    let trail = testing::snapshot(&w.pool, "audit_logs").await.join("\n");
+    assert!(trail.contains("privacy_notice.reopened"), "{trail}");
+}
+
+/// A candidate that exists at the upgrade reads pending with no covered address and no attempt
+/// (the migration cannot know where its notice went); the sweep gives it once to the current
+/// email, and the deadline stays the original one.
+#[tokio::test]
+async fn the_upgrade_backfill_gives_the_notice_again_to_the_current_email_once() {
+    use sqlx::migrate::Migrator;
+    use std::borrow::Cow;
+
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    let previous = Migrator {
+        migrations: Cow::Owned(
+            db::MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 20261223000000)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "legacy").await;
+    let user = testing::insert_user(
+        &pool,
+        org,
+        "owner@legacy.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    // Created and emailed before the upgrade, then corrected: the notice went to the old address.
+    let id = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        user,
+        "Old Ana",
+        "old@example.com",
+        start(),
+    )
+    .await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL talvoro.system_access = 'on'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE candidates SET email = 'corrected@example.com' WHERE id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    db::migrate(&pool).await.unwrap();
+
+    let w = World {
+        _db: db,
+        pool: pool.clone(),
+        org,
+        unit,
+        user,
+        clock: Arc::new(ManualClock::new(start())),
+        keys: testing::digest_keys(),
+    };
+    let migrated = state(&w, id).await;
+    assert_eq!(
+        migrated.status,
+        Some(NoticeStatus::Pending),
+        "never `sent` without an address"
+    );
+    assert!(migrated.address.is_none() && migrated.attempt.is_none());
+    assert_eq!(
+        migrated.due_at,
+        Some(start() + Duration::from_secs(30 * 86400)),
+        "the original deadline"
+    );
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+    let report = notice::sweep(&d, org).await.unwrap();
+    assert_eq!(report.sent, 1, "{report:?}");
+    assert_eq!(recipients(&sender), ["corrected@example.com"]);
+    assert_eq!(
+        notice::sweep(&d, org).await.unwrap(),
+        notice::SweepReport::default()
+    );
+    assert_eq!(sender.sent().len(), 1, "once");
+    assert_eq!(state(&w, id).await.due_at, migrated.due_at);
+}
