@@ -446,7 +446,7 @@ pub fn build_llm_gateway(
 ) -> Result<LlmGateway, StartupError> {
     let mut http = ProviderHttp::new(clock.clone())?;
     if config.llm_private_endpoints == PrivateEndpoints::Deny {
-        http = http.deny_private_endpoints(config.llm.base_url())?;
+        http = http.deny_private_endpoints()?;
     }
     let resolver =
         ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())

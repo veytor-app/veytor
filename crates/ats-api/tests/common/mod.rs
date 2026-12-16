@@ -380,6 +380,7 @@ pub fn default_test_gateway(pool: &PgPool, clock: Arc<ManualClock>) -> ats_core:
     LlmGateway::new(
         GatewaySettings::default(),
         Arc::new(StaticCredentialResolver::new(ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
             provider: ProviderKind::Fake,
             base_url: None,
             model: "fake-model".to_owned(),

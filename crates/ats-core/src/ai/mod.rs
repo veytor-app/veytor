@@ -31,7 +31,8 @@ pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{CandidateCallError, CandidateCompletion, CandidateRequest};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
-    CredentialResolver, EnvCredentialResolver, ProviderConfig, StaticCredentialResolver,
+    CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,
+    StaticCredentialResolver,
 };
 pub use error::LlmError;
 pub use fake::{FakeProvider, FakeStep};

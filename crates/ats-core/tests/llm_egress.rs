@@ -7,13 +7,14 @@ mod common;
 use std::sync::Arc;
 
 use ats_core::ai::provider::{ProviderKind, ProviderRequest};
-use ats_core::ai::{LlmError, ProviderConfig, ProviderHttp, SystemClock};
+use ats_core::ai::{EndpointSource, LlmError, ProviderConfig, ProviderHttp, SystemClock};
 use common::*;
 use tokio::net::TcpListener;
 
-fn config(base_url: String) -> ProviderConfig {
+fn config(kind: ProviderKind, base_url: String, source: EndpointSource) -> ProviderConfig {
     ProviderConfig {
-        provider: ProviderKind::OpenAiCompatible,
+        endpoint_source: source,
+        provider: kind,
         base_url: Some(base_url),
         model: MODEL.into(),
         api_key: ats_core::secret::Secret::new(TEST_KEY.into()),
@@ -40,8 +41,25 @@ async fn listener() -> (TcpListener, u16) {
 
 /// Runs one call to `base_url` and reports whether anything connected to `listener`.
 async fn call(http: &ProviderHttp, listener: &TcpListener, base_url: String) -> (LlmError, bool) {
-    let adapter = ats_core::ai::adapter_for(ProviderKind::OpenAiCompatible, http);
-    let config = config(base_url);
+    call_as(
+        http,
+        listener,
+        ProviderKind::OpenAiCompatible,
+        base_url,
+        EndpointSource::Stored,
+    )
+    .await
+}
+
+async fn call_as(
+    http: &ProviderHttp,
+    listener: &TcpListener,
+    kind: ProviderKind,
+    base_url: String,
+    source: EndpointSource,
+) -> (LlmError, bool) {
+    let adapter = ats_core::ai::adapter_for(kind, http);
+    let config = config(kind, base_url, source);
     let request = request();
     let attempt = adapter.complete(&config, &request);
     let accept = async {
@@ -60,17 +78,17 @@ async fn call(http: &ProviderHttp, listener: &TcpListener, base_url: String) -> 
     (error, connected)
 }
 
-fn denying(operator: Option<&str>) -> ProviderHttp {
+fn denying() -> ProviderHttp {
     ProviderHttp::direct(Arc::new(SystemClock))
         .unwrap()
-        .deny_private_endpoints(operator)
+        .deny_private_endpoints()
         .unwrap()
 }
 
 #[tokio::test]
 async fn deny_refuses_stored_non_public_endpoints_without_connecting() {
     let (listener, port) = listener().await;
-    let http = denying(None);
+    let http = denying();
     for host in [
         "127.0.0.1",
         "10.0.0.1",
@@ -96,9 +114,57 @@ async fn deny_refuses_stored_non_public_endpoints_without_connecting() {
 async fn the_operator_base_url_stays_reachable_under_deny() {
     let (listener, port) = listener().await;
     let url = format!("http://127.0.0.1:{port}/v1");
-    let http = denying(Some(&url));
-    let (_, connected) = call(&http, &listener, url).await;
+    let (_, connected) = call_as(
+        &denying(),
+        &listener,
+        ProviderKind::OpenAiCompatible,
+        url,
+        EndpointSource::Operator,
+    )
+    .await;
     assert!(connected);
+}
+
+#[tokio::test]
+async fn a_stored_url_on_a_provider_default_origin_is_refused() {
+    // Ollama's documented endpoint is `http://localhost:11434`: stored by an organization, it
+    // is a stored endpoint like any other.
+    let listener = TcpListener::bind("127.0.0.1:11434").await.unwrap();
+    let (error, connected) = call_as(
+        &denying(),
+        &listener,
+        ProviderKind::OpenAiCompatible,
+        "http://localhost:11434".into(),
+        EndpointSource::Stored,
+    )
+    .await;
+    assert!(!connected);
+    assert!(matches!(error, LlmError::ProviderUnavailable), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_stored_url_on_the_operator_origin_is_refused() {
+    let (listener, port) = listener().await;
+    let operator = format!("http://127.0.0.1:{port}/v1");
+    let (_, operator_connected) = call_as(
+        &denying(),
+        &listener,
+        ProviderKind::OpenAiCompatible,
+        operator,
+        EndpointSource::Operator,
+    )
+    .await;
+    assert!(operator_connected);
+    let (error, connected) = call_as(
+        &denying(),
+        &listener,
+        ProviderKind::OpenAiCompatible,
+        format!("http://127.0.0.1:{port}/other"),
+        EndpointSource::Stored,
+    )
+    .await;
+    assert!(!connected);
+    assert!(matches!(error, LlmError::ProviderUnavailable), "{error:?}");
 }
 
 #[tokio::test]

@@ -12,7 +12,8 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 
 use crate::ai::{
-    BoxFuture, CredentialResolver, EnvCredentialResolver, LlmError, ProviderConfig, ProviderKind,
+    BoxFuture, CredentialResolver, EndpointSource, EnvCredentialResolver, LlmError, ProviderConfig,
+    ProviderKind,
 };
 use crate::business_units::FieldIssue;
 use crate::config::{ConfigError, env_lookup, lookup_var, parse_base_url};
@@ -399,6 +400,7 @@ impl DbCredentialResolver {
         Ok(Some(ProviderConfig {
             provider: stored.provider,
             base_url: stored.base_url,
+            endpoint_source: EndpointSource::Stored,
             model: stored.model,
             api_key,
             embedding_model: stored.embedding_model,

@@ -19,6 +19,7 @@ use crate::secret::Secret;
 
 fn fake_config() -> ProviderConfig {
     ProviderConfig {
+        endpoint_source: crate::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: "fake-model".to_owned(),

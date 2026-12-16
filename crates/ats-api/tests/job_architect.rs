@@ -51,6 +51,7 @@ fn fake_gateway(
 
 fn fake_resolver() -> StaticCredentialResolver {
     StaticCredentialResolver::new(ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: "fake-model".to_owned(),

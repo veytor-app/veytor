@@ -60,21 +60,13 @@ pub struct ProviderHttp {
 
 /// The egress policy for an endpoint an organization stored (`LLM_PRIVATE_ENDPOINTS=deny`).
 ///
-/// A request to one of the `trusted` origins (the operator's `LLM_BASE_URL` and the providers'
-/// documented endpoints) uses the shared client. Any other origin connects directly, with no
-/// proxy, through a resolver that drops every non-public address; an IP-literal host gets the
-/// same check before any connection.
+/// The policy is decided by where the endpoint came from, never by comparing URLs: a request
+/// for a stored `base_url` ([`ProviderConfig::has_stored_endpoint`]) connects directly, with no
+/// proxy, through a resolver that drops every non-public address, and an IP-literal host gets
+/// the same check before any connection. The operator's `LLM_BASE_URL` and a provider default
+/// use the shared client.
 struct Egress {
-    trusted: Vec<(String, String, u16)>,
     restricted: reqwest::Client,
-}
-
-fn origin_of(url: &reqwest::Url) -> Option<(String, String, u16)> {
-    Some((
-        url.scheme().to_owned(),
-        url.host_str()?.to_ascii_lowercase(),
-        url.port_or_known_default()?,
-    ))
 }
 
 /// Whether `ip` is not a public unicast address: loopback, private, link-local, shared
@@ -160,23 +152,8 @@ impl ProviderHttp {
         })
     }
 
-    /// Applies `LLM_PRIVATE_ENDPOINTS=deny` to stored endpoints. `operator_base_url` is the
-    /// operator's `LLM_BASE_URL`, which stays exempt with the providers' documented endpoints.
-    pub fn deny_private_endpoints(
-        mut self,
-        operator_base_url: Option<&str>,
-    ) -> Result<Self, HttpClientError> {
-        let mut urls: Vec<&str> = ProviderKind::ALL
-            .into_iter()
-            .filter_map(default_base_url)
-            .collect();
-        urls.extend(operator_base_url);
-        let mut trusted: Vec<(String, String, u16)> = urls
-            .into_iter()
-            .filter_map(|url| origin_of(&reqwest::Url::parse(url).ok()?))
-            .collect();
-        trusted.sort();
-        trusted.dedup();
+    /// Applies `LLM_PRIVATE_ENDPOINTS=deny` to stored endpoints.
+    pub fn deny_private_endpoints(mut self) -> Result<Self, HttpClientError> {
         let restricted = reqwest::Client::builder()
             .no_proxy()
             .dns_resolver(Arc::new(PublicOnlyResolver))
@@ -185,23 +162,17 @@ impl ProviderHttp {
             .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| HttpClientError)?;
-        self.egress = Some(Arc::new(Egress {
-            trusted,
-            restricted,
-        }));
+        self.egress = Some(Arc::new(Egress { restricted }));
         Ok(self)
     }
 
-    /// The client for `url`; a refused endpoint fails before any connection.
-    fn client_for(&self, url: &str) -> Result<&reqwest::Client, LlmError> {
-        let Some(egress) = &self.egress else {
+    /// The client for `url`; a refused endpoint fails before any connection. `stored` is
+    /// whether an organization stored the endpoint.
+    fn client_for(&self, url: &str, stored: bool) -> Result<&reqwest::Client, LlmError> {
+        let Some(egress) = self.egress.as_ref().filter(|_| stored) else {
             return Ok(&self.client);
         };
         let parsed = reqwest::Url::parse(url).map_err(|_| LlmError::NotConfigured)?;
-        let origin = origin_of(&parsed).ok_or(LlmError::NotConfigured)?;
-        if egress.trusted.contains(&origin) {
-            return Ok(&self.client);
-        }
         let literal = parsed
             .host_str()
             .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
@@ -216,6 +187,7 @@ impl ProviderHttp {
     pub(crate) async fn post_json(
         &self,
         url: &str,
+        stored: bool,
         mut headers: HeaderMap,
         body: &Value,
     ) -> Result<Reply, LlmError> {
@@ -223,7 +195,7 @@ impl ProviderHttp {
         let body =
             serde_json::to_vec(body).map_err(|_| LlmError::ProviderRejected { status: 0 })?;
         let mut response = self
-            .client_for(url)?
+            .client_for(url, stored)?
             .post(url)
             .headers(headers)
             .body(body)
