@@ -74,6 +74,11 @@ struct HeldSignIn {
 impl HeldSignIn {
     /// Starts a sign-in with `password` and returns once its verification is done.
     async fn start(pool: &PgPool, password: &str) -> Self {
+        Self::start_at(pool, password, now()).await
+    }
+
+    /// Like `start`, for a sign-in made at `at`.
+    async fn start_at(pool: &PgPool, password: &str, at: Timestamp) -> Self {
         let (reached_tx, reached_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let passwords = Arc::new(GatedPasswords {
@@ -91,7 +96,7 @@ impl HeldSignIn {
                         password: Secret::new(password),
                         client_ip: "192.0.2.1".parse().unwrap(),
                     },
-                    now(),
+                    at,
                 )
                 .await
         });
@@ -181,8 +186,12 @@ async fn throttle_failures(pool: &PgPool) -> Vec<i32> {
     failures
 }
 
-/// A sign-in that runs to its end, with the production hasher.
-async fn plain_sign_in(pool: &PgPool, password: &str) -> Result<SignedIn, SignInError> {
+/// A sign-in made at `at` that runs to its end, with the production hasher.
+async fn plain_sign_in_at(
+    pool: &PgPool,
+    password: &str,
+    at: Timestamp,
+) -> Result<SignedIn, SignInError> {
     SignInService::new(
         pool.clone(),
         Arc::new(Argon2Passwords::new()),
@@ -195,9 +204,23 @@ async fn plain_sign_in(pool: &PgPool, password: &str) -> Result<SignedIn, SignIn
             password: Secret::new(password.to_owned()),
             client_ip: "192.0.2.1".parse().unwrap(),
         },
-        now(),
+        at,
     )
     .await
+}
+
+/// The owner's `last_sign_in_at`, as the users list shows it.
+async fn last_sign_in_at(pool: &PgPool, created: &Bootstrapped) -> Timestamp {
+    let mut tx = system_tx(pool).await;
+    let micros: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM last_sign_in_at) * 1000000)::bigint FROM users WHERE id = $1",
+    )
+    .bind(created.owner_id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    Timestamp::from_microsecond(micros).unwrap()
 }
 
 /// Replaces the owner's hash of `PASSWORD` with one below the policy, so a sign-in rehashes it.
@@ -683,8 +706,11 @@ async fn a_concurrent_rehash_of_the_same_password_does_not_refuse_the_sign_in() 
 
     // The first sign-in verified the weak hash and waits; a second one verifies the same
     // hash, rehashes it and commits: the stored hash is now another salted hash of the password.
-    let held = HeldSignIn::start(&pool, PASSWORD).await;
-    let second = plain_sign_in(&pool, PASSWORD)
+    // The held one is the earlier sign-in and commits last.
+    let earlier = Timestamp::from_second(now().as_second() + 60).unwrap();
+    let later = Timestamp::from_second(now().as_second() + 120).unwrap();
+    let held = HeldSignIn::start_at(&pool, PASSWORD, earlier).await;
+    let second = plain_sign_in_at(&pool, PASSWORD, later)
         .await
         .expect("the second sign-in succeeds");
     assert!(second.rehashed);
@@ -696,6 +722,11 @@ async fn a_concurrent_rehash_of_the_same_password_does_not_refuse_the_sign_in() 
 
     assert_eq!(signed_in.principal.user_id, created.owner_id);
     assert_eq!(sessions_of(&pool, &created).await, 2);
+    assert_eq!(
+        last_sign_in_at(&pool, &created).await,
+        later,
+        "the earlier sign-in, committing last, does not move the last sign-in back"
+    );
     assert_eq!(
         testing::password_hash(&pool, created.owner_id).await,
         rehashed,
