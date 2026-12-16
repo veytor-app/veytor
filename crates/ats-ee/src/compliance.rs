@@ -81,7 +81,7 @@ fn notes(pack: Pack) -> Vec<&'static str> {
     ];
     if pack == Pack::EuAiAct {
         notes.push(
-            "`input_digest_comparison_only` is for comparison only: the inputs are not stored, so it cannot be recomputed from Talvoro's data and it is not proof of what was sent to the provider. Chain verification never checks it.",
+            "`input_digest_comparison_only` is for comparison only: the inputs are not stored, so it cannot be recomputed from Veytor's data and it is not proof of what was sent to the provider. Chain verification never checks it.",
         );
         notes.push(
             "Keep each export: `chain_verification.head` is an outside copy of the chain head at `generated_at`.",

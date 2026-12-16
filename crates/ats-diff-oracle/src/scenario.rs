@@ -1040,6 +1040,23 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(made_unit.status, 201, "{}", made_unit.body);
 
+    // Compliance export packs (ATS-002 S10): `fcra` is no pack in either edition. The two packs
+    // themselves differ by design: the Community build answers `403 enterprise-feature`.
+    let fcra = run
+        .call(
+            "the owner asks for the fcra pack",
+            owner,
+            Method::POST,
+            "/v1/compliance-exports",
+            Request::json(json!({
+                "pack": "fcra",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        )
+        .await;
+    assert_eq!(fcra.status, 422, "{}", fcra.body);
+
     // Stops the server.
     run.server = None;
     run.out

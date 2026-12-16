@@ -866,6 +866,39 @@
         ],
         "type": "object"
       },
+      "ComplianceExportBody": {
+        "description": "What to export.",
+        "properties": {
+          "business_unit_id": {
+            "description": "Only this business unit. Absent: the whole organization.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "The start of the period, inclusive (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "pack": {
+            "description": "`dpo` or `eu_ai_act`. Any other value, `fcra` included, is `422`.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The end of the period, exclusive (RFC 3339). After `from`, at most 366 days later.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "ConsentActionBody": {
         "description": "What the candidate did, as the ledger recorded it.",
         "enum": [
@@ -7623,6 +7656,108 @@
         "summary": "Unarchive a business unit.",
         "tags": [
           "business-units"
+        ]
+      }
+    },
+    "/v1/compliance-exports": {
+      "post": {
+        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act` (owner and admin users,\nnever an API key). Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
+        "operationId": "createComplianceExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The pack as a JSON document."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: `business_unit_id` is not a unit of the organization."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not an RFC 3339 period of at most 366 days."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Export a compliance pack.",
+        "tags": [
+          "privacy"
         ]
       }
     },

@@ -29,6 +29,9 @@ enum Requirement {
     Nothing,
     /// An organization permission.
     Organization(OrgPermission),
+    /// An organization permission on an Enterprise-only route: a caller who holds it gets
+    /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
+    EnterpriseOrganization(OrgPermission),
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
@@ -332,6 +335,18 @@ fn requirement(
             "/v1/ai-audit-logs/verify",
             None,
         ),
+        // The `dpo` pack needs `privacy.read`; the `eu_ai_act` pack `privacy.manage` (its own
+        // tests). The Community build refuses a caller who holds the permission.
+        ("post", "/v1/compliance-exports") => (
+            EnterpriseOrganization(OrgPermission::PrivacyRead),
+            "POST",
+            "/v1/compliance-exports",
+            Some(json!({
+                "pack": "dpo",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        ),
         ("get", "/v1/llm-credentials") => (
             Organization(OrgPermission::LlmCredentialsManage),
             "GET",
@@ -587,6 +602,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             }
             Requirement::Organization(permission) => {
                 assert_eq!(response.status == 403, !holds(permission), "{what}");
+            }
+            Requirement::EnterpriseOrganization(permission) => {
+                assert_eq!(response.status, 403, "{what}");
+                let expected = if holds(permission) {
+                    "urn:talvoro:problem:enterprise-feature"
+                } else {
+                    "urn:talvoro:problem:forbidden"
+                };
+                assert_eq!(response.json()["type"], expected, "{what}");
             }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {

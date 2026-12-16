@@ -658,6 +658,17 @@ fn plans(
         ("post", "/v1/ai-audit-logs/verify") => {
             vec![Plan::own("POST", "/v1/ai-audit-logs/verify", None)]
         }
+        // Enterprise only: this build answers `403 enterprise-feature` before it reads anything,
+        // so it changes no row. The Enterprise tests call it with the other organization's unit.
+        ("post", "/v1/compliance-exports") => vec![Plan::own(
+            "POST",
+            "/v1/compliance-exports",
+            Some(json!({
+                "pack": "dpo",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        )],
         // The caller's own organization's configuration: these operations take no ID.
         ("get", "/v1/llm-credentials") => vec![Plan::own("GET", "/v1/llm-credentials", None)],
         ("put", "/v1/llm-credentials") => vec![
@@ -1070,6 +1081,9 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/portal/requests")
             | ("get", "/v1/portal/requests/{id}")
             | ("post", "/v1/portal/erasure")
+            // Enterprise only: the Community build refuses before any scope resolution, so no
+            // pair could be counted. The Enterprise tests cover keys and foreign IDs.
+            | ("post", "/v1/compliance-exports")
     )
 }
 

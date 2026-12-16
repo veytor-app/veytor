@@ -101,11 +101,9 @@ fn request(
     }
 }
 
-/// Seeds an organization named `slug`. Its candidates' PII is [`PII`]; the requests carry a
-/// private message and response that no pack may hold.
+/// Seeds a new organization named `slug`, see [`seed_in`].
 pub async fn seed(pool: &PgPool, slug: &str) -> ComplianceSeed {
     let (organization, unit_a) = create_organization(pool, slug).await;
-    let unit_b = create_business_unit(pool, organization, "Berlin").await;
     let owner = insert_user(
         pool,
         organization,
@@ -114,6 +112,20 @@ pub async fn seed(pool: &PgPool, slug: &str) -> ComplianceSeed {
         None,
     )
     .await;
+    seed_in(pool, organization, unit_a, owner, slug).await
+}
+
+/// Seeds `organization`, whose first unit is `unit_a` (a US unit) and whose owner is `owner`,
+/// with a second unit. The candidates' emails end in `@{slug}.test`; their PII is [`PII`]; the
+/// requests carry a private message and response that no pack may hold.
+pub async fn seed_in(
+    pool: &PgPool,
+    organization: OrganizationId,
+    unit_a: BusinessUnitId,
+    owner: UserId,
+    slug: &str,
+) -> ComplianceSeed {
+    let unit_b = create_business_unit(pool, organization, "Berlin").await;
     let t0 = at(1, 0);
     let make = |unit, name: &str, email: &str| {
         let email = format!("{email}{slug}.test");

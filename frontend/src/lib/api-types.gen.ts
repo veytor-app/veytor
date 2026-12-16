@@ -609,6 +609,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/compliance-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export a compliance pack.
+         * @description Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act` (owner and admin users,
+         *     never an API key). Returns a JSON document with the keys `pack`, `period`, `generated_at`,
+         *     `notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.
+         *
+         *     - `dpo`: the privacy request register with deadline adherence, the consent ledger totals per
+         *       purpose and notice version, the erasures and retention anonymizations, and the retention
+         *       setting of every unit.
+         *     - `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its
+         *       head, the inventory of features, providers, and models, the share of AI evaluations with a
+         *       human review request and their outcomes, and the AI notice versions shown. It runs a chain
+         *       verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5
+         *       runs per organization per hour. The `input_digest` of an entry is comparison only.
+         *
+         *     Enterprise only: the Community build answers `403` with the `enterprise-feature` type.
+         */
+        post: operations["createComplianceExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/countries": {
         parameters: {
             query?: never;
@@ -1660,6 +1693,26 @@ export interface components {
             findings: components["schemas"]["FindingBody"][];
             /** @description The guardrail rule set the findings come from, such as `jr1-0123456789abcdef`. */
             rules_version: string;
+        };
+        /** @description What to export. */
+        ComplianceExportBody: {
+            /**
+             * Format: uuid
+             * @description Only this business unit. Absent: the whole organization.
+             */
+            business_unit_id?: string | null;
+            /**
+             * Format: date-time
+             * @description The start of the period, inclusive (RFC 3339).
+             */
+            from: string;
+            /** @description `dpo` or `eu_ai_act`. Any other value, `fcra` included, is `422`. */
+            pack: string;
+            /**
+             * Format: date-time
+             * @description The end of the period, exclusive (RFC 3339). After `from`, at most 366 days later.
+             */
+            to: string;
         };
         /**
          * @description What the candidate did, as the ledger recorded it.
@@ -5389,6 +5442,86 @@ export interface operations {
             /** @description Conflict: another active business unit has its name. */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createComplianceExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceExportBody"];
+            };
+        };
+        responses: {
+            /** @description The pack as a JSON document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: `business_unit_id` is not a unit of the organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not an RFC 3339 period of at most 366 days. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

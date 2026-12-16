@@ -37,6 +37,7 @@ pub struct EnterpriseApp {
     pub router: Router,
     pub pool: PgPool,
     pub email: Arc<RecordingEmailSender>,
+    pub clock: Arc<ManualClock>,
     pub organization: OrganizationId,
     pub unit: BusinessUnitId,
     pub owner: UserId,
@@ -63,10 +64,11 @@ impl EnterpriseApp {
             .cookie_value()
             .to_owned();
         let email = Arc::new(RecordingEmailSender::new());
+        let clock = Arc::new(ManualClock::new(now()));
         let state = AppState::new(pool.clone())
             .with_extensions(ats_ee::extensions())
             .with_email(email.clone())
-            .with_clock(Arc::new(ManualClock::new(now())))
+            .with_clock(clock.clone())
             .with_auth(AuthConfig {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
@@ -75,6 +77,7 @@ impl EnterpriseApp {
             router: router(state, LayerConfig::default()),
             pool,
             email,
+            clock,
             organization,
             unit,
             owner,

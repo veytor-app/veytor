@@ -1,0 +1,221 @@
+{
+  "ai_audit_log": {
+    "entries": [
+      {
+        "business_unit_id": "<uuid-1>",
+        "candidate_id": "<uuid-2>",
+        "chain_seq": 1,
+        "chain_version": 1,
+        "consent_id": "<uuid-3>",
+        "feature": "test.score",
+        "id": "<uuid-4>",
+        "input_digest_comparison_only": "<hash-5>",
+        "llm_purpose": "test.score",
+        "model": "fake-model",
+        "occurred_at": "2026-12-03T09:00:00Z",
+        "payload_digest": "<hash-6>",
+        "payload_erased": false,
+        "prev_hash": "<genesis-hash>",
+        "prompt_version": "test-1",
+        "provider": "fake",
+        "purpose": "ai_scoring",
+        "request_id": "<uuid-7>",
+        "row_hash": "<hash-8>",
+        "usage_record_id": "<uuid-9>",
+        "weights": [
+          {
+            "name": "experience",
+            "weight": 2
+          },
+          {
+            "name": "location",
+            "weight": 1
+          }
+        ]
+      },
+      {
+        "business_unit_id": "<uuid-1>",
+        "candidate_id": "<uuid-2>",
+        "chain_seq": 2,
+        "chain_version": 1,
+        "consent_id": "<uuid-3>",
+        "feature": "test.score",
+        "id": "<uuid-10>",
+        "input_digest_comparison_only": "<hash-11>",
+        "llm_purpose": "test.score",
+        "model": "fake-model",
+        "occurred_at": "2026-12-04T09:00:00Z",
+        "payload_digest": "<hash-12>",
+        "payload_erased": false,
+        "prev_hash": "<hash-8>",
+        "prompt_version": "test-1",
+        "provider": "fake",
+        "purpose": "ai_scoring",
+        "request_id": "<uuid-13>",
+        "row_hash": "<hash-14>",
+        "usage_record_id": "<uuid-15>",
+        "weights": [
+          {
+            "name": "experience",
+            "weight": 2
+          },
+          {
+            "name": "location",
+            "weight": 1
+          }
+        ]
+      },
+      {
+        "business_unit_id": "<uuid-1>",
+        "candidate_id": "<uuid-16>",
+        "chain_seq": 3,
+        "chain_version": 1,
+        "consent_id": "<uuid-17>",
+        "feature": "test.score",
+        "id": "<uuid-18>",
+        "input_digest_comparison_only": "<hash-19>",
+        "llm_purpose": "test.score",
+        "model": "fake-model",
+        "occurred_at": "2026-12-05T09:00:00Z",
+        "payload_digest": "<hash-20>",
+        "payload_erased": false,
+        "prev_hash": "<hash-14>",
+        "prompt_version": "test-1",
+        "provider": "fake",
+        "purpose": "ai_scoring",
+        "request_id": "<uuid-21>",
+        "row_hash": "<hash-22>",
+        "usage_record_id": "<uuid-23>",
+        "weights": [
+          {
+            "name": "experience",
+            "weight": 2
+          },
+          {
+            "name": "location",
+            "weight": 1
+          }
+        ]
+      },
+      {
+        "business_unit_id": "<uuid-24>",
+        "candidate_id": "<uuid-25>",
+        "chain_seq": 4,
+        "chain_version": 1,
+        "consent_id": "<uuid-26>",
+        "feature": "test.score",
+        "id": "<uuid-27>",
+        "input_digest_comparison_only": "<hash-28>",
+        "llm_purpose": "test.score",
+        "model": "fake-model",
+        "occurred_at": "2026-12-06T09:00:00Z",
+        "payload_digest": "<hash-29>",
+        "payload_erased": false,
+        "prev_hash": "<hash-22>",
+        "prompt_version": "test-1",
+        "provider": "fake",
+        "purpose": "ai_scoring",
+        "request_id": "<uuid-30>",
+        "row_hash": "<hash-31>",
+        "usage_record_id": "<uuid-32>",
+        "weights": [
+          {
+            "name": "experience",
+            "weight": 2
+          },
+          {
+            "name": "location",
+            "weight": 1
+          }
+        ]
+      }
+    ],
+    "entries_total": 4,
+    "entries_truncated": false
+  },
+  "ai_notice_versions": [
+    {
+      "expired": 0,
+      "granted": 2,
+      "notice_pack_id": "generic",
+      "notice_version": 1,
+      "purpose": "ai_scoring",
+      "withdrawn": 0
+    },
+    {
+      "expired": 0,
+      "granted": 1,
+      "notice_pack_id": "generic",
+      "notice_version": 2,
+      "purpose": "ai_scoring",
+      "withdrawn": 1
+    },
+    {
+      "expired": 0,
+      "granted": 1,
+      "notice_pack_id": "generic",
+      "notice_version": 1,
+      "purpose": "interview_recording",
+      "withdrawn": 0
+    }
+  ],
+  "chain_verification": {
+    "broken_reason": null,
+    "entries": 4,
+    "erased_entries": 0,
+    "first_broken_entry_id": null,
+    "head": {
+      "chain_seq": 4,
+      "row_hash": "<hash-31>"
+    },
+    "verified": true
+  },
+  "format_version": 1,
+  "generated_at": "2026-12-31T00:00:00Z",
+  "human_review": {
+    "evaluations": 4,
+    "outcomes": [
+      {
+        "resolution": "changed",
+        "status": "completed",
+        "total": 1
+      },
+      {
+        "resolution": null,
+        "status": "open",
+        "total": 1
+      },
+      {
+        "resolution": null,
+        "status": "rejected",
+        "total": 1
+      }
+    ],
+    "share_basis_points": 7500,
+    "with_review_request": 3
+  },
+  "inventory": [
+    {
+      "evaluations": 4,
+      "feature": "test.score",
+      "first_used": "2026-12-03T09:00:00Z",
+      "last_used": "2026-12-06T09:00:00Z",
+      "llm_purpose": "test.score",
+      "model": "fake-model",
+      "prompt_version": "test-1",
+      "provider": "fake"
+    }
+  ],
+  "notes": [
+    "The period starts at `from` and ends before `to`.",
+    "No candidate's name, email, phone, or free text is in this document: a candidate appears by ID only.",
+    "`input_digest_comparison_only` is for comparison only: the inputs are not stored, so it cannot be recomputed from Veytor's data and it is not proof of what was sent to the provider. Chain verification never checks it.",
+    "Keep each export: `chain_verification.head` is an outside copy of the chain head at `generated_at`."
+  ],
+  "pack": "eu_ai_act",
+  "period": {
+    "business_unit_id": null,
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2027-01-01T00:00:00Z"
+  }
+}

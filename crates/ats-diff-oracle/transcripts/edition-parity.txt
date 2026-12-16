@@ -2288,3 +2288,29 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "retention_days": null,
 <   "tax_id": null
 < }
+
+## 69. the owner asks for the fcra pack
+
+> POST /v1/compliance-exports
+> cookie: session
+> {
+>   "from": "<timestamp>",
+>   "pack": "fcra",
+>   "to": "<timestamp>"
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "pack.unknown",
+<       "message": "The pack must be `dpo` or `eu_ai_act`.",
+<       "pointer": "/pack"
+<     }
+<   ],
+<   "instance": "/v1/compliance-exports",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-43>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
