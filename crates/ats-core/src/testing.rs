@@ -18,7 +18,7 @@ pub use tenancy::{
     insert_portal_session, insert_session, insert_user, password_hash, recorded_queries,
     remove_explicit_tenant_filter, set_business_unit_state, set_user_status, snapshot,
     tenant_digest, tenant_tables, tenant_tx, tenant_tx_without_row_level_security, try_execute,
-    try_insert_membership, until_someone_waits_on, until_waiters_on,
+    try_insert_membership, until_someone_waits_on, until_waiters_on, until_waiters_on_or_done,
 };
 
 use std::str::FromStr;
