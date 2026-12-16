@@ -1258,11 +1258,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "masked_fields": [],
 <       "phone": "+5511987654321",
 <       "privacy_notice": {
-<         "at": null,
+<         "at": "<timestamp>",
 <         "due_at": "<timestamp>",
-<         "outcome": null,
+<         "outcome": "email",
 <         "overdue": false,
-<         "status": "pending"
+<         "status": "sent"
 <       },
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
