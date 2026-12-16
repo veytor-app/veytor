@@ -552,6 +552,9 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let hashes = [
         "api_keys.secret_hash",
         "login_throttle_windows.key_hash",
+        // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
+        "portal_links.proof_key_digest",
+        "portal_sessions.proof_key_digest",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
         "users.password_hash",

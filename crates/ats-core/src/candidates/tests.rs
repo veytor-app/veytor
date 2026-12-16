@@ -69,7 +69,7 @@ fn every_invalid_field_is_reported_with_its_code_and_never_its_value() {
     let issues = validate(CandidateDraft {
         full_name: "   ".to_owned(),
         email: Some("not an email".to_owned()),
-        phone: Some("0055 11 98765".to_owned()),
+        phone: Some("12ab34".to_owned()),
         country_code: Some("XX".to_owned()),
         locale: Some("fr-FR".to_owned()),
         ..draft("x", "x@example.com")
@@ -80,13 +80,13 @@ fn every_invalid_field_is_reported_with_its_code_and_never_its_value() {
         [
             "full_name.invalid_length",
             "email.invalid",
-            "phone.invalid_format",
             "country_code.unknown",
+            "phone.invalid_format",
             "locale.unsupported",
         ]
     );
     for issue in &issues {
-        for value in ["not an email", "0055", "XX", "fr-FR"] {
+        for value in ["not an email", "12ab34", "XX", "fr-FR"] {
             assert!(!issue.message.contains(value), "{issue:?}");
         }
     }

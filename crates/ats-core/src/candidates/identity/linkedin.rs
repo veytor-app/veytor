@@ -20,7 +20,9 @@ const CANONICAL_PREFIX: &str = "https://www.linkedin.com/in/";
 
 fn strip_scheme(input: &str) -> Option<&str> {
     for scheme in ["https://", "http://"] {
-        if input.len() >= scheme.len() && input[..scheme.len()].eq_ignore_ascii_case(scheme) {
+        if let Some(head) = input.get(..scheme.len())
+            && head.eq_ignore_ascii_case(scheme)
+        {
             return Some(&input[scheme.len()..]);
         }
     }

@@ -19,7 +19,7 @@ use ats_core::country_packs::CountryCode;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
 use ats_core::repo;
-use ats_core::repo::candidates::{CreatedBy, WriteError};
+use ats_core::repo::candidates::{CreatedBy, KeyHolder, KeySet, WriteError};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -283,6 +283,45 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     assert!(created_row.contains(&w.a.to_string()), "{created_row}");
     assert!(created_row.contains(&w.a2.to_string()), "{created_row}");
 
+    // conflicts: the other candidates of the unit that hold a key, never another unit's or
+    // organization's, whose rows hold the same email.
+    let mut tx = open(w.a).await;
+    let found = repo::candidates::conflicts(
+        &mut tx,
+        w.a1,
+        None,
+        KeySet {
+            email: Some("renamed@example.com"),
+            phone: None,
+            tax_id_digest: None,
+            linkedin_url: None,
+        },
+    )
+    .await
+    .unwrap();
+    let except_self = repo::candidates::conflicts(
+        &mut tx,
+        w.a1,
+        Some(w.in_a1),
+        KeySet {
+            email: Some("renamed@example.com"),
+            phone: None,
+            tax_id_digest: None,
+            linkedin_url: None,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        found,
+        vec![KeyHolder {
+            key: KeyKind::Email,
+            candidate_id: w.in_a1
+        }]
+    );
+    assert!(except_self.is_empty());
+
     // Every query of the module ran above.
     let ran = testing::recorded_queries();
     for query in repo::candidates::UNIT_QUERIES {
@@ -502,4 +541,237 @@ async fn pages_follow_each_other_without_gaps_or_repeats() {
         want.reverse();
         assert_eq!(seen, want, "include_anonymized={include_anonymized}");
     }
+}
+
+fn tax_id(country: &str, kind: &str, value: &str) -> ValidCandidate {
+    validate(
+        CandidateDraft {
+            tax_id: Some(ats_core::candidates::TaxIdInput::Value {
+                kind: kind.to_owned(),
+                value: value.to_owned(),
+            }),
+            country_code: Some(country.to_owned()),
+            ..draft("Tax Holder")
+        },
+        &ValidationContext {
+            organization: OrganizationId::from_uuid(uuid::Uuid::nil()),
+            unit_country: CountryCode::parse("BR").unwrap(),
+            keys: &testing::digest_keys(),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_candidate_holds_each_key_alone_and_each_is_unique_per_unit() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let w = world(&pool).await;
+    let keys = [
+        (
+            KeyKind::Phone,
+            valid(CandidateDraft {
+                phone: Some("+55 11 98765-4321".to_owned()),
+                ..draft("Only Phone")
+            }),
+        ),
+        (
+            KeyKind::LinkedinUrl,
+            valid(CandidateDraft {
+                linkedin_url: Some("https://br.linkedin.com/in/Only-Profile/".to_owned()),
+                ..draft("Only Profile")
+            }),
+        ),
+        (
+            KeyKind::TaxId,
+            // Each organization has its own digest key, so a test digest is compared in one.
+            tax_id("BR", "cpf", "390.533.447-05"),
+        ),
+    ];
+    for (kind, candidate) in &keys {
+        assert!(candidate.email.is_none(), "{kind:?} has no email");
+        let mut tx = testing::tenant_tx(&pool, w.a).await;
+        let created = repo::candidates::create(
+            &mut tx,
+            w.a1,
+            CandidateId::new(),
+            candidate,
+            CreatedBy::User(w.a_user),
+            now(),
+            later(),
+        )
+        .await
+        .unwrap();
+        // A live candidate without an email reads as live, and nothing else is "erased".
+        let fields = created.fields().expect("a live candidate has fields");
+        assert_eq!(&fields, candidate, "{kind:?}");
+        assert!(!created.is_anonymized());
+        tx.commit().await.unwrap();
+
+        // The same key again in the unit: the unique index of that key fires, and the
+        // read-then-write check lists the holder first.
+        let mut tx = testing::tenant_tx(&pool, w.a).await;
+        let holders = repo::candidates::conflicts(&mut tx, w.a1, None, candidate.into())
+            .await
+            .unwrap();
+        assert_eq!(
+            holders,
+            vec![KeyHolder {
+                key: *kind,
+                candidate_id: created.id
+            }]
+        );
+        let err = repo::candidates::create(
+            &mut tx,
+            w.a1,
+            CandidateId::new(),
+            candidate,
+            CreatedBy::User(w.a_user),
+            now(),
+            later(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, WriteError::KeyHeld(k) if k == *kind),
+            "{err:?}"
+        );
+        drop(tx);
+
+        // The same key in the sibling unit is another candidate.
+        let mut tx = testing::tenant_tx(&pool, w.a).await;
+        repo::candidates::create(
+            &mut tx,
+            w.a2,
+            CandidateId::new(),
+            candidate,
+            CreatedBy::User(w.a_user),
+            now(),
+            later(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_write_that_collides_on_two_keys_lists_both_holders() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let w = world(&pool).await;
+    let by_email = valid(CandidateDraft {
+        email: Some("held@example.com".to_owned()),
+        ..draft("Email Holder")
+    });
+    let by_phone = valid(CandidateDraft {
+        phone: Some("+14155550123".to_owned()),
+        ..draft("Phone Holder")
+    });
+    let mut ids = Vec::new();
+    for candidate in [&by_email, &by_phone] {
+        let mut tx = testing::tenant_tx(&pool, w.a).await;
+        let created = repo::candidates::create(
+            &mut tx,
+            w.a1,
+            CandidateId::new(),
+            candidate,
+            CreatedBy::User(w.a_user),
+            now(),
+            later(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        ids.push(created.id);
+    }
+    let both = valid(CandidateDraft {
+        email: Some("HELD@example.com".to_owned()),
+        phone: Some("(415) 555-0123".to_owned()),
+        ..draft("Newcomer")
+    });
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    let mut holders = repo::candidates::conflicts(&mut tx, w.a1, None, (&both).into())
+        .await
+        .unwrap();
+    holders.sort();
+    let mut expected = vec![
+        KeyHolder {
+            key: KeyKind::Email,
+            candidate_id: ids[0],
+        },
+        KeyHolder {
+            key: KeyKind::Phone,
+            candidate_id: ids[1],
+        },
+    ];
+    expected.sort();
+    assert_eq!(holders, expected);
+    // A candidate does not collide with itself: an update that keeps its own keys is clear.
+    let own = repo::candidates::conflicts(&mut tx, w.a1, Some(ids[0]), (&by_email).into())
+        .await
+        .unwrap();
+    assert!(own.is_empty());
+}
+
+#[tokio::test]
+async fn clearing_one_key_keeps_the_candidate_and_an_email_or_phone_change_ends_its_credentials() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let w = world(&pool).await;
+    let both = valid(CandidateDraft {
+        email: Some("both@example.com".to_owned()),
+        phone: Some("+14155550123".to_owned()),
+        ..draft("Both Keys")
+    });
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    let created = repo::candidates::create(
+        &mut tx,
+        w.a1,
+        CandidateId::new(),
+        &both,
+        CreatedBy::User(w.a_user),
+        now(),
+        later(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (_, token) =
+        testing::insert_portal_session(&pool, w.a, w.a1, created.id, "s@ats.example.com", now())
+            .await;
+    drop(token);
+    assert_eq!(testing::snapshot(&pool, "portal_sessions").await.len(), 1);
+
+    // Clearing the phone leaves the email, and the session that proved the email.
+    let without_phone = ValidCandidate {
+        phone: None,
+        ..both.clone()
+    };
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    let (updated, change) =
+        repo::candidates::update(&mut tx, w.a1, created.id, &without_phone, later(), later())
+            .await
+            .unwrap()
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(change.phone && !change.email);
+    assert_eq!(updated.phone, None);
+    assert_eq!(updated.email.as_deref(), Some("both@example.com"));
+    assert_eq!(testing::snapshot(&pool, "portal_sessions").await.len(), 1);
+
+    // Changing the email ends the sessions that proved the old one.
+    let corrected = ValidCandidate {
+        email: Some("corrected@example.com".to_owned()),
+        ..without_phone
+    };
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    let (_, change) =
+        repo::candidates::update(&mut tx, w.a1, created.id, &corrected, later(), later())
+            .await
+            .unwrap()
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(change.email && !change.phone);
+    assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
 }
