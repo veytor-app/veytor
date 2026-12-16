@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 
 import type { TFunction } from "i18next";
 import { CircleAlert, PenLine } from "lucide-react";
-import { useFormContext, useWatch } from "react-hook-form";
+import { useFormContext, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
@@ -58,7 +58,8 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
   const { getValues, setValue, formState, control } = useFormContext<JobFormValues>();
   // The Current column and the staleness check read the live form, not a copy taken at generation.
   const live = useWatch({ control }) as JobFormValues;
-  const contextChanged = CONTEXT_FIELDS.some((field) => formState.dirtyFields[field]);
+  const { dirtyFields } = useFormState({ control, name: [...CONTEXT_FIELDS] });
+  const contextChanged = CONTEXT_FIELDS.some((field) => dirtyFields[field]);
   const abortRef = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
