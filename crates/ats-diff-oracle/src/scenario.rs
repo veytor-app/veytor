@@ -207,10 +207,11 @@ impl Run {
                     .expect("read the candidate's notice")
                     .error_for_status()
                     .expect("the candidate is visible")
-                    .json::<Value>()
+                    .bytes()
                     .await
                     .expect("a candidate response");
-                match response["privacy_notice"]["status"].as_str() {
+                let candidate: Value = serde_json::from_slice(&response).expect("a JSON candidate");
+                match candidate["privacy_notice"]["status"].as_str() {
                     Some("sent") => break,
                     Some("pending") => {}
                     status => panic!("unexpected privacy notice status: {status:?}"),
