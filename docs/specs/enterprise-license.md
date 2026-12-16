@@ -47,7 +47,7 @@ vtylic1.<payload>.<signature>
 - `vtylic1` is the format and version prefix.
 - `<payload>` is the license payload (§5.2), serialized as UTF-8 JSON and encoded as base64url without padding (RFC 4648 §5).
 - `<signature>` is the 64-byte Ed25519 signature (RFC 8032) over the ASCII bytes of `vtylic1.<payload>` (the prefix, the dot, and the encoded payload, exactly as they appear in the key), encoded as base64url without padding.
-- A key is at most 8 KiB. Leading and trailing whitespace is trimmed; any other whitespace makes the key malformed.
+- A key is at most 8 KiB. Leading and trailing whitespace is trimmed before verification, so the **canonical key text** is the trimmed text; any other whitespace makes the key malformed.
 
 `VEYTOR_LICENSE_KEY` holds one key, or several separated by commas, for an install that hosts several licensed organizations (P2), at most 64 (entries beyond the 64th are logged and ignored). It may be unset or empty.
 
@@ -81,7 +81,7 @@ The vendor's production private key never enters the repository, CI, or any serv
 ### 6.1 Trusted keys (EE)
 
 - `crates/ats-ee` holds the **production public keys** as constants: a list, so a new signing key can be added before the old one is retired. A key signed by any other key is invalid.
-- The **test key pair** is committed under `crates/ats-ee/tests/fixtures/` and labelled as a test key in its file name and header comment. The shipped binary `veytor-ee` never trusts it: a unit test asserts that the production list excludes the test public key.
+- The **test key pair** is committed under `crates/ats-ee/tests/fixtures/` and labelled as a test key in its file name and header comment. The shipped binary `veytor-ee` never trusts it: a unit test asserts that the production list excludes the test public key, and an S1 test runs the real `veytor-ee` binary target (not `veytor-ee-test`) with a test-signed fixture key in `VEYTOR_LICENSE_KEY` and asserts that the key is rejected (`bad_signature` in `rejected_keys` of `GET /v1/license`, state `absent`). So an entry point wired to the test key fails a test, not only a constant.
 - A second binary target, `veytor-ee-test`, is identical to `veytor-ee` except that it trusts only the test public key. It exists for the E2E servers and the integration tests and is never shipped; the release build is `cargo build -p ats-ee --features enterprise --bin veytor-ee` (A2). Its licenses report `test_license: true` (§7.2), and it logs a warning at startup that it is not for production.
 - No configuration, environment variable, or file changes the trusted keys at run time. A runtime switch would let any self-hosting operator sign their own license.
 
@@ -89,10 +89,10 @@ The vendor's production private key never enters the repository, CI, or any serv
 
 `verify(key: &str, trusted: &[PublicKey]) -> Result<License, LicenseError>` is a pure function: no I/O, no clock, no network, no global state. A source test proves the license module names no network, file, or clock API. It checks, in this order, and stops at the first failure:
 
-1. Size and shape: at most 8 KiB, exactly three dot-separated segments, the prefix exactly `vtylic1` → otherwise `malformed`.
+1. Size and shape: at most 8 KiB, exactly three dot-separated segments, the prefix exactly `vtylic1` → otherwise `malformed`. Steps 1 and 2 check syntax only: they never decode the payload.
 2. Canonical base64url without padding in both segments (a padded, non-canonical, or non-alphabet encoding fails), and a signature of exactly 64 bytes → otherwise `malformed`.
 3. The Ed25519 signature over `vtylic1.<payload>` verifies under one of the trusted keys (`ring`'s verification, which rejects non-canonical signatures) → otherwise `bad_signature`. Nothing in the payload is decoded before this step.
-4. The payload parses as JSON and meets every rule of §5.2 → otherwise `invalid_payload`.
+4. The payload parses as JSON and meets every rule of §5.2 → otherwise `invalid_payload`. A payload that is correctly signed by a trusted key but breaks a §5.2 rule is therefore `invalid_payload`, never a license.
 
 `LicenseError` carries only the reason code. Expiry is not checked here: an expired license is still a verified license (§6.3).
 
@@ -142,11 +142,11 @@ The gate answers `allows(organization, module, now)`: true only when the organiz
 
 When a feature's module is not allowed for the caller's organization:
 
-- **Routes.** Every Enterprise operation carries `x-enterprise-module: <module or base>` in the OpenAPI document and answers `403 enterprise-feature` after authentication and the `Origin` check, whatever the caller's permissions, as the Community build does (ADR 0003 §5 and the multi-tenant spec §9.2.1). The one exception is a public route that must not reveal an organization's license, such as `POST /v1/auth/sso/start`: it answers as it does for an organization without an enabled configuration (`400 sso-not-available`, one body).
-- **`client_reviewer`** (`white_label_rpo`). Granting it (invitation, membership change, acceptance) answers `403 enterprise-feature`. An existing `client_reviewer` membership is **inert**: `AuthContext` does not load it, so its holder has no role and no access in that unit (`404` for the unit's resources, as for a unit they do not belong to), and sees nothing unmasked. This holds in both builds, so a database moved from `veytor-ee` to `ats-api` never shows a `client_reviewer` an unmasked value. The Team page still lists the membership, marked inactive (§9 S3).
+- **Routes.** Every Enterprise operation carries `x-enterprise-module: <module or base>` in the OpenAPI document and answers `403 enterprise-feature` after authentication and the `Origin` check, whatever the caller's permissions, as the Community build does (ADR 0003 §5 and the multi-tenant spec §9.2.1). The one exception is a public route that must not reveal an organization's license, such as `POST /v1/auth/sso/start`: it answers as it does for an organization without an enabled configuration (`400 sso-not-available`, one body). The public SSO callback takes its organization from the saved flow (multi-tenant spec §9.2.1) and asks the gate for that organization **before it contacts the provider or issues a session**; when `sso_saml` is not allowed (for example after `expires_at`, with the flow started while the license was valid), it fails with the same generic response as an expired or reconfigured flow, with no provider exchange and no session.
+- **`client_reviewer`** (`white_label_rpo`). Granting it (invitation, membership change, acceptance) answers `403 enterprise-feature`. An existing `client_reviewer` membership is **inert**: `AuthContext` does not load it, so its holder has no role and no access in that unit (`404` for the unit's resources, as for a unit they do not belong to), and sees nothing unmasked. **"No memberships" is not "all memberships inert".** On `main`, a `member` with an empty membership map gets the organization permissions of the `member` row (`users.read`, `roles.read`), which a `client_reviewer` row does not grant. A user whose memberships are all inert therefore holds **no organization permission beyond what a `client_reviewer` holds** (none that reads the staff directory or the roles), in both builds: the permission load records that memberships existed and were dropped, and does not fall back to the `member` row. This holds in both builds, so a database moved from `veytor-ee` to `ats-api` never shows a `client_reviewer` an unmasked value. The Team page still lists the membership, marked inactive (§9 S3).
 - **Extensions and jobs.** An Enterprise implementation in `Extensions` (for example the `OutcomeLedger`) asks the gate before it acts and does the Community implementation's thing when its module is not allowed (for the ledger: records nothing). A scheduled Enterprise job skips organizations whose module is not allowed.
 
-**Coverage test.** One test reads the OpenAPI document and, for every operation with `x-enterprise-module`, calls it on `veytor-ee-test` as an owner of an organization whose license lacks that module (and, for base, of an organization without a license) and asserts `403 enterprise-feature` or the documented exception; and asserts that every operation whose Community answer is `403 enterprise-feature` carries the extension. An Enterprise feature that lands later adds its extension and passes this test in its own slice (§11.4).
+**Coverage test.** The inventory is derived independently of what the Enterprise code declares. One test (a) diffs the `veytor-ee` OpenAPI document against `ats-api`'s: every operation present only in `veytor-ee`, or whose Community answer is `403 enterprise-feature`, must carry `x-enterprise-module`, and the reverse (an annotated operation that is neither) fails; (b) for every annotated operation, calls it on `veytor-ee-test` as an owner of an organization whose license lacks that module (and, for base, of an organization without a license) and asserts `403 enterprise-feature` or the documented exception; and (c) checks one **registry** that lists every Enterprise `Extensions` implementation and every Enterprise job composed by `veytor-ee`, against the actual composition (an implementation or job composed and not listed fails), where each entry has a module-off integration test that shows the Community behavior. An Enterprise feature that lands later adds its extension and passes this test in its own slice (§11.4).
 
 ### 6.6 Logging and startup
 
@@ -160,7 +160,8 @@ When a feature's module is not allowed for the caller's organization:
 | :--- | :--- |
 | A forged key (any signer but the vendor) | `bad_signature`; no change (§6.2). |
 | A real key with an edited payload (another `org_id`, more modules, a later `expires_at`) | The signature covers the encoded payload, so `bad_signature`. |
-| A valid key copied to another install or another organization | It applies only to its `org_id` (§6.3). |
+| A valid key copied to another organization | It applies only to its `org_id` (§6.3). |
+| A valid key copied to another install | **Not stopped.** The binding is the `org_id`, and `bootstrap --org-id` (§7.5) lets any install create an organization with that ID, so a copied key works on any install that does. The license term and the contract are the control. A key is sensitive configuration: keep it out of version control, tickets, and logs (the server never logs it, §6.6). |
 | An operator setting the clock back | Not stopped; offline verification has no trusted time. Logged expiry events and the license term are the commercial control. |
 | A rebuilt binary with another trusted key | Not stopped; `crates/ats-ee` is source-available. Its license forbids it. |
 | Resource exhaustion through the variable | The 8 KiB limit per key and at most 64 keys; the server logs and ignores entries beyond 64. |
@@ -244,21 +245,21 @@ Three slices: the epic is one capability with a small surface, no table, and no 
 
 ### S1. License keys, the verifier, the gate seam, and the status API contract (backend; full gate)
 
-1. The key format and payload of §5, the pure verifier of §6.2 with its reason codes, and the trusted keys of §6.1 (production list, committed test key pair, the unit test that the production list excludes the test key).
+1. The key format and payload of §5, the pure verifier of §6.2 with its reason codes, and the trusted keys of §6.1 (production list, committed test key pair, the unit test that the production list excludes the test key, and the real-`veytor-ee` test of §6.1 that a test-signed key is rejected).
 2. The key reading and the license selection of §6.3, the state of an organization from the injectable clock, and the startup and expiry logs of §6.6 (captured-log tests: no key, no segment, no rejected payload in any log line).
 3. The `LicenseGate` seam in `Extensions` (A3): the Community implementation and the Enterprise one, composed by `veytor-ee` and `veytor-ee-test`.
 4. `license.read` in the matrix (§7.1), `GET /v1/license` (§7.2) in both builds, `Me.enterprise_modules` (§7.3), the OpenAPI document and the generated types, the cross-tenant proptest and the edition parity transcript over the new operation (the license fields normalized).
 5. `veytor-license keygen`, `issue`, and `inspect` (§5.3), and `bootstrap --org-id` (§7.5).
 6. The E2E harness (A5): the Enterprise E2E server runs `veytor-ee-test` with committed fixture licenses for every Enterprise E2E organization (all modules, `expires_at` in 2099), plus, per project, one organization with an expired license and one whose license lacks `white_label_rpo`, each bootstrapped with `--org-id`; one committed tampered key in the list, so `rejected_keys` is not empty; a script regenerates the fixtures with `veytor-license issue`. Existing E2E scenarios keep passing.
-7. **Proof (epic gate, part 1):** the verifier and gate proptests P1 to P6 (§10).
+7. **Proof (epic gate, part 1):** the verifier and gate proptests P1 to P7 (§10).
 
 ### S2. Graceful fallback: the effective edition, module gates, and the differential proof (backend; full gate; depends on S1)
 
 1. `Me.edition` reports the effective edition (§6.4); `GET /v1/edition` follows §6.4 when it is on `main` (ATS-001 S11a).
-2. The `client_reviewer` rules of §6.5 in both builds: grants refused with `403 enterprise-feature` when `white_label_rpo` is not allowed; existing memberships inert (API tests seed one by SQL in the Community build and in an unlicensed, an expired, and a module-less organization of `veytor-ee-test`, and prove no access and no unmasked value; the same membership works and is masked once the license is valid).
+2. The `client_reviewer` rules of §6.5 in both builds: grants refused with `403 enterprise-feature` when `white_label_rpo` is not allowed; existing memberships inert (API tests seed one by SQL in the Community build and in an unlicensed, an expired, and a module-less organization of `veytor-ee-test`, and prove no access, `404` on the unit's resources, no unmasked value, and `403` on `GET /v1/users` and `GET /v1/roles` for a user whose only memberships are `client_reviewer`; the same membership works and is masked once the license is valid). The SSO callback gate of §6.5 belongs here too, with a clock test: start a flow while valid, cross `expires_at`, call the callback, and assert no provider exchange and no session.
 3. Runtime expiry: on the injectable clock, a request one second before `expires_at` gets the Enterprise behaviour and one at `expires_at` the Community behaviour, in one process, with no restart; `license.expired` is logged once.
-4. The `x-enterprise-module` extension on every Enterprise operation on `main`, the gate on every Enterprise `Extensions` implementation and Enterprise job on `main`, and the coverage test of §6.5.
-5. `docs/deployment/enterprise-license.md`: setting the variable, several organizations, renewal, what happens at expiry, the offline guarantee, and the threat model of §6.7 in operator terms.
+4. The `x-enterprise-module` extension on every Enterprise operation on `main`, the gate on every Enterprise `Extensions` implementation and Enterprise job on `main`, the registry of them, and the coverage test of §6.5 with its independently derived inventory.
+5. `docs/deployment/enterprise-license.md`: setting the variable, several organizations, renewal, what happens at expiry, the offline guarantee, and the threat model of §6.7 in operator terms, including that a license key is sensitive configuration that works on any install with the same `org_id`.
 6. **Proof (epic gate, part 2):** the differential tests D1 and D2 (§10).
 
 ### S3. `/settings/license` and module-aware Enterprise UI (frontend; full gate; depends on S1 only)
@@ -281,12 +282,14 @@ Gate mode: every slice runs the full gate. A backend slice without pages still c
 
 **Property tests (S1, `crates/ats-ee`; the epic's first gate item).** A valid fixture key is signed with the test key pair for the strategies below.
 
-- **P1 Tampered keys.** For any edit of a valid key's text (flip, insert, or delete any byte at any position; truncate; append; swap or duplicate segments; add padding; change letter case), `verify` returns an error, and the gate's state for every organization equals its state without that key.
+- **P1 Tampered keys.** For any edit of a valid key's canonical (trimmed) text (flip, insert, or delete any byte at any position; truncate; append or insert non-whitespace characters; swap or duplicate segments; add padding; change letter case), `verify` returns an error, and the gate's state for every organization equals its state without that key.
+- **P1b Trimming.** Leading and trailing whitespace around a valid key does not change the result; whitespace inside it gives `malformed`.
 - **P2 Malformed input.** For any string (arbitrary Unicode and bytes up to 16 KiB, and strings shaped like keys with random segments), `verify` returns an error and never panics.
 - **P3 Foreign signers.** For any payload signed by any key pair other than a trusted one, including a valid payload with a real `org_id`, `verify` returns `bad_signature`.
 - **P4 Expiry.** For any verified license and any `now`: `now >= expires_at` gives `expired`, `community` effective edition, and no allowed module; `now < expires_at` gives `valid`, and exactly the known `enabled_modules` are allowed.
 - **P5 Organization binding.** A license never allows any module, nor reports `valid`, for any organization other than its `org_id`.
-- **P6 Mixed lists.** For any list of keys mixing valid, expired, tampered, malformed, and foreign-signer keys for several organizations, each organization's state and allowed modules equal those computed from its verified keys alone (§6.3 selection), and `rejected_keys` lists exactly the failing positions.
+- **P6 Mixed lists.** For any list of keys mixing valid, expired, tampered, malformed, and foreign-signer keys for several organizations, each organization's state, allowed modules, and applying license, and the rejected positions, equal the expectations **derived from the fixture labels** the generator attached to each key (its organization, its term, whether it is meant to verify), including the renewal tie order of §6.3 (latest `expires_at`, then `issued_at`, then greatest `license_id`), never from the implementation's own selection.
+- **P7 Signed invalid payloads.** For any payload signed by the trusted test key that breaks a §5.2 rule (a missing member, a wrong type or range, a duplicate or malformed module, `expires_at` not later than `issued_at`, invalid JSON), `verify` returns `invalid_payload`.
 
 **Differential tests (S2; the epic's second gate item).**
 
@@ -312,7 +315,7 @@ No decision blocks a slice. One human-only action is needed before the first Ent
 | A1 | Cryptography and encodings: the Ed25519 primitive, strict canonical base64url, and the signed message. | `ring::signature::ED25519` to verify and `Ed25519KeyPair` (PKCS#8) to sign, `base64`'s URL-safe no-padding engine with canonical decoding, signing the prefix plus the encoded payload; no new crate. | S1 |
 | A2 | Trusted keys and test builds: where the production list lives, the committed test key pair, the `veytor-ee-test` and `veytor-license` binary targets, and how a release builds only `veytor-ee`. | Constants in `crates/ats-ee/src/license/keys.rs`; the test pair in `crates/ats-ee/tests/fixtures/`; trust chosen by each binary's `main`, never by a feature flag (so `--all-features` cannot make `veytor-ee` trust the test key) or by configuration. | S1 |
 | A3 | The seam: `LicenseGate` in `Extensions` (`status(organization, now)`, `allows(organization, module, now)`), how `AuthContext` exposes the effective edition and modules to handlers once per request, and `Me.edition` becoming the effective edition. | A trait object in `Extensions`, resolved once when `AuthContext` is built, read through `AuthContext::enterprise_module(module)`; the Community implementation in `ats-core`. | S1, S2 |
-| A4 | Inert `client_reviewer` memberships in both builds: where `AuthContext` drops them, and how the Team page still lists them. | Filter at the membership load used for authorization; the team listing reads the stored rows and reports `active: false` for an inert one. | S2 |
+| A4 | Inert `client_reviewer` memberships in both builds: where `AuthContext` drops them, and how the Team page still lists them. | Filter at the membership load used for authorization, keeping "no memberships" apart from "all inert" so the `member` row's organization permissions are not granted to a user whose memberships were all dropped; the team listing reads the stored rows and reports `active: false` for an inert one. | S2 |
 | A5 | The E2E and parity harness: fixed organization IDs through `bootstrap --org-id`, the committed fixture licenses and their regeneration script, and the parity runner's five-server differential. | Fixture keys in `frontend/e2e/fixtures/licenses.ts` generated from `crates/ats-ee/tests/fixtures/`; the parity runner reuses one database per run. | S1, S2 |
 
 This spec is security-sensitive: it adds cryptographic verification, a commercial boundary in `crates/ats-ee`, a permission, and an authorization change for `client_reviewer`. Its pull request gets the one adversarial pass before any code.
@@ -330,7 +333,7 @@ This spec is security-sensitive: it adds cryptographic verification, a commercia
 
 | Contract relied on | Delivered by | What this spec needs from it |
 | :--- | :--- | :--- |
-| `GET /v1/edition`, the SSO configuration routes, `POST /v1/auth/sso/start` | ATS-001 S11a (OIDC Single Sign-On API) | If S11a lands first, S2 gates its routes with `sso_saml` and switches `GET /v1/edition` to §6.4. If S2 lands first, S11a carries `x-enterprise-module: sso_saml`, passes the coverage test, and implements `GET /v1/edition` as §6.4 says. |
+| `GET /v1/edition`, the SSO configuration routes, `POST /v1/auth/sso/start` | ATS-001 S11a (OIDC Single Sign-On API) | If S11a lands first, S2 gates its routes and the callback with `sso_saml` and switches `GET /v1/edition` to §6.4. If S2 lands first, S11a carries `x-enterprise-module: sso_saml`, passes the coverage test, and implements `GET /v1/edition` as §6.4 says. |
 | The `OutcomeLedger` extension, the ledger routes, and the white-label Shortlist Room | ATS-013 S5 (`docs/specs/autopilot-shortlist-room.md`, pull request #84) | Its §6.8 already says the ATS-022 gate decides once it lands; whichever lands second wires `outcome_ledger` and `white_label_rpo` as §6.5 says. |
 | The digital onboarding seam | ATS-015 (`docs/specs/offers-and-onboarding.md`, pull request #79) | Its Enterprise routes carry `x-enterprise-module: enterprise_country_packs`. |
 | The AI interview room seam | ATS-010 S3 (`docs/specs/interviews-ai-interviewer-and-copilot.md`, pull request #82) | Its Enterprise routes carry `x-enterprise-module: base`. |
