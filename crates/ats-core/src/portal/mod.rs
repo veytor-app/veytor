@@ -135,7 +135,9 @@ impl PortalPrincipal {
         &self.keys
     }
 
-    pub fn scope(&self) -> &TenantScope {
+    /// The tenant scope of this session. Crate-private: a handler gets its transaction only from
+    /// [`PortalPrincipal::begin`], which checks the session's binding under the candidate lock.
+    pub(crate) fn scope(&self) -> &TenantScope {
         &self.scope
     }
 
