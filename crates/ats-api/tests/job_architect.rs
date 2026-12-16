@@ -639,3 +639,72 @@ async fn a_real_provider_kind_without_a_key_is_409_ai_not_configured_never_the_f
     let en = ats_core::jobs::architect::fixtures::proposal(ats_core::jobs::JobLanguage::EnUs);
     assert!(!response.text.contains(en["title"].as_str().unwrap()));
 }
+
+/// Answers like the wrapped fake provider but reports another model name.
+struct RenamingProvider {
+    inner: Arc<FakeProvider>,
+}
+
+impl ats_core::ai::LlmProvider for RenamingProvider {
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    fn complete<'a>(
+        &'a self,
+        config: &'a ProviderConfig,
+        request: &'a ats_core::ai::provider::ProviderRequest,
+    ) -> ats_core::ai::BoxFuture<
+        'a,
+        Result<ats_core::ai::provider::ProviderResponse, ats_core::ai::provider::ProviderError>,
+    > {
+        Box::pin(async move {
+            let mut response = self.inner.complete(config, request).await?;
+            response.model = "provider-reported-model-2026".to_owned();
+            Ok(response)
+        })
+    }
+
+    fn embed<'a>(
+        &'a self,
+        config: &'a ProviderConfig,
+        request: &'a ats_core::ai::provider::ProviderEmbedRequest,
+    ) -> ats_core::ai::BoxFuture<
+        'a,
+        Result<ats_core::ai::provider::ProviderEmbeddings, ats_core::ai::provider::ProviderError>,
+    > {
+        self.inner.embed(config, request)
+    }
+}
+
+#[tokio::test]
+async fn the_audit_row_records_the_configured_model_not_the_reported_one() {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new(common::start_time()));
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(fake_resolver()),
+        Arc::new(InMemoryUsageStore::default()),
+        clock,
+    )
+    .with_provider(Arc::new(RenamingProvider { inner: fake }));
+    let org = Org::with_gateway(gateway).await;
+    let job = org
+        .create_job(json!({ "title": "Platform Engineer" }))
+        .await;
+    let response = org.architect(&job, "brief").await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(
+        response.json()["generation"]["model"],
+        "provider-reported-model-2026"
+    );
+    let rows = org.architect_audit(&job).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["details"]["model"], "fake-model");
+    assert!(
+        !serde_json::to_string(&rows)
+            .unwrap()
+            .contains("provider-reported-model-2026")
+    );
+}

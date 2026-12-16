@@ -87,7 +87,10 @@ impl std::fmt::Debug for ProposalDraft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generation {
     pub provider: ProviderKind,
+    /// The model the provider reported.
     pub model: String,
+    /// The model the organization configured; the audit row records this one.
+    pub configured_model: String,
     pub prompt_version: &'static str,
     pub usage_record_id: Uuid,
 }
@@ -461,12 +464,16 @@ pub async fn draft(
         max_output_tokens: 4096,
     };
     let (result, tracked) = gateway.complete_tracked::<RawProposal>(ctx, request).await;
-    let response = result.map_err(|error| DraftError::Gateway { error, tracked })?;
-    let tracked = TrackedCall {
-        usage_record_id: response.usage_record_id,
-        provider: Some(response.provider),
-        model: Some(response.model.clone()),
-    };
+    let response = result.map_err(|error| DraftError::Gateway {
+        error,
+        tracked: tracked.clone(),
+    })?;
+    // The configured model, as the gateway tracked it: the append-only audit row never takes
+    // the provider-reported name.
+    let configured_model = tracked
+        .model
+        .clone()
+        .unwrap_or_else(|| response.model.clone());
     let proposal = finalize(response.value, content).map_err(|_| DraftError::InvalidProposal {
         tracked: tracked.clone(),
     })?;
@@ -477,6 +484,7 @@ pub async fn draft(
         generation: Generation {
             provider: response.provider,
             model: response.model,
+            configured_model,
             prompt_version: PROMPT_VERSION,
             usage_record_id: response.usage_record_id,
         },

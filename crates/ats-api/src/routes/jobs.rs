@@ -1521,7 +1521,7 @@ pub async fn architect_job(
                 unit,
                 id,
                 Some(drafted.generation.provider.as_str()),
-                Some(drafted.generation.model.clone()),
+                Some(drafted.generation.configured_model.clone()),
                 drafted.generation.usage_record_id,
                 "success",
                 finding_rule_ids,

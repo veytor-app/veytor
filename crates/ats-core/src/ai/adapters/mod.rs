@@ -55,6 +55,73 @@ pub struct HttpClientError;
 pub struct ProviderHttp {
     client: reqwest::Client,
     clock: Arc<dyn Clock>,
+    egress: Option<Arc<Egress>>,
+}
+
+/// The egress policy for an endpoint an organization stored (`LLM_PRIVATE_ENDPOINTS=deny`).
+///
+/// A request to one of the `trusted` origins (the operator's `LLM_BASE_URL` and the providers'
+/// documented endpoints) uses the shared client. Any other origin connects directly, with no
+/// proxy, through a resolver that drops every non-public address; an IP-literal host gets the
+/// same check before any connection.
+struct Egress {
+    trusted: Vec<(String, String, u16)>,
+    restricted: reqwest::Client,
+}
+
+fn origin_of(url: &reqwest::Url) -> Option<(String, String, u16)> {
+    Some((
+        url.scheme().to_owned(),
+        url.host_str()?.to_ascii_lowercase(),
+        url.port_or_known_default()?,
+    ))
+}
+
+/// Whether `ip` is not a public unicast address: loopback, private, link-local, shared
+/// (`100.64.0.0/10`), unique-local, multicast, or unspecified. An IPv4-mapped IPv6 address is
+/// checked as its IPv4 address.
+pub fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let kept: Vec<std::net::SocketAddr> =
+                found.filter(|addr| !is_non_public_ip(addr.ip())).collect();
+            if kept.is_empty() {
+                return Err("no permitted address".into());
+            }
+            Ok(Box::new(kept.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 impl fmt::Debug for ProviderHttp {
@@ -86,7 +153,63 @@ impl ProviderHttp {
             .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| HttpClientError)?;
-        Ok(Self { client, clock })
+        Ok(Self {
+            client,
+            clock,
+            egress: None,
+        })
+    }
+
+    /// Applies `LLM_PRIVATE_ENDPOINTS=deny` to stored endpoints. `operator_base_url` is the
+    /// operator's `LLM_BASE_URL`, which stays exempt with the providers' documented endpoints.
+    pub fn deny_private_endpoints(
+        mut self,
+        operator_base_url: Option<&str>,
+    ) -> Result<Self, HttpClientError> {
+        let mut urls: Vec<&str> = ProviderKind::ALL
+            .into_iter()
+            .filter_map(default_base_url)
+            .collect();
+        urls.extend(operator_base_url);
+        let mut trusted: Vec<(String, String, u16)> = urls
+            .into_iter()
+            .filter_map(|url| origin_of(&reqwest::Url::parse(url).ok()?))
+            .collect();
+        trusted.sort();
+        trusted.dedup();
+        let restricted = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicOnlyResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| HttpClientError)?;
+        self.egress = Some(Arc::new(Egress {
+            trusted,
+            restricted,
+        }));
+        Ok(self)
+    }
+
+    /// The client for `url`; a refused endpoint fails before any connection.
+    fn client_for(&self, url: &str) -> Result<&reqwest::Client, LlmError> {
+        let Some(egress) = &self.egress else {
+            return Ok(&self.client);
+        };
+        let parsed = reqwest::Url::parse(url).map_err(|_| LlmError::NotConfigured)?;
+        let origin = origin_of(&parsed).ok_or(LlmError::NotConfigured)?;
+        if egress.trusted.contains(&origin) {
+            return Ok(&self.client);
+        }
+        let literal = parsed
+            .host_str()
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+            .and_then(|host| host.parse::<std::net::IpAddr>().ok());
+        if literal.is_some_and(is_non_public_ip) {
+            return Err(LlmError::ProviderUnavailable);
+        }
+        Ok(&egress.restricted)
     }
 
     /// Posts `body` as JSON and reads the reply, at most [`MAX_RESPONSE_BYTES`].
@@ -100,7 +223,7 @@ impl ProviderHttp {
         let body =
             serde_json::to_vec(body).map_err(|_| LlmError::ProviderRejected { status: 0 })?;
         let mut response = self
-            .client
+            .client_for(url)?
             .post(url)
             .headers(headers)
             .body(body)

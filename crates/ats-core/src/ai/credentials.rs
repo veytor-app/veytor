@@ -90,6 +90,11 @@ impl EnvCredentialResolver {
         self.config.as_ref().map(|config| config.provider)
     }
 
+    /// The operator's `LLM_BASE_URL`, if set.
+    pub fn base_url(&self) -> Option<&str> {
+        self.config.as_ref()?.base_url.as_deref()
+    }
+
     /// The adapter for `LLM_PROVIDER`, to install in the gateway. `None` when it is unset.
     pub fn adapter(&self, http: &ProviderHttp) -> Option<Arc<dyn LlmProvider>> {
         self.provider().map(|kind| adapter_for(kind, http))

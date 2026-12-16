@@ -18,7 +18,7 @@ use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
-use ats_core::llm_credentials::{CredentialsFallback, StoredKeyCheckError};
+use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secrets::SecretKeys;
@@ -56,6 +56,9 @@ pub struct ApiConfig {
     /// `LLM_CREDENTIALS_FALLBACK` (`env` or `none`), default `none`: whether an organization
     /// without stored LLM credentials uses the `LLM_PROVIDER` configuration (spec §7.9).
     pub llm_credentials_fallback: CredentialsFallback,
+    /// `LLM_PRIVATE_ENDPOINTS` (`deny` or `allow`), default `deny`: whether an endpoint an
+    /// organization stored may name a non-public address (ADR 0005 §5).
+    pub llm_private_endpoints: PrivateEndpoints,
     /// `SECRETS_ENCRYPTION_KEYS`: the keys that encrypt stored third-party secrets such as BYOK
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
@@ -179,6 +182,7 @@ impl ApiConfig {
             llm: EnvCredentialResolver::from_lookup(&lookup)?,
             llm_limits: GatewaySettings::from_lookup(&lookup)?,
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
+            llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             email: EmailSettings::from_lookup(&lookup)?,
             storage: StorageSettings::from_lookup(&lookup)?,
@@ -440,7 +444,10 @@ pub fn build_llm_gateway(
     pool: &PgPool,
     clock: Arc<dyn Clock>,
 ) -> Result<LlmGateway, StartupError> {
-    let http = ProviderHttp::new(clock.clone())?;
+    let mut http = ProviderHttp::new(clock.clone())?;
+    if config.llm_private_endpoints == PrivateEndpoints::Deny {
+        http = http.deny_private_endpoints(config.llm.base_url())?;
+    }
     let resolver =
         ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())
             .with_fallback(config.llm_credentials_fallback, config.llm.clone());
