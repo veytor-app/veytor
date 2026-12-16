@@ -546,7 +546,7 @@
         "label": "Resumo",
         "hint": "Para que serve a vaga, até {{max}} caracteres.",
         "placeholder": "Por exemplo: uma pessoa engenheira sênior para cuidar da confiabilidade da equipe de plataforma.",
-        "count": "{{current}} / {{max}}"
+        "count": "{{current}} de {{max}}"
       },
       "generate": "Gerar proposta",
       "regenerate": "Gerar novamente",

@@ -23,36 +23,34 @@ import { enterpriseAppOrigin } from "./support/editions";
 import { jobsListRequests } from "./support/jobs-list";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
-/** The committed fixtures of the fake provider, as the job's language names them. */
-const FIXTURES = {
-  "en-US": {
-    title: "Senior Platform Engineer",
-    criteria: [
-      { name: "Backend systems", weight: "50" },
-      { name: "Cloud operations", weight: "30" },
-      { name: "Collaboration", weight: "20" },
-    ],
-    knockout: [
-      "Are you authorized to work in the United States?",
-      "Can you attend the Denver office three days a week?",
-    ],
-    attributes: ["System design", "On-call operations", "Communication"],
-  },
-  "pt-BR": {
-    title: "Engenheira de Plataforma Sênior",
-    criteria: [
-      { name: "Sistemas de backend", weight: "50" },
-      { name: "Operações em nuvem", weight: "30" },
-      { name: "Colaboração", weight: "20" },
-    ],
-    knockout: [
-      "Você tem autorização para trabalhar no Brasil?",
-      "Você consegue comparecer ao escritório de São Paulo três dias por semana?",
-    ],
-    attributes: ["Desenho de sistemas", "Operações de plantão", "Comunicação"],
-  },
-} as const;
+/**
+ * The committed fixtures of the fake provider (`crates/ats-core/src/country_packs/generic`), read
+ * from the repository so the proposal the page shows is compared with the file the API serves.
+ */
+type Fixture = {
+  title: string;
+  criteria: { name: string; weight: string }[];
+  knockout: string[];
+  attributes: string[];
+};
+
+function loadFixture(locale: string): Fixture {
+  const file = new URL(`../../crates/ats-core/src/country_packs/generic/job_architect.${locale}.json`, import.meta.url);
+  const raw = JSON.parse(readFileSync(file, "utf8")) as {
+    title: string;
+    criteria: { name: string; weight: number }[];
+    knockout_questions: { question: string }[];
+    scorecard_template: { attributes: { name: string }[] };
+  };
+  return {
+    title: raw.title,
+    criteria: raw.criteria.map(({ name, weight }) => ({ name, weight: String(weight) })),
+    knockout: raw.knockout_questions.map(({ question }) => question),
+    attributes: raw.scorecard_template.attributes.map(({ name }) => name),
+  };
+}
 
 const BRIEF = "A senior engineer to run the reliability work of our platform team.";
 const ORIGINAL_DESCRIPTION = "Original description written by the recruiter.";
@@ -103,7 +101,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
     account,
   }, testInfo) => {
     test.setTimeout(180_000);
-    const fixture = FIXTURES[app.locale];
+    const fixture = loadFixture(app.locale);
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const suffix = randomUUID().slice(0, 8);
     const unitId = await owner.createUnit(`Architect BR ${suffix}`);
@@ -197,7 +195,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         for (const [index, name] of fixture.attributes.entries()) {
           await expect(page.getByTestId(`field-job-attribute-${index}-name`)).toHaveValue(name);
         }
-        await expect(page.getByTestId("field-job-attribute-0-criterion")).toHaveText(fixture.criteria[0].name);
+        await expect(page.getByTestId("field-job-attribute-0-criterion")).toHaveText(fixture.criteria[0]?.name ?? "");
         await screenshot(page, `job-architect-applied-${testInfo.project.name}.png`, (name) =>
           testInfo.outputPath(name),
         );
