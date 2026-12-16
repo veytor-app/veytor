@@ -55,7 +55,6 @@ export type JobArchitectPanelProps = {
 export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchitectPanelProps) {
   const { t } = useTranslation();
   const { getValues, setValue, formState, control } = useFormContext<JobFormValues>();
-  // The Current column and the staleness check read the live form, not a copy taken at generation.
   const live = useWatch({ control }) as JobFormValues;
   const { defaultValues } = useFormState({ control });
   const context = contextKey(live);
@@ -88,7 +87,6 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
     mutation.reset();
     setOpen(false);
   };
-  // Leaving the editor ends a request still in flight.
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const stale = answer !== null && answer.context !== context;
@@ -118,9 +116,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
       <Sheet
         open={open}
         onOpenChange={(next) => {
-          if (next) {
-            setOpen(true);
-          } else {
+          if (!next) {
             close();
           }
         }}
@@ -462,7 +458,6 @@ function ProposalPartCard({
     return target ? t("jobs.architect.link", { name: target.name }) : t("jobs.architect.noLink");
   };
   const currentCriteria = current.criteria.map(({ key, name }) => ({ id: key, name }));
-  // What the scorecard card would apply, shown even while the part is unticked.
   const preview = appliedScorecard(current, proposal, new Set([...selected, "scorecard"]));
   const { cleared } = appliedScorecard(current, proposal, selected);
   const findings = findingsOf(compliance.findings, part);
