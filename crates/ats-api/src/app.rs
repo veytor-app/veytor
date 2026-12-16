@@ -5,7 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ats_core::ai::{Clock, EnvCredentialResolver, GatewaySettings, SystemClock};
+use ats_core::ai::{
+    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, LlmGateway, PgUsageStore,
+    ProviderHttp, ProviderKind, SystemClock, adapter_for,
+};
 use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
 use ats_core::config::{
@@ -14,10 +17,13 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
-use ats_core::llm_credentials::{CredentialsFallback, StoredKeyCheckError};
+use ats_core::jobs::architect;
+use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::privacy::erasure::Erasure;
+use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
-use ats_workers::{WorkerError, Workers};
+use ats_workers::{WorkerError, WorkerSettings, Workers};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::middleware::{self, Next};
@@ -25,6 +31,7 @@ use axum::response::Response;
 use ipnet::IpNet;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
@@ -36,9 +43,9 @@ use crate::request_id::{self, RequestId};
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
     pub database: DatabaseSettings,
-    /// `TALVORO_LISTEN_ADDR`, default `0.0.0.0:8080`.
+    /// `VEYTOR_LISTEN_ADDR`, default `0.0.0.0:8080`.
     pub listen_addr: SocketAddr,
-    /// `TALVORO_MIGRATE_ON_START` (`true` or `false`), default `true`.
+    /// `VEYTOR_MIGRATE_ON_START` (`true` or `false`), default `true`.
     pub migrate_on_start: bool,
     pub layers: LayerConfig,
     /// The LLM provider (`LLM_PROVIDER` and its variables). Parsed at startup so an unknown
@@ -49,6 +56,9 @@ pub struct ApiConfig {
     /// `LLM_CREDENTIALS_FALLBACK` (`env` or `none`), default `none`: whether an organization
     /// without stored LLM credentials uses the `LLM_PROVIDER` configuration (spec §7.9).
     pub llm_credentials_fallback: CredentialsFallback,
+    /// `LLM_PRIVATE_ENDPOINTS` (`deny` or `allow`), default `deny`: whether an endpoint an
+    /// organization stored may name a non-public address (ADR 0005 §5).
+    pub llm_private_endpoints: PrivateEndpoints,
     /// `SECRETS_ENCRYPTION_KEYS`: the keys that encrypt stored third-party secrets such as BYOK
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
@@ -68,6 +78,9 @@ pub struct ApiConfig {
     /// starts even if its database role is a superuser or has `BYPASSRLS`, and logs a warning on
     /// every start (ADR 0003 §1).
     pub allow_rls_bypass: bool,
+    /// `RETENTION_SWEEP_SCHEDULE`: when the daily retention sweep runs, as a five-field cron
+    /// expression in UTC. Default `0 3 * * *` (consent and privacy spec §7.8).
+    pub retention_sweep_schedule: String,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -144,21 +157,21 @@ impl ApiConfig {
         let database = DatabaseSettings::from_lookup(&lookup)?;
         let listen_addr = parse_var(
             &lookup,
-            "TALVORO_LISTEN_ADDR",
+            "VEYTOR_LISTEN_ADDR",
             SocketAddr::from(([0, 0, 0, 0], 8080)),
         )?;
-        let migrate_on_start = match lookup_var(&lookup, "TALVORO_MIGRATE_ON_START").as_deref() {
+        let migrate_on_start = match lookup_var(&lookup, "VEYTOR_MIGRATE_ON_START").as_deref() {
             None | Some("true") => true,
             Some("false") => false,
             Some(_) => {
                 return Err(ConfigError::Invalid {
-                    name: "TALVORO_MIGRATE_ON_START",
+                    name: "VEYTOR_MIGRATE_ON_START",
                 });
             }
         };
         let max_body_bytes = parse_var(
             &lookup,
-            "TALVORO_MAX_BODY_BYTES",
+            "VEYTOR_MAX_BODY_BYTES",
             LayerConfig::default().max_body_bytes,
         )?;
         Ok(Self {
@@ -169,6 +182,7 @@ impl ApiConfig {
             llm: EnvCredentialResolver::from_lookup(&lookup)?,
             llm_limits: GatewaySettings::from_lookup(&lookup)?,
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
+            llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             email: EmailSettings::from_lookup(&lookup)?,
             storage: StorageSettings::from_lookup(&lookup)?,
@@ -182,6 +196,16 @@ impl ApiConfig {
                     });
                 }
             },
+            retention_sweep_schedule: {
+                let schedule = lookup_var(&lookup, "RETENTION_SWEEP_SCHEDULE")
+                    .unwrap_or_else(|| DEFAULT_RETENTION_SWEEP_SCHEDULE.to_owned());
+                ats_workers::retention_sweep_schedule(&schedule).map_err(|_| {
+                    ConfigError::Invalid {
+                        name: "RETENTION_SWEEP_SCHEDULE",
+                    }
+                })?;
+                schedule
+            },
         })
     }
 }
@@ -189,7 +213,7 @@ impl ApiConfig {
 /// Settings of the cross-cutting HTTP layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerConfig {
-    /// `TALVORO_MAX_BODY_BYTES`, default 1 MiB.
+    /// `VEYTOR_MAX_BODY_BYTES`, default 1 MiB.
     pub max_body_bytes: usize,
 }
 
@@ -205,6 +229,7 @@ impl Default for LayerConfig {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub(crate) portal_admission: Arc<Semaphore>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -224,6 +249,17 @@ pub struct AppState {
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
+    /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
+    /// stored objects on the job queue of `pool`.
+    pub erasure: Erasure,
+    /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
+    /// answers a retryable `503` (ADR 0007 §1).
+    pub lock_timeout: std::time::Duration,
+    /// The LLM gateway (ADR 0005 §5): built once at startup from the configuration, the pool,
+    /// and this state's clock, with one adapter per real provider kind and the fake provider
+    /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
+    /// a route that needs it then answers as unconfigured.
+    pub llm_gateway: Option<LlmGateway>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -235,6 +271,8 @@ impl std::fmt::Debug for AppState {
             .field("auth", &self.auth)
             .field("email", &self.email.is_some())
             .field("secrets", &self.secrets)
+            .field("llm_gateway", &self.llm_gateway.is_some())
+            .field("lock_timeout", &self.lock_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -244,6 +282,11 @@ impl AppState {
     /// [`AuthConfig`] (no `PUBLIC_ORIGIN`), without object storage.
     pub fn new(pool: PgPool) -> Self {
         Self {
+            erasure: Erasure::new(pool.clone()),
+            // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
+            portal_admission: Arc::new(Semaphore::new(
+                (pool.options().get_max_connections() as usize / 2).max(1),
+            )),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
@@ -254,7 +297,19 @@ impl AppState {
             email: None,
             background: BackgroundTasks::new(),
             secrets: None,
+            lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            llm_gateway: None,
         }
+    }
+
+    pub fn with_llm_gateway(mut self, gateway: LlmGateway) -> Self {
+        self.llm_gateway = Some(gateway);
+        self
+    }
+
+    pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
+        self.lock_timeout = lock_timeout;
+        self
     }
 
     pub fn with_secrets(mut self, secrets: Arc<SecretKeys>) -> Self {
@@ -371,6 +426,51 @@ pub enum StartupError {
     /// (ADR 0003 §6).
     #[error(transparent)]
     SecretKeyMissing(ats_core::llm_credentials::MissingKeyVersion),
+    /// The HTTP client every LLM provider adapter shares cannot be built (for example, no
+    /// usable TLS root certificate).
+    #[error(transparent)]
+    LlmHttp(#[from] ats_core::ai::HttpClientError),
+}
+
+/// Builds the one LLM gateway the API keeps in its state (ADR 0005 §5): the environment's
+/// gateway limits, [`ats_core::llm_credentials::DbCredentialResolver`] over `pool` with the
+/// configured fallback and key ring, the Postgres usage store, and `clock`. One adapter per
+/// real provider kind is installed, because a stored organization configuration may name any
+/// of them; the fake provider, with the committed Job Architect fixtures registered, is
+/// installed only when `LLM_PROVIDER=fake`, so a server configured with a real provider can
+/// never answer from a fixture.
+pub fn build_llm_gateway(
+    config: &ApiConfig,
+    pool: &PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<LlmGateway, StartupError> {
+    let mut http = ProviderHttp::new(clock.clone())?;
+    if config.llm_private_endpoints == PrivateEndpoints::Deny {
+        http = http.deny_private_endpoints()?;
+    }
+    let resolver =
+        ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())
+            .with_fallback(config.llm_credentials_fallback, config.llm.clone());
+    let mut gateway = LlmGateway::new(
+        config.llm_limits.clone(),
+        Arc::new(resolver),
+        Arc::new(PgUsageStore::new(pool.clone())),
+        clock,
+    );
+    for kind in [
+        ProviderKind::OpenAiCompatible,
+        ProviderKind::Anthropic,
+        ProviderKind::Gemini,
+        ProviderKind::Ollama,
+    ] {
+        gateway = gateway.with_provider(adapter_for(kind, &http));
+    }
+    if config.llm.provider() == Some(ProviderKind::Fake) {
+        let fake = Arc::new(FakeProvider::new());
+        architect::register_fixtures(&fake);
+        gateway = gateway.with_provider(fake);
+    }
+    Ok(gateway)
 }
 
 impl From<StoredKeyCheckError> for StartupError {
@@ -448,6 +548,7 @@ pub async fn check_append_only_privileges(pool: &PgPool) -> Result<(), StartupEr
 pub struct PreparedApi {
     state: AppState,
     layers: LayerConfig,
+    retention_sweep_schedule: String,
 }
 
 impl PreparedApi {
@@ -483,13 +584,23 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
-        let mut state = AppState::new(pool).with_auth(config.auth.clone());
+        let mut state = AppState::new(pool)
+            .with_auth(config.auth.clone())
+            .with_lock_timeout(config.database.lock_timeout);
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        match build_llm_gateway(config, &state.pool, state.clock.clone()) {
+            Ok(gateway) => state.llm_gateway = Some(gateway),
+            Err(err) => {
+                state.pool.close().await;
+                return Err(err);
+            }
+        }
         Ok(Self {
             state,
             layers: config.layers,
+            retention_sweep_schedule: config.retention_sweep_schedule.clone(),
         })
     }
 
@@ -511,7 +622,13 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
-        let workers = match Workers::start(self.state.pool.clone()).await {
+        let settings = WorkerSettings {
+            clock: self.state.clock.clone(),
+            storage: self.state.storage.as_ref().map(ConfiguredStore::store),
+            retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
+            deletions_due: ats_core::repo::object_deletions::DueClock::Database,
+        };
+        let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
             Err(err) => {
                 self.state.pool.close().await;

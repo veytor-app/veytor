@@ -60,7 +60,7 @@ export type ActiveBusinessUnit = {
 /** The signed-in user's active unit and the units they can switch to. */
 export function useActiveBusinessUnit(): ActiveBusinessUnit {
   const me = useMe();
-  const userId = me?.user.id;
+  const userId = me?.user?.id;
   const storedId = useSyncExternalStore(
     subscribe,
     () => (userId ? readPreference(activeBusinessUnitKey(userId)) : null),

@@ -549,7 +549,7 @@ This spec is security-sensitive (a keyed digest derived from client addresses, a
 | `resume_parses.source_text` and `extractor`, `applications.resume_document_id`, `candidate_documents::for_processing` | ATS-006 S1 | S3 |
 | `scheduling_links`, `scheduled_events` with `booked_at`, `cancelled_at`, `cancel_reason` | ATS-012 S3 | S2 |
 | `job_offers` with `answered_at`, `expires_at`, `decline_reason`, and `offer_approvals`; the `offer-live` guard on the bulk move | ATS-015 S1, S2 | S2, S3 |
-| `object_deletions`; the candidate data provider registry | ATS-002 S7 (pull request #70) | S1, S3 |
+| `object_deletions`; the candidate data provider registry | ATS-002 S7 (spec merged, code not yet) | S1, S3 |
 | The guarded `TenantTx` | ATS-001 S8a1 | every slice (through ATS-004 S1) |
 
 Already on `main`: tenancy, `AuthContext`, `TenantTx`, and the cross-tenant proptest harness (ATS-001); `PiiMasker` (ATS-001 S10); candidates, the consent ledger, `privacy_requests`, and `audit_logs` (ATS-002 S2, S3, S6); jobs and openings (ATS-003 S1); ADR 0008 (lock order, claim pattern) and ADR 0009 (live board events).

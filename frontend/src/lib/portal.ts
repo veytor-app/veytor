@@ -12,6 +12,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { bindToIdentity } from "./session";
 
 export type PortalMe = components["schemas"]["PortalMe"];
 export type PortalNotice = components["schemas"]["NoticeBody"];
@@ -33,8 +34,22 @@ export const CONSENT_PURPOSES = [
 export const INVALID_TOKEN_TYPE = "urn:talvoro:problem:invalid-token";
 /** A sign-in for a candidate whose data was erased (spec §4). */
 export const CANDIDATE_ANONYMIZED_TYPE = "urn:talvoro:problem:candidate-anonymized";
+/**
+ * The link was spent, but sign-in could not finish (a `503`). The link will not work again: the
+ * candidate asks for a new one.
+ */
+export const PORTAL_LINK_CONSUMED_TYPE = "urn:talvoro:problem:portal-link-consumed";
+/** A known rollback (a `503`): nothing was done and the same request can be sent again. */
+export const SERVICE_UNAVAILABLE_TYPE = "urn:talvoro:problem:service-unavailable";
+/**
+ * A privacy write lost its connection while saving (a `503`): it may have been made. The same
+ * submission is sent again only with its `Idempotency-Key`, which stores it once.
+ */
+export const OUTCOME_UNKNOWN_TYPE = "urn:talvoro:problem:outcome-unknown";
 /** A grant that names a notice version or hash that is no longer current (spec §4). */
 export const NOTICE_CHANGED_TYPE = "urn:talvoro:problem:notice-changed";
+/** A grant while the candidate's erasure waits for the end of a legal hold (spec §4, §7.6). */
+export const ERASURE_SCHEDULED_TYPE = "urn:talvoro:problem:erasure-scheduled";
 
 /** The portal's own client: same API base as the app, no staff session watcher. */
 export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_BASE_URL });
@@ -51,6 +66,26 @@ export function isInvalidPortalLink(error: unknown): error is ApiError {
   return isApiError(error) && (error.type === INVALID_TOKEN_TYPE || error.type === CANDIDATE_ANONYMIZED_TYPE);
 }
 
+/** Whether sign-in spent the link and failed afterwards: only a new link signs in. */
+export function isPortalLinkConsumed(error: unknown): error is ApiError {
+  return isApiError(error) && error.type === PORTAL_LINK_CONSUMED_TYPE;
+}
+
+/** Whether the API rolled the request back and did nothing, so the same request may be retried. */
+export function isRetryablePortalFailure(error: unknown): error is ApiError {
+  return isApiError(error) && error.status === 503 && error.type === SERVICE_UNAVAILABLE_TYPE;
+}
+
+/** Whether a privacy write may or may not have been made: retry it with its own key only. */
+export function isPortalOutcomeUnknown(error: unknown): error is ApiError {
+  return isApiError(error) && error.type === OUTCOME_UNKNOWN_TYPE;
+}
+
+/** A new `Idempotency-Key`: one per submission of a privacy write, reused on each retry of it. */
+export function newIdempotencyKey(): string {
+  return crypto.randomUUID();
+}
+
 /** Whether the browser holds no portal session, or one that ended. */
 export function isSignedOutOfPortal(error: unknown): error is ApiError {
   return isApiError(error) && error.status === 401;
@@ -59,6 +94,11 @@ export function isSignedOutOfPortal(error: unknown): error is ApiError {
 /** Whether a grant named a notice that changed since the page loaded it. */
 export function isNoticeChanged(error: unknown): error is ApiError {
   return isApiError(error) && error.type === NOTICE_CHANGED_TYPE;
+}
+
+/** Whether the API refused a grant because the candidate's erasure is scheduled. */
+export function isErasureScheduled(error: unknown): error is ApiError {
+  return isApiError(error) && error.type === ERASURE_SCHEDULED_TYPE;
 }
 
 /** `POST /v1/portal/links`. Never rejects: see the module comment. */
@@ -79,8 +119,9 @@ export async function openPortalSession(
   token: string,
   client: ApiClient = portalClient,
 ): Promise<PortalMe> {
+  const sameIdentity = bindToIdentity();
   const me = await client.POST("/v1/portal/sessions", { body: { token } });
-  queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me);
+  sameIdentity(() => queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me));
   return me;
 }
 

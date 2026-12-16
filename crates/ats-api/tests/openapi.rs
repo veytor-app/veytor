@@ -320,3 +320,26 @@ fn no_operation_takes_a_token_in_a_query_string() {
         );
     }
 }
+
+/// S8a2 item 9: `POST /v1/me/password` lists its `403` with the Problem Details body,
+/// and the description names both cases — a request from an API key and a missing or
+/// foreign `Origin`.
+#[test]
+fn password_change_documents_403_for_an_api_key_and_for_csrf() {
+    let doc = document();
+    let response = &doc["paths"]["/v1/me/password"]["post"]["responses"]["403"];
+    let description = response["description"]
+        .as_str()
+        .unwrap_or_else(|| panic!("403 description: {response}"));
+    assert!(description.contains("API key"), "{description}");
+    assert!(description.contains("Origin"), "{description}");
+    let content = response["content"].as_object().expect("content");
+    assert_eq!(
+        content.keys().collect::<Vec<_>>(),
+        ["application/problem+json"]
+    );
+    assert_eq!(
+        content["application/problem+json"]["schema"]["$ref"],
+        PROBLEM_DETAILS_REF
+    );
+}

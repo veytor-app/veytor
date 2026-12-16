@@ -1,7 +1,9 @@
-# The us pack's guardrail rules (job requisitions spec §6.2, §6.3, ADR 0005 §4). Source: ADEA, Title VII, IRCA, and the state laws of pay_transparency.tsv, as of 2026-12-04. Product defaults that an operator's counsel should review; not legal advice.
-# Columns: rule_id, severity (block or warn), category, legal_reference.
+# The us pack's guardrail rules (job requisitions spec §6.2, §6.3, ADR 0005 §4). Source: ADEA, Title VII, IRCA, the ADA, and the state laws of pay_transparency.tsv, as of 2026-12-04. Product defaults that an operator's counsel should review; not legal advice.
+# Columns: rule_id, severity (block or warn), category, legal_reference, and an optional scope (all or knockout_question; empty means all). A knockout_question rule checks only each knockout question's question (ADR 0005 §6).
 us.age.preference	block	age	ADEA, 29 U.S.C. § 623(e)
 us.sex.preference	block	sex_or_gender	Title VII, 42 U.S.C. § 2000e-3(b)
 us.citizenship.requirement	warn	national_origin_or_citizenship	IRCA, 8 U.S.C. § 1324b(a)(1)
 us.pay.range_required	block	pay	State pay transparency laws (us/pay_transparency.tsv), such as Colo. Rev. Stat. § 8-5-201
 us.location.subdivision_required	block	location	State pay transparency laws (us/pay_transparency.tsv), which apply by state
+# Knockout rules (spec §6.3, S2b): the ADA forbids asking about a disability before an offer, so the us pack blocks what the baseline only warns about.
+us.knockout.disability	block	disability	ADA, 42 U.S.C. § 12112(d)(2)	knockout_question

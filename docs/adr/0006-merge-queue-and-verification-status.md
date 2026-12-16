@@ -6,7 +6,7 @@ status: proposed
 
 Today a pull request must be up to date with `main` before it can merge. Every merge makes every other approved PR stale, and each stale PR needs a merge of `main`, a full local gate, a re-run of its journeys, new CI, a new verification status and a new human approval. A GitHub merge queue removes the "up to date" rule: GitHub builds a temporary commit for "the queue's base plus this PR", runs the required checks on it, and merges only if they pass.
 
-The hard part is the required status `talvoro/agent-verified`. It is posted on the exact PR head that was reviewed, graded and verified. In a queue the required checks are evaluated on the **merge-group commit**, a new SHA that nobody verified. Either the status is carried to that commit, or the queue never merges anything. Carrying it blindly would let unverified content merge.
+The hard part is the required status `veytor/agent-verified`. It is posted on the exact PR head that was reviewed, graded and verified. In a queue the required checks are evaluated on the **merge-group commit**, a new SHA that nobody verified. Either the status is carried to that commit, or the queue never merges anything. Carrying it blindly would let unverified content merge.
 
 This ADR decides whether to adopt the queue, how the status is carried, and what the queue changes in the verification model. It changes nothing live: the ruleset and the workflows stay as they are until the rollout below. Every claim in "Sandbox results" was run in a public sandbox repository with the same ruleset shape and stub CI jobs (sandbox runs on 2026-12-03).
 
@@ -26,11 +26,11 @@ A ruleset can pin a required status context to a source (the GitHub Actions app,
 
 | Context | Posted by | On | Required by the ruleset |
 | :--- | :--- | :--- | :--- |
-| `talvoro/agent-verified` | the verification bot, after the review, the grading and green CI (unchanged) | the PR head | no (after the rollout) |
-| `talvoro/agent-verified-gate` | GitHub Actions only | the PR head (mirror workflow) and the merge-group commit (carry workflow) | **yes, pinned to the GitHub Actions app** |
+| `veytor/agent-verified` | the verification bot, after the review, the grading and green CI (unchanged) | the PR head | no (after the rollout) |
+| `veytor/agent-verified-gate` | GitHub Actions only | the PR head (mirror workflow) and the merge-group commit (carry workflow) | **yes, pinned to the GitHub Actions app** |
 
-- **Mirror workflow** (`status` event). It runs from the default branch's definition, so a PR cannot change the version that runs for it. When `talvoro/agent-verified` becomes `success` on a commit, it reads the latest status of that context, checks that its creator is the bot account and its state is `success`, and posts `talvoro/agent-verified-gate` on the same commit. The PR can then enter the queue.
-- **Carry workflow** (`merge_group` event, section 3). It posts `talvoro/agent-verified-gate` on the merge-group commit only after its checks pass.
+- **Mirror workflow** (`status` event). It runs from the default branch's definition, so a PR cannot change the version that runs for it. When `veytor/agent-verified` becomes `success` on a commit, it reads the latest status of that context, checks that its creator is the bot account and its state is `success`, and posts `veytor/agent-verified-gate` on the same commit. The PR can then enter the queue.
+- **Carry workflow** (`merge_group` event, section 3). It posts `veytor/agent-verified-gate` on the merge-group commit only after its checks pass.
 - The gate has one meaning on both commits: "this commit is an attested head, or a clean mechanical merge of one".
 - Tooling that reads "the required checks are green" before a head is attested must read the gate too. A head attested by the bot gets its gate within seconds, so the tooling waits for it, and it never treats a gate it did not see as success.
 
@@ -40,7 +40,7 @@ It runs only on `merge_group`, with `contents: read` and `statuses: write`. It c
 
 1. Read `merge_group.head_sha`, `base_sha` and `head_ref`; each must match its exact pattern (40 lowercase hex characters, `refs/heads/gh-readonly-queue/main/pr-<n>-<40 hex>`). Take the PR number from the ref.
 2. Read the PR through the API. It is open, targets `main`, and its head is `H` (40 hex).
-3. `H` carries `talvoro/agent-verified` with state `success` as its **latest** status, and the creator of that status is the bot account.
+3. `H` carries `veytor/agent-verified` with state `success` as its **latest** status, and the creator of that status is the bot account.
 4. Fetch `H` (through `refs/pull/<n>/head`, and check it still equals `H`), the group commit and the base. The group commit has exactly one parent, the base. `git merge-tree --write-tree <base> <H>` succeeds without conflict, and its tree equals the tree of the group commit.
 5. Only then post the gate on the group commit. On any failed check, post nothing and fail.
 
@@ -55,7 +55,7 @@ permissions:
   statuses: write
 env:
   EXPECTED_CREATOR: talvoro-bot
-  CONTEXT: talvoro/agent-verified
+  CONTEXT: veytor/agent-verified
 jobs:
   carry:
     name: Carry agent-verified
@@ -97,7 +97,7 @@ jobs:
           EXPECTED_TREE=$(git merge-tree --write-tree "$GROUP_BASE" "$HEADSHA") || fail "merge-tree reports a conflict"
           ACTUAL_TREE=$(git rev-parse "$GROUP_HEAD^{tree}")
           [ "$EXPECTED_TREE" = "$ACTUAL_TREE" ] || fail "group tree $ACTUAL_TREE differs from merge-tree $EXPECTED_TREE"
-          gh api "repos/$REPO/statuses/$GROUP_HEAD" -f state=success -f context=talvoro/agent-verified-gate \
+          gh api "repos/$REPO/statuses/$GROUP_HEAD" -f state=success -f context=veytor/agent-verified-gate \
             -f description="Carried from PR #$PR head ${HEADSHA:0:12}" >/dev/null
           echo "carried the gate from $HEADSHA to $GROUP_HEAD"
 ```
@@ -132,20 +132,20 @@ The order is **workflows first, ruleset second**, one change at a time, each rev
 
    Nothing changes for PRs yet.
 3. The tooling that reads the required checks learns the gate context (maintainers).
-4. A repository admin changes the ruleset: add `talvoro/agent-verified-gate` pinned to the GitHub Actions app next to `talvoro/agent-verified`, and check on one PR that the mirror posts it.
-5. A repository admin adds the `merge_queue` rule, removes "require branches to be up to date", and removes `talvoro/agent-verified` from the required checks. Enqueue one low-risk PR and watch its group.
+4. A repository admin changes the ruleset: add `veytor/agent-verified-gate` pinned to the GitHub Actions app next to `veytor/agent-verified`, and check on one PR that the mirror posts it.
+5. A repository admin adds the `merge_queue` rule, removes "require branches to be up to date", and removes `veytor/agent-verified` from the required checks. Enqueue one low-risk PR and watch its group.
 6. The process documents change: no sync of an approved PR with `main`, no carry-over loop, and the new hold procedure of section 5.
 
-**Rollback:** remove the `merge_queue` rule, restore "require branches to be up to date" and the requirement of `talvoro/agent-verified`, in that order. The workflows may stay: they do nothing without a queue (the mirror only adds a status).
+**Rollback:** remove the `merge_queue` rule, restore "require branches to be up to date" and the requirement of `veytor/agent-verified`, in that order. The workflows may stay: they do nothing without a queue (the mirror only adds a status).
 
 ## Sandbox results
 
-All eleven cases ran in a public sandbox repository (`merge-queue-sandbox`). Its ruleset: squash, group size 1, concurrency 1, one required approval where a case needs it, stale approvals dismissed on push; two stub CI jobs. "PAT" is the bot's token. The unpinned runs used the single context `talvoro/agent-verified`.
+All eleven cases ran in a public sandbox repository (`merge-queue-sandbox`). Its ruleset: squash, group size 1, concurrency 1, one required approval where a case needs it, stale approvals dismissed on push; two stub CI jobs. "PAT" is the bot's token. The unpinned runs used the single context `veytor/agent-verified`.
 
 | # | Case | Result |
 | :-- | :-- | :-- |
 | 1 | Attested PR, clean merge, CI green on the group | The carry posted the status on the group commit and the PR merged (about 90 seconds). |
-| 2 | Head not attested | The PR could not enter the queue: `Required status check "talvoro/agent-verified" is expected`. |
+| 2 | Head not attested | The PR could not enter the queue: `Required status check "veytor/agent-verified" is expected`. |
 | 3 | Status on the head posted by a workflow token | **Unpinned:** the PR entered the queue, because the context was satisfied by any source; the carry refused (`status … was created by github-actions[bot]`) and the entry waited for its timeout. **Pinned (section 2):** the same head is refused at enqueue unless the status comes from the app; a PR workflow can still post the gate itself, and the carry then refuses (no bot status on the head). |
 | 4 | New commit pushed after attestation, then queued | The new head has no status; enqueue refused as in case 2. |
 | 5 | PR conflicts with `main` | Enqueue refused: `Pull request has merge conflicts`. No group was built. |

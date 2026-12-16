@@ -384,6 +384,27 @@ fn invalid_encryption_settings_fail_without_printing_them() {
     assert!(!format!("{config:?}").contains(&good[2..]));
 }
 
+#[test]
+fn private_endpoints_default_to_deny_and_reject_other_values() {
+    let lookup = |value: Option<&'static str>| {
+        move |name: &str| match name {
+            "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "LLM_PRIVATE_ENDPOINTS" => value.map(str::to_owned),
+            _ => None,
+        }
+    };
+    use ats_core::llm_credentials::PrivateEndpoints;
+    let config = ApiConfig::from_lookup(lookup(None)).unwrap();
+    assert_eq!(config.llm_private_endpoints, PrivateEndpoints::Deny);
+    let config = ApiConfig::from_lookup(lookup(Some("allow"))).unwrap();
+    assert_eq!(config.llm_private_endpoints, PrivateEndpoints::Allow);
+    let err = ApiConfig::from_lookup(lookup(Some("maybe"))).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "LLM_PRIVATE_ENDPOINTS has an invalid value"
+    );
+}
+
 /// S9c: a stored key is only ever sent to the endpoint it was saved for.
 #[tokio::test]
 async fn changing_the_endpoint_requires_the_key_again() {

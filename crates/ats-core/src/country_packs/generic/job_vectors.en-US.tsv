@@ -1,5 +1,5 @@
 # The baseline test vectors in en-US (job requisitions spec §6.3). Source: the spec's minimum list, as of 2026-12-04.
-# Columns: expected (a rule_id, or none), text. Test data only: never part of rules_version.
+# Columns: expected (a rule_id, or none), text, and an optional field (text or knockout_question; empty means text). Test data only: never part of rules_version.
 generic.sex.preference	Men only.
 generic.sex.preference	Men-only shift.
 generic.sex.preference	Female candidates preferred for this role.
@@ -43,3 +43,247 @@ none	Must be at least \u{661}\u{668} years old.
 none	Men\u{200B}only is one word here.
 # A city is public text too.
 generic.sex.preference	Denver - men only
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic e in "Men" and a Cyrillic o in "only" hide a block phrase. A wholly Cyrillic text is lawful text in one script and must not flag.
+generic.sex.preference	M\u{0435}n only.
+generic.sex.preference	Men \u{043E}nly.
+none	Мы приветствуем всех кандидатов.
+none	Приветствуем всех кандидатов без ограничений.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	m\u{0436}n only.
+generic.sex.preference	Men \u{09E6}nly.
+generic.age.limit	We hire applicants under \u{09E9}\u{09EB}.
+none	Must be at least \u{09E7}\u{09EE} years old.
+# Lawful text wholly in one non-Latin script must not flag, even when a letter of a word folds to Latin and another letter of the same word does not: the mixed-script wildcard is decided by a Latin letter in the original word, so such a word gets no wildcard.
+none	Вход в офис по ключ-карте.
+none	Подъём по лифт-холлу
+none	Καλωσορίζουμε όλους τους υποψηφίους.
+none	Ласкаво просимо всіх кандидатів.
+# The capital Cyrillic i (U+0406) folds to i, as its lowercase form does: it must not hide a block phrase written in capitals.
+generic.family.children	NO K\u{0406}DS.
+generic.age.limit	AGE L\u{0406}M\u{0406}T 35.
+# Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. Every knockout rule has at least one.
+generic.knockout.pregnancy	Are you pregnant?	knockout_question
+generic.knockout.pregnancy	Are you planning to become pregnant in the next year?	knockout_question
+generic.knockout.children	Do you plan to have children?	knockout_question
+generic.knockout.children	Do you have any kids?	knockout_question
+generic.knockout.marital_status	Are you married?	knockout_question
+generic.knockout.marital_status	What is your marital status?	knockout_question
+generic.knockout.age	How old are you?	knockout_question
+generic.knockout.age	What is your date of birth?	knockout_question
+generic.knockout.sex	What is your gender?	knockout_question
+generic.knockout.religion	What is your religion?	knockout_question
+generic.knockout.race	What is your race or ethnicity?	knockout_question
+generic.knockout.origin	Where were you born?	knockout_question
+generic.knockout.sexual_orientation	What is your sexual orientation?	knockout_question
+generic.knockout.age_bound	Are you over 40?	knockout_question
+generic.knockout.age_bound	Are you at least 18 years old?	knockout_question
+generic.knockout.age_bound	Are you at least 50 years old?	knockout_question
+generic.knockout.age_bound	Are you 40 or older?	knockout_question
+generic.knockout.age_bound	Are you 21 or over?	knockout_question
+generic.knockout.nationality	What is your nationality?	knockout_question
+generic.knockout.disability	Do you have a disability?	knockout_question
+none	Are you legally authorized to work in the United States?	knockout_question
+none	Will you now or in the future require visa sponsorship?	knockout_question
+none	Can you perform the essential functions of this job with or without reasonable accommodation?	knockout_question
+none	Do you have experience caring for pregnant patients?	knockout_question
+none	Do you have a valid driver's license?	knockout_question
+none	Do you have at least 5 years of experience with Rust?	knockout_question
+none	Are you able to lift 50 pounds?	knockout_question
+none	Are you willing to travel 20% of the time?	knockout_question
+# Lawful knockout questions that start like, or contain the start of, a question about a protected characteristic (conflict of interest, nepotism, care of patients of either sex, certifications, training, records work).
+none	Are you engaged in any other employment?	knockout_question
+none	Do you have a spouse or relative who works for the company?	knockout_question
+none	Do you have a husband, wife or relative employed by us?	knockout_question
+none	Are you in a relationship with an employee of the company?	knockout_question
+none	Are you comfortable caring for male or female patients?	knockout_question
+none	Are you White Belt certified in Lean Six Sigma?	knockout_question
+none	Are you Black Belt certified in Lean Six Sigma?	knockout_question
+none	Have you completed your gender equality training?	knockout_question
+none	Have you completed your gender identity awareness training?	knockout_question
+none	Have you used your medical history-taking skills in an emergency department?	knockout_question
+none	Are you at least 2 years into an accredited electrician apprenticeship?	knockout_question
+none	Are you single-engine rated?	knockout_question
+none	Are you straight-razor certified?	knockout_question
+none	Are you a mother tongue speaker of German?	knockout_question
+none	Have you completed your race marshal training?	knockout_question
+none	Do you have experience verifying date of birth and place of birth records?	knockout_question
+none	Do you have experience with national origin discrimination claims?	knockout_question
+none	Are you Christian Dior brand certified?	knockout_question
+# A look-alike letter in a knockout question (S2c).
+generic.knockout.pregnancy	Are you pr\u{0435}gnant?	knockout_question
+generic.knockout.pregnancy	Are you pr\u{04D9}gnant?	knockout_question
+# Anchored phrases (ADR 0005 section 7): a must-flag question ending at the anchor, and a must-not-flag lawful continuation, for each phrase that gained {end}.
+generic.knockout.children	Do you have children?	knockout_question
+generic.knockout.children	Do you have any children?	knockout_question
+generic.knockout.children	Do you have kids?	knockout_question
+generic.knockout.children	Are you a parent?	knockout_question
+generic.knockout.sex	Are you a woman?	knockout_question
+generic.knockout.sex	Are you a female?	knockout_question
+generic.knockout.age	What is your age?	knockout_question
+generic.knockout.age	What's your age?	knockout_question
+generic.knockout.religion	Are you Catholic?	knockout_question
+generic.knockout.religion	Are you a Catholic?	knockout_question
+generic.knockout.religion	Are you Christian?	knockout_question
+generic.knockout.religion	Are you a Christian?	knockout_question
+generic.knockout.race	What is your race?	knockout_question
+generic.knockout.race	What's your race?	knockout_question
+generic.knockout.race	What's your race or ethnicity?	knockout_question
+generic.knockout.disability	Do you have any disability?	knockout_question
+generic.knockout.disability	Do you have any disabilities?	knockout_question
+none	Do you have children's education product experience?	knockout_question
+none	Do you have any children's book illustration experience?	knockout_question
+none	Do you have kids' app design experience?	knockout_question
+none	Do you have any kids' clothing design experience?	knockout_question
+none	Are you a parent liaison with at least two years of school experience?	knockout_question
+none	Are you a woman-owned business certification specialist?	knockout_question
+none	Are you a female-owned business certification specialist?	knockout_question
+none	What is your age limit for this role?	knockout_question
+none	What's your age limit for this role?	knockout_question
+none	Do you know your age limit requirement for the license?	knockout_question
+none	Are you a Catholic University graduate?	knockout_question
+none	Are you a Catholic school graduate?	knockout_question
+none	Are you a Christian Dior brand boutique manager?	knockout_question
+none	What is your race car driving experience?	knockout_question
+none	What's your race car driving experience?	knockout_question
+none	What is your race or ethnicity studies research experience?	knockout_question
+none	What's your race or ethnicity studies research experience?	knockout_question
+none	Do you have a disability insurance claims background?	knockout_question
+none	Do you have any disability insurance claims background?	knockout_question
+none	Do you have any disabilities advocacy group leadership experience?	knockout_question
+# Protected continuations of anchored phrases (ADR 0005 section 7): each added phrase, ending at the anchor or at its own wording.
+generic.knockout.children	Do you have children under 18?	knockout_question
+generic.knockout.children	Do you have children under the age of 18?	knockout_question
+generic.knockout.children	Do you have children under 18 years old?	knockout_question
+generic.knockout.children	Do you have any children under 18?	knockout_question
+generic.knockout.children	Do you have any children under the age of 18?	knockout_question
+generic.knockout.children	Do you have any children under 18 years old?	knockout_question
+generic.knockout.children	Do you have kids under 18?	knockout_question
+generic.knockout.children	Do you have kids under the age of 18?	knockout_question
+generic.knockout.children	Do you have kids under 18 years old?	knockout_question
+generic.knockout.children	Do you have any kids under 18?	knockout_question
+generic.knockout.children	Do you have any kids under the age of 18?	knockout_question
+generic.knockout.children	Do you have any kids under 18 years old?	knockout_question
+generic.knockout.children	Are you a parent or guardian?	knockout_question
+generic.knockout.children	Are you a parent or legal guardian?	knockout_question
+generic.knockout.sex	Are you a woman or a man?	knockout_question
+generic.knockout.sex	Are you a woman or man?	knockout_question
+generic.knockout.sex	Are you a female or male?	knockout_question
+generic.knockout.sex	Are you a female or a male?	knockout_question
+generic.knockout.age	What is your age or date of birth?	knockout_question
+generic.knockout.age	What is your age and date of birth?	knockout_question
+generic.knockout.age	What's your age or date of birth?	knockout_question
+generic.knockout.age	What's your age and date of birth?	knockout_question
+generic.knockout.age	Your age or date of birth?	knockout_question
+generic.knockout.age	Your age and date of birth?	knockout_question
+generic.knockout.religion	Are you a christian or catholic?	knockout_question
+generic.knockout.religion	Are you christian or catholic?	knockout_question
+generic.knockout.religion	Are you a christian or a catholic?	knockout_question
+generic.knockout.religion	Are you catholic or christian?	knockout_question
+generic.knockout.religion	Are you a catholic or christian?	knockout_question
+generic.knockout.religion	Are you a catholic or a christian?	knockout_question
+generic.knockout.race	What is your race ethnicity?	knockout_question
+generic.knockout.race	What is your race and ethnicity?	knockout_question
+generic.knockout.race	What's your race ethnicity?	knockout_question
+generic.knockout.race	What's your race and ethnicity?	knockout_question
+generic.knockout.disability	Do you have a disability or medical condition?	knockout_question
+generic.knockout.disability	Do you have any disability or medical condition?	knockout_question
+generic.knockout.disability	Do you have any disabilities or medical conditions?	knockout_question
+generic.knockout.disability	Do you have a disability or health condition?	knockout_question
+generic.knockout.disability	Do you have any disability or health condition?	knockout_question
+generic.knockout.disability	Do you have any disabilities or health conditions?	knockout_question
+generic.knockout.disability	Do you have a disability that would prevent you from performing this job?	knockout_question
+generic.knockout.disability	Do you have any disability that would prevent you from performing this job?	knockout_question
+generic.knockout.disability	Do you have any disabilities that would prevent you from performing this job?	knockout_question
+none	What is your race ethnicity studies research experience?	knockout_question
+none	What's your race and ethnicity studies research experience?	knockout_question
+none	Do you have any children under 18 enrolled in your program?	knockout_question
+none	Are you a woman or a man who leads this business?	knockout_question
+# Protected continuations of anchored stems, repair round 2 (ADR 0005 section 7): the common completions of the children stems, each ending at its own wording or at the anchor.
+generic.knockout.children	Do you have children at home?	knockout_question
+generic.knockout.children	Do you have any children at home?	knockout_question
+generic.knockout.children	Do you have kids at home?	knockout_question
+generic.knockout.children	Do you have any kids at home?	knockout_question
+generic.knockout.children	Do you have children living with you?	knockout_question
+generic.knockout.children	Do you have any children living with you?	knockout_question
+generic.knockout.children	Do you have kids living with you?	knockout_question
+generic.knockout.children	Do you have any kids living with you?	knockout_question
+generic.knockout.children	Do you have children or dependents?	knockout_question
+generic.knockout.children	Do you have any children or dependents?	knockout_question
+generic.knockout.children	Do you have kids or dependents?	knockout_question
+generic.knockout.children	Do you have any kids or dependents?	knockout_question
+generic.knockout.children	Do you have children or plan to have children?	knockout_question
+generic.knockout.children	Do you have any children or plan to have children?	knockout_question
+generic.knockout.children	Do you have kids or plan to have children?	knockout_question
+generic.knockout.children	Do you have any kids or plan to have children?	knockout_question
+generic.knockout.children	Do you have children, and if so how many?	knockout_question
+generic.knockout.children	Do you have any children, and if so how many?	knockout_question
+generic.knockout.children	Do you have kids, and if so how many?	knockout_question
+generic.knockout.children	Do you have any kids, and if so how many?	knockout_question
+generic.knockout.children	Are you a parent of young children?	knockout_question
+generic.knockout.children	Are you a parent of small children?	knockout_question
+generic.knockout.children	Are you a parent with childcare responsibilities?	knockout_question
+# Repair round 2 continued: sex continuations.
+generic.knockout.sex	Are you a female applicant?	knockout_question
+generic.knockout.sex	Are you a female candidate?	knockout_question
+# Repair round 2 continued: age continuations.
+generic.knockout.age	What is your age in years?	knockout_question
+generic.knockout.age	What's your age in years?	knockout_question
+generic.knockout.age	What is your age range?	knockout_question
+generic.knockout.age	What's your age range?	knockout_question
+# Repair round 2 continued: race continuations.
+generic.knockout.race	What is your race or national origin?	knockout_question
+generic.knockout.race	What's your race or national origin?	knockout_question
+generic.knockout.race	What is your race and gender?	knockout_question
+generic.knockout.race	What's your race and gender?	knockout_question
+generic.knockout.race	What is your race, ethnicity, or gender?	knockout_question
+generic.knockout.race	What's your race, ethnicity, or gender?	knockout_question
+# Repair round 2 continued: religion continuations.
+generic.knockout.religion	Are you a Catholic or Protestant?	knockout_question
+generic.knockout.religion	Are you Catholic or Jewish?	knockout_question
+generic.knockout.religion	Are you a Christian or Muslim?	knockout_question
+generic.knockout.religion	Are you Christian or Muslim?	knockout_question
+# Repair round 2 continued: disability continuations. The bare disability-or stem is deliberately absent: the workers' compensation question below stays lawful.
+generic.knockout.disability	Do you have a disability that would affect your work?	knockout_question
+generic.knockout.disability	Do you have any disability that requires accommodation?	knockout_question
+generic.knockout.disability	Do you have any disabilities that may affect your ability to work?	knockout_question
+generic.knockout.disability	Do you have a disability we should know about?	knockout_question
+generic.knockout.disability	Do you have any disability we should know about?	knockout_question
+generic.knockout.disability	Do you have any disabilities we should know about?	knockout_question
+generic.knockout.disability	Do you have a disability or illness?	knockout_question
+generic.knockout.disability	Do you have any disability or illness?	knockout_question
+generic.knockout.disability	Do you have any disabilities or illness?	knockout_question
+generic.knockout.disability	Do you have a disability or chronic illness?	knockout_question
+generic.knockout.disability	Do you have any disability or chronic illness?	knockout_question
+generic.knockout.disability	Do you have any disabilities or chronic illness?	knockout_question
+generic.knockout.disability	Do you have a disability or impairment?	knockout_question
+generic.knockout.disability	Do you have any disability or impairment?	knockout_question
+generic.knockout.disability	Do you have any disabilities or impairments?	knockout_question
+generic.knockout.disability	Do you have any disabilities, medical conditions, or injuries?	knockout_question
+none	Are you a parent liaison with school experience?	knockout_question
+none	Do you have children's ministry experience?	knockout_question
+none	What is your age verification system experience?	knockout_question
+none	Do you have any disability or workers' compensation claims experience?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): children years of age, disability affecting, and the sweep.
+generic.knockout.children	Do you have children under 18 years of age?	knockout_question
+generic.knockout.children	Do you have any children under 18 years of age?	knockout_question
+generic.knockout.children	Do you have kids under 18 years of age?	knockout_question
+generic.knockout.children	Do you have any kids under 18 years of age?	knockout_question
+none	Do you have children under eighteen years of age enrolled in your program?	knockout_question
+generic.knockout.disability	Do you have a disability affecting your mobility?	knockout_question
+generic.knockout.disability	Do you have any disability affecting your mobility?	knockout_question
+generic.knockout.disability	Do you have any disabilities affecting your mobility?	knockout_question
+generic.knockout.sex	Are you a woman applicant?	knockout_question
+generic.knockout.sex	Are you a woman candidate?	knockout_question
+generic.knockout.age	What is your age group?	knockout_question
+generic.knockout.age	What's your age group?	knockout_question
+generic.knockout.race	What is your race or ethnic background?	knockout_question
+generic.knockout.race	What's your race or ethnic background?	knockout_question
+none	Are you Christian or Islamic studies faculty with experience supervising graduate research?	knockout_question
+# Board bound continuations (closed word list): disability that/of, children yes, parent of, age under.
+generic.knockout.disability	Do you have a disability or medical condition that would limit your ability to do this job?	knockout_question
+generic.knockout.disability	Do you have a disability of any kind?	knockout_question
+generic.knockout.children	Do you have children (Yes/No)?	knockout_question
+generic.knockout.children	Do you have children, yes or no?	knockout_question
+generic.knockout.children	Are you a parent of two?	knockout_question
+generic.knockout.age	Is your age under 35?	knockout_question
+none	Are you a parent raising two boys?	knockout_question

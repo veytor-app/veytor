@@ -61,6 +61,7 @@ request_values! {
     RequestedBy {
         Candidate => "candidate",
         Staff => "staff",
+        System => "system",
     }
 }
 
@@ -80,6 +81,7 @@ impl RequestKind {
 }
 
 /// A stored request. The message and response may contain personal data.
+#[derive(Clone)]
 pub struct PrivacyRequest {
     pub id: Uuid,
     pub business_unit_id: BusinessUnitId,

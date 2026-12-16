@@ -3,10 +3,13 @@
 //!
 //! Each pack's directory holds, compiled in with `include_str!`:
 //!
-//! - `job_rules.tsv`: `rule_id`, `severity`, `category`, `legal_reference`, one rule per line;
-//! - `job_phrases.<language>.tsv`: `rule_id`, `phrase`, one phrase per line;
-//! - `job_vectors.<language>.tsv`: `expected` (a `rule_id`, or `none`), `text`: the test
-//!   vectors, which never change `rules_version`.
+//! - `job_rules.tsv`: `rule_id`, `severity`, `category`, `legal_reference`, and an optional
+//!   `scope` (`all` or `knockout_question`; absent or empty is `all`), one rule per line;
+//! - `job_phrases.<language>.tsv`: `rule_id`, `phrase`, one phrase per line; a phrase takes the
+//!   scope of its rule;
+//! - `job_vectors.<language>.tsv`: `expected` (a `rule_id`, or `none`), `text`, and an optional
+//!   `field` (`text` or `knockout_question`; absent or empty is `text`): the test vectors, which
+//!   never change `rules_version`.
 //!
 //! Lines starting with `#` are comments; every file starts with one naming its source and date.
 //! The `generic` pack's rules are the baseline every pack includes. The rules themselves, and any
@@ -19,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use super::{CountryPack, PackId};
 use crate::jobs::JobLanguage;
-use crate::jobs::guardrail::matcher::{self, MATCHER_VERSION, PhraseToken};
+use crate::jobs::guardrail::matcher::{self, MATCHER_VERSION, MIXED_SCRIPT_WILDCARD, PhraseToken};
 
 /// The text of one committed file of a pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,11 +60,11 @@ impl JobRuleFiles {
 }
 
 macro_rules! closed_set {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal,)* }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal,)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum $name {
-            $($variant,)*
+            $($(#[$vmeta])* $variant,)*
         }
 
         impl $name {
@@ -114,6 +117,55 @@ closed_set! {
     }
 }
 
+closed_set! {
+    /// Which fields a rule checks (ADR 0005 §6).
+    RuleScope {
+        /// Every checked text, knockout questions included.
+        All = "all",
+        /// Only each knockout question's `question`: a knockout rule.
+        KnockoutQuestion = "knockout_question",
+    }
+}
+
+closed_set! {
+    /// How a test vector is checked (ADR 0005 §6).
+    VectorField {
+        /// As free text, such as a description.
+        Text = "text",
+        /// As the `question` of a knockout question of an otherwise empty job.
+        KnockoutQuestion = "knockout_question",
+    }
+}
+
+/// The kind of a checked field of a job: what decides which rules run on it (ADR 0005 §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    /// The title, the description, a criterion, the city.
+    Text,
+    /// A knockout question's `question`.
+    KnockoutQuestion,
+}
+
+impl RuleScope {
+    /// Whether a rule of this scope runs on a field of `kind`.
+    pub fn applies_to(self, kind: FieldKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::KnockoutQuestion => kind == FieldKind::KnockoutQuestion,
+        }
+    }
+}
+
+impl VectorField {
+    /// The kind of field the vector is checked as.
+    pub fn kind(self) -> FieldKind {
+        match self {
+            Self::Text => FieldKind::Text,
+            Self::KnockoutQuestion => FieldKind::KnockoutQuestion,
+        }
+    }
+}
+
 /// One rule of a pack's `job_rules.tsv`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobRule {
@@ -123,13 +175,16 @@ pub struct JobRule {
     pub category: RuleCategory,
     /// The law the rule follows, such as `ADEA, 29 U.S.C. § 623(e)`.
     pub legal_reference: &'static str,
+    /// The fields the rule checks.
+    pub scope: RuleScope,
 }
 
 /// One phrase of a pack, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phrase {
     pub rule_id: &'static str,
-    /// At least one token, and at least one of them a word.
+    /// At least one token, at least one of them a word, and a `{end}` token (ADR 0005 §7)
+    /// only as the last token.
     pub tokens: Vec<PhraseToken>,
 }
 
@@ -140,6 +195,8 @@ pub struct Vector {
     pub expected: Option<&'static str>,
     /// The text, with its escapes resolved ([`unescape_vector`]).
     pub text: String,
+    /// How the text is checked.
+    pub field: VectorField,
 }
 
 /// A pack's phrases in one language, indexed by their first token.
@@ -172,8 +229,10 @@ impl PackJobRules {
     }
 
     /// The phrases in `language` whose first token may match `word`: those that start with it,
-    /// and, when `{number}` matches `word` ([`PhraseToken::Number`]), those that start with
-    /// `{number}`. In file order.
+    /// those whose first word agrees with it on every letter but where it holds
+    /// [`MIXED_SCRIPT_WILDCARD`] (the same length, and every other letter equal), and, when
+    /// `{number}` matches `word` ([`PhraseToken::Number`]), those that start with `{number}`.
+    /// In file order.
     pub fn phrases_starting_with<'a>(
         &'a self,
         language: JobLanguage,
@@ -182,10 +241,23 @@ impl PackJobRules {
         let mut indices: Vec<usize> = Vec::new();
         if let Some(l) = self.language(language) {
             indices.extend(l.by_first_word.get(word).into_iter().flatten());
+            if word.contains(MIXED_SCRIPT_WILDCARD) {
+                for (first, candidates) in &l.by_first_word {
+                    if first.chars().count() == word.chars().count()
+                        && first
+                            .chars()
+                            .zip(word.chars())
+                            .all(|(want, got)| want == got || got == MIXED_SCRIPT_WILDCARD)
+                    {
+                        indices.extend(candidates);
+                    }
+                }
+            }
             if PhraseToken::Number.matches(word) {
                 indices.extend(&l.number_first);
             }
             indices.sort_unstable();
+            indices.dedup();
         }
         indices
             .into_iter()
@@ -209,9 +281,10 @@ pub(crate) fn data_lines(file: RuleFile) -> impl Iterator<Item = Vec<&'static st
 /// Parses `files` of `pack`. `baseline` is the generic pack's rules, which a phrase of another
 /// pack may also name; `None` when parsing the baseline itself. Panics on a malformed file: a
 /// line with the wrong number of columns, a duplicate `rule_id` (also across the pack and the
-/// baseline), an unknown severity or category, an empty legal reference, a phrase whose
-/// `rule_id` is in neither the pack nor the baseline, a phrase without a word, a file that does
-/// not start with a header comment, or a language listed twice. The unit tests parse every pack,
+/// baseline), an unknown severity, category or scope, an empty legal reference, a phrase whose
+/// `rule_id` is in neither the pack nor the baseline, a phrase without a word, a phrase whose
+/// `{end}` is not its last token, appears twice, or is its only token, a file that does not
+/// start with a header comment, or a language listed twice. The unit tests parse every pack,
 /// so a broken file cannot pass the gate.
 pub fn parse(pack: PackId, files: &JobRuleFiles, baseline: Option<&PackJobRules>) -> PackJobRules {
     for file in std::iter::once(&files.rules)
@@ -228,8 +301,14 @@ pub fn parse(pack: PackId, files: &JobRuleFiles, baseline: Option<&PackJobRules>
     let mut ids = BTreeSet::new();
     let rules: Vec<JobRule> = data_lines(files.rules)
         .map(|columns| {
-            let [id, severity, category, legal_reference] = columns[..] else {
-                panic!("{pack}/{}: malformed line {columns:?}", files.rules.name);
+            let (id, severity, category, legal_reference, scope) = match columns[..] {
+                [id, severity, category, legal_reference] => {
+                    (id, severity, category, legal_reference, "")
+                }
+                [id, severity, category, legal_reference, scope] => {
+                    (id, severity, category, legal_reference, scope)
+                }
+                _ => panic!("{pack}/{}: malformed line {columns:?}", files.rules.name),
             };
             assert!(
                 is_rule_id(id),
@@ -257,6 +336,9 @@ pub fn parse(pack: PackId, files: &JobRuleFiles, baseline: Option<&PackJobRules>
                     );
                     legal_reference
                 },
+                scope: optional_column(scope, RuleScope::All, RuleScope::parse).unwrap_or_else(
+                    || panic!("{pack}/{}: unknown scope in {id}", files.rules.name),
+                ),
             }
         })
         .collect();
@@ -280,6 +362,26 @@ pub fn parse(pack: PackId, files: &JobRuleFiles, baseline: Option<&PackJobRules>
                     file.name
                 );
                 let tokens = matcher::phrase_tokens(phrase);
+                // ADR 0005 section 7: `{end}` is the last token, at most once, and never alone.
+                let ends = tokens
+                    .iter()
+                    .filter(|t| matches!(t, PhraseToken::End))
+                    .count();
+                assert!(
+                    !(tokens.len() == 1 && ends == 1),
+                    "{pack}/{}: a phrase of {rule_id} has {{end}}, and it is the only token",
+                    file.name
+                );
+                assert!(
+                    ends <= 1,
+                    "{pack}/{}: a phrase of {rule_id} uses {{end}} twice",
+                    file.name
+                );
+                assert!(
+                    ends == 0 || matches!(tokens.last(), Some(PhraseToken::End)),
+                    "{pack}/{}: a phrase of {rule_id} has {{end}} that is not the last token",
+                    file.name
+                );
                 assert!(
                     tokens.iter().any(|t| matches!(t, PhraseToken::Word(_))),
                     "{pack}/{}: a phrase of {rule_id} has no word",
@@ -296,6 +398,8 @@ pub fn parse(pack: PackId, files: &JobRuleFiles, baseline: Option<&PackJobRules>
                     by_first_word.entry(word.clone()).or_default().push(index)
                 }
                 PhraseToken::Number => number_first.push(index),
+                // The loader above refuses a phrase that starts with `{end}`.
+                PhraseToken::End => {}
             }
         }
         phrases.push(LanguagePhrases {
@@ -352,9 +456,19 @@ pub fn unescape_vector(text: &str) -> String {
     out
 }
 
+/// The value of an optional column: `default` when it is empty, the parsed value otherwise, or
+/// `None` when it names no value.
+fn optional_column<T>(value: &str, default: T, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
+    if value.is_empty() {
+        Some(default)
+    } else {
+        parse(value)
+    }
+}
+
 /// The vectors of `files` in `language`; empty when the pack has none. Panics on a malformed
-/// line, a bad escape ([`unescape_vector`]), or an expected rule that is in neither the pack nor
-/// the baseline.
+/// line, a bad escape ([`unescape_vector`]), an unknown field, or an expected rule that is in
+/// neither the pack nor the baseline.
 pub fn vectors(
     files: &JobRuleFiles,
     language: JobLanguage,
@@ -366,9 +480,13 @@ pub fn vectors(
     };
     data_lines(file)
         .map(|columns| {
-            let [expected, text] = columns[..] else {
-                panic!("{}/{}: malformed line {columns:?}", rules.pack, file.name);
+            let (expected, text, field) = match columns[..] {
+                [expected, text] => (expected, text, ""),
+                [expected, text, field] => (expected, text, field),
+                _ => panic!("{}/{}: malformed line {columns:?}", rules.pack, file.name),
             };
+            let field = optional_column(field, VectorField::Text, VectorField::parse)
+                .unwrap_or_else(|| panic!("{}/{}: unknown field {field:?}", rules.pack, file.name));
             let expected = (expected != "none").then_some(expected);
             if let Some(id) = expected {
                 assert!(
@@ -381,6 +499,7 @@ pub fn vectors(
             Vector {
                 expected,
                 text: unescape_vector(text),
+                field,
             }
         })
         .collect()

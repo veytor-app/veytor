@@ -351,7 +351,7 @@ async fn ac13_a_dropped_prefix_leaves_no_version_behind() {
 
 /// Set in the child process of
 /// [`two_processes_with_live_prefixes_never_erase_each_others_objects`].
-const CHILD_ROLE: &str = "TALVORO_S3_PREFIX_CHILD";
+const CHILD_ROLE: &str = "VEYTOR_S3_PREFIX_CHILD";
 /// The line on which the child names its prefix.
 const CHILD_PREFIX: &str = "child prefix: ";
 

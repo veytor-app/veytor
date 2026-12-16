@@ -50,10 +50,18 @@ const FIND: &str = concat!(
 const INSERT: &str = "INSERT INTO privacy_requests (
     organization_id, business_unit_id, candidate_id, id, kind, status, ai_audit_entry_id,
     message, resolution, response, resolved_by, requested_by, created_at, due_at, completed_at,
-    execute_after
+    execute_after, client_request_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
-    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000))";
+    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17)";
+
+const FIND_BY_KEY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    " FROM privacy_requests
+      WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+        AND client_request_id = $4"
+);
 
 const EVALUATION_EXISTS: &str = "SELECT EXISTS (
     SELECT 1 FROM ai_scoring_audit_logs
@@ -151,6 +159,36 @@ pub async fn find(
 }
 
 pub async fn insert(tx: &mut TenantTx, request: &PrivacyRequest) -> Result<(), DbError> {
+    insert_keyed(tx, request, None).await
+}
+
+/// The candidate's request stored under `key`, if any. Keys are scoped to the candidate.
+pub async fn find_by_key(
+    tx: &mut TenantTx,
+    business_unit_id: BusinessUnitId,
+    candidate_id: CandidateId,
+    key: Uuid,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    super::record_query(FIND_BY_KEY);
+    sqlx::query(FIND_BY_KEY)
+        .bind(tx.organization_id().as_uuid())
+        .bind(business_unit_id.as_uuid())
+        .bind(candidate_id.as_uuid())
+        .bind(key)
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// Inserts the request, recording the client's idempotency `key` when there is one. The caller
+/// holds the candidate lock and has checked [`find_by_key`], so the key's unique index is a
+/// backstop, not the mechanism.
+pub async fn insert_keyed(
+    tx: &mut TenantTx,
+    request: &PrivacyRequest,
+    key: Option<Uuid>,
+) -> Result<(), DbError> {
     super::record_query(INSERT);
     sqlx::query(INSERT)
         .bind(tx.organization_id().as_uuid())
@@ -169,6 +207,7 @@ pub async fn insert(tx: &mut TenantTx, request: &PrivacyRequest) -> Result<(), D
         .bind(micros(request.due_at))
         .bind(request.completed_at.map(micros))
         .bind(request.execute_after.map(micros))
+        .bind(key)
         .execute(tx.conn())
         .await?;
     Ok(())
@@ -229,4 +268,74 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// The candidate's erasure request, if there is one: at most one exists per candidate, so a
+/// repeated erasure finds the first one's receipt. The caller holds the candidate's row.
+pub(crate) async fn erasure_request(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const ERASURE: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM privacy_requests
+          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+            AND kind = 'erasure'"
+    );
+    sqlx::query(&tenant_sql(ERASURE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// Whether the candidate's erasure is `scheduled`: a legal hold delays it, and until it runs the
+/// candidate can grant no consent and no AI processing happens (consent and privacy spec §7.6).
+/// The caller holds the candidate's row, so a scheduling erasure cannot slip in between.
+pub(crate) async fn erasure_scheduled(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<bool, DbError> {
+    const SCHEDULED: &str = "SELECT EXISTS (
+        SELECT 1 FROM privacy_requests
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+          AND kind = 'erasure' AND status = 'scheduled')";
+    Ok(sqlx::query_scalar(&tenant_sql(SCHEDULED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// Marks a scheduled erasure completed at `now`. The caller holds the candidate's row.
+pub(crate) async fn complete_erasure(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const COMPLETE: &str = concat!(
+        "UPDATE privacy_requests
+         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND kind = 'erasure' AND status = 'scheduled'
+         RETURNING ",
+        columns!()
+    );
+    sqlx::query(&tenant_sql(COMPLETE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(micros(now))
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
 }

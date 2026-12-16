@@ -129,21 +129,27 @@ fn a_us_unit_with_an_eu_resident_candidate_keeps_365_days() {
     let profile = effective_profile(code("US"), Some(code("DE")));
     assert_eq!(profile.pack.as_str(), "us");
     assert_eq!(profile.legal_hold_days, 365);
-    assert_eq!(retention_days(&profile), 365);
+    assert_eq!(retention_days(&profile, None), 365);
     let last_activity: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
     assert_eq!(
-        retention_until(last_activity, retention_days(&profile)),
+        retention_until(last_activity, retention_days(&profile, None)),
         "2027-12-01T10:00:00Z".parse::<Timestamp>().unwrap()
     );
-    assert_eq!(retention_days(&effective_profile(code("US"), None)), 365);
-    assert_eq!(retention_days(&effective_profile(code("DE"), None)), 180);
     assert_eq!(
-        retention_days(&effective_profile(code("BR"), Some(code("FR")))),
+        retention_days(&effective_profile(code("US"), None), None),
+        365
+    );
+    assert_eq!(
+        retention_days(&effective_profile(code("DE"), None), None),
+        180
+    );
+    assert_eq!(
+        retention_days(&effective_profile(code("BR"), Some(code("FR"))), None),
         180
     );
     // An EU unit with a US-resident candidate: the US hold and minimum apply too.
     assert_eq!(
-        retention_days(&effective_profile(code("DE"), Some(code("US")))),
+        retention_days(&effective_profile(code("DE"), Some(code("US"))), None),
         365
     );
 }
@@ -199,7 +205,7 @@ proptest! {
     ) {
         let profile = effective_profile(unit, candidate);
         let own = CountryPackRegistry::privacy_profile(unit);
-        let days = retention_days(&profile);
+        let days = retention_days(&profile, None);
         prop_assert_eq!(profile.pack, own.pack);
         let mut inputs = vec![own];
         inputs.extend(candidate.map(CountryPackRegistry::privacy_profile));

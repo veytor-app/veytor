@@ -1,6 +1,6 @@
 //! The command-line entry shared by both binaries (ADR 0003 §5).
 //!
-//! The Community binary `ats-api` and the Enterprise binary `talvoro-ee` both call [`main`] with
+//! The Community binary `ats-api` and the Enterprise binary `veytor-ee` both call [`main`] with
 //! their [`Extensions`]; the commands, configuration, and database are the same.
 //!
 //! - `serve` (also with no command): serves the API.
@@ -59,7 +59,7 @@ pub fn main(extensions: Extensions) -> ExitCode {
     }
 }
 
-/// The running binary's name (`ats-api` or `talvoro-ee`), which prefixes every message.
+/// The running binary's name (`ats-api` or `veytor-ee`), which prefixes every message.
 fn program() -> String {
     std::env::args_os()
         .next()

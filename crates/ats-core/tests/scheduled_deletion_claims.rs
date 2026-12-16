@@ -1,0 +1,479 @@
+//! One deleter per object (offers and onboarding spec §7.17): the due runner and an erasure's
+//! job claim both the intent and the key. A worker skips intents held by another worker or
+//! already consumed, so a replacement at a reused key waits for that key's later intent.
+//!
+//! Each test forces the interleaving with a store that holds one worker inside a deletion until
+//! the test releases it; nothing waits on time.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ats_core::ai::ManualClock;
+use ats_core::auth::OrgRole;
+use ats_core::db;
+use ats_core::ids::OrganizationId;
+use ats_core::privacy::jobs::{self, DeleteDueObjects, DeleteObjects};
+use ats_core::repo::object_deletions::{self, DeletionReason, Due, DueClock, NewDeletion};
+use ats_core::secret::Secret;
+use ats_core::storage::{
+    BoxFuture, ContentKind, ErasureReceipt, LocalFsObjectStore, ObjectContent, ObjectKey,
+    ObjectStore, SignedUrl, StorageError, StoredObject,
+};
+use ats_core::testing::erasure::pdf_with;
+use ats_core::testing::{self, TestDatabase};
+use jiff::{SignedDuration, Timestamp};
+use sqlx::PgPool;
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+const T0: &str = "2026-03-02T09:00:00Z";
+
+fn minutes(n: i64) -> Timestamp {
+    T0.parse::<Timestamp>().unwrap() + SignedDuration::from_mins(n)
+}
+
+fn at(n: i64) -> DueClock {
+    DueClock::Injected(Arc::new(ManualClock::new(minutes(n))))
+}
+
+async fn migrated() -> (TestDatabase, PgPool) {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    (test_db, pool)
+}
+
+fn key(org: OrganizationId) -> ObjectKey {
+    ObjectKey::for_organization(org.as_uuid(), "documents", &Uuid::new_v4().to_string()).unwrap()
+}
+
+/// Queues `deletion` as written at `written` minutes after T0.
+async fn schedule(pool: &PgPool, org: OrganizationId, deletion: NewDeletion<'_>, written: i64) {
+    let mut tx = testing::tenant_tx(pool, org).await;
+    object_deletions::schedule(&mut tx, &deletion, minutes(written))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn intent(key: &ObjectKey, due: Due, request: Option<Uuid>) -> NewDeletion<'_> {
+    NewDeletion {
+        object_key: key,
+        reason: if request.is_some() {
+            DeletionReason::Erasure
+        } else {
+            DeletionReason::Superseded
+        },
+        erasure_request_id: request,
+        due,
+    }
+}
+
+/// The remaining rows of `org`: each key and due time, oldest first.
+async fn rows_of(pool: &PgPool, org: OrganizationId) -> Vec<(String, Timestamp)> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT object_key, (extract(epoch FROM due_at) * 1000000)::bigint
+         FROM object_deletions WHERE organization_id = $1 ORDER BY due_at, object_key",
+    )
+    .bind(org.as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows.into_iter()
+        .map(|(key, at)| (key, Timestamp::from_microsecond(at).unwrap()))
+        .collect()
+}
+
+/// A completed erasure request of a new candidate.
+async fn erasure_request(pool: &PgPool, org: OrganizationId) -> Uuid {
+    let unit = testing::create_business_unit(pool, org, "claims").await;
+    let owner = testing::insert_user(pool, org, "owner@claims.example", OrgRole::Owner, None).await;
+    let candidate = testing::insert_candidate(
+        pool,
+        org,
+        unit,
+        owner,
+        "Erased",
+        "erased@claims.example",
+        minutes(-60),
+    )
+    .await;
+    let id = Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO privacy_requests (id, organization_id, business_unit_id, candidate_id, kind,
+             status, requested_by, due_at, created_at, completed_at)
+         VALUES ($1, $2, $3, $4, 'erasure', 'completed', 'staff', to_timestamp($5::float8 / 1e6),
+             to_timestamp($5::float8 / 1e6), to_timestamp($5::float8 / 1e6))",
+    )
+    .bind(id)
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(minutes(-2).as_microsecond())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+/// Where a held deletion stands: the store tells the test when a worker entered the deletion,
+/// and the worker goes on when the test releases it.
+#[derive(Debug)]
+struct Hold {
+    key: ObjectKey,
+    entered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+}
+
+/// An object store that passes every call to `inner`, and holds the first deletion of one key
+/// until the test releases it.
+#[derive(Debug)]
+struct HoldingStore {
+    inner: Arc<dyn ObjectStore>,
+    hold: Mutex<Option<Hold>>,
+}
+
+impl HoldingStore {
+    fn new(root: &std::path::Path) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::new(LocalFsObjectStore::new(
+                root.to_path_buf(),
+                Secret::new(vec![7; 32]),
+                1024 * 1024,
+                Arc::new(ManualClock::new(minutes(0))),
+            )),
+            hold: Mutex::new(None),
+        })
+    }
+
+    /// Holds the next deletion of `key`. The first receiver resolves once a worker is inside it;
+    /// sending on the returned sender lets that worker go on.
+    fn hold_deletion_of(&self, key: &ObjectKey) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, on_entry) = oneshot::channel();
+        let (release, on_release) = oneshot::channel();
+        *self.hold.lock().unwrap() = Some(Hold {
+            key: key.clone(),
+            entered,
+            release: on_release,
+        });
+        (on_entry, release)
+    }
+
+    async fn bytes(&self, key: &ObjectKey) -> Result<Vec<u8>, StorageError> {
+        self.inner.get(key).await.map(|content| content.bytes)
+    }
+}
+
+impl ObjectStore for HoldingStore {
+    fn put<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        bytes: &'a [u8],
+        declared: ContentKind,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        self.inner.put(key, bytes, declared)
+    }
+
+    fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        self.inner.get(key)
+    }
+
+    fn head<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        self.inner.head(key)
+    }
+
+    fn signed_download_url<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<SignedUrl, StorageError>> {
+        self.inner.signed_download_url(key, ttl)
+    }
+
+    fn delete_permanently<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+    ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
+        Box::pin(async move {
+            let held = {
+                let mut hold = self.hold.lock().unwrap();
+                match hold.as_ref() {
+                    Some(held) if &held.key == key => hold.take(),
+                    _ => None,
+                }
+            };
+            if let Some(held) = held {
+                held.entered.send(()).unwrap();
+                held.release.await.unwrap();
+            }
+            self.inner.delete_permanently(key).await
+        })
+    }
+
+    fn check_ready(&self) -> BoxFuture<'_, Result<(), StorageError>> {
+        self.inner.check_ready()
+    }
+}
+
+/// Puts a document at `key` that says `text`.
+async fn put(store: &HoldingStore, key: &ObjectKey, text: &str) {
+    store
+        .put(key, &pdf_with(text), ContentKind::Pdf)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_stale_due_run_never_deletes_a_replacement_before_its_own_intent_is_due() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "stale-due-run").await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let (first, shared) = (key(org), key(org));
+    put(&store, &first, "first").await;
+    put(&store, &shared, "original").await;
+    // `first` comes first in every run; `shared` has two intents, now and 30 minutes later.
+    for (object, due) in [(&first, -1), (&shared, 0), (&shared, 30)] {
+        schedule(&pool, org, intent(object, Due::At(minutes(due)), None), -10).await;
+    }
+    let input = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+
+    // The second run reads both due rows, then stops inside the deletion of `first`.
+    let (entered, release) = store.hold_deletion_of(&first);
+    let second = tokio::spawn({
+        let (pool, store) = (pool.clone(), store.clone());
+        async move { jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), input).await }
+    });
+    entered.await.unwrap();
+
+    // Meanwhile the first run skips `first`, which the second run holds, and deletes `shared`
+    // and its due row.
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), input).await,
+        Ok(1)
+    );
+    assert!(matches!(
+        store.bytes(&shared).await,
+        Err(StorageError::NotFound)
+    ));
+
+    // A replacement is written at the reused key, before its later intent is due.
+    put(&store, &shared, "replacement").await;
+
+    // The second run goes on from its stale read: it deletes `first` and skips the row of
+    // `shared` that is already gone, so the replacement stays.
+    release.send(()).unwrap();
+    assert_eq!(second.await.unwrap(), Ok(1));
+    assert!(matches!(
+        store.bytes(&first).await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("replacement"));
+    assert_eq!(
+        rows_of(&pool, org).await,
+        vec![(shared.as_str().to_owned(), minutes(30))]
+    );
+
+    // At the later due time the replacement goes, and no row remains.
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(30), input).await,
+        Ok(1)
+    );
+    assert!(matches!(
+        store.bytes(&shared).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(rows_of(&pool, org).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_due_run_settles_same_deadline_rows_before_a_stale_erasure_job_resumes() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "stale-erasure").await;
+    let request = erasure_request(&pool, org).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let (first, shared) = (key(org), key(org));
+    put(&store, &first, "first").await;
+    put(&store, &shared, "original").await;
+    // The erasure queued both objects at once. One standalone intent shares the deadline
+    // for `shared` and sorts before its linked row. Another is due 30 minutes later.
+    schedule(&pool, org, intent(&first, Due::AtOnce, Some(request)), -1).await;
+    schedule(&pool, org, intent(&shared, Due::AtOnce, Some(request)), 0).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(0)), None), -1).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(30)), None), 0).await;
+
+    // The erasure's job reads both of its rows, then stops inside the deletion of `first`.
+    let (entered, release) = store.hold_deletion_of(&first);
+    let erasure_job = tokio::spawn({
+        let (pool, store) = (pool.clone(), store.clone());
+        async move {
+            jobs::delete_objects(
+                &pool,
+                Some(store.as_ref()),
+                DeleteObjects {
+                    organization_id: org.as_uuid(),
+                    erasure_request_id: request,
+                },
+            )
+            .await
+        }
+    });
+    entered.await.unwrap();
+
+    // The due run skips `first`, which the erasure's job holds, and deletes `shared`.
+    let input = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), input).await,
+        Ok(1)
+    );
+    put(&store, &shared, "replacement").await;
+
+    // The erasure's job goes on: `first` goes, the replacement stays.
+    release.send(()).unwrap();
+    assert_eq!(erasure_job.await.unwrap(), Ok(1));
+    assert!(matches!(
+        store.bytes(&first).await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("replacement"));
+    assert_eq!(
+        rows_of(&pool, org).await,
+        vec![(shared.as_str().to_owned(), minutes(30))]
+    );
+
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(30), input).await,
+        Ok(1)
+    );
+    assert!(matches!(
+        store.bytes(&shared).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(rows_of(&pool, org).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_erasure_job_serializes_the_key_and_settles_only_its_deadline() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "shared-key").await;
+    let request = erasure_request(&pool, org).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let shared = key(org);
+    put(&store, &shared, "original").await;
+    schedule(&pool, org, intent(&shared, Due::AtOnce, Some(request)), 0).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(0)), None), 0).await;
+    schedule(&pool, org, intent(&shared, Due::At(minutes(1)), None), 0).await;
+
+    let (entered, release) = store.hold_deletion_of(&shared);
+    let erasure_job = tokio::spawn({
+        let (pool, store) = (pool.clone(), store.clone());
+        async move {
+            jobs::delete_objects(
+                &pool,
+                Some(store.as_ref()),
+                DeleteObjects {
+                    organization_id: org.as_uuid(),
+                    erasure_request_id: request,
+                },
+            )
+            .await
+        }
+    });
+    entered.await.unwrap();
+
+    let due_input = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), due_input).await,
+        Ok(0)
+    );
+    assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("original"));
+    assert_eq!(rows_of(&pool, org).await.len(), 3);
+
+    release.send(()).unwrap();
+    assert_eq!(erasure_job.await.unwrap(), Ok(1));
+    put(&store, &shared, "replacement").await;
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(0), due_input).await,
+        Ok(0)
+    );
+    assert_eq!(store.bytes(&shared).await.unwrap(), pdf_with("replacement"));
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), due_input).await,
+        Ok(1)
+    );
+    assert!(matches!(
+        store.bytes(&shared).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(rows_of(&pool, org).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_due_run_progresses_past_a_full_page_of_held_rows() {
+    let (_db, pool) = migrated().await;
+    let (org, _) = testing::create_organization(&pool, "held-page").await;
+    let root = tempfile::tempdir().unwrap();
+    let store = HoldingStore::new(root.path());
+    let later = key(org);
+    put(&store, &later, "later").await;
+    for _ in 0..jobs::DUE_DELETION_BATCH {
+        schedule(&pool, org, intent(&key(org), Due::At(minutes(0)), None), 0).await;
+    }
+    schedule(&pool, org, intent(&later, Due::At(minutes(1)), None), 0).await;
+
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let locked: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM object_deletions WHERE organization_id = $1 AND object_key <> $2
+         FOR UPDATE",
+    )
+    .bind(org.as_uuid())
+    .bind(later.as_str())
+    .fetch_all(&mut *held)
+    .await
+    .unwrap();
+    assert_eq!(locked.len(), jobs::DUE_DELETION_BATCH as usize);
+
+    let input = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), input).await,
+        Ok(1)
+    );
+    assert!(matches!(
+        store.bytes(&later).await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(rows_of(&pool, org).await.len(), locked.len());
+
+    held.rollback().await.unwrap();
+    assert_eq!(
+        jobs::delete_due_objects(&pool, Some(store.as_ref()), &at(1), input).await,
+        Ok(jobs::DUE_DELETION_BATCH as u64)
+    );
+    assert!(rows_of(&pool, org).await.is_empty());
+}

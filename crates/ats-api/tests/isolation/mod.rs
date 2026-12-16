@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 pub mod operations;
+pub mod switches;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
