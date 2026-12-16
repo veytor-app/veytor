@@ -1,7 +1,7 @@
 /**
  * The two API editions a local E2E run starts (`playwright.config.ts`). The Community Edition API
  * serves the app on `WEB_PORT`, and almost every scenario runs against it. The Enterprise Edition
- * API (`talvoro-ee`, ADR 0003 §5) serves a second copy of the app on `WEB_PORT + 100`, for the
+ * API (`veytor-ee`, ADR 0003 §5) serves a second copy of the app on `WEB_PORT + 100`, for the
  * scenarios that need an Enterprise extension, such as candidate PII masking for a client reviewer
  * (consent, privacy, and AI audit spec §9 S9 AC 4).
  *

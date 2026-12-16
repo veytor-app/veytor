@@ -55,6 +55,8 @@ async fn variant(Path(name): Path<String>) -> Result<(), ApiError> {
         },
         "candidate-anonymized" => ApiError::CandidateAnonymized,
         "notice-changed" => ApiError::NoticeChanged,
+        "erasure-scheduled" => ApiError::ErasureScheduled,
+        "recent-sign-in-required" => ApiError::RecentSignInRequired,
         "job-state-conflict" => ApiError::JobStateConflict {
             status: ats_core::jobs::JobStatus::Open,
         },
@@ -108,6 +110,8 @@ async fn every_api_error_variant_has_its_documented_type_title_and_status() {
         ("conflict", "Conflict", 409),
         ("candidate-anonymized", "Candidate Anonymized", 410),
         ("notice-changed", "Notice Changed", 409),
+        ("erasure-scheduled", "Erasure Scheduled", 409),
+        ("recent-sign-in-required", "Recent Sign-In Required", 403),
         ("job-state-conflict", "Job State Conflict", 409),
         ("rate-limited", "Rate Limited", 429),
         ("budget-exhausted", "Budget Exhausted", 429),

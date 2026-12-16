@@ -8,7 +8,7 @@
 
 The recruiter app in `frontend/` is bootstrapped from a TanStack Start template. TanStack Start can run as a full-stack framework with a Node.js server (server-side rendering, server functions) or in SPA mode, where the build prerenders one HTML shell and the browser renders every route.
 
-Talvoro's backend is the Rust API (`Axum`). Every piece of server logic, authorization, and tenant isolation lives there. A second server runtime for the UI would add a deployment unit, a second place for auth and data access, and a Node.js process to patch and monitor, for no product need: the app sits behind sign-in, so search-engine rendering does not apply.
+Veytor's backend is the Rust API (`Axum`). Every piece of server logic, authorization, and tenant isolation lives there. A second server runtime for the UI would add a deployment unit, a second place for auth and data access, and a Node.js process to patch and monitor, for no product need: the app sits behind sign-in, so search-engine rendering does not apply.
 
 ## Decision
 

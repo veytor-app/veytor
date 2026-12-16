@@ -30,7 +30,8 @@ mod us;
 
 pub use currencies::Currency;
 pub use job_rules::{
-    JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired, RuleCategory, Severity,
+    FieldKind, JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired,
+    RuleCategory, RuleScope, Severity, VectorField,
 };
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,

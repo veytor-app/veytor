@@ -10,3 +10,17 @@
 retries = 0
 # Run every test and report every failure, as `cargo test --no-fail-fast` would.
 fail-fast = false
+
+# Tests that start the job workers hold their idle notification listeners and scheduler locks
+# (`ats_workers::IDLE_CONNECTIONS`) on top of their own pool. Run them one at a time, so the
+# connections they hold together stay below the test database role's connection limit.
+[test-groups]
+job-workers = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = """
+binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
+| binary_id(ats-workers::purge_rate_windows) | binary_id(ats-workers::scheduled_deletions)
+| (binary_id(ats-api::startup) & test(=serving_runs_the_job_workers_and_stops_them_on_shutdown))
+"""
+test-group = "job-workers"

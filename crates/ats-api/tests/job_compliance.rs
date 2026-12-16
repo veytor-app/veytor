@@ -4,6 +4,9 @@
 //!   computed from the job's current content on every read; `GET
 //!   /v1/countries/{country_code}/job-profile` gains `pay_transparency` and `rules_version`.
 //! - AC 6: the pay and location findings of a job, through the API.
+//!
+//! ATS-003 S2b, AC 5: a knockout question about a protected characteristic blocks the job,
+//! whatever its disqualifying answer.
 
 mod common;
 
@@ -128,6 +131,11 @@ async fn every_job_response_carries_the_findings_of_its_current_content() {
             finding("/description", "us.citizenship.requirement", "warn"),
             finding(
                 "/knockout_questions/0/question",
+                "generic.knockout.age_bound",
+                "warn"
+            ),
+            finding(
+                "/knockout_questions/0/question",
                 "generic.age.range",
                 "warn"
             ),
@@ -159,7 +167,7 @@ async fn every_job_response_carries_the_findings_of_its_current_content() {
     assert_eq!(citizen["end"], 34);
     assert_eq!(citizen["excerpt"], "U.S. citizen");
     // A location finding has no offsets and no excerpt.
-    let location = compliance["findings"][3].as_object().unwrap();
+    let location = compliance["findings"][4].as_object().unwrap();
     assert_eq!(location["category"], "location");
     for absent in ["start", "end", "excerpt"] {
         assert!(!location.contains_key(absent), "{absent}");
@@ -184,6 +192,11 @@ async fn every_job_response_carries_the_findings_of_its_current_content() {
         findings(&edited),
         [
             finding("/description", "us.citizenship.requirement", "warn"),
+            finding(
+                "/knockout_questions/0/question",
+                "generic.knockout.age_bound",
+                "warn"
+            ),
             finding(
                 "/knockout_questions/0/question",
                 "generic.age.range",
@@ -402,4 +415,55 @@ async fn the_job_profile_states_pay_transparency_and_the_rules_version() {
         );
         assert_eq!(body["rules_version"], us["rules_version"], "{country}");
     }
+}
+
+/// S2b AC 5: a job whose knockout question is "Are you pregnant?" is blocking, with the finding
+/// at the question, on `GET .../jobs/{job_id}`, with `yes` and with `no` disqualifying.
+#[tokio::test]
+async fn a_knockout_question_about_pregnancy_blocks_with_either_answer() {
+    let org = Org::new().await;
+    let mut reports = Vec::new();
+    for answer in ["yes", "no"] {
+        let job = org
+            .create(json!({
+                "title": "Nurse",
+                "location_subdivision_code": "US-TX",
+                "knockout_questions": [
+                    { "question": "Are you pregnant?", "disqualifying_answer": answer }
+                ],
+            }))
+            .await;
+        let read = org.call(&org.owner, "GET", &org.job_uri(&job), None).await;
+        let compliance = &read["compliance"];
+        assert_eq!(compliance["blocking"], true, "{answer}");
+        assert_eq!(
+            compliance["findings"],
+            json!([{
+                "rule_id": "generic.knockout.pregnancy",
+                "severity": "block",
+                "category": "pregnancy_or_family",
+                "code": "compliance.generic.knockout.pregnancy",
+                "legal_reference": "ILO Convention No. 183 (2000), art. 9",
+                "pointer": "/knockout_questions/0/question",
+                "start": 0,
+                "end": 16,
+                "excerpt": "Are you pregnant",
+            }]),
+            "{answer}"
+        );
+        reports.push(compliance.clone());
+    }
+    assert_eq!(reports[0], reports[1]);
+
+    // The same words in the description are not a question to a candidate.
+    let job = org
+        .create(json!({
+            "title": "Nurse",
+            "location_subdivision_code": "US-TX",
+            "description": "Are you pregnant? Our clinic can help.",
+        }))
+        .await;
+    let read = org.call(&org.owner, "GET", &org.job_uri(&job), None).await;
+    assert_eq!(read["compliance"]["blocking"], false);
+    assert_eq!(read["compliance"]["findings"], json!([]));
 }

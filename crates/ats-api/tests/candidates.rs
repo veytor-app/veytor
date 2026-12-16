@@ -784,6 +784,7 @@ async fn unit_country_change(org: &Org, unit: BusinessUnitId, country: &str) -> 
         is_external_client: current.is_external_client,
         branding_config: current.branding_config,
         privacy_contact_email: current.privacy_contact_email,
+        retention_days: current.retention_days,
     })
     .unwrap();
     repo::business_units::update(&mut tx, unit, &valid)
@@ -793,7 +794,7 @@ async fn unit_country_change(org: &Org, unit: BusinessUnitId, country: &str) -> 
     repo::candidates::recompute_retention(
         &mut tx,
         unit,
-        candidates::retention_days_for(valid.country),
+        candidates::retention_days_for(valid.country, valid.retention_days),
     )
     .await
     .unwrap();
@@ -890,7 +891,7 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
     .unwrap();
     let now = common::start_time();
     let de = CountryCode::parse("DE").unwrap();
-    let days = candidates::retention_days_for(de)(valid.country);
+    let days = candidates::retention_days_for(de, None)(valid.country);
     repo::candidates::update(
         &mut held,
         org.de_unit,

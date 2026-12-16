@@ -1,9 +1,9 @@
 ---
 name: verify
-description: "Talvoro's mandatory verification gate. Run it on a committed feature branch before opening or updating a pull request. Runs the Rust and frontend checks plus headless Playwright E2E (en-US and pt-BR, Light/Dark, .webm proof) and writes artifacts/verification/<change-id>/proof-manifest.json."
+description: "Veytor's mandatory verification gate. Run it on a committed feature branch before opening or updating a pull request. Runs the Rust and frontend checks plus headless Playwright E2E (en-US and pt-BR, Light/Dark, .webm proof) and writes artifacts/verification/<change-id>/proof-manifest.json."
 ---
 
-# /verify: Talvoro verification gate
+# /verify: Veytor verification gate
 
 Usage: `/verify <change-id>`. The change ID is the issue number or the branch slug (for example `feat/candidate-table` -> `candidate-table`). Run it on the feature branch, on a committed HEAD.
 

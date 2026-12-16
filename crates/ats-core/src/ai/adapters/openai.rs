@@ -23,7 +23,7 @@ use crate::ai::provider::{
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 
 /// The name the JSON Schema is sent under. The provider requires one; it has no meaning.
-pub const SCHEMA_NAME: &str = "talvoro_response";
+pub const SCHEMA_NAME: &str = "veytor_response";
 
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatibleProvider {
@@ -113,7 +113,12 @@ impl LlmProvider for OpenAiCompatibleProvider {
             let url = format!("{}/chat/completions", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &completion_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &completion_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));
@@ -147,7 +152,12 @@ impl LlmProvider for OpenAiCompatibleProvider {
             let url = format!("{}/embeddings", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &embeddings_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &embeddings_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));

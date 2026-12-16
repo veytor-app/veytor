@@ -38,7 +38,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, BusinessUnitScope, Principal};
+use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -249,15 +249,11 @@ fn candidate_id(raw: &str) -> Result<CandidateId, ApiError> {
 }
 
 fn created_by(ctx: &AuthContext) -> CreatedBy {
-    match ctx.principal {
-        Principal::User { user_id, .. } => CreatedBy::User(user_id),
-    }
+    ctx.created_by()
 }
 
 fn actor(ctx: &AuthContext) -> Actor {
-    match ctx.principal {
-        Principal::User { user_id, .. } => Actor::User(user_id),
-    }
+    ctx.actor()
 }
 
 /// Writes one `audit_logs` row about `candidate` in `tx`, by the caller.
@@ -334,6 +330,7 @@ fn summary_of(
 /// effective profile of the unit's country and the candidate's country of residence (§6.3).
 fn retention_until(
     unit_country: &str,
+    unit_days: Option<u32>,
     candidate: &ValidCandidate,
     last_activity_at: jiff::Timestamp,
 ) -> Result<jiff::Timestamp, ApiError> {
@@ -342,7 +339,7 @@ fn retention_until(
     let profile = candidates::effective_profile(unit_country, candidate.country);
     Ok(candidates::retention_until(
         last_activity_at,
-        candidates::retention_days(&profile),
+        candidates::retention_days(&profile, unit_days),
     ))
 }
 
@@ -439,11 +436,11 @@ pub async fn create_candidate(
     // either committed first, so this reads the new country, or waits for this insert, so its
     // recompute of the unit's candidates sees this one. No candidate row is locked yet, so the
     // candidate-first lock order (spec §4) still holds.
-    let unit_country =
-        repo::business_units::country_code_for_share(&mut tx, scope.business_unit.id)
+    let (unit_country, unit_days) =
+        repo::business_units::retention_for_share(&mut tx, scope.business_unit.id)
             .await?
             .ok_or(ApiError::NotFound)?;
-    let retention_until = retention_until(&unit_country, &valid, now)?;
+    let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     let candidate = repo::candidates::create(
         &mut tx,
         scope.business_unit.id,
@@ -500,7 +497,7 @@ pub async fn create_candidate(
                         .privacy_contact_email
                         .clone()
                         .unwrap_or_else(|| portal_url.clone()),
-                    retention_days: candidates::retention_days(&profile),
+                    retention_days: candidates::retention_days(&profile, unit_days),
                     portal_url,
                 });
             Some(PrivacyNoticeEmail {
@@ -718,15 +715,20 @@ pub async fn update_candidate(
         let consents = summary_of(&summaries, current.id);
         return Ok(Json(body(&scope, &state, current, consents)));
     }
-    // The unit's country as of now, read without a lock: a change of the unit's country that
+    // The unit's country and retention setting as of now, read without a lock: a change of either that
     // locked this candidate first has committed by the time `get_for_update` returns, so this
     // reads the new country; one that comes later waits for this row and recomputes it after
     // this commit. Locking the unit here would deadlock with that change, which holds the unit
     // row and then waits for candidate rows.
-    let unit_country = repo::business_units::country_code(&mut tx, unit)
+    let controller = repo::business_units::get(&mut tx, unit)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let retention_until = retention_until(&unit_country, &valid, now)?;
+    let retention_until = retention_until(
+        &controller.country_code,
+        controller.retention_days,
+        &valid,
+        now,
+    )?;
     let candidate = repo::candidates::update(&mut tx, unit, id, &valid, now, retention_until)
         .await
         .map_err(write_error)?

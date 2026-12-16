@@ -131,7 +131,12 @@ impl LlmProvider for GeminiProvider {
             let url = Self::url(config, &request.model, "generateContent");
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &generate_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &generate_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));
@@ -176,7 +181,12 @@ impl LlmProvider for GeminiProvider {
             let url = Self::url(config, &request.model, "batchEmbedContents");
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &embeddings_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &embeddings_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));

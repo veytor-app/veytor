@@ -67,6 +67,76 @@ export function endSession(queryClient: QueryClient): void {
   queryClient.setQueryData<Session>(SESSION_QUERY_KEY, null);
 }
 
+/** Who a session belongs to: its organization and its user (or the API key a request used). */
+function identityOf(session: Session | undefined): string | null {
+  if (!session) {
+    return null;
+  }
+  return `${session.organization.id}:${session.user?.id ?? session.api_key?.id ?? ""}`;
+}
+
+let identityEpoch = 0;
+const identityListeners = new Set<() => void>();
+
+/**
+ * How many times the signed-in identity changed from one account to another in this app instance.
+ * A component that holds user data (a revealed key, a pending write) captures it when it mounts
+ * and treats a different value as "this is not my user's data any more".
+ */
+export function getIdentityEpoch(): number {
+  return identityEpoch;
+}
+
+/**
+ * Binds a cache write to the identity that started the request. Call it before the request; run
+ * each write that follows the `await` through the function it returns. When the signed-in
+ * identity changed meanwhile, the write is skipped: its answer belongs to the previous user and
+ * must not repopulate the cache the identity reset just cleared.
+ */
+export function bindToIdentity(): <T>(write: () => T) => T | undefined {
+  const epoch = identityEpoch;
+  return (write) => (identityEpoch === epoch ? write() : undefined);
+}
+
+/** Calls `listener` after each identity change, once the user-scoped cache is cleared. */
+export function subscribeIdentityEpoch(listener: () => void): () => void {
+  identityListeners.add(listener);
+  return () => identityListeners.delete(listener);
+}
+
+/**
+ * The signed-in identity can change without this tab seeing a `401`: a sign-out and a sign-in as
+ * another user happen in a second tab, and the first tab's next check of `GET /v1/me` answers for
+ * the new user. When the session query's answer moves from one signed-in identity to another,
+ * this resets every user-scoped query (their data is gone at once, and the active ones load again
+ * for the new user), clears the mutation cache, and advances the identity epoch so open dialogs
+ * close. Returns the unsubscribe function.
+ */
+export function watchSessionIdentity(queryClient: QueryClient): () => void {
+  let current = identityOf(queryClient.getQueryData<Session>(SESSION_QUERY_KEY));
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryKey[0] !== SESSION_QUERY_KEY[0]) {
+      return;
+    }
+    const data = event.query.state.data as Session | undefined;
+    if (data === undefined) {
+      return;
+    }
+    const next = identityOf(data);
+    const previous = current;
+    current = next;
+    if (previous === null || next === null || previous === next) {
+      return;
+    }
+    identityEpoch += 1;
+    queryClient.getMutationCache().clear();
+    void queryClient.resetQueries({ predicate: (query) => query.queryKey[0] !== SESSION_QUERY_KEY[0] });
+    for (const listener of [...identityListeners]) {
+      listener();
+    }
+  });
+}
+
 /** `POST /v1/auth/sessions`. On success the API sets the cookie and the answer becomes the session. */
 export async function signIn(queryClient: QueryClient, request: SignInRequest, client: ApiClient = apiClient) {
   const me = await client.POST("/v1/auth/sessions", { body: request });

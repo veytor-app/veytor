@@ -1,8 +1,8 @@
 {
   "common": {
-    "appName": "Talvoro",
+    "appName": "Veytor",
     "description": "Open-source, consent-first AI recruiting built for global engineering and people teams.",
-    "titleTemplate": "{{page}} · Talvoro",
+    "titleTemplate": "{{page}} · Veytor",
     "countries": {
       "AD": "Andorra",
       "AE": "United Arab Emirates",
@@ -269,14 +269,15 @@
     "settings": "Settings",
     "settingsTeam": "Team",
     "settingsRoles": "Roles",
+    "settingsApiKeys": "API keys",
     "settingsBusinessUnits": "Business units",
     "settingsAi": "AI provider",
     "settingsPrivacy": "Privacy"
   },
   "shell": {
-    "home": "Talvoro home",
+    "home": "Veytor home",
     "navigationLabel": "Main navigation",
-    "mobileNavigationDescription": "Links to every Talvoro workspace page.",
+    "mobileNavigationDescription": "Links to every Veytor workspace page.",
     "toggleSidebar": "Toggle sidebar",
     "breadcrumbLabel": "Breadcrumb",
     "commandPalette": {
@@ -303,7 +304,7 @@
   },
   "overview": {
     "empty": {
-      "title": "Welcome to Talvoro",
+      "title": "Welcome to Veytor",
       "description": "Your hiring workspace is ready. Jobs, candidates, and interviews will show up here."
     },
     "unit": {
@@ -984,6 +985,90 @@
         "cancel": "Cancel"
       }
     },
+    "apiKeys": {
+      "description": "Keys that let external tools act in your organization. A key is shown in full only once, when it is created.",
+      "loading": "Loading API keys",
+      "loadFailed": "API keys could not be loaded.",
+      "retry": "Try again",
+      "create": {
+        "open": "New API key"
+      },
+      "columns": {
+        "name": "Name",
+        "grant": "Grant",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "expires": "Expires",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "status": {
+        "active": "Active",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      },
+      "neverUsed": "Never",
+      "noExpiry": "Does not expire",
+      "empty": {
+        "title": "No API keys yet",
+        "description": "Create a key to let an external tool act in your organization."
+      },
+      "form": {
+        "title": "New API key",
+        "description": "Choose a name, what the key may do, and when it expires. The full key is shown once, right after creation.",
+        "name": "Name",
+        "role": "Grant",
+        "roleHintAdmin": "Acts in the whole organization.",
+        "roleHintUnit": "Acts only in the chosen business unit.",
+        "businessUnit": "Business unit",
+        "noUnits": "There are no active business units yet.",
+        "expiresAt": "Expiry (optional)",
+        "expiresHint": "Leave empty for a key that does not expire.",
+        "cancel": "Cancel",
+        "create": "Create key",
+        "creating": "Creating…"
+      },
+      "validation": {
+        "nameRequired": "Enter a name.",
+        "nameTooLong": "Use 80 characters or fewer.",
+        "nameControlCharacters": "Remove the special characters from the name.",
+        "unitRequired": "Choose a business unit.",
+        "expiryInPast": "The expiry must be in the future."
+      },
+      "created": {
+        "title": "API key created",
+        "description": "Copy the key now and store it safely. It is shown in full only this once; afterwards only its prefix is visible.",
+        "apiKey": "API key",
+        "copy": "Copy",
+        "copied": "Copied",
+        "done": "Done"
+      },
+      "actions": {
+        "revoke": "Revoke {{name}}"
+      },
+      "revokeDialog": {
+        "title": "Revoke {{name}}?",
+        "description": "Requests with this key stop working at once. This cannot be undone.",
+        "confirm": "Revoke",
+        "cancel": "Cancel"
+      },
+      "errors": {
+        "failed": "This did not work. Try again in a moment.",
+        "forbidden": "Your role does not allow this change.",
+        "nameTaken": "A key that is not revoked already has this name.",
+        "lockTimeout": "The server is busy. Try again in {{seconds}} seconds.",
+        "lockTimeoutGeneric": "The server is busy. Try again in a moment."
+      },
+      "unknownOutcome": {
+        "title": "We could not confirm the key",
+        "description": "The server did not answer in time.",
+        "message": "A key may have been created. The list is refreshed: if a key you did not expect is there, revoke it before you try again.",
+        "back": "Back to the form",
+        "refresh": "Check the list again",
+        "refreshing": "Checking…",
+        "close": "Close"
+      }
+    },
     "ai": {
       "description": "The LLM provider your organization's AI features use, with your own API key. The key is stored encrypted and is never shown again.",
       "loading": "Loading the AI provider…",
@@ -1077,7 +1162,7 @@
     },
     "signIn": {
       "title": "Sign in",
-      "description": "Sign in to your Talvoro workspace.",
+      "description": "Sign in to your Veytor workspace.",
       "submit": "Sign in",
       "submitting": "Signing in…",
       "forgotPasswordLink": "Forgot password?",
@@ -1124,7 +1209,7 @@
       "description": "You were invited to this organization. Choose the name your team sees and a password.",
       "checking": "Checking your invitation…",
       "lookupFailedDescription": "We could not check your invitation.",
-      "lookupFailed": "Talvoro is not reachable right now. Check your connection, then try again.",
+      "lookupFailed": "Veytor is not reachable right now. Check your connection, then try again.",
       "retry": "Try again",
       "organization": "Organization",
       "haveAccount": "Already have an account? Sign in",
@@ -1150,7 +1235,7 @@
       "backHome": "Go to Overview"
     },
     "unavailable": {
-      "title": "Talvoro is not reachable",
+      "title": "Veytor is not reachable",
       "description": "We could not check your session. Check your connection, then try again.",
       "retry": "Try again"
     },
@@ -1284,6 +1369,22 @@
       },
       "response": {
         "invalid": "Write an answer of 1 to 4,000 characters."
+      },
+      "name": {
+        "invalid_length": "Use 1 to 80 characters.",
+        "control_characters": "Remove the special characters from the name."
+      },
+      "grant": {
+        "business_unit_id": {
+          "required": "Choose a business unit for this role.",
+          "not_allowed": "An organization-wide admin key acts in the whole organization and has no business unit."
+        },
+        "unsupported_role": "This role cannot be given to an API key.",
+        "archived_unit": "This business unit is archived. Choose an active business unit."
+      },
+      "expires_at": {
+        "invalid": "Enter a valid date and time.",
+        "in_past": "The expiry must be in the future."
       }
     }
   },
@@ -1328,6 +1429,8 @@
       "sentDescription": "If this organization holds an application with that email, we sent it a link to its privacy portal. The link works once, for 24 hours.",
       "invalidLinkTitle": "This link does not work",
       "invalidLinkDescription": "The link is incomplete, has expired, or was already used. Ask for a new one below.",
+      "linkConsumedTitle": "This link was used",
+      "linkConsumedDescription": "The link was used, but we could not finish signing you in. It does not work again. Ask for a new one below.",
       "signedOut": "You signed out of the privacy portal.",
       "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue. Nothing was changed."
     },
@@ -1341,7 +1444,7 @@
     "home": {
       "title": "Your privacy",
       "description": "See who holds your data, read the privacy notice, and decide which optional uses of your data you allow.",
-      "wordmark": "Talvoro privacy portal",
+      "wordmark": "Veytor privacy portal",
       "loading": "Loading your privacy overview…",
       "loadFailed": "We could not load your privacy overview.",
       "retry": "Try again",
@@ -1373,6 +1476,7 @@
       "withdraw": "Withdraw consent",
       "withdrawing": "Withdrawing…",
       "noticeChanged": "This notice changed since you opened the page. We loaded the current version: read it, then grant your consent again.",
+      "erasureScheduled": "You asked us to erase your data. A legal hold delays the erasure, and until it runs you cannot give consent. You can still withdraw it.",
       "failed": "We could not save your decision. Try again.",
       "status": {
         "active": "Granted",

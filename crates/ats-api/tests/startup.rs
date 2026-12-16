@@ -12,7 +12,7 @@ use common::get;
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "DATABASE_URL" => Some(test_db.url()),
-        "TALVORO_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
+        "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
     })
     .expect("config");
@@ -119,7 +119,12 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
         queues,
         vec![
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
-            ats_workers::NOOP_JOB.to_owned()
+            ats_core::privacy::jobs::DELETE_OBJECTS_JOB.to_owned(),
+            ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
+            ats_core::privacy::jobs::SWEEP_ORGANIZATION_JOB.to_owned(),
+            ats_core::privacy::jobs::DELETE_DUE_OBJECTS_JOB.to_owned(),
+            ats_core::privacy::jobs::ENQUEUE_DUE_DELETIONS_JOB.to_owned(),
+            ats_workers::NOOP_JOB.to_owned(),
         ]
     );
     pool.close().await;
@@ -169,7 +174,7 @@ async fn the_binary_exits_non_zero_on_a_diverged_database_before_listening() {
     let output = api_binary(
         &[
             ("DATABASE_URL", &test_db.url()),
-            ("TALVORO_LISTEN_ADDR", &addr),
+            ("VEYTOR_LISTEN_ADDR", &addr),
         ],
         &[],
     );
@@ -268,13 +273,13 @@ fn email_settings_are_part_of_the_typed_configuration() {
     assert_eq!(config.email, None);
     let config = ApiConfig::from_lookup(|name| match name {
         "EMAIL_BACKEND" => Some("smtp".to_owned()),
-        "EMAIL_FROM" => Some("Talvoro <no-reply@talvoro.test>".to_owned()),
+        "EMAIL_FROM" => Some("Veytor <no-reply@veytor.test>".to_owned()),
         "SMTP_HOST" => Some("smtp.example.com".to_owned()),
         other => base(other),
     })
     .expect("config");
     let email = config.email.expect("email settings");
-    assert_eq!(email.from.address(), "no-reply@talvoro.test");
+    assert_eq!(email.from.address(), "no-reply@veytor.test");
     assert!(matches!(
         email.backend,
         ats_core::email::EmailBackend::Smtp(_)
@@ -282,7 +287,7 @@ fn email_settings_are_part_of_the_typed_configuration() {
     assert_eq!(
         ApiConfig::from_lookup(|name| match name {
             "EMAIL_BACKEND" => Some("resend".to_owned()),
-            "EMAIL_FROM" => Some("no-reply@talvoro.test".to_owned()),
+            "EMAIL_FROM" => Some("no-reply@veytor.test".to_owned()),
             other => base(other),
         })
         .unwrap_err(),
@@ -314,7 +319,7 @@ fn invalid_email_settings_fail_at_startup() {
             vec![
                 db,
                 ("EMAIL_BACKEND", "smtp"),
-                ("EMAIL_FROM", "no-reply@talvoro.test"),
+                ("EMAIL_FROM", "no-reply@veytor.test"),
                 ("SMTP_HOST", "smtp.example.com"),
                 ("SMTP_TLS", "none"),
                 ("SMTP_PASSWORD", "planted-password"),
@@ -341,7 +346,7 @@ fn storage_settings_are_part_of_the_typed_configuration() {
     assert_eq!(config.storage, None);
     let config = ApiConfig::from_lookup(|name| match name {
         "STORAGE_BACKEND" => Some("local".to_owned()),
-        "STORAGE_LOCAL_ROOT" => Some("/var/lib/talvoro/files".to_owned()),
+        "STORAGE_LOCAL_ROOT" => Some("/var/lib/veytor/files".to_owned()),
         "STORAGE_SIGNING_KEY" => Some("planted-signing-key-0123456789abcdef".to_owned()),
         other => base(other),
     })
@@ -371,7 +376,7 @@ fn invalid_storage_settings_fail_at_startup() {
         ("STORAGE_BACKEND", "s3"),
         ("S3_ENDPOINT", "http://127.0.0.1:9"),
         ("S3_REGION", "us-east-1"),
-        ("S3_BUCKET", "talvoro-files"),
+        ("S3_BUCKET", "veytor-files"),
         ("AWS_ACCESS_KEY_ID", "planted-access-key"),
     ];
     for (envs, message) in [

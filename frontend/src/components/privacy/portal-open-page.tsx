@@ -9,14 +9,16 @@ import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { useLinkToken } from "@/lib/link-token";
-import { isInvalidPortalLink, openPortalSession } from "@/lib/portal";
+import { isInvalidPortalLink, isPortalLinkConsumed, openPortalSession } from "@/lib/portal";
 
 import { PortalRequestCard } from "./portal-request-card";
 
 /**
  * `/privacy/{organization_slug}/open#token=…` (spec §7.3, §9 S4 AC 1): reads the token from the
  * fragment, redeems it with the token in the request body, and opens the portal home. A missing,
- * unknown, expired, or used link shows a translated message with the request form.
+ * unknown, expired, or used link, and a link that sign-in spent before it could finish
+ * (`portal-link-consumed`), show a translated message with the request form. A retryable `503`
+ * leaves the link usable and offers to try again.
  */
 export function PortalOpenPage() {
   const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/open" });
@@ -44,6 +46,9 @@ export function PortalOpenPage() {
 
   if (!token || (mutation.isError && isInvalidPortalLink(mutation.error))) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason="invalid-link" />;
+  }
+  if (mutation.isError && isPortalLinkConsumed(mutation.error)) {
+    return <PortalRequestCard organizationSlug={organizationSlug} reason="link-consumed" />;
   }
   if (mutation.isError) {
     return (

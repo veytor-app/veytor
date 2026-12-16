@@ -82,7 +82,7 @@ impl PortalContext {
                 .privacy_contact_email
                 .clone()
                 .unwrap_or_else(|| portal_url.clone()),
-            retention_days: candidates::retention_days(&self.profile),
+            retention_days: candidates::retention_days(&self.profile, self.unit.retention_days),
             portal_url,
         }
     }

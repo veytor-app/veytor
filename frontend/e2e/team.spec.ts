@@ -453,6 +453,8 @@ test.describe("Password reset", () => {
     await app.open("/auth/forgot-password", { layout: "auth" });
     await page.getByTestId("field-organization").fill(account.organizationSlug);
     await page.getByTestId("field-email").fill(user.email);
+    // The invitation that created the user is already in the mailbox: the reset email comes after it.
+    const sentBefore = await messageCount(user.email);
     const request = page.waitForRequest((candidate) => candidate.url() === resetUrl);
     expect(await answerTo(page, "POST", resetUrl, () => page.getByTestId("auth-submit").click())).toBe(202);
     expect(body(await request)).toEqual({ organization_slug: account.organizationSlug, email: user.email });
@@ -464,7 +466,7 @@ test.describe("Password reset", () => {
     await screenshot(page, `forgot-password-sent-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
 
     // The emailed link opens the reset page; the token leaves the address bar at once.
-    const link = await emailedLink(user.email, "reset-password");
+    const link = await emailedLink(user.email, "reset-password", sentBefore + 1);
     const token = linkToken(link);
     await page.goto(link.toString());
     const card = page.getByTestId("page-auth-reset-password");

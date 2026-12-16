@@ -34,12 +34,15 @@ enum Requirement {
     Unit(UnitPermission),
     /// An organization permission behind the business unit scope.
     StaffExport,
+    /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
+    /// caller who may erase.
+    StaffErasure,
 }
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
 /// privacy spec §7.1) list them, and the request to make: on the caller's unit `{u}`, a candidate
-/// `{c}` of that unit, a member user `{target}`, and pending member invitations `{inv}` (resent)
-/// and `{revoked}` of the caller's organization; `{k}` is unique per request.
+/// `{c}` of that unit, a member user `{target}`, pending member invitations `{inv}` (resent)
+/// and `{revoked}`, and an API key `{key}` of the caller's organization. `{k}` is unique per request.
 fn requirement(
     method: &str,
     path: &str,
@@ -183,6 +186,13 @@ fn requirement(
             "PUT",
             "/v1/business-units/{u}/jobs/{j}/openings",
             Some(json!([{ "target_start_date": "2027-03-01" }, {}])),
+        ),
+        // Job requisitions spec §7.7, on the same draft job.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
+            Unit(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{j}/architect",
+            Some(json!({ "brief": "Draft this role {k}" })),
         ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
@@ -374,6 +384,39 @@ fn requirement(
             "/v1/privacy-requests",
             None,
         ),
+        // Erasure (consent and privacy spec §7.6). The portal erasure needs a portal session, so
+        // a staff session gets `401`. The staff erasure is unconfirmed, so that a caller who may
+        // erase gets `422` and the case's candidate keeps its data for the operations after it.
+        ("post", "/v1/portal/erasure") => (
+            Nothing,
+            "POST",
+            "/v1/portal/erasure",
+            Some(json!({ "confirm": true })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure") => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/erasure",
+            Some(json!({ "confirm": false })),
+        ),
+        ("get", "/v1/api-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "GET",
+            "/v1/api-keys",
+            None,
+        ),
+        ("post", "/v1/api-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "POST",
+            "/v1/api-keys",
+            Some(json!({ "name": "{k}", "grant": { "role": "admin" } })),
+        ),
+        ("delete", "/v1/api-keys/{api_key_id}") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "DELETE",
+            "/v1/api-keys/{key}",
+            None,
+        ),
         _ => return None,
     })
 }
@@ -473,7 +516,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         tenant.id,
         unit.id,
         candidate,
-        "matrix@ats.talvoro.test",
+        "matrix@ats.veytor.test",
         common::start_time(),
     )
     .await;
@@ -516,7 +559,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{target}", &target.to_string())
             .replace("{inv}", &invitations[0])
             .replace("{revoked}", &invitations[1])
-            .replace("{review}", &review);
+            .replace("{review}", &review)
+            .replace("{key}", &tenant.api_key.to_string());
         let body = body.map(|body| {
             let text = body
                 .to_string()
@@ -526,9 +570,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
         let response = common::call(&app.router, verb, &uri, &token, body).await;
+        let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
+            "[creation response redacted]"
+        } else {
+            &response.text
+        };
         let what = format!(
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
-            user.role, user.memberships, response.status, response.text
+            user.role, user.memberships, response.status, diagnostic
         );
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
@@ -553,12 +602,27 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
                             ) => 200,
+                            // The AI Job Architect answers 200 with a proposal (§7.7).
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+                            ) => 200,
                             ("POST", _) => 201,
                             _ => 200,
                         };
                         assert_eq!(response.status, expected, "{what}");
                     }
                 }
+            }
+            Requirement::StaffErasure => {
+                let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    404
+                } else if holds(OrgPermission::PrivacyManage) {
+                    422
+                } else {
+                    403
+                };
+                assert_eq!(response.status, expected, "{what}");
             }
             Requirement::StaffExport => {
                 let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {

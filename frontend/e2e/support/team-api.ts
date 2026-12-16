@@ -95,7 +95,14 @@ export class OwnerApi {
    */
   async createCandidate(
     businessUnitId: string,
-    candidate: { fullName: string; email: string; locale: "en-US" | "pt-BR"; phone?: string },
+    candidate: {
+      fullName: string;
+      email: string;
+      locale: "en-US" | "pt-BR";
+      phone?: string;
+      /** The candidate's residence, such as `US` for the one-year legal hold. */
+      countryCode?: string;
+    },
   ): Promise<string> {
     const created = await ok<{ id: string }>(
       await this.context.post(`/v1/business-units/${businessUnitId}/candidates`, {
@@ -104,6 +111,7 @@ export class OwnerApi {
           email: candidate.email,
           locale: candidate.locale,
           ...(candidate.phone ? { phone: candidate.phone } : {}),
+          ...(candidate.countryCode ? { country_code: candidate.countryCode } : {}),
         },
       }),
       "create a candidate",

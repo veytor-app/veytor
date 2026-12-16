@@ -1,16 +1,16 @@
-# Talvoro Trademark Policy
+# Veytor Trademark Policy
 
-While the Community Edition source code of Talvoro is open-source under the
-GNU AGPL-3.0 license, the **Talvoro** name, the interlocking **T+V** logo mark,
+While the Community Edition source code of Veytor is open-source under the
+GNU AGPL-3.0 license, the **Veytor** name, the split **V** logo mark,
 and related brand assets in `assets/brand/` are proprietary trademarks of
-Talvoro.
+Veytor.
 
 ## Permitted Uses
-- Referring truthfully to the Talvoro open-source project (e.g., "Powered by Talvoro" or "Compatible with Talvoro").
-- Linking to `https://github.com/talvoro/talvoro`.
+- Referring truthfully to the Veytor open-source project (e.g., "Powered by Veytor" or "Compatible with Veytor").
+- Linking to `https://github.com/veytor-app/veytor`.
 
 ## Prohibited Uses Without Written Permission
-- Offering a hosted SaaS, commercial service, or modified distribution using the **Talvoro** name or logo in a way that implies official endorsement or affiliation.
-- Using "Talvoro" in domain names, company names, or product titles of third-party forks.
+- Offering a hosted SaaS, commercial service, or modified distribution using the **Veytor** name or logo in a way that implies official endorsement or affiliation.
+- Using "Veytor" in domain names, company names, or product titles of third-party forks.
 
-If you distribute a modified fork, you must replace the Talvoro name and logo with your own branding.
+If you distribute a modified fork, you must replace the Veytor name and logo with your own branding.

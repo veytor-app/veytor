@@ -18,7 +18,7 @@ use crate::privacy::guard::ConsentTicket;
 /// A structured completion over candidate data.
 #[derive(Clone)]
 pub struct CandidateRequest {
-    /// Trusted text written by Talvoro developers (the system prompt).
+    /// Trusted text written by Veytor developers (the system prompt).
     pub instructions: String,
     /// The candidate data, each read with a proof of the ticket's consent.
     pub inputs: Vec<CandidateAiInput>,

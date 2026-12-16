@@ -6,8 +6,8 @@
   - ATS-000 (`docs/specs/shared-core-infrastructure.md`): the LLM gateway and its fake provider, object storage, workers, email;
   - ATS-002 + ATS-017 (`docs/specs/consent-privacy-and-ai-audit.md`, ADR 0004): the `interview_recording` consent purpose and its notices, the consent guard, the hash-chained AI audit log, the candidate data registry, erasure and the `object_deletions` outbox;
   - ATS-004 (`docs/specs/pipeline-and-scorecards.md`, ADR 0008): applications, stages, scorecard templates, panels, the blind rule, the application and scorecard drawers;
-  - ATS-006 + ATS-018 + ATS-019 (`docs/specs/resume-parsing-matching-and-explainability.md`, pull request #69): the parsed profile that anchors the AI interviewer's questions;
-  - ATS-008 (`docs/specs/async-messaging-screening.md`, pull request #75): speech to text through the gateway (`transcribe_for_candidate`);
+  - ATS-006 + ATS-018 + ATS-019 (`docs/specs/resume-parsing-matching-and-explainability.md`, merged): the parsed profile that anchors the AI interviewer's questions;
+  - ATS-008 (`docs/specs/async-messaging-screening.md`, merged): speech to text through the gateway (`transcribe_for_candidate`);
   - ATS-001 (`docs/specs/multi-tenant-workspaces.md`, ADR 0003): tenancy, roles, Country Packs, the Enterprise extension boundary.
 
 ## 1. Why
@@ -484,7 +484,7 @@ This spec is security-sensitive: it adds a public tokened room that writes conse
 | `scorecard_templates`, `scorecard_submissions` (panels), the blind rule's visibility function, `StaffPrincipal` | ATS-004 S3 | S1, S2 |
 | The application drawer | ATS-004 S4 | S4 |
 | The scorecard drawer and its form | ATS-004 S5 | S4 |
-| `object_deletions` and the erasure transaction's provider hooks | ATS-002 S7 (pull request #70) | S1 |
+| `object_deletions` and the erasure transaction's provider hooks | ATS-002 S7 (merged; on `main`) | S1 |
 | `LlmGateway::transcribe_for_candidate`, `AudioInput`, `LlmProvider::transcribe`, the fake transcription | ATS-008 S3 | S3 |
 | `privacy_consents.source` values `application_form` and `screening` (kept by S3's `CHECK` change) | ATS-005 S2, ATS-008 S1b | S3 |
 | `resume_parses`, the scoring parse, the parsed profile's positions and skills | ATS-006 S1 | S3 |
