@@ -507,7 +507,7 @@ async fn a_correction_before_the_acceptance_gives_the_notice_to_the_corrected_ad
     assert_eq!(mid.status, Some(NoticeStatus::Pending));
     assert!(mid.address.is_none());
     assert_eq!(
-        mid.attempt.as_ref().map(|a| a.digest.clone()),
+        mid.attempt.as_ref().map(|a| a.digest),
         Some(digest_of(&w, "fixed@example.com"))
     );
     // The replacement reaches the corrected address, and the binding names it.

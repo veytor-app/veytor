@@ -249,7 +249,7 @@ impl NoticeState {
                     ..self.clone()
                 };
                 let (next, mut effects) =
-                    reopened.deliver(new_email.cloned(), has_phone, attempt_id);
+                    reopened.deliver(new_email.copied(), has_phone, attempt_id);
                 effects.insert(0, Effect::Reopened(ContactKey::Email));
                 (next, effects)
             }
@@ -259,12 +259,12 @@ impl NoticeState {
                 // transaction. A claimed attempt that completes later writes nothing.
                 Some(attempt) if Some(&attempt.digest) != new_email => {
                     self.clone()
-                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                        .deliver(new_email.copied(), has_phone, attempt_id)
                 }
                 Some(_) => unchanged,
                 None if new_email.is_some() => {
                     self.clone()
-                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                        .deliver(new_email.copied(), has_phone, attempt_id)
                 }
                 None => unchanged,
             },
@@ -273,7 +273,7 @@ impl NoticeState {
                 // new channel.
                 Some(_) if old_email != new_email => {
                     self.clone()
-                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                        .deliver(new_email.copied(), has_phone, attempt_id)
                 }
                 Some(_) => unchanged,
                 // Still no email: the reason follows the phone.
@@ -698,7 +698,7 @@ impl Dispatcher {
             let (next, effects) =
                 state
                     .clone()
-                    .deliver(current.clone(), fields.phone.is_some(), Uuid::new_v4());
+                    .deliver(current, fields.phone.is_some(), Uuid::new_v4());
             write(
                 &mut tx,
                 unit,
@@ -835,7 +835,7 @@ impl Dispatcher {
                     status: Some(NoticeStatus::Sent),
                     outcome: Some(NoticeOutcome::Email),
                     at: Some(now),
-                    address: Some(("email".to_owned(), prepared.digest.clone())),
+                    address: Some(("email".to_owned(), prepared.digest)),
                     reopened_at: None,
                     attempt: None,
                     claim: None,
