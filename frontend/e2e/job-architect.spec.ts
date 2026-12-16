@@ -20,6 +20,7 @@ import type { Page } from "@playwright/test";
 import { enterpriseAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { enterpriseAppOrigin } from "./support/editions";
+import { jobsListRequests } from "./support/jobs-list";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -115,10 +116,14 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
       await signInAs(page, app.monitor.appOrigin, recruiter);
       app.signedIn();
       const architectUrl = await createDraft(app, unitId, title, app.locale);
+      const jobUrl = architectUrl.replace(/\/architect$/, "");
       const apiRequests = [
         new URL("v1/countries", app.monitor.apiBase).toString(),
         new URL("v1/countries/BR/job-profile", app.monitor.apiBase).toString(),
+        new URL(`v1/business-units/${unitId}/jobs`, app.monitor.apiBase).toString(),
+        jobUrl,
         architectUrl,
+        ...jobsListRequests(app.monitor),
       ];
 
       await test.step("Draft with AI opens a panel with a brief and no proposal", async () => {
@@ -168,7 +173,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(page.getByTestId("job-criteria-empty")).toBeVisible();
         await expect(page.getByTestId("job-ai-drafted-notice")).toHaveText(app.t("jobs.architect.applied"));
         // The job on the server is unchanged until the save.
-        const stored = await page.request.get(architectUrl.replace(/\/architect$/, ""));
+        const stored = await page.request.get(jobUrl);
         expect(((await stored.json()) as { title: string }).title).toBe(title);
       });
 
@@ -199,7 +204,6 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
       });
 
       await test.step("a normal save keeps it, and a reload shows it", async () => {
-        const jobUrl = architectUrl.replace(/\/architect$/, "");
         const patched = page.waitForResponse(
           (response) => response.url() === jobUrl && response.request().method() === "PATCH",
         );
@@ -218,9 +222,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
           await expect(page.getByTestId(`field-job-knockout-${index}-question`)).toHaveValue(question);
         }
         await expect(page.getByTestId("job-criteria-total")).toHaveText("100");
-        await app.expectGlobalCriteria("jobs.editor.pageTitle", {
-          apiRequests: [...apiRequests, architectUrl.replace(/\/architect$/, "")],
-        });
+        await app.expectGlobalCriteria("jobs.editor.pageTitle", { apiRequests });
       });
     } finally {
       await owner.archiveUnit(unitId);
@@ -304,7 +306,7 @@ test.describe("AI Job Architect without an LLM configuration (Enterprise API)", 
     const recruiter = await owner.createUser("architect-plain", "member", [
       { business_unit_id: unitId, role: "recruiter" },
     ]);
-    const admin = await owner.createUser("architect-admin", "admin", [{ business_unit_id: unitId, role: "recruiter" }]);
+    const admin = await owner.createUser("architect-admin", "admin");
 
     try {
       await test.step("a recruiter is told to ask an administrator", async () => {
@@ -343,6 +345,11 @@ test.describe("AI Job Architect without an LLM configuration (Enterprise API)", 
         await screenshot(page, `job-architect-not-configured-${testInfo.project.name}.png`, (name) =>
           testInfo.outputPath(name),
         );
+        // The settings page reads the organization's configuration: there is none (`404`).
+        app.monitor.expectErrorResponse({
+          url: new URL("v1/llm-credentials", app.monitor.apiBase).toString(),
+          status: 404,
+        });
         await link.click();
         await expect(page).toHaveURL("/settings/ai");
         await expect(page.getByTestId("page-settings-ai")).toBeVisible();

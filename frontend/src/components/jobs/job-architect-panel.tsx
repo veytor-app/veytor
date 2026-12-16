@@ -126,7 +126,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
                 className="text-muted-foreground font-mono text-xs"
                 data-over={briefLength > MAX_BRIEF_CHARS}
               >
-                {briefLength} / {MAX_BRIEF_CHARS}
+                {t("jobs.architect.brief.count", { current: String(briefLength), max: String(MAX_BRIEF_CHARS) })}
               </p>
             </div>
             {mutation.isError ? <ArchitectError error={mutation.error} onRetry={() => mutation.mutate()} /> : null}
@@ -434,7 +434,11 @@ function Items({ items }: { items: { text: string; detail?: string | undefined }
           <span className="text-card-foreground min-w-0 break-words" {...USER_CONTENT}>
             {item.text}
           </span>
-          {item.detail ? <span className="text-muted-foreground shrink-0 font-mono text-xs">{item.detail}</span> : null}
+          {item.detail ? (
+            <span className="text-muted-foreground shrink-0 font-mono text-xs" {...USER_CONTENT}>
+              {item.detail}
+            </span>
+          ) : null}
         </li>
       ))}
     </ol>

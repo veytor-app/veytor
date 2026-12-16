@@ -545,7 +545,8 @@
       "brief": {
         "label": "Brief",
         "hint": "What the role is for, up to {{max}} characters.",
-        "placeholder": "For example: a senior engineer to run our platform team's reliability work."
+        "placeholder": "For example: a senior engineer to run our platform team's reliability work.",
+        "count": "{{current}} / {{max}}"
       },
       "generate": "Generate proposal",
       "regenerate": "Generate again",
