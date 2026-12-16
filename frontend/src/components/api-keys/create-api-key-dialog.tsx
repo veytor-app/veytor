@@ -19,6 +19,7 @@ import { isApiError } from "@/lib/api-client";
 import {
   API_KEY_FIELD_ALIASES,
   API_KEY_FIELDS,
+  API_KEYS_QUERY_KEY,
   type ApiKeyFormValues,
   CREATE_API_KEY_ROLES,
   type CreateApiKeyRole,
@@ -158,6 +159,29 @@ function CreateApiKeyForm({
 
   const outcomeUnknown = mutation.isError && isCreateOutcomeUnknown(mutation.error);
 
+  // The refresh the failed create started may have finished before the server committed the key.
+  // So the list is read again whenever the recovery state ends (Back, Close, Escape, unmount) and
+  // on request while it is open; the attempt stays unresolved until the admin has seen a fresh list.
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshList = async () => {
+    setRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
+    } catch {
+      // A failed refresh is recorded on the list query's own state.
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  useEffect(() => {
+    if (!outcomeUnknown) {
+      return;
+    }
+    return () => {
+      void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
+    };
+  }, [outcomeUnknown, queryClient]);
+
   const general = (() => {
     if (!mutation.isError || outcomeUnknown) {
       return null;
@@ -238,6 +262,17 @@ function CreateApiKeyForm({
             {t("settings.apiKeys.unknownOutcome.message")}
           </p>
           <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={refreshing}
+              onClick={() => void refreshList()}
+              data-testid="api-key-unknown-refresh"
+            >
+              {refreshing
+                ? t("settings.apiKeys.unknownOutcome.refreshing")
+                : t("settings.apiKeys.unknownOutcome.refresh")}
+            </Button>
             <Button type="button" variant="outline" onClick={() => mutation.reset()} data-testid="api-key-unknown-back">
               {t("settings.apiKeys.unknownOutcome.back")}
             </Button>
