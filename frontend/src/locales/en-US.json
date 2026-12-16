@@ -536,6 +536,62 @@
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
       }
+    },
+    "architect": {
+      "open": "Draft with AI",
+      "close": "Close",
+      "title": "Draft with AI",
+      "description": "Describe the role in your own words. The AI proposes a description, criteria, knockout questions, and a scorecard. Nothing changes on the job until you apply parts of it and save.",
+      "brief": {
+        "label": "Brief",
+        "hint": "What the role is for, up to {{max}} characters.",
+        "placeholder": "For example: a senior engineer to run our platform team's reliability work."
+      },
+      "generate": "Generate proposal",
+      "regenerate": "Generate again",
+      "generating": "Generating…",
+      "cancel": "Cancel",
+      "applyAll": "Apply all",
+      "applySelected_one": "Apply {{count}} part",
+      "applySelected_other": "Apply {{count}} parts",
+      "applied": "Parts of an AI draft are in the editor. Review them, then save the job to keep them.",
+      "current": "Current",
+      "proposed": "Proposed",
+      "empty": "Nothing yet.",
+      "generation": "Provider {{provider}}, model {{model}}",
+      "parts": {
+        "title": "Title",
+        "description": "Description",
+        "criteria": "Criteria",
+        "knockout": "Knockout questions",
+        "scorecard": "Scorecard"
+      },
+      "proposal": {
+        "title": "Proposal",
+        "notice": "This text was drafted by AI. Review it before you use it: you are responsible for what you publish."
+      },
+      "findings": {
+        "none": "The legal guardrail found nothing in this proposal.",
+        "warnings_one": "The legal guardrail found {{count}} point to review.",
+        "warnings_other": "The legal guardrail found {{count}} points to review.",
+        "blocking_one": "The legal guardrail found {{count}} point, and a blocking one stops this job from being submitted until it is fixed.",
+        "blocking_other": "The legal guardrail found {{count}} points, and a blocking one stops this job from being submitted until it is fixed.",
+        "severity": {
+          "block": "Blocking",
+          "warn": "Warning"
+        }
+      },
+      "errors": {
+        "notConfigured": "AI is not configured for your organization.",
+        "notConfiguredLink": "Open the AI provider settings",
+        "notConfiguredAsk": "Ask an administrator to configure an AI provider.",
+        "rateLimited": "Too many AI requests. Try again in a moment.",
+        "rateLimitedAfter_one": "Too many AI requests. Try again in {{count}} second.",
+        "rateLimitedAfter_other": "Too many AI requests. Try again in {{count}} seconds.",
+        "upstream": "The AI provider did not give a usable answer.",
+        "failed": "The proposal could not be generated.",
+        "retry": "Try again"
+      }
     }
   },
   "candidates": {

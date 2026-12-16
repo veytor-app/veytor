@@ -247,3 +247,33 @@ export function jobFieldErrors(error: ApiError, step: JobSaveError["step"] = "co
     return path ? [{ path, code }] : [];
   });
 }
+
+export type JobProposal = components["schemas"]["ProposalBody"];
+export type ArchitectAnswer = components["schemas"]["ArchitectBody"];
+export type ComplianceFinding = components["schemas"]["FindingBody"];
+
+/** The most characters a brief may have (spec §7.7). */
+export const MAX_BRIEF_CHARS = 4000;
+
+/** `409`: the organization has no usable LLM configuration (spec §7.7). */
+export const AI_NOT_CONFIGURED_TYPE = "urn:talvoro:problem:ai-not-configured";
+/** `429`: the gateway's rate limit or budget; `Retry-After` says when to try again. */
+export const RATE_LIMITED_TYPE = "urn:talvoro:problem:rate-limited";
+/** `502`: the provider failed, or answered something the schema refused. */
+export const UPSTREAM_FAILED_TYPE = "urn:talvoro:problem:upstream-failed";
+
+/**
+ * `POST …/jobs/{job_id}/architect`: a proposal for the draft from the person's brief. Nothing is
+ * stored on the job; the editor applies what the person picks and saves it with `PATCH`.
+ */
+export function draftWithAi(
+  businessUnitId: string,
+  jobId: string,
+  brief: string,
+  client: ApiClient = apiClient,
+): Promise<ArchitectAnswer> {
+  return client.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/architect", {
+    params: { path: { business_unit_id: businessUnitId, job_id: jobId } },
+    body: { brief },
+  });
+}

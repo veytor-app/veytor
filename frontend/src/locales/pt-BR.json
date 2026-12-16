@@ -536,6 +536,62 @@
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
       }
+    },
+    "architect": {
+      "open": "Redigir com IA",
+      "close": "Fechar",
+      "title": "Redigir com IA",
+      "description": "Descreva a vaga com suas palavras. A IA propõe uma descrição, critérios, perguntas eliminatórias e uma ficha de avaliação. Nada muda na vaga até você aplicar partes da proposta e salvar.",
+      "brief": {
+        "label": "Resumo",
+        "hint": "Para que serve a vaga, até {{max}} caracteres.",
+        "placeholder": "Por exemplo: uma pessoa engenheira sênior para cuidar da confiabilidade da equipe de plataforma."
+      },
+      "generate": "Gerar proposta",
+      "regenerate": "Gerar novamente",
+      "generating": "Gerando…",
+      "cancel": "Cancelar",
+      "applyAll": "Aplicar tudo",
+      "applySelected_one": "Aplicar {{count}} parte",
+      "applySelected_other": "Aplicar {{count}} partes",
+      "applied": "Partes de um rascunho de IA estão no editor. Revise-as e salve a vaga para mantê-las.",
+      "current": "Atual",
+      "proposed": "Proposto",
+      "empty": "Nada ainda.",
+      "generation": "Provedor {{provider}}, modelo {{model}}",
+      "parts": {
+        "title": "Título",
+        "description": "Descrição",
+        "criteria": "Critérios",
+        "knockout": "Perguntas eliminatórias",
+        "scorecard": "Ficha de avaliação"
+      },
+      "proposal": {
+        "title": "Proposta",
+        "notice": "Este texto foi redigido por IA. Revise-o antes de usar: você é responsável pelo que publica."
+      },
+      "findings": {
+        "none": "A proteção legal não encontrou nada nesta proposta.",
+        "warnings_one": "A proteção legal encontrou {{count}} ponto para revisar.",
+        "warnings_other": "A proteção legal encontrou {{count}} pontos para revisar.",
+        "blocking_one": "A proteção legal encontrou {{count}} ponto, e um bloqueante impede o envio desta vaga até ser corrigido.",
+        "blocking_other": "A proteção legal encontrou {{count}} pontos, e um bloqueante impede o envio desta vaga até ser corrigido.",
+        "severity": {
+          "block": "Bloqueante",
+          "warn": "Aviso"
+        }
+      },
+      "errors": {
+        "notConfigured": "A IA não está configurada para a sua organização.",
+        "notConfiguredLink": "Abrir as configurações do provedor de IA",
+        "notConfiguredAsk": "Peça a um administrador que configure um provedor de IA.",
+        "rateLimited": "Muitas solicitações de IA. Tente novamente em instantes.",
+        "rateLimitedAfter_one": "Muitas solicitações de IA. Tente novamente em {{count}} segundo.",
+        "rateLimitedAfter_other": "Muitas solicitações de IA. Tente novamente em {{count}} segundos.",
+        "upstream": "O provedor de IA não deu uma resposta utilizável.",
+        "failed": "Não foi possível gerar a proposta.",
+        "retry": "Tentar novamente"
+      }
     }
   },
   "candidates": {
