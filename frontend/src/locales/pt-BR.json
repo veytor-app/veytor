@@ -1064,6 +1064,8 @@
         "description": "O servidor não respondeu a tempo.",
         "message": "Uma chave pode ter sido criada. A lista foi atualizada: se houver uma chave inesperada, revogue-a antes de tentar de novo.",
         "back": "Voltar ao formulário",
+        "refresh": "Verificar a lista de novo",
+        "refreshing": "Verificando…",
         "close": "Fechar"
       }
     },

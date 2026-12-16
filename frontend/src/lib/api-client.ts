@@ -240,8 +240,18 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 /** Checks a 2xx body: empty, or valid JSON with a JSON content type. Never keeps a rejected body. */
-async function checkedBody(response: Response): Promise<Response> {
-  const text = await response.text();
+async function checkedBody(response: Response, signal: AbortSignal): Promise<Response> {
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (isAbort(error, signal)) {
+      throw signal.reason ?? error;
+    }
+    // The connection failed while the body of a started 2xx response was read: the server may
+    // have committed the write, so the caller sees the same failure as for a lost request.
+    throw new ApiError({ type: NETWORK_ERROR_TYPE, title: "Network request failed", status: 0 }, { cause: error });
+  }
   if (text.trim() === "") {
     // `openapi-fetch` resolves a 204 with `undefined`, which is what an empty body means here.
     return new Response(null, { status: 204 });
@@ -291,7 +301,7 @@ export function createApiClient<Paths extends PathsObject = paths>(config: ApiCl
       config.onError?.(error);
       throw error;
     }
-    return checkedBody(response);
+    return checkedBody(response, request.signal);
   }
 
   const client = createClient<Record<string, Record<HttpMethod, object>>>({
