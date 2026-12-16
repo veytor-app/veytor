@@ -293,7 +293,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         KeySet {
             email: Some("renamed@example.com"),
             phone: None,
-            tax_id_digest: None,
+            tax_id_digests: &[],
             linkedin_url: None,
         },
     )
@@ -306,7 +306,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
         KeySet {
             email: Some("renamed@example.com"),
             phone: None,
-            tax_id_digest: None,
+            tax_id_digests: &[],
             linkedin_url: None,
         },
     )
@@ -774,4 +774,109 @@ async fn clearing_one_key_keeps_the_candidate_and_an_email_or_phone_change_ends_
     tx.commit().await.unwrap();
     assert!(change.email && !change.phone);
     assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
+}
+
+#[tokio::test]
+async fn lookup_by_key_is_exact_through_each_normalizer_and_follows_per_key_visibility() {
+    use ats_core::candidates::identity::LookupQuery;
+
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let w = world(&pool).await;
+    let keys = testing::digest_keys();
+    let holder = valid(CandidateDraft {
+        email: Some("Lookup.Me@example.com".to_owned()),
+        phone: Some("+55 11 98765-4321".to_owned()),
+        linkedin_url: Some("https://www.linkedin.com/in/lookup-me".to_owned()),
+        country_code: Some("BR".to_owned()),
+        tax_id: Some(ats_core::candidates::TaxIdInput::Value {
+            kind: "cpf".to_owned(),
+            value: "390.533.447-05".to_owned(),
+        }),
+        ..draft("Lookup Me")
+    });
+    // The tax ID digest is organization-keyed: build the candidate for organization A.
+    let holder = ValidCandidate {
+        tax_id: Some(ats_core::candidates::StoredTaxId {
+            kind: "cpf".to_owned(),
+            digest: keys.tax_id_digest(w.a, "cpf", "39053344705"),
+        }),
+        ..holder
+    };
+    let mut tx = testing::tenant_tx(&pool, w.a).await;
+    let created = repo::candidates::create(
+        &mut tx,
+        w.a1,
+        CandidateId::new(),
+        &holder,
+        CreatedBy::User(w.a_user),
+        now(),
+        later(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let find = |text: &'static str, unit: BusinessUnitId, org: OrganizationId, shown: bool| {
+        let pool = pool.clone();
+        let keys = keys.clone();
+        async move {
+            let query = LookupQuery::parse(text, CountryCode::parse("BR").unwrap(), org, &keys);
+            let mut tx = testing::tenant_tx(&pool, org).await;
+            let found = repo::candidates::lookup_by_key(&mut tx, unit, &query, |_| shown)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            found
+        }
+    };
+    // Each key typed in full, in any usual spelling, finds the candidate through its own key.
+    for (text, kind) in [
+        (" LOOKUP.me@example.com ", KeyKind::Email),
+        ("(11) 98765-4321", KeyKind::Phone),
+        ("0055 11 98765 4321", KeyKind::Phone),
+        ("http://br.linkedin.com/in/Lookup-Me/", KeyKind::LinkedinUrl),
+        ("390.533.447-05", KeyKind::TaxId),
+        ("39053344705", KeyKind::TaxId),
+    ] {
+        let found = find(text, w.a1, w.a, true).await;
+        assert!(
+            found.contains(&KeyHolder {
+                key: kind,
+                candidate_id: created.id
+            }),
+            "{text}: {found:?}"
+        );
+    }
+    // No prefix, partial or near match.
+    for text in [
+        "lookup.me",
+        "lookup.me@example",
+        "98765-432",
+        "https://www.linkedin.com/in/lookup",
+        "390.533.447",
+        "",
+    ] {
+        assert!(find(text, w.a1, w.a, true).await.is_empty(), "{text:?}");
+    }
+    // Another unit and another organization hold nothing of it.
+    assert!(
+        find("lookup.me@example.com", w.a2, w.a, true)
+            .await
+            .is_empty()
+    );
+    assert!(
+        find("lookup.me@example.com", w.b1, w.b, true)
+            .await
+            .is_empty()
+    );
+    // A viewer who does not see a key unmasked gets no match for it.
+    for text in [
+        "lookup.me@example.com",
+        "(11) 98765-4321",
+        "https://www.linkedin.com/in/lookup-me",
+        "390.533.447-05",
+    ] {
+        assert!(find(text, w.a1, w.a, false).await.is_empty(), "{text}");
+    }
 }

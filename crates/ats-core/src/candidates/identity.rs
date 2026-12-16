@@ -22,6 +22,9 @@ pub use linkedin::{LinkedinError, normalize_linkedin_url};
 pub use phone::{PhoneError, normalize_phone};
 pub use tax_id::{PersonTaxId, normalize_person_tax_id};
 
+use crate::country_packs::{CountryCode, CountryPackRegistry, TaxIdSubject};
+use crate::ids::OrganizationId;
+
 use super::MAX_EMAIL_CHARS;
 
 /// The four identity keys of a candidate.
@@ -81,4 +84,58 @@ pub fn normalize_email(input: &str) -> Option<String> {
     crate::auth::validate::email(input)
         .ok()
         .filter(|email| email.chars().count() <= MAX_EMAIL_CHARS)
+}
+
+/// A key typed in full, as each normalizer reads it (ADR 0010 section 8). A field is `None` when
+/// the text is not that kind of key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LookupQuery {
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub linkedin_url: Option<String>,
+    /// One digest for each person tax ID kind of any pack that accepts the text.
+    pub tax_id_digests: Vec<Digest>,
+}
+
+impl std::fmt::Debug for LookupQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LookupQuery([REDACTED])")
+    }
+}
+
+impl LookupQuery {
+    /// Tries `text` against every normalizer. A national phone number is read in
+    /// `default_country` (the unit's). There is no partial match: a text that is not a full key
+    /// of a kind is no query of that kind.
+    pub fn parse(
+        text: &str,
+        default_country: CountryCode,
+        organization: OrganizationId,
+        keys: &DigestKeys,
+    ) -> Self {
+        let mut tax_id_digests = Vec::new();
+        for pack in CountryPackRegistry::packs() {
+            let Some(country) = pack.countries().first().copied() else {
+                continue;
+            };
+            for kind in pack.tax_id_kinds(country) {
+                if kind.subject() != TaxIdSubject::Person {
+                    continue;
+                }
+                if let Ok(valid) = normalize_person_tax_id(country, kind.as_str(), text) {
+                    let digest =
+                        keys.tax_id_digest(organization, valid.kind().as_str(), valid.normalized());
+                    if !tax_id_digests.contains(&digest) {
+                        tax_id_digests.push(digest);
+                    }
+                }
+            }
+        }
+        Self {
+            email: normalize_email(text),
+            phone: normalize_phone(text, Some(default_country)).ok(),
+            linkedin_url: normalize_linkedin_url(text).ok(),
+            tax_id_digests,
+        }
+    }
 }

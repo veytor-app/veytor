@@ -12,7 +12,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use crate::candidates::identity::{Digest, KeyKind, ProofKind};
+use crate::candidates::identity::{Digest, KeyKind, LookupQuery, ProofKind};
 use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
@@ -168,7 +168,7 @@ pub struct KeyHolder {
 pub struct KeySet<'a> {
     pub email: Option<&'a str>,
     pub phone: Option<&'a str>,
-    pub tax_id_digest: Option<&'a Digest>,
+    pub tax_id_digests: &'a [Digest],
     pub linkedin_url: Option<&'a str>,
 }
 
@@ -177,7 +177,10 @@ impl<'a> From<&'a ValidCandidate> for KeySet<'a> {
         Self {
             email: candidate.email.as_deref(),
             phone: candidate.phone.as_deref(),
-            tax_id_digest: candidate.tax_id.as_ref().map(|tax_id| &tax_id.digest),
+            tax_id_digests: candidate
+                .tax_id
+                .as_ref()
+                .map_or(&[], |tax_id| std::slice::from_ref(&tax_id.digest)),
             linkedin_url: candidate.linkedin_url.as_deref(),
         }
     }
@@ -254,12 +257,12 @@ RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
 /// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
 /// backstop for two writes at the same moment.
 const CONFLICTS: &str = "\
-SELECT id, email = $4 AS email, phone = $5 AS phone, tax_id_digest = $6 AS tax_id,
+SELECT id, email = $4 AS email, phone = $5 AS phone, tax_id_digest = ANY($6::bytea[]) AS tax_id,
        linkedin_url = $7 AS linkedin_url
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
   AND ($3::uuid IS NULL OR id <> $3)
-  AND (email = $4 OR phone = $5 OR tax_id_digest = $6 OR linkedin_url = $7)
+  AND (email = $4 OR phone = $5 OR tax_id_digest = ANY($6::bytea[]) OR linkedin_url = $7)
 ORDER BY id";
 
 const COUNTRIES: &str = "\
@@ -441,7 +444,12 @@ pub async fn conflicts(
         .bind(except.map(CandidateId::as_uuid))
         .bind(keys.email)
         .bind(keys.phone)
-        .bind(keys.tax_id_digest.map(Digest::as_bytes))
+        .bind(
+            keys.tax_id_digests
+                .iter()
+                .map(|digest| digest.as_bytes().to_vec())
+                .collect::<Vec<_>>(),
+        )
         .bind(keys.linkedin_url)
         .fetch_all(tx.conn())
         .await?;
@@ -456,6 +464,34 @@ pub async fn conflicts(
         }
     }
     Ok(holders)
+}
+
+/// Lookup by key (ADR 0010 section 8): the candidates of `unit`, not anonymized, that hold the key
+/// `query` is, typed in full. The query is tried against each normalizer and matches through the
+/// unique indexes: an exact value, never a prefix. `visible` says which keys the viewer sees
+/// unmasked on a candidate of the unit; a key it does not see matches nothing, so a masked viewer
+/// cannot find out who holds a number by typing it.
+pub async fn lookup_by_key(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    query: &LookupQuery,
+    visible: impl Fn(KeyKind) -> bool,
+) -> Result<Vec<KeyHolder>, DbError> {
+    let shown = |kind: KeyKind| visible(kind);
+    let keys = KeySet {
+        email: query.email.as_deref().filter(|_| shown(KeyKind::Email)),
+        phone: query.phone.as_deref().filter(|_| shown(KeyKind::Phone)),
+        tax_id_digests: if shown(KeyKind::TaxId) {
+            &query.tax_id_digests
+        } else {
+            &[]
+        },
+        linkedin_url: query
+            .linkedin_url
+            .as_deref()
+            .filter(|_| shown(KeyKind::LinkedinUrl)),
+    };
+    conflicts(tx, unit, None, keys).await
 }
 
 /// Replaces every editable field of one candidate of `unit` that is not anonymized, and sets its
