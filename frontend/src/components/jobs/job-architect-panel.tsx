@@ -264,13 +264,17 @@ function FindingRow({ finding, testId }: { finding: ComplianceFinding; testId: s
       <Badge variant={finding.severity === "block" ? "destructive" : "outline"}>
         {t(`jobs.architect.findings.severity.${finding.severity}`)}
       </Badge>
-      <span className="font-mono text-xs">{finding.rule_id}</span>
+      <span className="font-mono text-xs" {...USER_CONTENT}>
+        {finding.rule_id}
+      </span>
       {finding.excerpt ? (
         <span className="text-muted-foreground" {...USER_CONTENT}>
           “{finding.excerpt}”
         </span>
       ) : null}
-      <span className="text-muted-foreground text-xs">{finding.legal_reference}</span>
+      <span className="text-muted-foreground text-xs" {...USER_CONTENT}>
+        {finding.legal_reference}
+      </span>
     </li>
   );
 }
