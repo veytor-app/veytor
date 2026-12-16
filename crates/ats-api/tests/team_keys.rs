@@ -562,6 +562,8 @@ async fn a_key_never_grants_organization_wide_power() {
         .status,
         200
     );
+    let archived_unit = testing::create_business_unit(&fx.app.pool, fx.org.id, "Archived").await;
+    testing::set_business_unit_state(&fx.app.pool, archived_unit, true, false).await;
     let before = fx.snapshot().await;
     let mails = fx.mail.received().len();
 
@@ -587,17 +589,14 @@ async fn a_key_never_grants_organization_wide_power() {
             "/v1/invitations".into(),
             Some(invitation_body(&pending_owner, "member")),
         ),
-        // A malformed list never turns the P16 `403` into a `422`.
+        // A list the guards refuse (an archived unit) never turns the P16 `403` into a `422`.
         (
             "POST",
             "/v1/invitations".into(),
             Some(json!({
                 "email": pending_admin,
                 "org_role": "member",
-                "memberships": [
-                    { "business_unit_id": fx.org.unit, "role": "recruiter" },
-                    { "business_unit_id": fx.org.unit, "role": "recruiter" },
-                ],
+                "memberships": [{ "business_unit_id": archived_unit, "role": "recruiter" }],
             })),
         ),
         (
