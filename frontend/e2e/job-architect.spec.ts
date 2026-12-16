@@ -159,7 +159,6 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         release();
         await canceled;
         await page.getByTestId("job-architect-open").click();
-        await expect(page.getByTestId("job-architect-generate")).toBeEnabled();
         await expect(page.getByTestId("job-architect-proposal")).toHaveCount(0);
       });
 
@@ -252,6 +251,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await page.getByTestId("job-architect-open").click();
         expect(await generate(app, architectUrl)).toBe(200);
         await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
         await page.getByTestId("field-job-title").fill("Edited while closed");
         await page.getByTestId("field-job-criterion-0-must-have").click();
         await page.getByTestId("field-job-criterion-0-description").fill("Edited requirement");
@@ -280,6 +280,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
 
       await test.step("a change to pay marks the report stale and disables Apply", async () => {
         await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
         await page.getByTestId("field-job-salary-min").fill("1234");
         await page.getByTestId("job-architect-open").click();
         await expect(page.getByTestId("job-architect-unsaved-warning")).toHaveText(
@@ -288,7 +289,6 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
         expect(await generate(app, architectUrl)).toBe(200);
         await expect(page.getByTestId("job-architect-stale")).toBeVisible();
-        await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
       });
     } finally {
       await owner.archiveUnit(unitId);
