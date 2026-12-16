@@ -777,48 +777,38 @@ async fn concurrent_and_crashed_sweeps_leave_the_result_of_one_clean_sweep() {
 
     let (crashed, ids) = &worlds[2];
     crashed.failing.fail_for(ids[50]);
-    assert!(
-        sweep::sweep_organization(&crashed.erasure, crashed.org, now)
-            .await
-            .is_err()
+    let report = sweep::sweep_organization(&crashed.erasure, crashed.org, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (DUE as u64 - 1, 1),
+        "the failed batch rolled back, and the sweep went on without the failing candidate"
     );
-    let mut done = 0;
-    for id in ids {
-        done += usize::from(anonymized_at(crashed, crashed.eu, *id).await.is_some());
+    for (index, id) in ids.iter().enumerate() {
+        assert_eq!(
+            anonymized_at(crashed, crashed.eu, *id).await.is_some(),
+            index != 50,
+            "only the failing candidate stays due (candidate {index})"
+        );
     }
-    assert_eq!(
-        done, 0,
-        "the failed batch rolled back and the sweep stopped"
-    );
     crashed.failing.disarm();
-    assert_eq!(
-        sweep_at(crashed, now).await.retention_anonymized,
-        DUE as u64
-    );
+    assert_eq!(sweep_at(crashed, now).await.retention_anonymized, 1);
 
     // Batches run in ID order: the 121st candidate fails in the second batch, after the first
     // one committed.
     let (late, ids) = &worlds[3];
     let first_batch = sweep::BATCH_SIZE as usize;
     late.failing.fail_for(ids[first_batch + 20]);
-    assert!(
-        sweep::sweep_organization(&late.erasure, late.org, now)
-            .await
-            .is_err()
-    );
-    for (index, id) in ids.iter().enumerate() {
-        assert_eq!(
-            anonymized_at(late, late.eu, *id).await.is_some(),
-            index < first_batch,
-            "only the committed first batch is done (candidate {index})"
-        );
-    }
-    late.failing.disarm();
+    let report = sweep::sweep_organization(&late.erasure, late.org, now)
+        .await
+        .unwrap();
     assert_eq!(
-        sweep_at(late, now).await.retention_anonymized,
-        (DUE - first_batch) as u64,
-        "the second sweep does only the rest"
+        (report.retention_anonymized, report.skipped_candidates),
+        (DUE as u64 - 1, 1)
     );
+    late.failing.disarm();
+    assert_eq!(sweep_at(late, now).await.retention_anonymized, 1);
 
     for (world, ids) in &worlds {
         for id in ids {
@@ -924,4 +914,47 @@ async fn funnel(pool: &PgPool) -> BTreeMap<(Uuid, String), i64> {
     rows.into_iter()
         .map(|(unit, month, count)| ((unit, month), count))
         .collect()
+}
+
+/// One candidate whose erasure always fails must not stop the sweep: the batch rolls back, the
+/// other candidate is erased, the failing one is counted as skipped and stays due for the next
+/// run.
+#[tokio::test]
+async fn a_candidate_whose_erasure_always_fails_is_skipped_and_the_rest_are_erased() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "failing", root).await;
+    let t0 = start();
+    let ended = t0 + days(10);
+    let failing = plain_candidate(&world, world.eu, t0, ended).await;
+    let healthy = plain_candidate(&world, world.eu, t0, ended).await;
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION refuse_erasure() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF NEW.id = '{failing}' AND NEW.anonymized_at IS NOT NULL THEN
+                 RAISE EXCEPTION 'erasure refused';
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER refuse_erasure BEFORE UPDATE ON candidates
+             FOR EACH ROW EXECUTE FUNCTION refuse_erasure();"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let report = sweep_at(&world, t0 + days(11)).await;
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (1, 1)
+    );
+    assert!(anonymized_at(&world, world.eu, healthy).await.is_some());
+    assert!(anonymized_at(&world, world.eu, failing).await.is_none());
+
+    // The next run tries the failing candidate again: it is still due.
+    let report = sweep_at(&world, t0 + days(12)).await;
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (0, 1)
+    );
 }
