@@ -1,0 +1,913 @@
+//! The privacy notice of a candidate whose data was not collected from them (consent and privacy
+//! spec §7.12, ADR 0010 §7), for the email channel.
+//!
+//! Creating a candidate with an email stores a delivery **attempt** (an ID and the keyed digest of
+//! the email it is for) and reads `pending` until the provider accepts it. A candidate with no
+//! email reads `undelivered`, with its reason. The state changes in one of three ways, each in
+//! the transaction of the write that causes it and under the candidate's lock:
+//!
+//! - [`NoticeState::on_created`] when the candidate is created;
+//! - [`NoticeState::after_change`] when a write changes the candidate's email;
+//! - [`record`] when staff record that the notice was given outside Veytor.
+//!
+//! The email itself is sent after the commit by [`dispatch`], which takes an exclusive **claim**
+//! of the attempt before it calls the provider, so the task that the write queues and the daily
+//! [`sweep`] never both send one attempt. Only the provider's acceptance of the attempt that is
+//! still current sets `sent` and binds the covered address; a late completion after a correction,
+//! a staff record or an erasure writes nothing.
+//!
+//! An uncertain outcome (the provider's reply was lost) is `ambiguous`: the notice is never sent
+//! again by itself, and staff give it another way. No state here holds an address, only keyed
+//! digests, and none is returned by a route or written to a log or an audit row.
+
+use std::sync::Arc;
+
+use jiff::{SignedDuration, Timestamp};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::ai::Clock;
+use crate::candidates::identity::{Digest, DigestKeys, ProofKind};
+use crate::candidates::{effective_profile, retention_days};
+use crate::country_packs::{CountryCode, NoticeKind, NoticeValues};
+use crate::db::DbError;
+use crate::email::{EmailError, EmailSender};
+use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use crate::portal::emails::{self, PortalEmail, PortalEmailKind};
+use crate::portal::links;
+use crate::portal::{message_domain, open_path, portal_path};
+use crate::privacy::audit::{
+    Actor, AuditEvent, ContactKey, LinkReason, NewAuditEntry, ReceivedVia, Subject, TraceId,
+    Undelivered,
+};
+use crate::repo;
+use crate::tenancy::{TenantScope, TenantTx};
+
+/// The notice is owed within 30 days of the candidate's creation.
+pub const LEGAL_DEADLINE: SignedDuration = SignedDuration::from_hours(30 * 24);
+
+/// A claim that is older than this and has no outcome belongs to a dispatcher that stopped
+/// between its claim and its outcome. Whether the provider was called is unknown.
+pub const STALE_CLAIM: SignedDuration = SignedDuration::from_hours(1);
+
+/// How many pending notices one sweep of one organization works on.
+const SWEEP_BATCH: i64 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeStatus {
+    /// An email attempt not yet accepted by the provider, or a notice reopened by a correction.
+    Pending,
+    Sent,
+    /// A send that may or may not have reached the person: staff give the notice another way.
+    Ambiguous,
+    Undelivered,
+    /// Staff recorded that the notice was given outside Veytor.
+    Recorded,
+}
+
+impl NoticeStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Sent => "sent",
+            Self::Ambiguous => "ambiguous",
+            Self::Undelivered => "undelivered",
+            Self::Recorded => "recorded",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Pending,
+            Self::Sent,
+            Self::Ambiguous,
+            Self::Undelivered,
+            Self::Recorded,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == value)
+    }
+
+    /// Whether the person is still owed the notice.
+    pub fn is_owed(self) -> bool {
+        matches!(self, Self::Pending | Self::Ambiguous | Self::Undelivered)
+    }
+}
+
+/// The closed reason or channel behind a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeOutcome {
+    Email,
+    Phone,
+    NoAddress,
+    ChannelUnavailable,
+    InPerson,
+    PhoneCall,
+    Letter,
+    Other,
+}
+
+impl NoticeOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Phone => "phone",
+            Self::NoAddress => "no_address",
+            Self::ChannelUnavailable => "channel_unavailable",
+            Self::InPerson => "in_person",
+            Self::PhoneCall => "phone_call",
+            Self::Letter => "letter",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Email,
+            Self::Phone,
+            Self::NoAddress,
+            Self::ChannelUnavailable,
+            Self::InPerson,
+            Self::PhoneCall,
+            Self::Letter,
+            Self::Other,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.as_str() == value)
+    }
+
+    fn undelivered(reason: Undelivered) -> Self {
+        match reason {
+            Undelivered::NoAddress => Self::NoAddress,
+            Undelivered::ChannelUnavailable => Self::ChannelUnavailable,
+        }
+    }
+
+    fn received(via: ReceivedVia) -> Self {
+        match via {
+            ReceivedVia::InPerson => Self::InPerson,
+            ReceivedVia::PhoneCall => Self::PhoneCall,
+            ReceivedVia::Letter => Self::Letter,
+            ReceivedVia::Other => Self::Other,
+        }
+    }
+}
+
+/// The email delivery attempt of the notice and the email it is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    pub id: Uuid,
+    pub digest: Digest,
+}
+
+/// The exclusive claim of an attempt, committed before the provider is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Claim {
+    pub id: Uuid,
+    pub at: Timestamp,
+}
+
+/// What a state change asks of its caller, after the transaction commits or as an audit row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// A correction of the covered address reopened a `sent` notice.
+    Reopened(ContactKey),
+    /// The notice reached nobody: no email, and the phone has no channel.
+    Undelivered(Undelivered),
+    /// Send this attempt after the commit.
+    Dispatch(Uuid),
+}
+
+/// The notice columns of one candidate. All `None` for a candidate that was never owed a notice
+/// (one whose data was collected from them).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoticeState {
+    pub status: Option<NoticeStatus>,
+    pub outcome: Option<NoticeOutcome>,
+    /// The legal deadline: creation plus 30 days. Nothing ever moves it.
+    pub due_at: Option<Timestamp>,
+    pub at: Option<Timestamp>,
+    /// The covered address of a `sent` notice: its kind and the keyed digest of the address.
+    pub address: Option<(String, Digest)>,
+    pub reopened_at: Option<Timestamp>,
+    pub attempt: Option<Attempt>,
+    pub claim: Option<Claim>,
+}
+
+impl NoticeState {
+    /// The notice of a candidate created at `now` (staff, API key, or import). With an email, a
+    /// new attempt; without, the undelivered outcome.
+    pub fn on_created(
+        now: Timestamp,
+        email: Option<Digest>,
+        has_phone: bool,
+        attempt_id: Uuid,
+    ) -> (Self, Vec<Effect>) {
+        let base = Self {
+            due_at: now.checked_add(LEGAL_DEADLINE).ok(),
+            ..Self::default()
+        };
+        base.deliver(email, has_phone, attempt_id)
+    }
+
+    /// The state after a write changed the candidate's email from `old_email` to `new_email`
+    /// (the same digest when it did not change), with `has_phone` the phone the candidate holds
+    /// after the write.
+    pub fn after_change(
+        &self,
+        now: Timestamp,
+        old_email: Option<&Digest>,
+        new_email: Option<&Digest>,
+        has_phone: bool,
+        attempt_id: Uuid,
+    ) -> (Self, Vec<Effect>) {
+        let unchanged = (self.clone(), Vec::new());
+        let Some(status) = self.status else {
+            return unchanged;
+        };
+        match status {
+            // A correction of a notice staff recorded sends nothing.
+            NoticeStatus::Recorded => unchanged,
+            NoticeStatus::Sent => {
+                let covered = matches!(
+                    &self.address,
+                    Some((kind, digest)) if kind == "email" && Some(digest) == old_email
+                );
+                if !covered || old_email == new_email {
+                    return unchanged;
+                }
+                // The person was owed the notice at the address that changed: it is given again to
+                // the current keys, and the original deadline stands.
+                let reopened = Self {
+                    status: Some(NoticeStatus::Pending),
+                    outcome: None,
+                    at: None,
+                    address: None,
+                    reopened_at: Some(now),
+                    attempt: None,
+                    claim: None,
+                    ..self.clone()
+                };
+                let (next, mut effects) =
+                    reopened.deliver(new_email.cloned(), has_phone, attempt_id);
+                effects.insert(0, Effect::Reopened(ContactKey::Email));
+                (next, effects)
+            }
+            NoticeStatus::Pending => match &self.attempt {
+                // The target of the pending attempt changed or was removed: the attempt ends, and
+                // the current channel is selected or the undelivered outcome written, in the same
+                // transaction. A claimed attempt that completes later writes nothing.
+                Some(attempt) if Some(&attempt.digest) != new_email => {
+                    self.clone()
+                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                }
+                Some(_) => unchanged,
+                None if new_email.is_some() => {
+                    self.clone()
+                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                }
+                None => unchanged,
+            },
+            NoticeStatus::Ambiguous | NoticeStatus::Undelivered => match new_email {
+                // An email added (or changed to another) while the notice is owed sends it by the
+                // new channel.
+                Some(_) if old_email != new_email => {
+                    self.clone()
+                        .deliver(new_email.cloned(), has_phone, attempt_id)
+                }
+                Some(_) => unchanged,
+                // Still no email: the reason follows the phone.
+                None if status == NoticeStatus::Undelivered => {
+                    self.clone().deliver(None, has_phone, attempt_id)
+                }
+                None => unchanged,
+            },
+        }
+    }
+
+    /// Delivers to `email` by a new attempt, or settles on the undelivered outcome. Keeps the
+    /// deadline and the reopening marker (cleared when nothing is left to send).
+    fn deliver(
+        mut self,
+        email: Option<Digest>,
+        has_phone: bool,
+        attempt_id: Uuid,
+    ) -> (Self, Vec<Effect>) {
+        self.claim = None;
+        match email {
+            Some(digest) => {
+                self.status = Some(NoticeStatus::Pending);
+                self.outcome = None;
+                self.at = None;
+                self.address = None;
+                self.attempt = Some(Attempt {
+                    id: attempt_id,
+                    digest,
+                });
+                (self, vec![Effect::Dispatch(attempt_id)])
+            }
+            None => {
+                let reason = if has_phone {
+                    Undelivered::ChannelUnavailable
+                } else {
+                    Undelivered::NoAddress
+                };
+                let same = self.status == Some(NoticeStatus::Undelivered)
+                    && self.outcome == Some(NoticeOutcome::undelivered(reason));
+                self.status = Some(NoticeStatus::Undelivered);
+                self.outcome = Some(NoticeOutcome::undelivered(reason));
+                self.at = None;
+                self.address = None;
+                self.attempt = None;
+                self.reopened_at = None;
+                let effects = if same {
+                    Vec::new()
+                } else {
+                    vec![Effect::Undelivered(reason)]
+                };
+                (self, effects)
+            }
+        }
+    }
+
+    /// Whether the person is still owed the notice and its legal deadline has come: the flag of
+    /// the candidate page and the list. It reads the original deadline for every still-owed
+    /// notice (a failed first delivery included), never a replacement's window.
+    pub fn is_overdue(&self, now: Timestamp) -> bool {
+        self.status.is_some_and(NoticeStatus::is_owed) && self.due_at.is_some_and(|due| due <= now)
+    }
+}
+
+/// Who writes the audit rows of a change, and under which trace.
+#[derive(Debug, Clone)]
+pub struct AuditContext {
+    pub actor: Actor,
+    pub trace_id: Option<TraceId>,
+}
+
+async fn audit(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    context: &AuditContext,
+    event: AuditEvent,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: context.actor,
+            subject: Subject::Candidate(candidate),
+            event,
+            trace_id: context.trace_id.clone(),
+            occurred_at: now,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+fn email_digest(
+    keys: &DigestKeys,
+    organization: OrganizationId,
+    email: Option<&str>,
+) -> Option<Digest> {
+    email.map(|email| keys.proof_key_digest(organization, ProofKind::Email, email))
+}
+
+async fn write(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    state: &NoticeState,
+    effects: &[Effect],
+    context: &AuditContext,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    repo::privacy_notice::put(tx, unit, candidate, state).await?;
+    for effect in effects {
+        let event = match effect {
+            Effect::Reopened(address) => AuditEvent::PrivacyNoticeReopened { address: *address },
+            Effect::Undelivered(outcome) => {
+                AuditEvent::PrivacyNoticeUndelivered { outcome: *outcome }
+            }
+            Effect::Dispatch(_) => continue,
+        };
+        audit(tx, unit, candidate, context, event, now).await?;
+    }
+    Ok(())
+}
+
+/// Gives a candidate that was just created in `tx` its notice state. Returns the attempt to send
+/// after the commit, if any.
+#[allow(clippy::too_many_arguments)]
+pub async fn on_created(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: Option<&str>,
+    has_phone: bool,
+    context: &AuditContext,
+    now: Timestamp,
+) -> Result<Option<Uuid>, DbError> {
+    let digest = email_digest(keys, tx.organization_id(), email);
+    let (state, effects) = NoticeState::on_created(now, digest, has_phone, Uuid::new_v4());
+    write(tx, unit, candidate, &state, &effects, context, now).await?;
+    Ok(dispatch_of(&effects))
+}
+
+/// Applies a write that changed the candidate's email, in the write's transaction and under the
+/// candidate's lock. Returns the attempt to send after the commit, if any.
+#[allow(clippy::too_many_arguments)]
+pub async fn after_change(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    old_email: Option<&str>,
+    new_email: Option<&str>,
+    has_phone: bool,
+    context: &AuditContext,
+    now: Timestamp,
+) -> Result<Option<Uuid>, DbError> {
+    let Some(current) = repo::privacy_notice::get(tx, unit, candidate).await? else {
+        return Ok(None);
+    };
+    let organization = tx.organization_id();
+    let (state, effects) = current.after_change(
+        now,
+        email_digest(keys, organization, old_email).as_ref(),
+        email_digest(keys, organization, new_email).as_ref(),
+        has_phone,
+        Uuid::new_v4(),
+    );
+    if state == current {
+        return Ok(None);
+    }
+    write(tx, unit, candidate, &state, &effects, context, now).await?;
+    Ok(dispatch_of(&effects))
+}
+
+fn dispatch_of(effects: &[Effect]) -> Option<Uuid> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Dispatch(attempt) => Some(*attempt),
+        _ => None,
+    })
+}
+
+/// Why a notice could not be recorded.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordError {
+    /// The notice was already `sent` or `recorded`: `409`.
+    #[error("the privacy notice was already given")]
+    AlreadyGiven,
+    /// The candidate was never owed a notice (their data was collected from them).
+    #[error("no privacy notice is owed")]
+    NotOwed,
+    #[error(transparent)]
+    Database(#[from] DbError),
+}
+
+/// Records that staff gave the notice outside Veytor, on `given_on`. Under the candidate's lock.
+/// A notice that is `sent` or already `recorded` is [`RecordError::AlreadyGiven`].
+pub async fn record(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    received_via: ReceivedVia,
+    given_on: Timestamp,
+    context: &AuditContext,
+    now: Timestamp,
+) -> Result<NoticeState, RecordError> {
+    let current = repo::privacy_notice::get(tx, unit, candidate)
+        .await?
+        .ok_or(RecordError::NotOwed)?;
+    match current.status {
+        None => return Err(RecordError::NotOwed),
+        Some(NoticeStatus::Sent | NoticeStatus::Recorded) => return Err(RecordError::AlreadyGiven),
+        Some(_) => {}
+    }
+    let recorded = NoticeState {
+        status: Some(NoticeStatus::Recorded),
+        outcome: Some(NoticeOutcome::received(received_via)),
+        at: Some(given_on),
+        address: None,
+        reopened_at: None,
+        attempt: None,
+        claim: None,
+        ..current
+    };
+    repo::privacy_notice::put(tx, unit, candidate, &recorded).await?;
+    audit(
+        tx,
+        unit,
+        candidate,
+        context,
+        AuditEvent::PrivacyNoticeRecorded { received_via },
+        now,
+    )
+    .await?;
+    Ok(recorded)
+}
+
+/// What the dispatch of one attempt did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dispatched {
+    /// The provider accepted the attempt and the notice is `sent`.
+    Sent,
+    /// The provider failed in a way that proves nothing was sent: the attempt stays `pending`, and
+    /// the next sweep sends it again.
+    Retry,
+    /// The outcome is unknown: the notice is `ambiguous`.
+    Uncertain,
+    /// Nothing to send, or it was not this dispatcher's to send: the candidate is gone or
+    /// anonymized, the attempt is no longer the current one, or another dispatcher holds its
+    /// claim. No provider call was made.
+    Skipped,
+    /// The provider accepted the attempt but it is no longer the current one (a correction, a
+    /// staff record or an erasure came first). Nothing is written.
+    Late,
+}
+
+/// What [`dispatch`] needs besides the candidate.
+pub struct Dispatcher {
+    pub pool: PgPool,
+    pub keys: DigestKeys,
+    pub sender: Arc<dyn EmailSender>,
+    pub clock: Arc<dyn Clock>,
+    /// `PUBLIC_ORIGIN`, for the link and the Message-ID domain of the email.
+    pub public_origin: String,
+}
+
+/// The data of one email, read under the candidate's lock when the attempt is claimed.
+struct Prepared {
+    claim_id: Uuid,
+    link: links::CandidateLink,
+    to: String,
+    locale: crate::country_packs::NoticeLocale,
+    organization_slug: String,
+    organization_name: String,
+    business_unit_name: String,
+    notice: String,
+    attempt: Uuid,
+    digest: Digest,
+}
+
+impl Dispatcher {
+    /// Sends the current attempt of a candidate's notice, or the attempt `expected` names.
+    ///
+    /// 1. In one transaction under the candidate's lock, a **final check** (the candidate is not
+    ///    anonymized, the notice is `pending`, nobody holds the claim, the attempt is the
+    ///    expected one, and the digest of the current email is the attempt's) and the **claim**.
+    ///    A legacy notice with no attempt gets one here. The link of the email is stored in the
+    ///    same transaction.
+    /// 2. The provider is called outside any transaction.
+    /// 3. In a second transaction under the lock, the outcome is written only while the claim is
+    ///    still this dispatcher's.
+    pub async fn dispatch(
+        &self,
+        organization: OrganizationId,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+        expected: Option<Uuid>,
+        trace_id: Option<TraceId>,
+    ) -> Result<Dispatched, DbError> {
+        let Some(prepared) = self.claim(organization, unit, candidate, expected).await? else {
+            return Ok(Dispatched::Skipped);
+        };
+        let url = prepared
+            .link
+            .token
+            .link(&self.public_origin, &open_path(&prepared.organization_slug));
+        let sent = match emails::build(&PortalEmail {
+            kind: PortalEmailKind::PrivacyNotice,
+            link_id: prepared.link.link_id,
+            to: &prepared.to,
+            locale: prepared.locale,
+            organization_name: &prepared.organization_name,
+            business_unit_name: &prepared.business_unit_name,
+            link: &url,
+            expires_at: prepared.link.expires_at,
+            notice: Some(&prepared.notice),
+            message_id: &prepared.link.message_id,
+        }) {
+            Ok(message) => self.sender.send(message).await.map(|_| ()),
+            Err(err) => Err(err),
+        };
+        self.settle(organization, unit, candidate, &prepared, sent, trace_id)
+            .await
+    }
+
+    async fn claim(
+        &self,
+        organization: OrganizationId,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+        expected: Option<Uuid>,
+    ) -> Result<Option<Prepared>, DbError> {
+        let now = self.clock.now();
+        let mut tx = TenantTx::begin(&self.pool, &TenantScope::new(organization)).await?;
+        let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
+            return Ok(None);
+        };
+        let Some(fields) = stored.fields() else {
+            return Ok(None);
+        };
+        let Some(mut state) = repo::privacy_notice::get(&mut tx, unit, candidate).await? else {
+            return Ok(None);
+        };
+        if state.status != Some(NoticeStatus::Pending) || state.claim.is_some() {
+            return Ok(None);
+        }
+        let current = email_digest(&self.keys, organization, fields.email.as_deref());
+        let audit_context = AuditContext {
+            actor: Actor::System,
+            trace_id: None,
+        };
+        if state.attempt.is_none() {
+            // A notice that was never given or whose covered address could not be verified (the
+            // upgrade): it reaches the current keys by an attempt of its own.
+            let (next, effects) =
+                state
+                    .clone()
+                    .deliver(current.clone(), fields.phone.is_some(), Uuid::new_v4());
+            write(
+                &mut tx,
+                unit,
+                candidate,
+                &next,
+                &effects,
+                &audit_context,
+                now,
+            )
+            .await?;
+            if dispatch_of(&effects).is_none() {
+                tx.commit().await?;
+                return Ok(None);
+            }
+            state = next;
+        }
+        let Some(attempt) = state.attempt.clone() else {
+            return Ok(None);
+        };
+        if expected.is_some_and(|expected| expected != attempt.id)
+            || current.as_ref() != Some(&attempt.digest)
+        {
+            return Ok(None);
+        }
+        let Some(to) = fields.email.clone() else {
+            return Ok(None);
+        };
+        let claim_id = Uuid::new_v4();
+        state.claim = Some(Claim {
+            id: claim_id,
+            at: now,
+        });
+        repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+
+        let organization_row = repo::organizations::current(&mut tx)
+            .await?
+            .ok_or_else(|| DbError::Query("the organization is gone".into()))?;
+        let controller = repo::business_units::get(&mut tx, unit)
+            .await?
+            .ok_or_else(|| DbError::Query("the business unit is gone".into()))?;
+        let unit_country = CountryCode::parse(&controller.country_code).ok_or_else(|| {
+            DbError::Query("a business unit holds an unknown country code".into())
+        })?;
+        let profile = effective_profile(unit_country, fields.country);
+        let portal_url = format!(
+            "{}{}",
+            self.public_origin.trim_end_matches('/'),
+            portal_path(&organization_row.slug)
+        );
+        let notice = profile
+            .notices
+            .get(NoticeKind::Privacy, fields.locale)
+            .render(&NoticeValues {
+                organization_name: organization_row.name.clone(),
+                business_unit_name: controller.name.clone(),
+                privacy_contact: controller
+                    .privacy_contact_email
+                    .clone()
+                    .unwrap_or_else(|| portal_url.clone()),
+                retention_days: retention_days(&profile, controller.retention_days),
+                portal_url,
+            });
+        let link = links::create_for_candidate(
+            &mut tx,
+            &self.keys,
+            unit,
+            candidate,
+            Some(&to),
+            now,
+            &message_domain(&self.public_origin),
+        )
+        .await?
+        .ok_or_else(|| DbError::Query("a candidate with an email has no link".into()))?;
+        tx.commit().await?;
+        Ok(Some(Prepared {
+            claim_id,
+            link,
+            to,
+            locale: fields.locale,
+            organization_slug: organization_row.slug,
+            organization_name: organization_row.name,
+            business_unit_name: controller.name,
+            notice,
+            attempt: attempt.id,
+            digest: attempt.digest,
+        }))
+    }
+
+    async fn settle(
+        &self,
+        organization: OrganizationId,
+        unit: BusinessUnitId,
+        candidate: CandidateId,
+        prepared: &Prepared,
+        sent: Result<(), EmailError>,
+        trace_id: Option<TraceId>,
+    ) -> Result<Dispatched, DbError> {
+        let now = self.clock.now();
+        let mut tx = TenantTx::begin(&self.pool, &TenantScope::new(organization)).await?;
+        // Anonymized, or gone: nothing to write, and the erased candidate's notice columns are
+        // already null.
+        let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
+            return Ok(Dispatched::Late);
+        };
+        let Some(fields) = stored.fields() else {
+            return Ok(Dispatched::Late);
+        };
+        let Some(mut state) = repo::privacy_notice::get(&mut tx, unit, candidate).await? else {
+            return Ok(Dispatched::Late);
+        };
+        let still_ours = state.status == Some(NoticeStatus::Pending)
+            && state
+                .claim
+                .is_some_and(|claim| claim.id == prepared.claim_id)
+            && state.attempt.as_ref().is_some_and(|attempt| {
+                attempt.id == prepared.attempt && attempt.digest == prepared.digest
+            });
+        let audit_context = AuditContext {
+            actor: Actor::System,
+            trace_id,
+        };
+        let outcome = match sent {
+            Ok(()) if still_ours => {
+                // Only the acceptance of the attempt that is still current binds the address, and
+                // only while the candidate still holds the email it went to.
+                let current = email_digest(&self.keys, organization, fields.email.as_deref());
+                if current.as_ref() != Some(&prepared.digest) {
+                    return Ok(Dispatched::Late);
+                }
+                state = NoticeState {
+                    status: Some(NoticeStatus::Sent),
+                    outcome: Some(NoticeOutcome::Email),
+                    at: Some(now),
+                    address: Some(("email".to_owned(), prepared.digest.clone())),
+                    reopened_at: None,
+                    attempt: None,
+                    claim: None,
+                    ..state
+                };
+                repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+                audit(
+                    &mut tx,
+                    unit,
+                    candidate,
+                    &audit_context,
+                    AuditEvent::PrivacyNoticeSent { channel: "email" },
+                    now,
+                )
+                .await?;
+                audit(
+                    &mut tx,
+                    unit,
+                    candidate,
+                    &audit_context,
+                    AuditEvent::PortalLinkSent {
+                        link_id: prepared.link.link_id,
+                        reason: LinkReason::PrivacyNotice,
+                    },
+                    now,
+                )
+                .await?;
+                Dispatched::Sent
+            }
+            Ok(()) => Dispatched::Late,
+            // The provider's reply was lost or it failed on its side: the message may have been
+            // accepted. It is never sent again by itself.
+            Err(EmailError::Unavailable) if still_ours => {
+                state.status = Some(NoticeStatus::Ambiguous);
+                state.outcome = Some(NoticeOutcome::Email);
+                state.claim = None;
+                repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+                audit(
+                    &mut tx,
+                    unit,
+                    candidate,
+                    &audit_context,
+                    AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
+                    now,
+                )
+                .await?;
+                Dispatched::Uncertain
+            }
+            // The provider refused it, or it never left: nothing was sent, and the same attempt
+            // goes again at the next sweep.
+            Err(_) if still_ours => {
+                state.claim = None;
+                repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+                Dispatched::Retry
+            }
+            Err(_) => Dispatched::Late,
+        };
+        tx.commit().await?;
+        Ok(outcome)
+    }
+}
+
+/// What one sweep of one organization did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SweepReport {
+    pub sent: u64,
+    pub retry: u64,
+    pub uncertain: u64,
+    pub skipped: u64,
+    /// Claims that ended with no outcome and were marked `ambiguous`.
+    pub abandoned: u64,
+}
+
+/// The daily notice sweep of one organization: every `pending` notice that nobody holds is
+/// dispatched (a failed first delivery, a legacy notice, a reopened one), and a claim that has no
+/// outcome after [`STALE_CLAIM`] is marked `ambiguous`: the provider may have been called.
+pub async fn sweep(
+    dispatcher: &Dispatcher,
+    organization: OrganizationId,
+) -> Result<SweepReport, DbError> {
+    let now = dispatcher.clock.now();
+    let scope = TenantScope::new(organization);
+    let mut report = SweepReport::default();
+    let abandoned_before = now
+        .checked_sub(STALE_CLAIM)
+        .unwrap_or(Timestamp::UNIX_EPOCH);
+    let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
+    let stale = repo::privacy_notice::stale_claims(&mut tx, abandoned_before, SWEEP_BATCH).await?;
+    let pending = repo::privacy_notice::pending(&mut tx, SWEEP_BATCH).await?;
+    tx.commit().await?;
+    for (unit, candidate) in stale {
+        let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
+        let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
+            continue;
+        };
+        if stored.is_anonymized() {
+            continue;
+        }
+        let Some(mut state) = repo::privacy_notice::get(&mut tx, unit, candidate).await? else {
+            continue;
+        };
+        // Re-read under the lock: it may have settled since the list was made.
+        if state.status != Some(NoticeStatus::Pending)
+            || !state
+                .claim
+                .is_some_and(|claim| claim.at <= abandoned_before)
+        {
+            continue;
+        }
+        state.status = Some(NoticeStatus::Ambiguous);
+        state.outcome = Some(NoticeOutcome::Email);
+        state.claim = None;
+        repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+        audit(
+            &mut tx,
+            unit,
+            candidate,
+            &AuditContext {
+                actor: Actor::System,
+                trace_id: None,
+            },
+            AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
+            now,
+        )
+        .await?;
+        tx.commit().await?;
+        report.abandoned += 1;
+    }
+    for item in pending {
+        match dispatcher
+            .dispatch(organization, item.unit, item.candidate, item.attempt, None)
+            .await?
+        {
+            Dispatched::Sent => report.sent += 1,
+            Dispatched::Retry => report.retry += 1,
+            Dispatched::Uncertain => report.uncertain += 1,
+            Dispatched::Skipped | Dispatched::Late => report.skipped += 1,
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests;

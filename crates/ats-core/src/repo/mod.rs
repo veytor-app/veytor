@@ -28,6 +28,7 @@ pub mod organizations;
 pub mod password_resets;
 pub mod portal;
 pub mod privacy_consents;
+pub mod privacy_notice;
 pub mod privacy_requests;
 pub mod sessions;
 pub mod users;

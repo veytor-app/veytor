@@ -25,6 +25,7 @@ pub mod consents;
 pub mod erasure;
 pub mod guard;
 pub mod jobs;
+pub mod notice;
 pub mod registry;
 pub mod requests;
 pub mod sweep;
