@@ -141,6 +141,8 @@ pub enum UsageOutcome {
     SchemaViolation,
     Unsupported,
     StorageFailed,
+    /// An outbound attempt of a candidate call was refused by its authorization.
+    AttemptRefused,
 }
 
 impl UsageOutcome {
@@ -159,6 +161,7 @@ impl UsageOutcome {
             Self::SchemaViolation => "schema_violation",
             Self::Unsupported => "unsupported",
             Self::StorageFailed => "storage_failed",
+            Self::AttemptRefused => "attempt_refused",
         }
     }
 }

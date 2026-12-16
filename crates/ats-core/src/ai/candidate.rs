@@ -11,9 +11,11 @@ use std::fmt;
 
 use uuid::Uuid;
 
-use crate::ai::{JsonSchema, LlmError, ProviderKind, TokenUsage};
+use crate::ai::{BoxFuture, JsonSchema, LlmError, ProviderKind, TokenUsage};
+use crate::db::DbError;
 use crate::privacy::ai_inputs::CandidateAiInput;
-use crate::privacy::guard::ConsentTicket;
+use crate::privacy::guard::{ConsentProof, ConsentTicket};
+use crate::tenancy::TenantTx;
 
 /// A structured completion over candidate data.
 #[derive(Clone)]
@@ -44,8 +46,72 @@ pub enum CandidateCallError {
     /// candidate or organization than the ticket's. Nothing was sent and no usage was recorded.
     #[error("the consent ticket does not cover this call")]
     TicketMismatch,
+    /// An outbound attempt was refused by its authorization (ADR 0004 §2, every outbound
+    /// attempt is authorized again). Nothing was sent by the refused attempt. `sent` lists the
+    /// usage IDs of the attempts already sent, in dispatch order: empty when the call refused
+    /// before sending anything.
+    #[error("an outbound attempt was refused: {reason}")]
+    AttemptRefused {
+        reason: RefusalReason,
+        sent: Vec<Uuid>,
+    },
+    /// The authorization of an attempt could not be decided (database unavailable, lock
+    /// timeout) after an attempt was already sent. The call makes no further attempt; `sent`
+    /// lists the usage IDs of the attempts already sent. Before any attempt was sent the same
+    /// failure is a retryable [`LlmError::Storage`].
+    #[error("the authorization of an outbound attempt could not be decided")]
+    AuthorizationUnavailable { sent: Vec<Uuid> },
     #[error(transparent)]
     Llm(#[from] LlmError),
+}
+
+/// Why an attempt was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RefusalReason {
+    /// The consent was withdrawn, expired, or replaced by a new grant.
+    #[error("consent")]
+    Consent,
+    /// The binding of the call's inputs to their source no longer holds (ADR 0016 A3).
+    #[error("superseded")]
+    Superseded,
+    /// The caller's own check refused, with its own stable reason.
+    #[error("{0}")]
+    Feature(&'static str),
+}
+
+/// What a caller's [`AttemptCheck`] answers when it does not let the attempt continue.
+#[derive(Debug)]
+pub enum AttemptRefusal {
+    /// The feature's state no longer allows the attempt.
+    Refused(&'static str),
+    /// The check could not read the state it needs: the attempt is not authorized, and the
+    /// failure is not a refusal.
+    Unavailable(DbError),
+}
+
+/// One more check a feature adds to the consent check of every outbound attempt. It can only
+/// narrow: it runs after the consent check passed, in the same transaction, with the candidate
+/// row already locked (ADR 0004 §2). It never opens a transaction or acquires a connection.
+pub trait AttemptCheck: Send + Sync {
+    fn check<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        proof: &'a ConsentProof,
+    ) -> BoxFuture<'a, Result<(), AttemptRefusal>>;
+}
+
+/// The check of a feature with nothing to add to the consent check.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoFurtherCheck;
+
+impl AttemptCheck for NoFurtherCheck {
+    fn check<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _proof: &'a ConsentProof,
+    ) -> BoxFuture<'a, Result<(), AttemptRefusal>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The canonical form of a call's inputs (see [`crate::privacy::ai_audit::canonical_inputs`]).

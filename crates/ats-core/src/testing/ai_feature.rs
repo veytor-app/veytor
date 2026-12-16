@@ -15,7 +15,7 @@ use sqlx::PgPool;
 
 use crate::ai::{
     AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, GatewaySettings,
-    InMemoryUsageStore, JsonSchema, LlmGateway, ProviderConfig, ProviderKind,
+    InMemoryUsageStore, JsonSchema, LlmGateway, NoFurtherCheck, ProviderConfig, ProviderKind,
     StaticCredentialResolver,
 };
 use crate::country_packs::{NoticeLocale, Purpose};
@@ -135,6 +135,7 @@ pub struct ScoringFeature {
 
 impl ScoringFeature {
     pub fn new(pool: PgPool, gateway: LlmGateway, clock: Arc<dyn Clock>) -> Self {
+        let gateway = gateway.with_authorization_pool(pool.clone());
         Self {
             pool,
             gateway,
@@ -189,6 +190,7 @@ impl ScoringFeature {
                     schema: schema(),
                     max_output_tokens: 300,
                 },
+                &NoFurtherCheck,
             )
             .await?;
 
