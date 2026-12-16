@@ -371,9 +371,10 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Outreach opt-out**: the record, kept after erasure, that an address asked the organization to stop recruiting outreach. On a live candidate the stop is also kept on the candidate itself, so a later change of their email or phone never lifts it; erasure deletes that part.
 - **Hard bounce**: a permanent rejection of an email by the recipient's server, at send or in a delivery status notification; it ends the enrollment as `bounced`.
 - **Notice gate**: the one check that says whether a person has had the privacy notice before a WhatsApp step or a candidate-facing stage email goes to them: given, pending, or not given.
+
 ## Enterprise licensing
 
-- **License key**: the signed, offline-verifiable `tlvlic1.<payload>.<signature>` string an operator sets in `VEYTOR_LICENSE_KEY` (several keys are comma-separated). It needs no network call.
+- **License key**: the signed, offline-verifiable `vtylic1.<payload>.<signature>` string an operator sets in `VEYTOR_LICENSE_KEY` (several keys are comma-separated). It needs no network call.
 - **License**: the verified payload of a license key: `license_id`, `licensee`, `org_id`, `tier`, `max_seats`, `enabled_modules`, `issued_at`, `expires_at`. It applies to its `org_id` only.
 - **Rejected key**: a configured license key that fails verification (`malformed`, `bad_signature`, or `invalid_payload`). It changes nothing and is reported by position only.
 - **License state**: an organization's `community_build`, `absent`, `valid`, or `expired`, computed on every request from the injectable clock.

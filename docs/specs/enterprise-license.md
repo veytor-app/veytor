@@ -6,7 +6,7 @@
 
 ## 1. Why
 
-Talvoro is open core. A company that self-hosts the Enterprise build pays for it, and many of them run in networks that forbid outbound calls, or simply refuse a product that reports home. So the license must be checkable **offline**: a signed key that the server verifies with a public key it already carries, with no network call, no telemetry, and no activation server.
+Veytor is open core. A company that self-hosts the Enterprise build pays for it, and many of them run in networks that forbid outbound calls, or simply refuse a product that reports home. So the license must be checkable **offline**: a signed key that the server verifies with a public key it already carries, with no network call, no telemetry, and no activation server.
 
 The license must also fail gracefully. A missing, tampered, malformed, or expired key never stops the server and never locks anyone out: the organization keeps every Community Edition feature, its data stays where it is, and the Enterprise features come back as soon as a valid key is configured. A license is a commercial switch, never a hostage.
 
@@ -41,12 +41,12 @@ Everything in §4 of the shared core spec and of the multi-tenant spec applies: 
 ### 5.1 Format
 
 ```
-tlvlic1.<payload>.<signature>
+vtylic1.<payload>.<signature>
 ```
 
-- `tlvlic1` is the format and version prefix.
+- `vtylic1` is the format and version prefix.
 - `<payload>` is the license payload (§5.2), serialized as UTF-8 JSON and encoded as base64url without padding (RFC 4648 §5).
-- `<signature>` is the 64-byte Ed25519 signature (RFC 8032) over the ASCII bytes of `tlvlic1.<payload>` (the prefix, the dot, and the encoded payload, exactly as they appear in the key), encoded as base64url without padding.
+- `<signature>` is the 64-byte Ed25519 signature (RFC 8032) over the ASCII bytes of `vtylic1.<payload>` (the prefix, the dot, and the encoded payload, exactly as they appear in the key), encoded as base64url without padding.
 - A key is at most 8 KiB. Leading and trailing whitespace is trimmed; any other whitespace makes the key malformed.
 
 `VEYTOR_LICENSE_KEY` holds one key, or several separated by commas, for an install that hosts several licensed organizations (P2), at most 64 (entries beyond the 64th are logged and ignored). It may be unset or empty.
@@ -64,7 +64,7 @@ tlvlic1.<payload>.<signature>
 | `issued_at` | string | RFC 3339 with an offset. |
 | `expires_at` | string | RFC 3339 with an offset, later than `issued_at`. |
 
-Unknown members are ignored, so a later issuer can add members within `tlvlic1` without breaking older servers. Every listed member is required.
+Unknown members are ignored, so a later issuer can add members within `vtylic1` without breaking older servers. Every listed member is required.
 
 ### 5.3 Issuing tool (EE)
 
@@ -89,9 +89,9 @@ The vendor's production private key never enters the repository, CI, or any serv
 
 `verify(key: &str, trusted: &[PublicKey]) -> Result<License, LicenseError>` is a pure function: no I/O, no clock, no network, no global state. A source test proves the license module names no network, file, or clock API. It checks, in this order, and stops at the first failure:
 
-1. Size and shape: at most 8 KiB, exactly three dot-separated segments, the prefix exactly `tlvlic1` → otherwise `malformed`.
+1. Size and shape: at most 8 KiB, exactly three dot-separated segments, the prefix exactly `vtylic1` → otherwise `malformed`.
 2. Canonical base64url without padding in both segments (a padded, non-canonical, or non-alphabet encoding fails), and a signature of exactly 64 bytes → otherwise `malformed`.
-3. The Ed25519 signature over `tlvlic1.<payload>` verifies under one of the trusted keys (`ring`'s verification, which rejects non-canonical signatures) → otherwise `bad_signature`. Nothing in the payload is decoded before this step.
+3. The Ed25519 signature over `vtylic1.<payload>` verifies under one of the trusted keys (`ring`'s verification, which rejects non-canonical signatures) → otherwise `bad_signature`. Nothing in the payload is decoded before this step.
 4. The payload parses as JSON and meets every rule of §5.2 → otherwise `invalid_payload`.
 
 `LicenseError` carries only the reason code. Expiry is not checked here: an expired license is still a verified license (§6.3).
@@ -102,7 +102,7 @@ At startup `veytor-ee` reads `VEYTOR_LICENSE_KEY`, splits it at commas, trims ea
 
 - A key that fails verification is **rejected**: it is logged (§6.6), counted in `rejected_keys` (§7.2), and has no other effect. A rejected key never changes any organization's license.
 - A verified license applies to **its `org_id` only**. Other organizations of the same install run as the Community Edition (P2).
-- When several verified licenses name one organization, the one with the latest `expires_at` applies (on a tie, the latest `issued_at`, then the greatest `license_id`), so a renewal can be added before the old key is removed.
+- When several verified licenses name one organization, the one with the latest `expires_at` applies (on a tie, the latest `issued_at`, then the greatest `license_id`), so a renewal can be added before the old key is removed. There is no not-before check: a renewal issued ahead of its term applies at once, by design (`issued_at` is informational and only orders ties).
 - The keys are read once, at startup. A changed key takes effect after a restart (P4).
 
 For an organization and the current time from the injectable clock, the gate answers a **license state**:
@@ -291,7 +291,7 @@ Gate mode: every slice runs the full gate. A backend slice without pages still c
 **Differential tests (S2; the epic's second gate item).**
 
 - **D1 Community build with zero Enterprise code.** `cargo nextest run --workspace --exclude ats-ee --no-default-features` builds and passes every core test, and the existing boundary test proves no Community package depends on `ats-ee`, directly or transitively, and no Community source names `ats_ee`. The Community `LicenseGate` unit tests run in that job.
-- **D2 Fallback equals Community.** The edition parity scenario runs against `ats-api` and against `veytor-ee-test` with (a) no key, (b) only a tampered key, (c) an expired license for the scenario's organization, and (d) a valid license for another organization. All five transcripts are identical **with no normalization**, `Me.edition` included, except `GET /v1/license` (its `build`, `state`, `license`, and `rejected_keys` normalized). A sixth run with a valid license for the scenario's organization matches the committed transcript under today's normalization of `Me.edition`, extended to `Me.enterprise_modules`.
+- **D2 Fallback equals Community.** The edition parity scenario runs against `ats-api` and against `veytor-ee-test` with (a) no key, (b) only a tampered key, (c) an expired license for the scenario's organization, and (d) a valid license for another organization. All five transcripts are identical **with no normalization**, `Me.edition` included, except `GET /v1/license` (its `build`, `state`, `license`, and `rejected_keys` normalized) and, in run (d) only, `GET /v1/edition` (its `edition` field normalized, or the route left out of that run): that route is install-wide by design (§6.4), so it answers `enterprise` once any organization of the install has a valid license, while `ats-api` answers `community`. A sixth run with a valid license for the scenario's organization matches the committed transcript under today's normalization of `Me.edition`, extended to `Me.enterprise_modules`.
 
 **Integration tests (S2).** The `client_reviewer` and runtime expiry tests of S2 items 2 and 3, and the coverage test of §6.5.
 
