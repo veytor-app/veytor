@@ -290,6 +290,16 @@ async fn key_request(
     uri: &str,
     body: Option<Value>,
 ) -> TestResponse {
+    key_request_on(&app.router, key, method, uri, body).await
+}
+
+async fn key_request_on(
+    router: &axum::Router,
+    key: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> TestResponse {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -301,7 +311,7 @@ async fn key_request(
             .unwrap(),
         None => builder.body(Body::empty()).unwrap(),
     };
-    common::send(&app.router, common::from_peer(request, common::PEER)).await
+    common::send(router, common::from_peer(request, common::PEER)).await
 }
 
 async fn create_key(app: &AuthApp, token: &str, grant: Value) -> (String, String) {
@@ -577,6 +587,19 @@ async fn a_key_never_grants_organization_wide_power() {
             "/v1/invitations".into(),
             Some(invitation_body(&pending_owner, "member")),
         ),
+        // A malformed list never turns the P16 `403` into a `422`.
+        (
+            "POST",
+            "/v1/invitations".into(),
+            Some(json!({
+                "email": pending_admin,
+                "org_role": "member",
+                "memberships": [
+                    { "business_unit_id": fx.org.unit, "role": "recruiter" },
+                    { "business_unit_id": fx.org.unit, "role": "recruiter" },
+                ],
+            })),
+        ),
         (
             "POST",
             "/v1/invitations".into(),
@@ -654,7 +677,11 @@ async fn a_key_never_grants_organization_wide_power() {
             format!("/v1/users/{sleeping}"),
             Some(json!({ "org_role": "member" })),
         ),
-        ("PUT", format!("/v1/users/{sleeping}/memberships"), Some(json!([]))),
+        (
+            "PUT",
+            format!("/v1/users/{sleeping}/memberships"),
+            Some(json!([])),
+        ),
         ("POST", format!("/v1/users/{sleeping}/deactivate"), None),
         (
             "PUT",
@@ -1350,7 +1377,11 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
                 let promoted = target_state(&fx, target).await;
                 let response = user_write(&fx, write, target).await;
                 assert_problem(&response, 403, "forbidden");
-                assert_eq!(target_state(&fx, target).await, promoted, "{write}: promotion first");
+                assert_eq!(
+                    target_state(&fx, target).await,
+                    promoted,
+                    "{write}: promotion first"
+                );
             } else {
                 let before = target_state(&fx, target).await;
                 let (mut tx, pid) = fx.hold_organization().await;
@@ -1379,9 +1410,7 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
                 };
                 assert_eq!(kept(&after), kept(&before), "{write}");
                 assert!(
-                    after
-                        .iter()
-                        .any(|row| row.starts_with("membership|")),
+                    after.iter().any(|row| row.starts_with("membership|")),
                     "{write}: the membership is still there"
                 );
             }
@@ -2206,8 +2235,15 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
             )
         );
         assert_eq!(response.status, 201, "{}", response.text);
-        assert_eq!(renamed.status, 200, "a competing write gets the lock: {}", renamed.text);
-        assert!(one.0 > 0 && one.1 > 0, "the counter sees both transactions: {one:?}");
+        assert_eq!(
+            renamed.status, 200,
+            "a competing write gets the lock: {}",
+            renamed.text
+        );
+        assert!(
+            one.0 > 0 && one.1 > 0,
+            "the counter sees both transactions: {one:?}"
+        );
         assert_eq!(first, one.0, "{via:?}: the first transaction");
         // The second transaction is counted on its own, without the competing write.
         let again = issuance_statements(
@@ -2224,10 +2260,14 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
     let member = fx.member("replaced").await;
     for via in BOTH {
         let uri = format!("/v1/users/{member}/memberships");
-        let warm = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..1]))).await;
+        let warm = fx
+            .via(via, "PUT", &uri, Some(memberships_of(&units[..1])))
+            .await;
         assert_eq!(warm.status, 200, "{}", warm.text);
         let start = statements();
-        let one = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..1]))).await;
+        let one = fx
+            .via(via, "PUT", &uri, Some(memberships_of(&units[..1])))
+            .await;
         assert_eq!(one.status, 200, "{}", one.text);
         let one_count = statements() - start;
         let start = statements();
@@ -2246,7 +2286,9 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
         let many_count = statements() - start;
         // The competing write adds its own statements: count the request alone again.
         let start = statements();
-        let alone = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..CAP]))).await;
+        let alone = fx
+            .via(via, "PUT", &uri, Some(memberships_of(&units[..CAP])))
+            .await;
         assert_eq!(alone.status, 200, "{}", alone.text);
         assert!(one_count > 0, "the counter sees the transaction");
         assert_eq!(statements() - start, one_count, "{via:?}: PUT");
@@ -2270,7 +2312,8 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
         assert_eq!(created.status, 201, "{}", created.text);
         let token = fx.last_token();
         let start = statements();
-        let accepted = team::accept(&fx.app, &token, "Accepted Person", "a long password here").await;
+        let accepted =
+            team::accept(&fx.app, &token, "Accepted Person", "a long password here").await;
         assert_eq!(accepted.status, 200, "{}", accepted.text);
         counts.push(statements() - start);
     }
@@ -2285,7 +2328,13 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
     )
     .await;
     let start = statements();
-    let accepted = team::accept(&fx.app, token.expose(), "Accepted Person", "a long password here").await;
+    let accepted = team::accept(
+        &fx.app,
+        token.expose(),
+        "Accepted Person",
+        "a long password here",
+    )
+    .await;
     assert_eq!(accepted.status, 200, "{}", accepted.text);
     counts.push(statements() - start);
     assert!(counts[0] > 0, "the counter sees the acceptance");
@@ -2293,4 +2342,596 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
         counts.iter().all(|count| *count == counts[0]),
         "the same statements for one entry, the cap, and a longer stored list: {counts:?}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Permissions before conflicts (item 14 (r)) and a competing commit in progress (item 14 (s)).
+
+#[tokio::test]
+async fn a_caller_who_lost_the_permission_never_learns_of_a_conflict() {
+    for competing in ["revoke", "resend"] {
+        let fx = Fx::new(&format!("keys-perm-first-{competing}")).await;
+        // The control runs first: the caller keeps `users.manage` and meets the same change.
+        for keeps in [true, false] {
+            let address = fx.address(&format!("contested-{keeps}"));
+            let created = fx
+                .session(
+                    &fx.org.owner_token,
+                    "POST",
+                    "/v1/invitations",
+                    Some(invitation_body(&address, "member")),
+                )
+                .await;
+            assert_eq!(created.status, 201, "{}", created.text);
+            let id = created.json()["id"].as_str().unwrap().to_owned();
+            let resend_uri = format!("/v1/invitations/{id}/resend");
+            let resent_before = event_lines(&fx, "team.invitation.resent").len();
+            let mut held = fx.mail.hold_next();
+            let (response, held_state) = tokio::join!(
+                fx.session(&fx.admin_token, "POST", &resend_uri, None),
+                async {
+                    held.held().await;
+                    if !keeps {
+                        let demoted = fx
+                            .session(
+                                &fx.org.owner_token,
+                                "PATCH",
+                                &format!("/v1/users/{}", fx.admin),
+                                Some(json!({ "org_role": "member" })),
+                            )
+                            .await;
+                        assert_eq!(demoted.status, 200, "{}", demoted.text);
+                    }
+                    let other = if competing == "revoke" {
+                        fx.session(
+                            &fx.org.owner_token,
+                            "DELETE",
+                            &format!("/v1/invitations/{id}"),
+                            None,
+                        )
+                        .await
+                    } else {
+                        fx.session(&fx.org.owner_token, "POST", &resend_uri, None)
+                            .await
+                    };
+                    assert!(other.status == 200 || other.status == 204, "{}", other.text);
+                    let state = fx.snapshot().await;
+                    held.deliver();
+                    state
+                }
+            );
+            if keeps {
+                assert_problem(&response, 409, "conflict");
+            } else {
+                assert_problem(&response, 403, "forbidden");
+            }
+            assert_eq!(
+                fx.snapshot().await,
+                held_state,
+                "{competing}, keeps {keeps}: the refused resend writes nothing"
+            );
+            let owner_resend = usize::from(competing == "resend");
+            assert_eq!(
+                event_lines(&fx, "team.invitation.resent").len(),
+                resent_before + owner_resend,
+                "{competing}, keeps {keeps}: no success event for the caller"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_competing_commit_still_in_progress_makes_the_write_a_conflict() {
+    for via in BOTH {
+        let fx = Fx::new(&format!("keys-inprogress-{via:?}").to_lowercase()).await;
+        for operation in ["resend", "replace"] {
+            let address = fx.address(operation);
+            let created = fx
+                .via(
+                    via,
+                    "POST",
+                    "/v1/invitations",
+                    Some(invitation_body(&address, "member")),
+                )
+                .await;
+            assert_eq!(created.status, 201, "{}", created.text);
+            let id = created.json()["id"].as_str().unwrap().to_owned();
+            let (method, uri, body) = if operation == "resend" {
+                ("POST", format!("/v1/invitations/{id}/resend"), None)
+            } else {
+                (
+                    "POST",
+                    "/v1/invitations".to_owned(),
+                    Some(invitation_body(&address, "member")),
+                )
+            };
+            let rows_before = fx.invitations_state().await.len();
+            let events_before = event_lines(&fx, "team.invitation.sent").len()
+                + event_lines(&fx, "team.invitation.resent").len();
+
+            // The request's send is held; meanwhile another writer rewrites the pending row's
+            // token hash in a transaction that stays open.
+            let mut held = fx.mail.hold_next();
+            let other = ats_core::auth::link_token::LinkToken::generate();
+            let (response, ()) = tokio::join!(fx.via(via, method, &uri, body), async {
+                held.held().await;
+                let mut tx = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
+                let hex: String = other
+                    .hash()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                testing::execute_plain(
+                    &mut tx,
+                    &format!(
+                        "UPDATE invitations SET token_hash = decode('{hex}', 'hex')
+                         WHERE organization_id = '{}' AND id = '{id}'",
+                        fx.org.id
+                    ),
+                )
+                .await;
+                let pid = testing::backend_pid(&mut tx).await;
+                held.deliver();
+                // The write statement waits on the row; the other writer then commits.
+                testing::until_someone_waits_on(&fx.app.pool, pid).await;
+                tx.commit().await.unwrap();
+            });
+            assert_problem(&response, 409, "conflict");
+            // Nothing of the request was written: no new row, no success event, and the other
+            // writer's token is the stored one.
+            assert_eq!(
+                fx.invitations_state().await.len(),
+                rows_before,
+                "{operation}"
+            );
+            assert_eq!(
+                event_lines(&fx, "team.invitation.sent").len()
+                    + event_lines(&fx, "team.invitation.resent").len(),
+                events_before,
+                "{operation}: no success event"
+            );
+            assert_eq!(fx.pending_for(&address).await.len(), 1);
+            assert!(
+                fx.accepts(other.expose()).await,
+                "{operation}: the other token"
+            );
+            fx.is_dead(&fx.last_token()).await;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Replacement and resend provenance (item 8).
+
+#[tokio::test]
+async fn a_replacement_is_bound_to_its_ids_and_names_what_it_replaced() {
+    for via in BOTH {
+        let fx = Fx::new(&format!("keys-replace-{via:?}").to_lowercase()).await;
+        let address = fx.address("twice");
+        let first = fx
+            .via(
+                via,
+                "POST",
+                "/v1/invitations",
+                Some(invitation_body(&address, "member")),
+            )
+            .await;
+        assert_eq!(first.status, 201, "{}", first.text);
+        let first_id = first.json()["id"].as_str().unwrap().to_owned();
+        let first_token = fx.last_token();
+        let second = fx
+            .via(
+                via,
+                "POST",
+                "/v1/invitations",
+                Some(invitation_body(&address, "member")),
+            )
+            .await;
+        assert_eq!(second.status, 201, "{}", second.text);
+        let second_id = second.json()["id"].as_str().unwrap().to_owned();
+        let second_token = fx.last_token();
+        fx.is_dead(&first_token).await;
+
+        let lines = event_lines(&fx, "team.invitation.sent");
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            !has_field(&lines[0], "replaced_invitation_id"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains(&format!("replaced_invitation_id={first_id}")),
+            "{}",
+            lines[1]
+        );
+        for line in &lines {
+            match via {
+                Via::Key => {
+                    assert!(
+                        has_field(line, "api_key_id") && !has_field(line, "user_id"),
+                        "{line}"
+                    );
+                }
+                Via::Admin => {
+                    assert!(
+                        line.contains(&format!("user_id={}", fx.admin))
+                            && !has_field(line, "api_key_id"),
+                        "{line}"
+                    );
+                }
+            }
+        }
+        assert!(event_lines(&fx, "team.invitation.revoked").is_empty());
+
+        // A revocation is bound to its ID: the replaced ID is gone, and the replacement stays.
+        let gone = fx
+            .via(via, "DELETE", &format!("/v1/invitations/{first_id}"), None)
+            .await;
+        assert_problem(&gone, 404, "not-found");
+        assert_eq!(fx.pending_for(&address).await.len(), 1);
+        assert!(fx.accepts(&second_token).await);
+
+        // After a resend the same ID revokes the row with the new token.
+        let resent = fx
+            .via(
+                via,
+                "POST",
+                &format!("/v1/invitations/{second_id}/resend"),
+                None,
+            )
+            .await;
+        assert_eq!(resent.status, 200, "{}", resent.text);
+        let resent_token = fx.last_token();
+        let revoked = fx
+            .via(via, "DELETE", &format!("/v1/invitations/{second_id}"), None)
+            .await;
+        assert_eq!(revoked.status, 204, "{}", revoked.text);
+        fx.is_dead(&resent_token).await;
+        assert!(fx.pending_for(&address).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_key_resend_keeps_the_original_inviter() {
+    let fx = Fx::new("keys-provenance").await;
+    // User A (an admin with a session) invites; the key was created by the owner, user B.
+    let address = fx.address("provenance");
+    let created = fx
+        .session(
+            &fx.admin_token,
+            "POST",
+            "/v1/invitations",
+            Some(invitation_body(&address, "member")),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(created.json()["invited_by"], fx.admin.to_string());
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let resent = fx
+        .key("POST", &format!("/v1/invitations/{id}/resend"), None)
+        .await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    assert_eq!(resent.json()["invited_by"], fx.admin.to_string());
+    let stored = fx
+        .rows(&format!(
+            "SELECT invited_by::text FROM invitations WHERE organization_id = $1 AND id = '{id}'"
+        ))
+        .await;
+    assert_eq!(stored, vec![fx.admin.to_string()]);
+    let lines = event_lines(&fx, "team.invitation.resent");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(has_field(&lines[0], "api_key_id"));
+    assert!(!has_field(&lines[0], "user_id"));
+    for user in [fx.admin, fx.org.owner] {
+        assert!(!lines[0].contains(&user.to_string()), "{}", lines[0]);
+    }
+    assert_eq!(event_lines(&fx, "team.invitation.sent").len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Uncertain delivery (item 14 (g)).
+
+type Operation = (&'static str, String, Option<Value>, Option<String>);
+
+/// A request of `operation` (`create`, `replace`, or `resend`) for `address`, with the link a
+/// replacement or a resend supersedes.
+async fn prepare(fx: &Fx, operation: &str, address: &str) -> Operation {
+    if operation == "create" {
+        return (
+            "POST",
+            "/v1/invitations".to_owned(),
+            Some(invitation_body(address, "member")),
+            None,
+        );
+    }
+    let created = fx
+        .session(
+            &fx.admin_token,
+            "POST",
+            "/v1/invitations",
+            Some(invitation_body(address, "member")),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let previous = Some(fx.last_token());
+    if operation == "replace" {
+        (
+            "POST",
+            "/v1/invitations".to_owned(),
+            Some(invitation_body(address, "member")),
+            previous,
+        )
+    } else {
+        (
+            "POST",
+            format!("/v1/invitations/{id}/resend"),
+            None,
+            previous,
+        )
+    }
+}
+
+fn succeeded(response: &TestResponse) {
+    assert!(
+        response.status == 200 || response.status == 201,
+        "{}",
+        response.text
+    );
+}
+
+#[tokio::test]
+async fn the_mailed_link_works_only_once_the_second_transaction_commits() {
+    let fx = Fx::new("keys-uncertain").await;
+    for via in BOTH {
+        for operation in ["create", "replace", "resend"] {
+            let address = fx.address(&format!("u-{via:?}-{operation}").to_lowercase());
+            let (method, uri, body, previous) = prepare(&fx, operation, &address).await;
+            let mut held = fx.mail.hold_next();
+            let request = fx.via(via, method, &uri, body);
+            tokio::pin!(request);
+            tokio::select! {
+                _ = &mut request => panic!("the send is held"),
+                () = held.held() => {}
+            }
+            // The email is accepted; a separate transaction keeps the second one from
+            // committing.
+            let (tx, pid) = fx.hold_organization().await;
+            held.deliver();
+            let (response, ()) = tokio::join!(request, async {
+                testing::until_someone_waits_on(&fx.app.pool, pid).await;
+                fx.is_dead(&fx.last_token()).await;
+                if let Some(previous) = &previous {
+                    assert!(fx.accepts(previous).await, "the previous link still works");
+                }
+                assert_eq!(
+                    fx.pending_for(&address).await.len(),
+                    usize::from(previous.is_some()),
+                    "the pending list shows only committed rows"
+                );
+                tx.commit().await.unwrap();
+            });
+            succeeded(&response);
+            assert!(
+                fx.accepts(&fx.last_token()).await,
+                "{operation}: after the commit"
+            );
+            if let Some(previous) = &previous {
+                fx.is_dead(previous).await;
+            }
+            assert_eq!(fx.pending_for(&address).await.len(), 1);
+        }
+    }
+}
+
+/// Makes every write to an invitation of `fx`'s organization fail, as a fault in the second
+/// transaction does; the guard lifts it.
+struct InjectedFailure<'a> {
+    fx: &'a Fx,
+    name: String,
+}
+
+impl<'a> InjectedFailure<'a> {
+    async fn inject(fx: &'a Fx) -> Self {
+        let name = format!("fail_invitation_writes_{}", fx.org.id.as_uuid().simple());
+        sqlx::raw_sql(&format!(
+            "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+             CREATE TRIGGER {name} BEFORE INSERT OR UPDATE ON invitations
+             FOR EACH ROW WHEN (NEW.organization_id = '{}') EXECUTE FUNCTION {name}();",
+            fx.org.id
+        ))
+        .execute(&fx.app.pool)
+        .await
+        .unwrap();
+        Self { fx, name }
+    }
+
+    async fn lift(self) {
+        sqlx::raw_sql(&format!(
+            "DROP TRIGGER {0} ON invitations; DROP FUNCTION {0}();",
+            self.name
+        ))
+        .execute(&self.fx.app.pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failure_after_the_email_was_accepted_changes_nothing_and_a_repeat_succeeds() {
+    let fx = Fx::new("keys-injected").await;
+    for via in BOTH {
+        for operation in ["create", "replace", "resend"] {
+            let address = fx.address(&format!("f-{via:?}-{operation}").to_lowercase());
+            let (method, uri, body, previous) = prepare(&fx, operation, &address).await;
+            let state = fx.invitations_state().await;
+            let events = event_lines(&fx, "team.invitation.sent").len()
+                + event_lines(&fx, "team.invitation.resent").len();
+            let mails = fx.mail.received().len();
+            let mut held = fx.mail.hold_next();
+            let request = fx.via(via, method, &uri, body.clone());
+            tokio::pin!(request);
+            tokio::select! {
+                _ = &mut request => panic!("the send is held"),
+                () = held.held() => {}
+            }
+            let failure = InjectedFailure::inject(&fx).await;
+            held.deliver();
+            let response = request.await;
+            failure.lift().await;
+            assert_eq!(response.status, 500, "{operation}: {}", response.text);
+            assert_eq!(
+                fx.mail.received().len(),
+                mails + 1,
+                "the email was accepted"
+            );
+            assert_eq!(
+                fx.invitations_state().await,
+                state,
+                "{operation}: nothing changed"
+            );
+            assert_eq!(
+                event_lines(&fx, "team.invitation.sent").len()
+                    + event_lines(&fx, "team.invitation.resent").len(),
+                events,
+                "{operation}: no success event"
+            );
+            fx.is_dead(&fx.last_token()).await;
+            if let Some(previous) = &previous {
+                assert!(fx.accepts(previous).await);
+            }
+
+            // The same request repeated succeeds, with a working link.
+            let again = fx.via(via, method, &uri, body).await;
+            succeeded(&again);
+            assert!(fx.accepts(&fx.last_token()).await);
+            if let Some(previous) = &previous {
+                fx.is_dead(previous).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_lost_acknowledgment_leaves_the_commit_and_a_repeat_issues_a_third_link() {
+    let fx = Fx::new("keys-lost-ack").await;
+    let fault = team::CommitFault::start(&fx.app).await;
+    for operation in ["replace", "resend"] {
+        let address = fx.address(&format!("ack-{operation}"));
+        let (method, uri, body, previous) = prepare(&fx, operation, &address).await;
+        let previous = previous.unwrap();
+        let mut held = fx.mail.hold_next();
+        let request = common::call(&fault.router, method, &uri, &fx.admin_token, body.clone());
+        tokio::pin!(request);
+        tokio::select! {
+            _ = &mut request => panic!("the send is held"),
+            () = held.held() => {}
+        }
+        fault.arm();
+        held.deliver();
+        let lost = request.await;
+        assert!(fault.spent(), "the commit was seen");
+        assert!(
+            lost.status.as_u16() >= 500,
+            "{operation}: the requester gets no success body: {} {}",
+            lost.status,
+            lost.text
+        );
+        // The commit was applied: the new link works and the previous one does not.
+        let second = fx.last_token();
+        assert!(fx.accepts(&second).await, "{operation}: the mailed link");
+        fx.is_dead(&previous).await;
+        assert_eq!(fx.pending_for(&address).await.len(), 1);
+
+        // Repeating issues a third link: only the last committed issuance works.
+        let again = fx.via(Via::Admin, method, &uri, body).await;
+        succeeded(&again);
+        let third = fx.last_token();
+        assert_ne!(second, third);
+        assert!(fx.accepts(&third).await);
+        fx.is_dead(&second).await;
+        fx.is_dead(&previous).await;
+        assert_eq!(fx.pending_for(&address).await.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn the_pending_list_after_a_lost_acknowledgment_never_hides_a_taken_or_revoked_row() {
+    let fx = Fx::new("keys-inconclusive").await;
+    let fault = team::CommitFault::start(&fx.app).await;
+    for operation in ["create", "resend"] {
+        for resolution in ["accepted", "revoked"] {
+            let address = fx.address(&format!("inc-{operation}-{resolution}"));
+            // A creation is lost on its own; a resend is lost on an invitation that exists.
+            let (method, uri, body, _) = prepare(
+                &fx,
+                if operation == "create" {
+                    "create"
+                } else {
+                    "resend"
+                },
+                &address,
+            )
+            .await;
+            let mut held = fx.mail.hold_next();
+            let request = common::call(&fault.router, method, &uri, &fx.admin_token, body.clone());
+            tokio::pin!(request);
+            tokio::select! {
+                _ = &mut request => panic!("the send is held"),
+                () = held.held() => {}
+            }
+            fault.arm();
+            held.deliver();
+            let lost = request.await;
+            assert!(
+                fault.spent() && lost.status.as_u16() >= 500,
+                "{}",
+                lost.text
+            );
+            let mailed = fx.last_token();
+            let pending = fx.pending_for(&address).await;
+            assert_eq!(pending.len(), 1, "the committed row is pending");
+            let id = pending[0]["id"].as_str().unwrap().to_owned();
+
+            // Before the requester looks, the link is accepted, or the row is revoked.
+            if resolution == "accepted" {
+                let accepted =
+                    team::accept(&fx.app, &mailed, "Taken Person", "a long password here").await;
+                assert_eq!(accepted.status, 200, "{}", accepted.text);
+            } else {
+                let revoked = fx
+                    .session(
+                        &fx.admin_token,
+                        "DELETE",
+                        &format!("/v1/invitations/{id}"),
+                        None,
+                    )
+                    .await;
+                assert_eq!(revoked.status, 204, "{}", revoked.text);
+            }
+            assert!(fx.pending_for(&address).await.is_empty());
+
+            let mails = fx.mail.received().len();
+            let state = fx.invitations_state().await;
+            let retried = fx.via(Via::Admin, method, &uri, body).await;
+            match (operation, resolution) {
+                ("resend", _) => {
+                    assert_problem(&retried, 404, "not-found");
+                    assert_eq!(fx.mail.received().len(), mails, "no send for the retry");
+                    assert_eq!(fx.invitations_state().await, state);
+                }
+                ("create", "accepted") => {
+                    assert_problem(&retried, 409, "conflict");
+                    assert_eq!(fx.mail.received().len(), mails, "no send for the retry");
+                    assert_eq!(fx.invitations_state().await, state);
+                }
+                _ => {
+                    assert_eq!(retried.status, 201, "{}", retried.text);
+                    assert!(fx.accepts(&fx.last_token()).await);
+                    assert_eq!(fx.pending_for(&address).await.len(), 1);
+                }
+            }
+        }
+    }
 }

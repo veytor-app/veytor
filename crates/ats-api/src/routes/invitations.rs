@@ -323,6 +323,12 @@ async fn create_guards(
     {
         return Err(ApiError::Conflict { detail: OVERLAP });
     }
+    // The invitation this one replaces is revoked by the request, so replacing a privileged one
+    // needs what managing it needs, and an API key never replaces one (P16). This runs before
+    // the validation below: a key gets `403` there, whatever else is wrong with its request.
+    if let Some(pending) = newest.as_ref().filter(|invitation| invitation.is_pending()) {
+        permit(standing, pending.org_role)?;
+    }
     let resolved = match resolved {
         Some(resolved) => resolved,
         None => resolve_memberships(tx, &request.memberships).await?,
@@ -346,11 +352,6 @@ async fn create_guards(
     let (Some(email), Some(memberships)) = (email, memberships) else {
         return Err(ApiError::Validation(errors));
     };
-    // The invitation this one replaces is revoked by the request, so replacing a privileged one
-    // needs what managing it needs, and an API key never replaces one (P16).
-    if let Some(pending) = newest.as_ref().filter(|invitation| invitation.is_pending()) {
-        permit(standing, pending.org_role)?;
-    }
     if repo::users::email_taken(tx, &email).await? {
         return Err(ApiError::Conflict {
             detail: EMAIL_IN_USE,
@@ -617,7 +618,7 @@ async fn revoke(
     request_body = CreateInvitation,
     responses(
         (status = 201, description = "The invitation; its email was sent.", body = InvitationBody),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; an API key invites a `member` only and never replaces a pending `owner` or `admin` invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: a business unit of a membership is not in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: a user of this organization already has this email address, or an overlapping request for the same address committed first. Repeat the operation.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -651,7 +652,7 @@ pub async fn create_invitation(
     operation_id = "listInvitations",
     responses(
         (status = 200, description = "The pending invitations.", body = InvitationList),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -684,7 +685,7 @@ pub async fn list_invitations(
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
     responses(
         (status = 200, description = "The invitation with its new expiry; the email was sent.", body = InvitationBody),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -719,7 +720,7 @@ pub async fn resend_invitation(
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
     responses(
         (status = 204, description = "Revoked."),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),

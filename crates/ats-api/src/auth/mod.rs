@@ -269,7 +269,6 @@ impl AuthContext {
         Ok(TenantTx::begin(&self.pool, self.credential.scope()).await?)
     }
 
-    /// The cookie session, or `None` for an API key.
     /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
     /// every lock wait bounded by `lock_timeout`.
     pub async fn guarded_tx(
@@ -288,6 +287,7 @@ impl AuthContext {
         }
     }
 
+    /// The cookie session, or `None` for an API key.
     pub fn session(&self) -> Option<&SessionPrincipal> {
         match &self.credential {
             Credential::Session(session) => Some(session),

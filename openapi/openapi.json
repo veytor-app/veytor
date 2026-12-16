@@ -7879,7 +7879,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -7939,7 +7939,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -8228,7 +8228,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -8312,7 +8312,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9869,7 +9869,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9943,7 +9943,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -10047,7 +10047,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -10057,7 +10057,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -10155,7 +10155,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -10249,7 +10249,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -10259,7 +10259,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {

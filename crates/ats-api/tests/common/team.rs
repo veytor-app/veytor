@@ -293,3 +293,121 @@ impl EmailSender for HoldingSender {
         })
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// A database proxy that loses the acknowledgment of one `COMMIT` (spec S8a item 14 (g)).
+
+/// A TCP proxy between a pool and the database. While it is armed, the first `COMMIT` it sees is
+/// forwarded and applied, and the connection is then dropped before the acknowledgment reaches
+/// the client: the requester gets no success body for a write that committed.
+pub struct CommitFault {
+    pub router: axum::Router,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    accept: tokio::task::JoinHandle<()>,
+    directory: std::path::PathBuf,
+}
+
+impl CommitFault {
+    /// Starts a proxy to the database of `app` and a router of `app`'s on a pool behind it. The
+    /// proxy listens on a Unix socket of its own, as the database does.
+    pub async fn start(app: &AuthApp) -> Self {
+        use sqlx::postgres::PgPoolOptions;
+        let target = app.test_db.connect_options();
+        let port = target.get_port();
+        let database_directory = target
+            .get_socket()
+            .cloned()
+            .or_else(|| {
+                let host = target.get_host();
+                host.starts_with('/').then(|| host.into())
+            })
+            .expect("the commit fault needs a database on a Unix socket");
+        let upstream_path = database_directory.join(format!(".s.PGSQL.{port}"));
+        let directory =
+            std::env::temp_dir().join(format!("commit-fault-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&directory).expect("create the proxy directory");
+        let listener = tokio::net::UnixListener::bind(directory.join(format!(".s.PGSQL.{port}")))
+            .expect("bind the proxy");
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let accept = tokio::spawn({
+            let armed = armed.clone();
+            async move {
+                loop {
+                    let Ok((client, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let Ok(upstream) = tokio::net::UnixStream::connect(&upstream_path).await else {
+                        return;
+                    };
+                    tokio::spawn(relay(client, upstream, armed.clone()));
+                }
+            }
+        });
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(target.socket(&directory))
+            .await
+            .expect("connect through the proxy");
+        Self {
+            router: app.router_on(&pool),
+            armed,
+            accept,
+            directory,
+        }
+    }
+
+    /// Loses the acknowledgment of the next `COMMIT`.
+    pub fn arm(&self) {
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the fault has been used (it disarms itself).
+    pub fn spent(&self) -> bool {
+        !self.armed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for CommitFault {
+    fn drop(&mut self) {
+        self.accept.abort();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn relay<C, U>(mut client: C, mut upstream: U, armed: Arc<std::sync::atomic::AtomicBool>)
+where
+    C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // A simple query `COMMIT`: `Q`, the length 11, the text, and its terminator.
+    const COMMIT: &[u8] = b"Q\0\0\0\x0bCOMMIT\0";
+    let mut from_client = vec![0_u8; 16 * 1024];
+    let mut from_server = vec![0_u8; 16 * 1024];
+    loop {
+        tokio::select! {
+            read = client.read(&mut from_client) => {
+                let Ok(n) = read else { return };
+                if n == 0 { return }
+                let chunk = &from_client[..n];
+                let hit = chunk.windows(COMMIT.len()).any(|window| window == COMMIT)
+                    && armed
+                        .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok();
+                if upstream.write_all(chunk).await.is_err() { return }
+                if hit {
+                    // The database applies the commit and answers; the answer is dropped with
+                    // both connections.
+                    let _ = upstream.read(&mut from_server).await;
+                    return;
+                }
+            }
+            read = upstream.read(&mut from_server) => {
+                let Ok(n) = read else { return };
+                if n == 0 { return }
+                if client.write_all(&from_server[..n]).await.is_err() { return }
+            }
+        }
+    }
+}
