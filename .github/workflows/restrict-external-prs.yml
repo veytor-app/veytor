@@ -12,13 +12,16 @@ jobs:
     runs-on: ubuntu-latest
     # Fast path: authors GitHub already reports as trusted skip the job. Private organization members
     # can be reported with a weaker association, so the script below decides by repository permission.
+    # Dependabot's update PRs are ours (.github/dependabot.yml), but the permission API reports it as
+    # "none", and a closed update PR makes Dependabot skip that version, so its login is exempt.
     if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
       github.event.pull_request.author_association != 'COLLABORATOR'
     steps:
       - name: Politely close external PR during pre-1.0 phase
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const author = context.payload.pull_request.user.login;
@@ -43,9 +46,9 @@ jobs:
               repo: context.repo.repo,
               issue_number: context.issue.number,
               body: [
-                "Thanks for your interest in **Talvoro**!",
+                "Thanks for your interest in **Veytor**!",
                 "",
-                "Talvoro is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
+                "Veytor is currently in rapid pre-1.0 development, so external pull requests are temporarily paused while the core architecture stabilizes.",
                 "",
                 "We would love to hear your feedback, bug reports, or Country Pack compliance suggestions in **GitHub Discussions**. External contributions (with CLA) will open once `v1.0` lands."
               ].join("\n")

@@ -1,4 +1,4 @@
-//! Talvoro HTTP API.
+//! Veytor HTTP API.
 
 pub mod app;
 pub mod auth;

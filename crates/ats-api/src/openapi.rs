@@ -25,9 +25,9 @@ use crate::app::AppState;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, audit_logs, auth, business_units, candidate_exports, candidates, countries,
-    files, invitations, jobs, llm_credentials, organization, password_reset, portal,
-    privacy_requests, roles, users,
+    ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
+    countries, erasure, files, invitations, jobs, llm_credentials, organization, password_reset,
+    portal, privacy_requests, roles, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -35,9 +35,9 @@ use crate::routes::{
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Talvoro API",
+        title = "Veytor API",
         version = "0.1.0",
-        description = "The Talvoro HTTP API. Every error response is RFC 7807 Problem Details \
+        description = "The Veytor HTTP API. Every error response is RFC 7807 Problem Details \
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
@@ -53,6 +53,7 @@ use crate::routes::{
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
         (name = "roles", description = "The built-in roles and the role matrix."),
+        (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
         (name = "portal", description = "The candidate privacy portal: sign-in by magic link, the candidate's overview, and consent with receipts."),
         (name = "privacy", description = "The compliance audit trail, the hash-chained AI audit log, and the privacy registers."),
@@ -103,6 +104,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(jobs::replace_job_openings))
+        .routes(routes!(jobs::architect_job))
         .routes(routes!(roles::get_roles))
         .routes(routes!(
             invitations::list_invitations,
@@ -112,6 +114,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(invitations::revoke_invitation))
         .routes(routes!(invitations::look_up_invitation))
         .routes(routes!(invitations::accept_invitation))
+        .routes(routes!(api_keys::list_api_keys, api_keys::create_api_key))
+        .routes(routes!(api_keys::revoke_api_key))
         .routes(routes!(users::list_users))
         .routes(routes!(users::update_user))
         .routes(routes!(users::replace_user_memberships))
@@ -133,6 +137,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::resolve_request))
         .routes(routes!(candidate_exports::portal_export))
         .routes(routes!(candidate_exports::staff_export))
+        .routes(routes!(erasure::portal_erasure))
+        .routes(routes!(erasure::staff_erasure))
         .routes(routes!(
             llm_credentials::get_llm_credentials,
             llm_credentials::put_llm_credentials,

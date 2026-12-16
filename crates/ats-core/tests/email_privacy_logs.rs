@@ -74,7 +74,7 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
         .with_ansi(false)
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let from = Mailbox::new(&format!("{FROM_LOCAL}@talvoro.test")).unwrap();
+    let from = Mailbox::new(&format!("{FROM_LOCAL}@veytor.test")).unwrap();
 
     // A real send through Mailpit.
     let mailpit = Mailpit::from_env();

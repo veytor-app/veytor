@@ -8,6 +8,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, apiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { bindToIdentity } from "./session";
 
 export type LlmCredentials = components["schemas"]["LlmCredentials"];
 export type PutLlmCredentials = components["schemas"]["PutLlmCredentials"];
@@ -61,15 +62,17 @@ export async function saveLlmCredentials(
   body: PutLlmCredentials,
   client: ApiClient = apiClient,
 ): Promise<LlmCredentials> {
+  const sameIdentity = bindToIdentity();
   const saved = await client.PUT("/v1/llm-credentials", { body });
-  queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, saved);
+  sameIdentity(() => queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, saved));
   return saved;
 }
 
 /** `DELETE /v1/llm-credentials`: the organization has no configuration any more. */
 export async function removeLlmCredentials(queryClient: QueryClient, client: ApiClient = apiClient): Promise<void> {
+  const sameIdentity = bindToIdentity();
   await client.DELETE("/v1/llm-credentials");
-  queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, null);
+  sameIdentity(() => queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, null));
 }
 
 /**

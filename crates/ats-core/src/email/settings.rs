@@ -166,7 +166,7 @@ mod tests {
     fn smtp_vars(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
         let mut vars = vec![
             ("EMAIL_BACKEND", "smtp"),
-            ("EMAIL_FROM", "Talvoro <no-reply@talvoro.test>"),
+            ("EMAIL_FROM", "Veytor <no-reply@veytor.test>"),
             ("SMTP_HOST", "smtp.example.com"),
         ];
         vars.extend_from_slice(extra);
@@ -176,14 +176,14 @@ mod tests {
     #[test]
     fn no_backend_means_email_is_not_configured() {
         assert_eq!(parse(&[]).unwrap(), None);
-        assert_eq!(parse(&[("EMAIL_FROM", "a@talvoro.test")]).unwrap(), None);
+        assert_eq!(parse(&[("EMAIL_FROM", "a@veytor.test")]).unwrap(), None);
     }
 
     #[test]
     fn smtp_defaults_to_required_starttls_on_587() {
         let settings = parse(&smtp_vars(&[])).unwrap().unwrap();
-        assert_eq!(settings.from.address(), "no-reply@talvoro.test");
-        assert_eq!(settings.from.display_name(), Some("Talvoro"));
+        assert_eq!(settings.from.address(), "no-reply@veytor.test");
+        assert_eq!(settings.from.display_name(), Some("Veytor"));
         let EmailBackend::Smtp(smtp) = settings.backend else {
             panic!("smtp");
         };
@@ -216,7 +216,7 @@ mod tests {
     fn plain_text_smtp_needs_a_loopback_host() {
         let settings = parse(&[
             ("EMAIL_BACKEND", "smtp"),
-            ("EMAIL_FROM", "no-reply@talvoro.test"),
+            ("EMAIL_FROM", "no-reply@veytor.test"),
             ("SMTP_HOST", "127.0.0.1"),
             ("SMTP_TLS", "none"),
             ("SMTP_PORT", "1025"),
@@ -241,7 +241,7 @@ mod tests {
     fn smtp_with_host_none(host: &'static str) -> Vec<(&'static str, &'static str)> {
         vec![
             ("EMAIL_BACKEND", "smtp"),
-            ("EMAIL_FROM", "no-reply@talvoro.test"),
+            ("EMAIL_FROM", "no-reply@veytor.test"),
             ("SMTP_HOST", host),
             ("SMTP_TLS", "none"),
         ]
@@ -251,7 +251,7 @@ mod tests {
     fn resend_needs_a_key_and_takes_an_optional_base_url() {
         let settings = parse(&[
             ("EMAIL_BACKEND", "resend"),
-            ("EMAIL_FROM", "no-reply@talvoro.test"),
+            ("EMAIL_FROM", "no-reply@veytor.test"),
             ("RESEND_API_KEY", PLANTED),
         ])
         .unwrap()
@@ -266,7 +266,7 @@ mod tests {
 
         let settings = parse(&[
             ("EMAIL_BACKEND", "resend"),
-            ("EMAIL_FROM", "no-reply@talvoro.test"),
+            ("EMAIL_FROM", "no-reply@veytor.test"),
             ("RESEND_API_KEY", PLANTED),
             ("RESEND_BASE_URL", "http://127.0.0.1:9/"),
         ])
@@ -301,7 +301,7 @@ mod tests {
                 ConfigError::Invalid { name: "EMAIL_FROM" },
             ),
             (
-                vec![("EMAIL_BACKEND", "smtp"), ("EMAIL_FROM", "a@talvoro.test")],
+                vec![("EMAIL_BACKEND", "smtp"), ("EMAIL_FROM", "a@veytor.test")],
                 ConfigError::Missing { name: "SMTP_HOST" },
             ),
             (
@@ -340,10 +340,7 @@ mod tests {
                 },
             ),
             (
-                vec![
-                    ("EMAIL_BACKEND", "resend"),
-                    ("EMAIL_FROM", "a@talvoro.test"),
-                ],
+                vec![("EMAIL_BACKEND", "resend"), ("EMAIL_FROM", "a@veytor.test")],
                 ConfigError::Missing {
                     name: "RESEND_API_KEY",
                 },
@@ -351,7 +348,7 @@ mod tests {
             (
                 vec![
                     ("EMAIL_BACKEND", "resend"),
-                    ("EMAIL_FROM", "a@talvoro.test"),
+                    ("EMAIL_FROM", "a@veytor.test"),
                     ("RESEND_API_KEY", "k"),
                     ("RESEND_BASE_URL", PLANTED),
                 ],

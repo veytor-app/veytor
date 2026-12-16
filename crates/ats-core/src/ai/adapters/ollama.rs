@@ -19,7 +19,7 @@ use crate::ai::provider::{
     ProviderRequest, ProviderResponse,
 };
 
-/// Ollama's documented local address. It runs next to Talvoro, over plain HTTP.
+/// Ollama's documented local address. It runs next to Veytor, over plain HTTP.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434";
 
 #[derive(Debug, Clone)]
@@ -80,7 +80,12 @@ impl LlmProvider for OllamaProvider {
             let url = format!("{}/api/chat", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, HeaderMap::new(), &chat_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    HeaderMap::new(),
+                    &chat_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));
@@ -107,7 +112,12 @@ impl LlmProvider for OllamaProvider {
             let url = format!("{}/api/embed", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, HeaderMap::new(), &embeddings_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    HeaderMap::new(),
+                    &embeddings_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));

@@ -153,7 +153,7 @@ pub fn settings(base_url: String) -> ResendSettings {
 }
 
 pub fn sender(mock: &MockResend) -> ResendSender {
-    let from = Mailbox::with_name("no-reply@talvoro.test", "Talvoro Notifications").unwrap();
+    let from = Mailbox::with_name("no-reply@veytor.test", "Veytor Notifications").unwrap();
     ResendSender::direct(&settings(mock.base_url()), from).unwrap()
 }
 

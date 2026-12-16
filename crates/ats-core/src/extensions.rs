@@ -32,8 +32,8 @@ impl Edition {
     /// The product name, for the startup log.
     pub fn product_name(self) -> &'static str {
         match self {
-            Self::Community => "Talvoro Community Edition",
-            Self::Enterprise => "Talvoro Enterprise Edition",
+            Self::Community => "Veytor Community Edition",
+            Self::Enterprise => "Veytor Enterprise Edition",
         }
     }
 }

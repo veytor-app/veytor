@@ -7,6 +7,12 @@
 //! (REL-06). The phrases of the `generic` pack are the baseline every job is checked against;
 //! the job's own pack adds its phrases and its pay transparency rule.
 //!
+//! A rule's scope says which fields it checks (ADR 0005 §6): a rule of scope `all` checks every
+//! checked text, and a knockout rule checks only each knockout question's `question`, where it
+//! finds a question about a protected characteristic. A knockout question's
+//! `disqualifying_answer` is never read (spec decision P9): both answers sort candidates by what
+//! the question asks.
+//!
 //! A finding's excerpt is the job's own text, which is staff free text: [`Finding`]'s `Debug`
 //! output leaves it out (spec §4).
 
@@ -16,7 +22,9 @@ use std::fmt;
 
 use super::{JobContent, JobLanguage, WorkplaceType};
 use crate::country_packs::job_rules::{PayFacts, PayTransparencyRule};
-use crate::country_packs::{CountryPackRegistry, JobRule, PackJobRules, RuleCategory, Severity};
+use crate::country_packs::{
+    CountryPackRegistry, FieldKind, JobRule, PackJobRules, RuleCategory, Severity,
+};
 
 /// The guardrail.
 pub struct JobGuardrail;
@@ -118,13 +126,8 @@ impl JobGuardrail {
     /// would put criterion 10 before criterion 2.
     pub fn check_with(content: &JobContent, rules: &RuleSets<'_>) -> ComplianceReport {
         let mut findings = Vec::new();
-        for (pointer, text) in checked_fields(content) {
-            findings.extend(phrase_findings(
-                &pointer,
-                text,
-                content.language,
-                &rules.phrases,
-            ));
+        for field in checked_fields(content) {
+            findings.extend(phrase_findings(&field, content.language, &rules.phrases));
         }
         let facts = PayFacts {
             remote: content.workplace_type == WorkplaceType::Remote,
@@ -173,56 +176,82 @@ fn finding(rule: JobRule, pointer: String, text: Option<TextMatch>) -> Finding {
     }
 }
 
-/// Every free text a candidate or the public sees (spec §6.3), with its JSON pointer, in field
-/// order: the title, the description, each criterion's name and description, each knockout
-/// question, and the city when it is set.
-pub fn checked_fields(content: &JobContent) -> Vec<(String, &str)> {
+/// One text the guardrail checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedField<'a> {
+    /// The field's JSON pointer, such as `/knockout_questions/0/question`.
+    pub pointer: String,
+    pub text: &'a str,
+    /// Which rules run on it: knockout rules only on a knockout question.
+    pub kind: FieldKind,
+}
+
+impl<'a> CheckedField<'a> {
+    fn new(pointer: String, text: &'a str, kind: FieldKind) -> Self {
+        Self {
+            pointer,
+            text,
+            kind,
+        }
+    }
+}
+
+/// Every free text a candidate or the public sees (spec §6.3), with its JSON pointer and kind,
+/// in field order: the title, the description, each criterion's name and description, each
+/// knockout question, and the city when it is set. A knockout question's `disqualifying_answer`
+/// is not among them (spec decision P9).
+pub fn checked_fields(content: &JobContent) -> Vec<CheckedField<'_>> {
+    let text = |pointer: &str, value| CheckedField::new(pointer.to_owned(), value, FieldKind::Text);
     let mut fields = vec![
-        ("/title".to_owned(), content.title.as_str()),
-        ("/description".to_owned(), content.description.as_str()),
+        text("/title", content.title.as_str()),
+        text("/description", content.description.as_str()),
     ];
     for (index, criterion) in content.requirements.criteria.iter().enumerate() {
-        fields.push((
-            format!("/requirements_json/criteria/{index}/name"),
+        fields.push(text(
+            &format!("/requirements_json/criteria/{index}/name"),
             &criterion.name,
         ));
-        fields.push((
-            format!("/requirements_json/criteria/{index}/description"),
+        fields.push(text(
+            &format!("/requirements_json/criteria/{index}/description"),
             &criterion.description,
         ));
     }
     for (index, question) in content.knockout_questions.iter().enumerate() {
-        fields.push((
+        fields.push(CheckedField::new(
             format!("/knockout_questions/{index}/question"),
             &question.question,
+            FieldKind::KnockoutQuestion,
         ));
     }
     if let Some(city) = &content.location.city {
-        fields.push(("/location_city".to_owned(), city));
+        fields.push(text("/location_city", city));
     }
     fields
 }
 
-/// The phrase findings of one field, sorted by `start`, then rule ID. Overlapping matches of
+/// The phrase findings of one field, sorted by `start`, then rule ID. Only the rules whose scope
+/// applies to the field's kind run on it (ADR 0005 §6). Overlapping matches of
 /// different rules are all kept. Of overlapping matches of one rule, only the first (then the
 /// longest) is kept, also when they start at different words: one rule reports one stretch of
 /// text once, which is wider than ADR 0005 §4's "the same rule at the same place".
 fn phrase_findings(
-    pointer: &str,
-    text: &str,
+    field: &CheckedField<'_>,
     language: JobLanguage,
     sets: &[&PackJobRules],
 ) -> Vec<Finding> {
+    let (pointer, text) = (field.pointer.as_str(), field.text);
     let words = matcher::words(text);
     // (start word, end word exclusive, rule)
     let mut matches: Vec<(usize, usize, JobRule)> = Vec::new();
     for (at, word) in words.iter().enumerate() {
         for set in sets {
             for phrase in set.phrases_starting_with(language, &word.text) {
-                if matcher::matches_at(&phrase.tokens, &words, at)
-                    && let Some(rule) = find_rule(sets, phrase.rule_id)
+                if let Some(rule) = find_rule(sets, phrase.rule_id)
+                    && rule.scope.applies_to(field.kind)
+                    && matcher::matches_at(&phrase.tokens, &words, at)
                 {
-                    matches.push((at, at + phrase.tokens.len(), rule));
+                    // `{end}` matches no word, so it is not part of the matched run.
+                    matches.push((at, at + matcher::word_token_count(&phrase.tokens), rule));
                 }
             }
         }

@@ -14,10 +14,10 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
+use ats_core::auth::password::{Argon2Passwords, HashingFailed, PasswordHasher, Verification};
 use ats_core::auth::{OrgRole, UserStatus};
 use ats_core::email::RecordingEmailSender;
 use ats_core::testing;
@@ -86,7 +86,7 @@ async fn a_reset_link_arrives_and_sets_the_password_once() {
         .mailpit
         .find_by_message_id(&message_id, common::team::MAIL_WAIT)
         .await;
-    assert_eq!(message.subject, "Reset your Talvoro password");
+    assert_eq!(message.subject, "Reset your Veytor password");
     let token = link_token(&message.text, RESET_PATH);
     let rows = testing::snapshot(&app.pool, "password_reset_tokens").await;
     assert_eq!(rows.len(), 1);
@@ -439,5 +439,361 @@ async fn a_wrong_current_password_counts_toward_the_sign_in_limit() {
             .await
             .status,
         204
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The password change against writes that commit between its verification and its write.
+//
+// The change is held on a gated hasher after it verified the current password; the competing
+// write commits (or, for the reset in flight, is observed waiting with `pg_blocking_pids` and
+// then commits); the change must then refuse as a wrong current password, keep the competing
+// write's hash, and not count as a throttle success. No test sleeps.
+
+const RESET_PASSWORD: &str = "reset new password";
+
+/// Argon2id with a gate: the first verification, once done, reports that it was reached and
+/// waits until the test releases it. Later verifications pass straight through.
+#[derive(Debug)]
+struct HeldVerification {
+    gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl PasswordHasher for HeldVerification {
+    fn hash(&self, password: &str) -> Result<String, HashingFailed> {
+        Argon2Passwords::new().hash(password)
+    }
+
+    fn verify(&self, password: &str, stored: Option<&str>) -> Verification {
+        let verification = Argon2Passwords::new().verify(password, stored);
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((reached, release)) = gate {
+            reached.send(()).unwrap();
+            release.recv().unwrap();
+        }
+        verification
+    }
+}
+
+/// A password change stopped after it verified the current password.
+struct HeldChange {
+    task: tokio::task::JoinHandle<common::TestResponse>,
+    release: mpsc::Sender<()>,
+}
+
+impl HeldChange {
+    /// Starts a change on a router whose hasher gates the verification, and returns once the
+    /// verification is done.
+    async fn start(app: &AuthApp, token: &str, current: &str, new: &str) -> Self {
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let router = ats_api::app::router(
+            common::state(app.pool.clone())
+                .with_clock(app.clock.clone())
+                .with_auth(ats_api::app::AuthConfig {
+                    public_origin: Some(ORIGIN.to_owned()),
+                    ..ats_api::app::AuthConfig::default()
+                })
+                .with_passwords(Arc::new(HeldVerification {
+                    gate: Mutex::new(Some((reached_tx, release_rx))),
+                })),
+            ats_api::app::LayerConfig::default(),
+        );
+        let token = token.to_owned();
+        let body = json!({ "current_password": current, "new_password": new });
+        let task = tokio::spawn(async move {
+            common::call(&router, "POST", "/v1/me/password", &token, Some(body)).await
+        });
+        tokio::task::spawn_blocking(move || reached_rx.recv())
+            .await
+            .unwrap()
+            .expect("the change verified the current password");
+        Self {
+            task,
+            release: release_tx,
+        }
+    }
+
+    /// Lets the change go on to its write, without waiting for it.
+    fn release(&self) {
+        self.release.send(()).unwrap();
+    }
+
+    async fn finish(self) -> common::TestResponse {
+        self.release();
+        self.task.await.unwrap()
+    }
+}
+
+/// Whether `password` is the stored password of `user_id`.
+async fn password_matches(app: &AuthApp, user_id: ats_core::ids::UserId, password: &str) -> bool {
+    let stored = testing::password_hash(&app.pool, user_id).await;
+    Argon2Passwords::new()
+        .verify(password, stored.as_deref())
+        .matched
+}
+
+/// The number of login throttle windows and their summed failures: a counted failure is
+/// `(2, 2)` (account and client), a settled success is `(1, 0)` (the account rows cleared and
+/// the client reservation given back).
+async fn throttle_counts(app: &AuthApp) -> (i64, i64) {
+    sqlx::query_as::<_, (i64, i64)>(
+        "SELECT count(*), coalesce(sum(failures), 0)::bigint FROM login_throttle_windows",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .expect("read the throttle windows")
+}
+
+/// A reset confirmation that commits while the change verifies refuses the change: the reset's
+/// hash is kept, and the refused change is not a throttle success.
+#[tokio::test]
+async fn a_reset_committed_while_the_change_verifies_refuses_the_change() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+
+    let reset =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+    let confirmed = confirm(&app, reset.expose(), RESET_PASSWORD).await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+
+    let response = held.finish().await;
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, RESET_PASSWORD).await,
+        "the reset's hash is kept"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert!(!password_matches(&app, acme.owner, OWNER_PASSWORD).await);
+    assert_problem(
+        &common::me(&app.router, &acme.owner_token).await,
+        401,
+        "unauthenticated",
+    );
+    assert_eq!(
+        throttle_counts(&app).await,
+        (2, 2),
+        "a refused change must not count as a success for the throttle reservation"
+    );
+}
+
+/// A reset confirmation still in flight when the change reaches its write makes the change
+/// wait for the user row, and then refuse it: no change outlives the reset it raced.
+#[tokio::test]
+async fn a_reset_in_flight_makes_the_change_wait_and_then_refuse_it() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let earlier =
+        testing::insert_session(&app.pool, acme.id, acme.owner, common::start_time()).await;
+    let reset =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+
+    // A transaction that holds the earlier session's row keeps the reset confirmation in
+    // flight after it changed the user's hash: its delete of the user's sessions waits here.
+    let mut blocker = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR SHARE")
+        .bind(&earlier.hash()[..])
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    let confirming = {
+        let router = app.router.clone();
+        let body = json!({ "token": reset.expose(), "new_password": RESET_PASSWORD });
+        tokio::spawn(async move {
+            common::send(
+                &router,
+                common::session_request(
+                    "POST",
+                    "/v1/auth/password-reset/confirm",
+                    None,
+                    Some(&body),
+                ),
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_someone_waits_on(&app.pool, blocker_pid),
+    )
+    .await
+    .expect("the reset confirmation reaches the held session");
+
+    // The initiating session starts after the reset's delete has begun, so the reset does not
+    // end it; the change still races the reset's hash.
+    let initiating =
+        testing::insert_session(&app.pool, acme.id, acme.owner, common::start_time()).await;
+    let changing = {
+        let router = app.router.clone();
+        let token = initiating.cookie_value().to_owned();
+        let body = json!({ "current_password": OWNER_PASSWORD, "new_password": NEW_PASSWORD });
+        tokio::spawn(async move {
+            common::call(&router, "POST", "/v1/me/password", &token, Some(body)).await
+        })
+    };
+
+    // The change now writes its hash: it waits for the reset, which holds the user row.
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, blocker_pid, 2),
+    )
+    .await
+    .expect("the change waits behind the reset confirmation");
+    blocker.commit().await.unwrap();
+
+    assert_eq!(confirming.await.unwrap().status, 204);
+    let response = changing.await.unwrap();
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, RESET_PASSWORD).await,
+        "the reset's hash is kept"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(
+        common::me(&app.router, initiating.cookie_value())
+            .await
+            .status,
+        200,
+        "the refused change ends no session"
+    );
+    assert_eq!(
+        throttle_counts(&app).await,
+        (2, 2),
+        "a refused change must not count as a success for the throttle reservation"
+    );
+}
+
+/// A deactivation that commits while the change verifies refuses the change and keeps the
+/// verified hash.
+#[tokio::test]
+async fn a_deactivation_committed_while_the_change_verifies_refuses_it() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+
+    testing::set_user_status(&app.pool, acme.owner, UserStatus::Deactivated).await;
+    let response = held.finish().await;
+
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, OWNER_PASSWORD).await,
+        "the hash is unchanged"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(throttle_counts(&app).await, (2, 2));
+}
+
+/// The initiating session ending while the change verifies refuses the change and keeps the
+/// verified hash, even though the hash and the status still match.
+#[tokio::test]
+async fn the_initiating_session_ending_while_the_change_verifies_refuses_it() {
+    use ats_core::auth::sessions;
+    use ats_core::repo;
+
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+
+    let token = ats_core::auth::sessions::SessionToken::from_cookie_value(&acme.owner_token)
+        .expect("the owner's session token");
+    let caller = sessions::resolve(&app.pool, &token, common::start_time())
+        .await
+        .unwrap()
+        .expect("the owner's session");
+    let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
+    assert!(
+        repo::sessions::revoke(&mut tx, caller.session_id, common::start_time())
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let response = held.finish().await;
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, OWNER_PASSWORD).await,
+        "the hash is unchanged"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(throttle_counts(&app).await, (2, 2));
+}
+
+/// Two sessions of one user changing the password concurrently: the change
+/// that takes the authorization lock second answers `401` and changes nothing,
+/// and its session is one the first change revoked.
+#[tokio::test]
+async fn two_sessions_changing_the_password_concurrently_second_locker_gets_401() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let second = common::session_for(&app.pool, acme.id, acme.owner).await;
+    let other_new = "another new password";
+
+    let first = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+    let second_held = HeldChange::start(&app, &second, OWNER_PASSWORD, other_new).await;
+
+    // A transaction holding the user row pauses the first change after it took
+    // the authorization lock (its first lock) and before it can write. The
+    // second change, released next, is observed waiting on that lock behind
+    // the first (`pg_blocking_pids`) before either change finishes.
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    ats_core::repo::users::lock_for_sign_in(&mut blocker, acme.owner)
+        .await
+        .unwrap()
+        .expect("the owner");
+    let blocker_pid = testing::backend_pid(&mut blocker).await;
+
+    first.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, blocker_pid, 1),
+    )
+    .await
+    .expect("the first change waits on the held user row, authorization lock taken");
+    let first_pid: i32 = sqlx::query_scalar(
+        "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+    )
+    .bind(blocker_pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    second_held.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, first_pid, 1),
+    )
+    .await
+    .expect("the second change waits on the authorization lock behind the first");
+    blocker.commit().await.unwrap();
+
+    let response = first.task.await.unwrap();
+    assert_eq!(response.status, 204, "{}", response.text);
+
+    let response = second_held.task.await.unwrap();
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, NEW_PASSWORD).await,
+        "the first change kept its hash"
+    );
+    assert!(!password_matches(&app, acme.owner, other_new).await);
+    assert!(!password_matches(&app, acme.owner, OWNER_PASSWORD).await);
+    assert_eq!(
+        common::me(&app.router, &acme.owner_token).await.status,
+        200,
+        "the changing session stays"
+    );
+    assert_problem(
+        &common::me(&app.router, &second).await,
+        401,
+        "unauthenticated",
     );
 }

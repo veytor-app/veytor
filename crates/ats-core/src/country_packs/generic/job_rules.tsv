@@ -3,7 +3,7 @@
 # and No. 183 (2000); ILO Recommendation No. 162 (1980); the UN CRPD (2006), art. 27; the
 # Yogyakarta Principles (2007), principle 12. As of 2026-12-04. Product defaults that an
 # operator's counsel should review; not legal advice.
-# Columns: rule_id, severity (block or warn), category, legal_reference.
+# Columns: rule_id, severity (block or warn), category, legal_reference, and an optional scope (all or knockout_question; empty means all). A knockout_question rule checks only each knockout question's question (ADR 0005 §6).
 generic.sex.preference	block	sex_or_gender	ILO Convention No. 111 (1958), art. 1
 generic.age.limit	block	age	ILO Recommendation No. 162 (1980), paras. 3 and 5
 generic.age.range	warn	age	ILO Recommendation No. 162 (1980), paras. 3 and 5
@@ -20,3 +20,16 @@ generic.origin.exclusion	block	national_origin_or_citizenship	ILO Convention No.
 generic.origin.native_speaker	warn	national_origin_or_citizenship	ILO Convention No. 111 (1958), art. 1
 generic.disability.exclusion	block	disability	UN Convention on the Rights of Persons with Disabilities (2006), art. 27
 generic.orientation.preference	block	sexual_orientation	Yogyakarta Principles (2007), principle 12
+# Knockout rules (spec §6.3, S2b): a knockout question that asks a candidate about a protected characteristic. A warn where the law allows the question in context: a legal minimum age, a post a law reserves to nationals, positive action for people with a disability.
+generic.knockout.pregnancy	block	pregnancy_or_family	ILO Convention No. 183 (2000), art. 9	knockout_question
+generic.knockout.children	block	pregnancy_or_family	ILO Convention No. 156 (1981), art. 3	knockout_question
+generic.knockout.marital_status	block	marital_status	ILO Convention No. 156 (1981), art. 3; CEDAW (1979), art. 11(2)	knockout_question
+generic.knockout.sex	block	sex_or_gender	ILO Convention No. 111 (1958), art. 1	knockout_question
+generic.knockout.age	block	age	ILO Recommendation No. 162 (1980), paras. 3 and 5	knockout_question
+generic.knockout.age_bound	warn	age	ILO Recommendation No. 162 (1980), paras. 3 and 5	knockout_question
+generic.knockout.religion	block	religion	ILO Convention No. 111 (1958), art. 1	knockout_question
+generic.knockout.race	block	race_or_color	ILO Convention No. 111 (1958), art. 1	knockout_question
+generic.knockout.origin	block	national_origin_or_citizenship	ILO Convention No. 111 (1958), art. 1	knockout_question
+generic.knockout.nationality	warn	national_origin_or_citizenship	ILO Convention No. 111 (1958), art. 1	knockout_question
+generic.knockout.sexual_orientation	block	sexual_orientation	Yogyakarta Principles (2007), principle 12	knockout_question
+generic.knockout.disability	warn	disability	UN Convention on the Rights of Persons with Disabilities (2006), art. 27	knockout_question

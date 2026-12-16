@@ -85,6 +85,7 @@ pub fn fake_gateway(fake: Arc<FakeProvider>, clock: Arc<dyn Clock>) -> LlmGatewa
         ..GatewaySettings::default()
     };
     let config = ProviderConfig {
+        endpoint_source: crate::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: FAKE_MODEL.to_owned(),
@@ -286,7 +287,7 @@ pub async fn append_consent(
         notice,
         source: ConsentSource::Portal,
         evidence_message_id: (action != ConsentAction::Expired)
-            .then(|| "evidence@ats.talvoro.test".to_owned()),
+            .then(|| "evidence@ats.veytor.test".to_owned()),
         expires_at: (action == ConsentAction::Granted)
             .then_some(expires_at)
             .flatten(),

@@ -179,19 +179,24 @@ pub fn effective_profile(
 }
 
 /// The days a candidate's data is kept after their last activity under `profile` (spec §6.4):
-/// the retention default (already inside the profile's bounds), or the legal hold when that is
-/// longer. A unit's own retention setting and the talent pool consent join this in later slices.
-pub fn retention_days(profile: &PrivacyProfile) -> u32 {
-    profile
-        .retention
-        .default_days()
+/// the unit's own `unit_days`, or the profile's retention default, clamped into the profile's
+/// bounds, or the legal hold when that is longer.
+pub fn retention_days(profile: &PrivacyProfile, unit_days: Option<u32>) -> u32 {
+    let rule = profile.retention;
+    unit_days
+        .unwrap_or(rule.default_days())
+        .clamp(rule.min_days(), rule.max_days().max(rule.min_days()))
         .max(profile.legal_hold_days)
 }
 
-/// The retention days of [`retention_days`] for a candidate of a unit in `unit_country`, by the
-/// candidate's country of residence: the shape `repo::candidates::recompute_retention` takes.
-pub fn retention_days_for(unit_country: CountryCode) -> impl Fn(Option<CountryCode>) -> u32 {
-    move |country| retention_days(&effective_profile(unit_country, country))
+/// The retention days of [`retention_days`] for a candidate of a unit in `unit_country` with the
+/// unit's own setting `unit_days`, by the candidate's country of residence: the shape
+/// `repo::candidates::recompute_retention` takes.
+pub fn retention_days_for(
+    unit_country: CountryCode,
+    unit_days: Option<u32>,
+) -> impl Fn(Option<CountryCode>) -> u32 {
+    move |country| retention_days(&effective_profile(unit_country, country), unit_days)
 }
 
 /// `last_activity_at` plus `days` whole days of 24 hours. Saturates at the latest timestamp.

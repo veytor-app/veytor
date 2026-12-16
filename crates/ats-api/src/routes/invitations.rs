@@ -31,7 +31,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, Principal, session_cookie};
+use crate::auth::{AuthContext, NoBearer, session_cookie};
 use crate::emails;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
@@ -165,9 +165,9 @@ fn body(invitation: Invitation, now: Timestamp) -> InvitationBody {
 }
 
 fn caller_id(ctx: &AuthContext) -> ats_core::ids::UserId {
-    match ctx.principal {
-        Principal::User { user_id, .. } => user_id,
-    }
+    // A signed-in user, or — unreachable while team writes are closed to keys until
+    // S8a3 — an API key's creator, as audit metadata only (§7.5).
+    ctx.responsible_user()
 }
 
 /// The sender and the public origin an invitation email needs. Without either, nothing can be
@@ -262,6 +262,9 @@ pub async fn create_invitation(
     ctx: AuthContext,
     ApiJson(request): ApiJson<CreateInvitation>,
 ) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
+    // Team operations stay closed to API keys until S8a3 (S8a2 rule 2): `403`, nothing
+    // changes, before any lookup or lock.
+    ctx.require_user_session()?;
     let mut tx = ctx.tenant_tx().await?;
     let memberships = resolve_memberships(&mut tx, &request.memberships).await?;
     let role = org_role(request.org_role);
@@ -355,6 +358,7 @@ pub async fn list_invitations(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<Json<InvitationList>, ApiError> {
+    ctx.require_user_session()?;
     ctx.require(OrgPermission::UsersManage)?;
     let mut tx = ctx.tenant_tx().await?;
     let invitations = repo::invitations::list_pending(&mut tx).await?;
@@ -390,6 +394,7 @@ pub async fn resend_invitation(
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<Json<InvitationBody>, ApiError> {
+    ctx.require_user_session()?;
     let mut tx = ctx.tenant_tx().await?;
     let current = managed_invitation(&ctx, &mut tx, &raw_id).await?;
     mail_setup(&state)?;
@@ -441,6 +446,7 @@ pub async fn revoke_invitation(
     ctx: AuthContext,
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    ctx.require_user_session()?;
     let mut tx = ctx.tenant_tx().await?;
     let invitation = managed_invitation(&ctx, &mut tx, &raw_id).await?;
     if !repo::invitations::revoke(&mut tx, invitation.id, state.clock.now()).await? {
@@ -516,6 +522,7 @@ pub async fn look_up_invitation(
             headers(("Set-Cookie" = String, description = "The `__Host-talvoro_session` cookie.")),
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: a user of this organization has had this email address since the invitation was sent.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -524,6 +531,7 @@ pub async fn look_up_invitation(
 pub async fn accept_invitation(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
+    _: NoBearer,
     ApiJson(request): ApiJson<AcceptInvitation>,
 ) -> Result<Response, ApiError> {
     let trace_id = trace_id(&request_id);

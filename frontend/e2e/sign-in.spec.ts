@@ -8,8 +8,9 @@
  * `support/target.ts`). It signs in only with the right password, and no assertion of it may print
  * the password: a failing one would put it in the run's output.
  */
-import type { Locator, Page, Response } from "@playwright/test";
+import { type Frame, type Locator, type Page, type Request, type Response, request } from "@playwright/test";
 
+import type { Me } from "../src/lib/session";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { candidatesListRequests } from "./support/candidates";
 import { jobsListRequests } from "./support/jobs-list";
@@ -316,38 +317,275 @@ test.describe("Sign-in and sign-out", () => {
     await app.expectGlobalCriteria("nav.overview");
   });
 
-  test("an expired session sends the user to sign-in once, with the page as redirect", async ({
+  for (const firstResponse of ["session", "candidates"] as const) {
+    const title =
+      firstResponse === "session"
+        ? "an expired session sends the user to sign-in once from its session check 401, with a Candidates request, if one starts, held until sign-in"
+        : `an expired session sends the user to sign-in once when the ${firstResponse} response arrives first`;
+    test(title, async ({ app, page, monitor }, testInfo) => {
+      const sessionUrl = monitor.sessionUrl();
+      const isSessionCheck = (request: Request) => request.url() === sessionUrl && request.method() === "GET";
+      const [initialSession] = await Promise.all([
+        page.waitForResponse((response) => isSessionCheck(response.request())),
+        app.open("/jobs"),
+      ]);
+      await expect(page.getByTestId("page-jobs")).toBeVisible();
+      const me = (await initialSession.json()) as Me;
+      // This fresh browser uses the first available unit.
+      const unitId = me.business_units.find((unit) => !unit.archived)?.id;
+      expect(unitId, "the signed-in account has an active business unit").toBeDefined();
+      const listUrl = new URL(`v1/business-units/${unitId}/candidates?limit=100`, monitor.apiBase).href;
+      await monitor.idle();
+
+      // The session ends in the API (an expiry, or a sign-out on another tab).
+      await endSessionThroughApi(page, monitor.appOrigin);
+      app.signedOut();
+      monitor.expectErrorResponse({ url: listUrl, status: 401 });
+
+      const sessionChecks = () => monitor.apiRequests().filter((url) => url === sessionUrl).length;
+      const checksBefore = sessionChecks();
+      const listResponses: Response[] = [];
+      const redirects: string[] = [];
+      const recordListResponse = (response: Response) => {
+        if (/\/v1\/business-units\/[^/]+\/candidates\/?$/.test(new URL(response.url()).pathname)) {
+          listResponses.push(response);
+        }
+      };
+      const recordRedirect = (frame: Frame) => {
+        if (frame === page.mainFrame() && new URL(frame.url()).pathname === "/auth/sign-in") {
+          redirects.push(frame.url());
+        }
+      };
+      page.on("response", recordListResponse);
+      page.on("framenavigated", recordRedirect);
+
+      // Hold the delayed response back from the browser until sign-in. In the candidates-first
+      // case the pending session check is held and the redirect can cancel it. In the
+      // session-first case the session check's 401 drives the single redirect, and a
+      // Candidates request, if one starts, stays held until sign-in.
+      //
+      // The handler snapshots the fetched upstream response (status, content type and problem
+      // body) before holding it and before any release or discard, so a browser cancellation
+      // (`net::ERR_ABORTED`) cannot leave that attempt's contract unasserted: the snapshot is
+      // asserted in the test flow below whether or not the browser ever receives the response.
+      const delayedUrl = firstResponse === "session" ? listUrl : sessionUrl;
+      let releaseResponse!: () => void;
+      const redirected = new Promise<void>((resolve) => {
+        releaseResponse = resolve;
+      });
+      const heldUpstream: { status: number; contentType: string | undefined; problem: unknown }[] = [];
+      let heldRequested = false;
+      let settleHeldUpstream!: () => void;
+      const heldUpstreamSettled = new Promise<void>((resolve) => {
+        settleHeldUpstream = resolve;
+      });
+      await page.route(delayedUrl, async (route) => {
+        heldRequested = true;
+        try {
+          const response = await route.fetch();
+          try {
+            heldUpstream.push({
+              status: response.status(),
+              contentType: response.headers()["content-type"],
+              problem: await response.json().catch(() => null),
+            });
+            await redirected;
+            // Chromium can cancel the intercepted request while the response is held.
+            if (!route.request().failure()) {
+              await route.fulfill({ response });
+            }
+          } finally {
+            await response.dispose();
+          }
+        } finally {
+          settleHeldUpstream();
+        }
+      });
+      let sessionRequest: Request;
+      try {
+        [sessionRequest] = await Promise.all([
+          page.waitForRequest(isSessionCheck),
+          page.getByTestId("nav-candidates").click(),
+        ]);
+        await page.waitForURL(
+          (url) => url.pathname === "/auth/sign-in" && url.searchParams.get("redirect") === "/candidates",
+        );
+        await expectSignInPage(app);
+        if (firstResponse === "session") {
+          expect((await sessionRequest.response())?.status()).toBe(401);
+          expect(listResponses).toHaveLength(0);
+        } else {
+          expect(listResponses).toHaveLength(1);
+        }
+      } finally {
+        releaseResponse();
+        await page.unroute(delayedUrl);
+      }
+
+      // Count browser requests before signing in again. A pending session check can be
+      // canceled by the redirect, so check its terminal event instead of requiring headers.
+      await monitor.idle();
+      expect(sessionChecks() - checksBefore).toBe(1);
+      const sessionFailure = sessionRequest.failure();
+      const sessionResponse = await sessionRequest.response();
+      if (sessionResponse) {
+        // Delivered to the browser: the session check itself carries the full contract.
+        expect(sessionResponse.status()).toBe(401);
+        expect(await sessionResponse.headerValue("content-type")).toBe("application/problem+json");
+        expect(await sessionResponse.json()).toMatchObject({
+          type: "urn:talvoro:problem:unauthenticated",
+          status: 401,
+        });
+      }
+      if (sessionFailure || !sessionResponse) {
+        expect(sessionFailure?.errorText).toBe("net::ERR_ABORTED");
+      }
+
+      // The held attempt's upstream response, snapshotted before it was held, released or
+      // discarded. This runs even when the redirect canceled browser delivery above, so the
+      // expired-session contract is asserted for every fetched upstream response.
+      if (heldRequested) {
+        await heldUpstreamSettled;
+      }
+      if (firstResponse === "candidates") {
+        // The held session check is the one session check counted above: it always started.
+        expect(heldUpstream, "upstream responses fetched for the held session check").toHaveLength(1);
+      } else {
+        expect(heldUpstream.length).toBeLessThanOrEqual(1);
+      }
+      for (const upstream of heldUpstream) {
+        expect(upstream.status).toBe(401);
+        expect(upstream.contentType).toBe("application/problem+json");
+        expect(upstream.problem).toMatchObject({ type: "urn:talvoro:problem:unauthenticated", status: 401 });
+      }
+      testInfo.annotations.push({
+        type: "Expired session check",
+        description: sessionFailure?.errorText ?? "HTTP 401",
+      });
+      page.off("response", recordListResponse);
+      expect(listResponses.length).toBeLessThanOrEqual(1);
+      for (const response of listResponses) {
+        expect(response.request().method()).toBe("GET");
+        expect(response.url()).toBe(listUrl);
+        expect(response.status()).toBe(401);
+        expect(await response.headerValue("content-type")).toBe("application/problem+json");
+        expect(await response.json()).toMatchObject({ type: "urn:talvoro:problem:unauthenticated" });
+      }
+      const signInUrl = new URL("/auth/sign-in", monitor.appOrigin);
+      signInUrl.searchParams.set("redirect", "/candidates");
+      expect(redirects).toEqual([signInUrl.href]);
+      expect(signInLocation(page)).toEqual({ pathname: "/auth/sign-in", redirect: "/candidates" });
+      await screenshot(page, `expired-${firstResponse}-first-${testInfo.project.name}.png`, (name) =>
+        testInfo.outputPath(name),
+      );
+
+      // Signing in again returns to that page and the same list request succeeds.
+      const candidateList = page.waitForResponse(
+        (response) => response.url() === listUrl && response.request().method() === "GET",
+      );
+      expect((await submitSignIn(app, { password: app.account.password })).status()).toBe(200);
+      app.signedIn();
+      await expect(page).toHaveURL("/candidates");
+      await expect(page.getByTestId("page-candidates")).toBeVisible();
+      expect((await candidateList).status()).toBe(200);
+      await app.expectGlobalCriteria("nav.candidates", {
+        apiRequests: [monitor.signInUrl(), ...jobsListRequests(monitor), ...candidatesListRequests(monitor)],
+      });
+      const listErrors = monitor.errorResponses.filter(({ url, status }) => url === listUrl && status === 401);
+      expect(listErrors).toHaveLength(listResponses.length);
+      expect(redirects).toEqual([signInUrl.href]);
+    });
+  }
+
+  test("an expired session's Candidates list request completes with 401 unauthenticated", async ({
     app,
     page,
+    context,
     monitor,
   }) => {
-    await app.open("/jobs");
+    // Separate deterministic contract check, outside the browser journeys above: those let the
+    // redirect cancel the Candidates GET during session cleanup, so its response assertions can go
+    // unexercised. Here nothing navigates while a request is in flight, and each awaited `fetch`
+    // must complete against the real API before any assertion runs. The expired phase sends the
+    // session cookie the API just revoked, not no cookie: ending the session through the page's
+    // own request context would clear the page's cookie jar, and its 401 would then only prove
+    // the missing-cookie branch. So the session ends through a separate API context carrying the
+    // captured cookie, and the page's jar keeps holding it for the fetch below. The cookie value
+    // itself is never asserted on or printed: only booleans derived from it are.
+    const sessionUrl = monitor.sessionUrl();
+    const [initialSession] = await Promise.all([
+      page.waitForResponse((response) => response.url() === sessionUrl && response.request().method() === "GET"),
+      app.open("/jobs"),
+    ]);
     await expect(page.getByTestId("page-jobs")).toBeVisible();
-
-    // The session ends in the API (an expiry, or a sign-out on another tab).
-    await endSessionThroughApi(page, monitor.appOrigin);
-    app.signedOut();
-
-    // AC 6: the next call that gets `401` sends the user to sign-in with the page they opened.
-    const sessionChecks = () => monitor.apiRequests().filter((url) => url === monitor.sessionUrl()).length;
-    const checksBefore = sessionChecks();
-    await page.getByTestId("nav-candidates").click();
-    await expect.poll(() => signInLocation(page)).toEqual({ pathname: "/auth/sign-in", redirect: "/candidates" });
-    await expectSignInPage(app);
-
-    // Once, without a loop: one session check got the `401`; the sign-in page asks nothing more.
+    const me = (await initialSession.json()) as Me;
+    // This fresh browser uses the first available unit.
+    const unitId = me.business_units.find((unit) => !unit.archived)?.id;
+    expect(unitId, "the signed-in account has an active business unit").toBeDefined();
+    const listUrl = new URL(`v1/business-units/${unitId}/candidates?limit=100`, monitor.apiBase).href;
     await monitor.idle();
-    expect(sessionChecks() - checksBefore).toBe(1);
-    expect(signInLocation(page)).toEqual({ pathname: "/auth/sign-in", redirect: "/candidates" });
 
-    // Signing in again returns to that page.
-    expect((await submitSignIn(app, { password: app.account.password })).status()).toBe(200);
-    app.signedIn();
-    await expect(page).toHaveURL("/candidates");
-    await expect(page.getByTestId("page-candidates")).toBeVisible();
-    await app.expectGlobalCriteria("nav.candidates", {
-      apiRequests: [monitor.signInUrl(), ...jobsListRequests(monitor), ...candidatesListRequests(monitor)],
-    });
+    const listRequestCount = () => monitor.apiRequests().filter((url) => url === listUrl).length;
+    const fetchCandidates = () =>
+      page.evaluate(async (url) => {
+        const response = await fetch(url, {
+          headers: { Accept: "application/json, application/problem+json" },
+        });
+        return {
+          url: response.url,
+          status: response.status,
+          contentType: response.headers.get("content-type"),
+          problem: (await response.json().catch(() => null)) as { type?: unknown; status?: unknown } | null,
+        };
+      }, listUrl);
+
+    // Live phase: the same GET succeeds while the session is live.
+    const liveRequestsBefore = listRequestCount();
+    const live = await fetchCandidates();
+    expect(live.url).toBe(listUrl);
+    expect(live.status).toBe(200);
+    await monitor.idle();
+    expect(listRequestCount() - liveRequestsBefore, "Candidates GETs in the live phase").toBe(1);
+
+    // Capture the session cookie before the session ends. Only booleans derived from it are
+    // asserted on below, so a failure can never print its value.
+    const [sessionCookie] = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
+    const hasSessionCookie = sessionCookie !== undefined && sessionCookie.value.length > 0;
+    expect(hasSessionCookie, "the browser holds a session cookie").toBe(true);
+    if (sessionCookie === undefined) {
+      throw new Error("the browser holds a session cookie");
+    }
+
+    // The session ends in the API (an expiry, or a sign-out on another tab), through a separate
+    // API context carrying the captured cookie, so this page's cookie jar is not cleared.
+    const endingContext = await request.newContext({ baseURL: monitor.appOrigin });
+    try {
+      const ended = await endingContext.delete("/v1/auth/sessions/current", {
+        headers: { Origin: monitor.appOrigin, Cookie: `${SESSION_COOKIE}=${sessionCookie.value}` },
+      });
+      expect(ended.status(), "sign-out through a separate API context").toBe(204);
+    } finally {
+      await endingContext.dispose();
+    }
+    app.signedOut();
+    monitor.expectErrorResponse({ url: listUrl, status: 401 });
+
+    // The page still holds the original cookie, now revoked server-side, so the fetch below
+    // sends it: its 401 can only come from the server-side invalidation, not a missing cookie.
+    const [heldCookie] = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
+    const stillHoldsOriginal = heldCookie?.value === sessionCookie.value;
+    expect(stillHoldsOriginal, "the page still holds the original session cookie").toBe(true);
+
+    // Expired phase: the same GET, carrying the revoked cookie, is refused as unauthenticated.
+    const expiredRequestsBefore = listRequestCount();
+    const expired = await fetchCandidates();
+    expect(expired.url).toBe(listUrl);
+    expect(expired.status).toBe(401);
+    expect(expired.contentType).toBe("application/problem+json");
+    expect(expired.problem).toMatchObject({ type: "urn:talvoro:problem:unauthenticated", status: 401 });
+    await monitor.idle();
+    expect(listRequestCount() - expiredRequestsBefore, "Candidates GETs in the expired phase").toBe(1);
+    expect(monitor.errorResponses.filter(({ url, status }) => url === listUrl && status === 401)).toHaveLength(1);
   });
 
   test("when the API cannot answer the session check, an app page shows a retry, never its content", async ({

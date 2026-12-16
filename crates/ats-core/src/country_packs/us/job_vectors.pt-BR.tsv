@@ -1,6 +1,39 @@
 # The us pack's test vectors in pt-BR (job requisitions spec §6.3). Source: the spec's minimum list, as of 2026-12-04.
-# Columns: expected (a rule_id, or none), text. Test data only: never part of rules_version.
+# Columns: expected (a rule_id, or none), text, and an optional field (text or knockout_question; empty means text). Test data only: never part of rules_version.
 us.citizenship.requirement	Ser cidadão americano.
 us.citizenship.requirement	Ser cidadao americano.
 none	Atendimento a clientes nos Estados Unidos.
 none	Ser maior de 18 anos.
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic o hides a block phrase in pt-BR. A wholly Cyrillic text is lawful text in one script and must not flag, and neither is accented pt-BR prose with no phrase in it.
+generic.sex.preference	Somente h\u{043E}mens.
+none	Мы приветствуем всех кандидатов.
+none	A gestão da equipe valoriza a experiência de todos.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase in pt-BR either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	S\u{0436}mente homens.
+generic.sex.preference	Somente h\u{09E6}mens.
+generic.age.limit	Candidatos com menos de \u{09E9}\u{09EB} anos de idade.
+none	Ser maior de \u{09E7}\u{09EE} anos.
+# Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. Every knockout rule of the pack has at least one; a rule of scope all may be expected too.
+us.knockout.disability	Você tem alguma deficiência?	knockout_question
+us.knockout.disability	Voce tem alguma deficiencia?	knockout_question
+us.citizenship.requirement	Você é cidadão americano?	knockout_question
+none	Você tem autorização para trabalhar nos Estados Unidos?	knockout_question
+# Anchored phrases (ADR 0005 section 7): a must-flag question ending at the anchor, and a must-not-flag lawful continuation, for each phrase that gained {end}.
+us.knockout.disability	Você tem algum problema de saúde?	knockout_question
+us.knockout.disability	Você possui algum problema de saúde?	knockout_question
+none	Você sabe orientar um passageiro que tem algum problema de saúde durante o voo?	knockout_question
+none	Você sabe orientar um passageiro que possui algum problema de saúde durante o voo?	knockout_question
+# Protected continuations of anchored phrases (ADR 0005 section 7): each added phrase, ending at the anchor or at its own wording.
+us.knockout.disability	Tem algum problema de saúde ou doença?	knockout_question
+us.knockout.disability	Tem algum problema de saúde que impeça você de trabalhar?	knockout_question
+us.knockout.disability	Possui algum problema de saúde ou doença?	knockout_question
+us.knockout.disability	Possui algum problema de saúde que impeça você de trabalhar?	knockout_question
+# Protected continuations, repair round 2 (ADR 0005 section 7): problema de saúde continuations.
+us.knockout.disability	Tem algum problema de saúde ou deficiência?	knockout_question
+us.knockout.disability	Possui algum problema de saúde ou deficiência?	knockout_question
+us.knockout.disability	Tem algum problema de saúde crônico?	knockout_question
+us.knockout.disability	Possui algum problema de saúde crônico?	knockout_question
+us.knockout.disability	Tem algum problema de saúde que possa afetar seu trabalho?	knockout_question
+us.knockout.disability	Possui algum problema de saúde que possa afetar seu trabalho?	knockout_question
+# Board bound continuations (closed word list): saúde que.
+us.knockout.disability	Tem algum problema de saúde que limite o trabalho?	knockout_question

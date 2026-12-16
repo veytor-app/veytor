@@ -102,7 +102,11 @@ async function requestLink(app: AppDriver, organizationSlug: string, email: stri
  * the page shows the portal home. The caller gives the page its own client address first
  * (`useOwnClientAddress`). Returns the overview the session answered with.
  */
-async function signInToPortal(app: AppDriver, account: E2eAccount): Promise<PortalMe> {
+async function signInToPortal(
+  app: AppDriver,
+  account: E2eAccount,
+  { countryCode }: { countryCode?: string } = {},
+): Promise<PortalMe> {
   const { page } = app;
   const slug = account.organizationSlug;
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
@@ -114,6 +118,7 @@ async function signInToPortal(app: AppDriver, account: E2eAccount): Promise<Port
     fullName: `Ada Candidate ${randomUUID().slice(0, 8)}`,
     email,
     locale: app.locale,
+    countryCode,
   });
   await owner.dispose();
   // The first email is the privacy notice sent on creation; the second is the requested link.
@@ -141,6 +146,29 @@ async function expectSessionEndedPage(app: AppDriver, slug: string, apiRequests:
   await expect(page.getByTestId("privacy-portal")).toHaveCount(0);
   await expect(page).toHaveURL(new URL(`/privacy/${slug}?notice=session-ended`, app.monitor.appOrigin).toString());
   await app.expectGlobalCriteria("privacy.home.title", { apiRequests });
+}
+
+/** A candidate's emailed notice link, which opens the portal like any link: works once. */
+async function freshPortalLink(app: AppDriver, account: E2eAccount): Promise<{ link: URL; email: string }> {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const unitId = await owner.createUnit(`Workforce Privacy ${randomUUID().slice(0, 8)}`);
+  const email = uniqueEmail(account, "candidate");
+  await owner.createCandidate(unitId, {
+    fullName: `Ada Candidate ${randomUUID().slice(0, 8)}`,
+    email,
+    locale: app.locale,
+  });
+  await owner.dispose();
+  return { link: await emailedPortalLink(email, account.organizationSlug, 1), email };
+}
+
+/** A `503` problem of the portal's sign-in, as the API sends it for the outcome `type`. */
+function problem503(type: string, title: string) {
+  return {
+    status: 503,
+    contentType: "application/problem+json",
+    body: JSON.stringify({ type: `urn:talvoro:problem:${type}`, title, status: 503 }),
+  };
 }
 
 test.describe("Privacy portal consent", () => {
@@ -460,6 +488,61 @@ test.describe("Privacy portal consent", () => {
     });
   });
 
+  test("a grant while the erasure waits for a legal hold shows the message, and a withdrawal still works", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(120_000);
+    const consentUrl = apiUrl(app, "v1/portal/consents/ai_scoring");
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    await useOwnClientAddress(page);
+    // A US resident: the one-year legal hold schedules the erasure instead of running it.
+    await signInToPortal(app, account, { countryCode: "US" });
+    const card = page.getByTestId("consent-card-ai_scoring");
+    expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-grant-ai_scoring").click())).toBe(
+      200,
+    );
+    await expect(card.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
+
+    // The candidate asks for erasure in the same session (the portal has no erasure page yet).
+    const erased = await page.request.post(erasureUrl, {
+      data: { confirm: true },
+      headers: { Origin: app.monitor.appOrigin },
+    });
+    expect(erased.status()).toBe(200);
+    expect(((await erased.json()) as { status: string }).status).toBe("scheduled");
+
+    // The card still shows the grant it loaded: withdrawing it works, and writes nothing more,
+    // since the erasure already withdrew every consent.
+    expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-withdraw-ai_scoring").click())).toBe(
+      200,
+    );
+    await expect(card.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.withdrawn"));
+
+    // A new grant is refused with its own message, and the consent stays withdrawn.
+    app.monitor.expectErrorResponse({ url: consentUrl, status: 409 });
+    expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-grant-ai_scoring").click())).toBe(
+      409,
+    );
+    await expect(card.getByTestId("consent-erasure-scheduled-ai_scoring")).toHaveText(
+      app.t("privacy.consents.erasureScheduled"),
+    );
+    await expect(card.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.withdrawn"));
+    await screenshot(page, `privacy-grant-erasure-scheduled-${test.info().project.name}.png`, (name) =>
+      test.info().outputPath(name),
+    );
+    await app.expectGlobalCriteria("privacy.home.title", {
+      apiRequests: [
+        apiUrl(app, "v1/portal/me"),
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+        consentUrl,
+        erasureUrl,
+      ],
+    });
+  });
+
   test("the request page gives the same confirmation for an email that has no candidate", async ({
     app,
     page,
@@ -484,5 +567,56 @@ test.describe("Privacy portal consent", () => {
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
     await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.open.title");
+  });
+  test("a retryable sign-in failure keeps the link usable and the retry opens the portal", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    const sessionsUrl = apiUrl(app, "v1/portal/sessions");
+    const { link } = await freshPortalLink(app, account);
+    // Opening the app first applies the project's locale, which a full page load keeps.
+    await openRequestPage(app, account.organizationSlug);
+
+    // The API rolled sign-in back and did nothing: the link is still good.
+    let refusals = 1;
+    await page.route(sessionsUrl, (route) =>
+      refusals-- > 0 ? route.fulfill(problem503("service-unavailable", "Service Unavailable")) : route.continue(),
+    );
+    app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
+    await page.goto(link.toString());
+    await expect(page.getByTestId("privacy-open-error")).toContainText(app.t("privacy.open.failed"));
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
+    await screenshot(page, `privacy-open-retry-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+
+    expect(await answerTo(page, "POST", sessionsUrl, () => page.getByTestId("privacy-open-retry").click())).toBe(200);
+    await expect(page.getByTestId("privacy-portal")).toBeVisible();
+  });
+
+  test("a link spent by a failed sign-in leads to a request for a new link", async ({
+    app,
+    page,
+    account,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    await useOwnClientAddress(page);
+    const sessionsUrl = apiUrl(app, "v1/portal/sessions");
+    const { link, email } = await freshPortalLink(app, account);
+    await openRequestPage(app, account.organizationSlug);
+
+    await page.route(sessionsUrl, (route) => route.fulfill(problem503("portal-link-consumed", "Portal Link Consumed")));
+    app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
+    await page.goto(link.toString());
+    const consumed = page.getByTestId("privacy-link-consumed");
+    await expect(consumed).toContainText(app.t("privacy.request.linkConsumedTitle"));
+    await expect(consumed).toContainText(app.t("privacy.request.linkConsumedDescription"));
+    await expect(page.getByTestId("privacy-open-retry")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-request-form")).toBeVisible();
+    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
+    await screenshot(page, `privacy-link-consumed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+
+    await requestLink(app, account.organizationSlug, email);
   });
 });

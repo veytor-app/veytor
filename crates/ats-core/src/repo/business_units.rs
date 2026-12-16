@@ -30,6 +30,8 @@ pub struct BusinessUnit {
     pub branding_config: BrandingConfig,
     /// The controller's privacy contact shown in notices, lowercased.
     pub privacy_contact_email: Option<String>,
+    /// The unit's retention after last activity, in days; `None` is the Country Pack default.
+    pub retention_days: Option<u32>,
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
 }
@@ -65,7 +67,7 @@ impl From<sqlx::Error> for WriteError {
 macro_rules! columns {
     () => {
         "id, name, country_code, tax_id, currency_code, distance_unit, is_external_client,
-       branding_config::text AS branding_config, privacy_contact_email,
+       branding_config::text AS branding_config, privacy_contact_email, retention_days,
        (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at"
     };
@@ -89,25 +91,28 @@ FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2"
 );
 
-const GET_FOR_UPDATE: &str = concat!(
+// Retention updates hold this lock while waiting for candidates. Key-share locks for
+// references to the unit (such as portal audit rows) must be able to proceed.
+const GET_FOR_NO_KEY_UPDATE: &str = concat!(
     "SELECT ",
     columns!(),
     "
 FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2
-FOR UPDATE"
+FOR NO KEY UPDATE"
 );
 
 const INSERT: &str = "\
 INSERT INTO business_units (
     id, organization_id, name, country_code, tax_id, currency_code, distance_unit,
-    is_external_client, branding_config, privacy_contact_email, created_at
-) VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, to_timestamp($11::float8 / 1000000))";
+    is_external_client, branding_config, privacy_contact_email, retention_days, created_at
+) VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $12, to_timestamp($11::float8 / 1000000))";
 
 const UPDATE: &str = "\
 UPDATE business_units
 SET name = $3, country_code = $4, tax_id = $5, currency_code = $6, distance_unit = $7,
-    is_external_client = $8, branding_config = $9::jsonb, privacy_contact_email = $10
+    is_external_client = $8, branding_config = $9::jsonb, privacy_contact_email = $10,
+    retention_days = $11
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 const ARCHIVE: &str = "\
@@ -127,21 +132,27 @@ SELECT country_code FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2
 FOR SHARE";
 
+const RETENTION_FOR_SHARE: &str = "\
+SELECT country_code, retention_days FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = $2
+FOR SHARE";
+
 const COUNT_ACTIVE: &str = "\
 SELECT count(*) FROM business_units
 WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 
 /// The queries that address one unit by its ID. The REL-01 test runs each of them through this
 /// module's functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 8] = [
+pub const UNIT_QUERIES: [&str; 9] = [
     GET,
-    GET_FOR_UPDATE,
+    GET_FOR_NO_KEY_UPDATE,
     INSERT,
     UPDATE,
     ARCHIVE,
     UNARCHIVE,
     COUNTRY,
     COUNTRY_FOR_SHARE,
+    RETENTION_FOR_SHARE,
 ];
 
 fn read(row: PgRow) -> Result<BusinessUnit, DbError> {
@@ -160,6 +171,11 @@ fn read(row: PgRow) -> Result<BusinessUnit, DbError> {
         branding_config: serde_json::from_str(&branding)
             .map_err(|_| DbError::Query(Box::new(UnknownValue("branding_config"))))?,
         privacy_contact_email: row.try_get("privacy_contact_email")?,
+        retention_days: row
+            .try_get::<Option<i32>, _>("retention_days")?
+            .map(|days| u32::try_from(days).map_err(|_| UnknownValue("retention_days")))
+            .transpose()
+            .map_err(|error| DbError::Query(Box::new(error)))?,
         archived_at: archived_at.map(from_micros),
         created_at: from_micros(row.try_get("created_at")?),
     })
@@ -192,13 +208,13 @@ pub async fn get(tx: &mut TenantTx, id: BusinessUnitId) -> Result<Option<Busines
     fetch_unit(tx, GET, id).await
 }
 
-/// [`get`], with the unit's row locked until the transaction ends: it waits for an uncommitted
-/// change of the unit and reads the unit as that change left it.
+/// [`get`] with a `FOR NO KEY UPDATE` lock held until the transaction ends. This waits for
+/// an uncommitted change to the unit while allowing foreign-key checks to reference it.
 pub async fn get_for_update(
     tx: &mut TenantTx,
     id: BusinessUnitId,
 ) -> Result<Option<BusinessUnit>, DbError> {
-    fetch_unit(tx, GET_FOR_UPDATE, id).await
+    fetch_unit(tx, GET_FOR_NO_KEY_UPDATE, id).await
 }
 
 async fn fetch_unit(
@@ -247,6 +263,33 @@ async fn fetch_country(
         .await?)
 }
 
+/// A unit's country and its own retention setting, with the unit's row held in `FOR SHARE`
+/// mode until the transaction ends, as [`country_code_for_share`] does.
+pub async fn retention_for_share(
+    tx: &mut TenantTx,
+    id: BusinessUnitId,
+) -> Result<Option<(String, Option<u32>)>, DbError> {
+    let organization_id = tx.organization_id();
+    let row: Option<(String, Option<i32>)> = sqlx::query_as(&tenant_sql(RETENTION_FOR_SHARE))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    row.map(|(country, days)| {
+        let days = days
+            .map(|days| u32::try_from(days).map_err(|_| UnknownValue("retention_days")))
+            .transpose()
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok((country, days))
+    })
+    .transpose()
+}
+
+/// The column value of a validated retention setting, which lies inside a pack's bounds.
+fn days_column(days: u32) -> i32 {
+    i32::try_from(days).unwrap_or(i32::MAX)
+}
+
 /// Creates a unit in the transaction's organization.
 pub async fn create(
     tx: &mut TenantTx,
@@ -268,6 +311,7 @@ pub async fn create(
         .bind(branding_json(&unit.branding_config))
         .bind(unit.privacy_contact_email.as_deref())
         .bind(micros(now))
+        .bind(unit.retention_days.map(days_column))
         .execute(tx.conn())
         .await?;
     Ok(get(tx, id).await?.expect("the unit was just created"))
@@ -292,6 +336,7 @@ pub async fn update(
         .bind(unit.is_external_client)
         .bind(branding_json(&unit.branding_config))
         .bind(unit.privacy_contact_email.as_deref())
+        .bind(unit.retention_days.map(days_column))
         .execute(tx.conn())
         .await?;
     if result.rows_affected() == 0 {

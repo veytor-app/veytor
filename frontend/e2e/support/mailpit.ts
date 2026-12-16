@@ -70,18 +70,31 @@ export async function emailedPortalLink(recipient: string, organizationSlug: str
   return emailedLinkTo(recipient, `/privacy/${organizationSlug}/open`, "privacy portal", count);
 }
 
+/**
+ * Polls until `recipient` has at least `count` messages and the newest one carries a link to
+ * `path`. An earlier email to the same address (an invitation before a reset, a notice before a
+ * requested link) is never read in place of a late one.
+ */
 async function emailedLinkTo(recipient: string, path: string, name: string, count: number): Promise<URL> {
-  const [newest] = await waitForMessages(recipient, count);
-  if (!newest) {
-    throw new Error("No email to the test recipient");
-  }
-  const message = await getJson<MailpitMessage>(`message/${newest.ID}`);
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`https?://[^\\s"<>]+${escaped}#token=[A-Za-z0-9_-]+`).exec(message.Text);
-  if (!match) {
-    throw new Error(`The email has no ${name} link`);
-  }
-  const link = new URL(match[0]);
+  const pattern = new RegExp(`https?://[^\\s"<>]+${escaped}#token=[A-Za-z0-9_-]+`);
+  let found: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const messages = await messagesTo(recipient);
+        const newest = messages.length >= count ? messages[0] : undefined;
+        if (!newest) {
+          return false;
+        }
+        const message = await getJson<MailpitMessage>(`message/${newest.ID}`);
+        found = pattern.exec(message.Text)?.[0];
+        return found !== undefined;
+      },
+      { message: `the newest of ${count} email(s) to the test recipient has a ${name} link`, timeout: 30_000 },
+    )
+    .toBe(true);
+  const link = new URL(found as string);
   // The token travels only in the fragment, never in the path or the query string (spec §4).
   expect(link.search, "query string of the emailed link").toBe("");
   return link;

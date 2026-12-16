@@ -405,6 +405,7 @@ async fn an_unreachable_provider_is_unavailable() {
     let http = ProviderHttp::direct(std::sync::Arc::new(SystemClock)).unwrap();
     let adapter = ats_core::ai::adapter_for(case.kind, &http);
     let config = ats_core::ai::ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
         provider: case.kind,
         base_url: Some(format!("http://127.0.0.1:{port}/v1")),
         model: MODEL.into(),

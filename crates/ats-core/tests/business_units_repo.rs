@@ -51,6 +51,7 @@ fn valid(name: &str, country: &str) -> ats_core::business_units::ValidBusinessUn
         is_external_client: true,
         branding_config: BrandingConfig::default(),
         privacy_contact_email: None,
+        retention_days: None,
     })
     .unwrap()
 }
@@ -222,10 +223,17 @@ async fn every_business_unit_query_filters_on_the_organization_and_the_unit() {
     );
     tx.commit().await.unwrap();
 
-    // country_code and country_code_for_share: likewise.
+    // country_code, country_code_for_share, and retention_for_share: likewise.
     let mut tx = open(a).await;
     for unit in [b1, a1] {
         let expected = (unit == a1).then(|| "US".to_owned());
+        assert_eq!(
+            repo::business_units::retention_for_share(&mut tx, unit)
+                .await
+                .unwrap(),
+            expected.clone().map(|country| (country, None)),
+            "{unit}"
+        );
         assert_eq!(
             repo::business_units::country_code(&mut tx, unit)
                 .await

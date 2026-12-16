@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{
-    AuthContext, ClientIp, cleared_session_cookie, optional_session, session_cookie,
+    AuthContext, ClientIp, NoBearer, cleared_session_cookie, optional_session, session_cookie,
 };
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
@@ -139,13 +139,29 @@ pub struct MePermissions {
     pub business_units: BTreeMap<String, Vec<String>>,
 }
 
-/// The signed-in user, their organization, the business units they can read, and their
-/// permissions.
+/// The API key a request authenticated with.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MeApiKey {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub name: String,
+    /// `tlv_<key_id>`: identifies the key and cannot authenticate.
+    pub display_prefix: String,
+    pub grant: crate::routes::api_keys::ApiKeyGrantBody,
+}
+
+/// The caller (the signed-in user, or the API key), their organization, the business units
+/// they can read, and their permissions.
 // `Debug` shows the user through `MeUser`'s, so never the email (REL-08).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
     pub edition: EditionName,
-    pub user: MeUser,
+    /// The signed-in user; `null` for a request authenticated by an API key (§7.3).
+    pub user: Option<MeUser>,
+    /// The API key of a request authenticated with one; absent for a signed-in user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub api_key: Option<MeApiKey>,
     pub organization: MeOrganization,
     pub business_units: Vec<MeBusinessUnit>,
     pub permissions: MePermissions,
@@ -174,7 +190,7 @@ pub(crate) fn trace_id(request_id: &Option<Extension<RequestId>>) -> &str {
             body = Me,
             headers(("Set-Cookie" = String, description = "The `__Host-talvoro_session` cookie.")),
         ),
-        (status = 401, description = "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing or has the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (
@@ -190,6 +206,7 @@ pub async fn create_session(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
     ClientIp(client_ip): ClientIp,
+    _: NoBearer,
     ApiJson(body): ApiJson<SignInRequest>,
 ) -> Result<Response, ApiError> {
     let trace_id = trace_id(&request_id);
@@ -269,18 +286,22 @@ pub async fn create_session(
             description = "Signed out, or there was no session. The cookie is cleared.",
             headers(("Set-Cookie" = String, description = "Clears the `__Host-talvoro_session` cookie.")),
         ),
+        (status = 401, description = "Unauthenticated: the request carries an `Authorization` header. A request with an API key never ends or clears a session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. The session is kept.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_current_session(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
+    _: NoBearer,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    if let Some(ctx) = optional_session(&headers, &state).await? {
-        let session = *ctx.session();
+    if let Some(ctx) = optional_session(&headers, &state).await?
+        && let Some(session) = ctx.session().copied()
+    {
         let mut tx = ctx.tenant_tx().await?;
-        repo::sessions::delete(&mut tx, session.session_id).await?;
+        repo::authorization::lock_user(&mut tx, session.user_id).await?;
+        repo::sessions::revoke(&mut tx, session.session_id, state.clock.now()).await?;
         tx.commit().await?;
         tracing::info!(
             event = "auth.sign_out",
@@ -309,8 +330,8 @@ pub async fn delete_current_session(
     tag = "auth",
     operation_id = "getMe",
     responses(
-        (status = 200, description = "The signed-in user.", body = Me),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 200, description = "The signed-in user, or the API key.", body = Me),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired, ended, or was revoked.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_me(State(state): State<AppState>, ctx: AuthContext) -> Result<Response, ApiError> {
@@ -325,14 +346,26 @@ pub async fn get_me(State(state): State<AppState>, ctx: AuthContext) -> Result<R
 /// Reads `Me` in the caller's tenant transaction: the units the caller can read (archived ones
 /// only with `business_units.manage`), with the membership role and the permissions held in each.
 pub(crate) async fn load_me(ctx: &AuthContext, edition: Edition) -> Result<Me, ApiError> {
-    let session = *ctx.session();
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let user = repo::users::get(&mut tx, session.user_id)
-        .await?
-        .ok_or(ApiError::Unauthenticated)?;
+    let user = match ctx.user_id() {
+        Some(id) => Some(
+            repo::users::get(&mut tx, id)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?,
+        ),
+        None => None,
+    };
+    let api_key = match ctx.api_key_id() {
+        Some(id) => Some(
+            repo::api_keys::get(&mut tx, id)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?,
+        ),
+        None => None,
+    };
     let permissions = ctx.permissions();
     let sees_archived = permissions.has(OrgPermission::BusinessUnitsManage);
     let units =
@@ -354,12 +387,18 @@ pub(crate) async fn load_me(ctx: &AuthContext, edition: Edition) -> Result<Me, A
         .collect();
     Ok(Me {
         edition: edition_name(edition),
-        user: MeUser {
+        user: user.map(|user| MeUser {
             id: user.id.as_uuid(),
             email: user.email,
             display_name: user.display_name,
             org_role: org_role_name(user.org_role),
-        },
+        }),
+        api_key: api_key.map(|key| MeApiKey {
+            id: key.id.as_uuid(),
+            name: key.name,
+            display_prefix: key.display_prefix,
+            grant: crate::routes::api_keys::grant_body(key.grant),
+        }),
         organization: MeOrganization {
             id: organization.id.as_uuid(),
             slug: organization.slug,
@@ -399,12 +438,13 @@ mod tests {
         let unit_id = Uuid::new_v4();
         Me {
             edition: EditionName::Community,
-            user: MeUser {
+            user: Some(MeUser {
                 id: Uuid::new_v4(),
                 email: EMAIL.to_owned(),
                 display_name: NAME.to_owned(),
                 org_role: OrgRoleName::Owner,
-            },
+            }),
+            api_key: None,
             organization: MeOrganization {
                 id: Uuid::new_v4(),
                 slug: "acme".to_owned(),
@@ -438,7 +478,10 @@ mod tests {
         assert!(!user.contains(EMAIL), "{user}");
         assert!(!user.contains("example.com"), "{user}");
         assert!(!user.contains(NAME), "{user}");
-        assert!(user.contains(&me.user.id.to_string()), "{user}");
+        assert!(
+            user.contains(&me.user.as_ref().unwrap().id.to_string()),
+            "{user}"
+        );
         assert!(user.contains("Owner"), "{user}");
     }
 

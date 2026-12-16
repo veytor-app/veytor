@@ -1,5 +1,5 @@
-//! The guardrail's rule files (job requisitions spec §6.2, §6.3, S2 AC 1, 2, 4 and 7; ADR 0005
-//! §4).
+//! The guardrail's rule files (job requisitions spec §6.2, §6.3, S2 AC 1, 2, 4 and 7, S2b AC 1, 2
+//! and 6; ADR 0005 §4 and §6).
 
 use super::*;
 use crate::country_packs::test_support::{
@@ -24,6 +24,27 @@ fn files(rules: &'static str, phrases: &'static str) -> JobRuleFiles {
         data: &[],
     }
 }
+
+/// [`files`] with `vectors` as the en-US vector file.
+fn files_with_vectors(
+    rules: &'static str,
+    phrases: &'static str,
+    vectors: &'static str,
+) -> JobRuleFiles {
+    JobRuleFiles {
+        vectors: Box::leak(Box::new([(
+            JobLanguage::EnUs,
+            file("job_vectors.en-US.tsv", vectors),
+        )])),
+        ..files(rules, phrases)
+    }
+}
+
+/// A rule of scope `all` and a knockout rule.
+const SCOPED_RULES: &str = "# header\n\
+    x.sex.only\tblock\tsex_or_gender\tA law\t\n\
+    x.knockout.sex\tblock\tsex_or_gender\tA law\tknockout_question\n";
+const SCOPED_PHRASES: &str = "# header\nx.sex.only\tmen only\nx.knockout.sex\twhat is your sex\n";
 
 /// AC 2: every pack's files parse: no malformed line, no duplicate rule, no unknown severity or
 /// category, no phrase of an unknown rule, no phrase without a word. Each pack has rules, and
@@ -124,6 +145,7 @@ fn a_valid_file_parses_into_rules_and_tokens() {
             severity: Severity::Block,
             category: RuleCategory::SexOrGender,
             legal_reference: "A law",
+            scope: RuleScope::All,
         }]
     );
     let phrases = rules.phrases(JobLanguage::EnUs);
@@ -173,6 +195,36 @@ fn a_phrase_starting_with_a_number_is_found_for_the_digits_of_every_script() {
         );
         assert!(!PhraseToken::Number.matches(word), "{word:?}");
     }
+}
+
+/// A word that holds the mixed-script wildcard finds the phrases whose first word agrees with
+/// it on every other letter, at the same length: the wildcard works in the first word too.
+#[test]
+fn a_phrase_starting_with_a_wildcard_first_word_is_found() {
+    let rules = parse(
+        PackId("x"),
+        &files(
+            RULES,
+            "# header\nx.sex.only\tmen only\nx.sex.only\twomen only\nx.sex.only\tmust be male\n",
+        ),
+        None,
+    );
+    let starts = |word: &str| {
+        rules
+            .phrases_starting_with(JobLanguage::EnUs, word)
+            .map(|phrase| match &phrase.tokens[0] {
+                PhraseToken::Word(first) => first.as_str(),
+                PhraseToken::Number => "{number}",
+                PhraseToken::End => "{end}",
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(starts("m\u{FFFD}n"), ["men"]);
+    assert_eq!(starts("\u{FFFD}ust"), ["must"]);
+    assert_eq!(starts("m\u{FFFD}\u{FFFD}"), ["men"]);
+    assert_eq!(starts("\u{FFFD}n"), Vec::<&str>::new());
+    assert_eq!(starts("\u{FFFD}en"), ["men"]);
+    assert_eq!(starts("men"), ["men"]);
 }
 
 #[test]
@@ -240,6 +292,62 @@ fn a_phrase_without_a_word_fails() {
     parse(
         PackId("x"),
         &files(RULES, "# h\nx.sex.only\t{number} - !\n"),
+        None,
+    );
+}
+
+/// ADR 0005 section 7: a phrase may end with `{end}`; the token is loaded like `{number}`.
+#[test]
+fn an_end_anchor_at_the_end_of_a_phrase_parses() {
+    let rules = parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\tare you a parent {end}\n"),
+        None,
+    );
+    let phrases = rules.phrases(JobLanguage::EnUs);
+    assert_eq!(
+        phrases[0].tokens,
+        [
+            PhraseToken::Word("are".into()),
+            PhraseToken::Word("you".into()),
+            PhraseToken::Word("a".into()),
+            PhraseToken::Word("parent".into()),
+            PhraseToken::End,
+        ]
+    );
+    assert_eq!(
+        rules
+            .phrases_starting_with(JobLanguage::EnUs, "are")
+            .count(),
+        1
+    );
+}
+
+/// ADR 0005 section 7, loading: `{end}` as the only token fails.
+#[test]
+#[should_panic(expected = "is the only token")]
+fn an_end_anchor_as_the_only_token_fails() {
+    parse(PackId("x"), &files(RULES, "# h\nx.sex.only\t{end}\n"), None);
+}
+
+/// ADR 0005 section 7, loading: `{end}` twice fails.
+#[test]
+#[should_panic(expected = "twice")]
+fn an_end_anchor_twice_fails() {
+    parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\tmen {end} {end}\n"),
+        None,
+    );
+}
+
+/// ADR 0005 section 7, loading: `{end}` before the last token fails.
+#[test]
+#[should_panic(expected = "not the last token")]
+fn an_end_anchor_before_the_last_token_fails() {
+    parse(
+        PackId("x"),
+        &files(RULES, "# h\nx.sex.only\t{end} men only\n"),
         None,
     );
 }
@@ -460,5 +568,338 @@ fn vector_escapes_resolve_and_raw_invisible_characters_are_refused() {
             std::panic::catch_unwind(|| unescape_vector(bad)).is_err(),
             "{bad:?}"
         );
+    }
+}
+
+/// ADR 0005 §6: the optional fifth column of `job_rules.tsv` is the scope; absent or empty is
+/// `all`.
+#[test]
+fn the_scope_column_is_optional_and_defaults_to_all() {
+    let rules = parse(
+        PackId("x"),
+        &files(
+            "# h\nx.a.four\tblock\tage\tL\nx.a.empty\tblock\tage\tL\t\n\
+             x.a.all\tblock\tage\tL\tall\nx.a.knockout\twarn\tage\tL\tknockout_question\n",
+            "# h\n",
+        ),
+        None,
+    );
+    let scopes: Vec<(&str, RuleScope)> = rules.rules.iter().map(|r| (r.id, r.scope)).collect();
+    assert_eq!(
+        scopes,
+        [
+            ("x.a.four", RuleScope::All),
+            ("x.a.empty", RuleScope::All),
+            ("x.a.all", RuleScope::All),
+            ("x.a.knockout", RuleScope::KnockoutQuestion),
+        ]
+    );
+    assert!(RuleScope::All.applies_to(FieldKind::Text));
+    assert!(RuleScope::All.applies_to(FieldKind::KnockoutQuestion));
+    assert!(!RuleScope::KnockoutQuestion.applies_to(FieldKind::Text));
+    assert!(RuleScope::KnockoutQuestion.applies_to(FieldKind::KnockoutQuestion));
+}
+
+/// ADR 0005 §6, loader check 1.
+#[test]
+#[should_panic(expected = "unknown scope")]
+fn an_unknown_scope_fails() {
+    parse(
+        PackId("x"),
+        &files("# h\nx.a.b\tblock\tage\tL\tquestions\n", "# h\n"),
+        None,
+    );
+}
+
+#[test]
+#[should_panic(expected = "malformed line")]
+fn a_sixth_rule_column_fails() {
+    parse(
+        PackId("x"),
+        &files("# h\nx.a.b\tblock\tage\tL\tall\textra\n", "# h\n"),
+        None,
+    );
+}
+
+/// ADR 0005 §6: the optional third column of a vector file is the field; absent or empty is
+/// `text`. A knockout question vector may expect a rule of scope `all` (loader check 3).
+#[test]
+fn the_field_column_is_optional_and_defaults_to_text() {
+    let files = files_with_vectors(
+        SCOPED_RULES,
+        SCOPED_PHRASES,
+        "# h\nx.sex.only\tMen only.\nnone\tWomen and men.\t\n\
+         x.knockout.sex\tWhat is your sex?\tknockout_question\n\
+         x.sex.only\tMen only?\tknockout_question\nnone\tReady?\ttext\n",
+    );
+    let rules = parse(PackId("x"), &files, None);
+    let parsed: Vec<(Option<&str>, &str, VectorField)> =
+        vectors(&files, JobLanguage::EnUs, &rules, &rules)
+            .iter()
+            .map(|v| {
+                (
+                    v.expected,
+                    Box::leak(v.text.clone().into_boxed_str()) as &str,
+                    v.field,
+                )
+            })
+            .collect();
+    assert_eq!(
+        parsed,
+        [
+            (Some("x.sex.only"), "Men only.", VectorField::Text),
+            (None, "Women and men.", VectorField::Text),
+            (
+                Some("x.knockout.sex"),
+                "What is your sex?",
+                VectorField::KnockoutQuestion
+            ),
+            (
+                Some("x.sex.only"),
+                "Men only?",
+                VectorField::KnockoutQuestion
+            ),
+            (None, "Ready?", VectorField::Text),
+        ]
+    );
+    assert_eq!(VectorField::Text.kind(), FieldKind::Text);
+    assert_eq!(
+        VectorField::KnockoutQuestion.kind(),
+        FieldKind::KnockoutQuestion
+    );
+    assert_eq!(knockout_vector_gaps(&files, &rules, &rules), Ok(()));
+}
+
+/// ADR 0005 §6, loader check 1.
+#[test]
+#[should_panic(expected = "unknown field")]
+fn an_unknown_vector_field_fails() {
+    let files = files_with_vectors(
+        SCOPED_RULES,
+        SCOPED_PHRASES,
+        "# h\nx.knockout.sex\tWhat is your sex?\tquestion\n",
+    );
+    let rules = parse(PackId("x"), &files, None);
+    vectors(&files, JobLanguage::EnUs, &rules, &rules);
+}
+
+/// The knockout rules that have a phrase in a pack's phrase file of a language, but no vector of
+/// that pack and language with `field` `knockout_question` that expects them, or `Ok`.
+fn knockout_vector_gaps(
+    files: &JobRuleFiles,
+    rules: &PackJobRules,
+    baseline: &PackJobRules,
+) -> Result<(), Vec<(&'static str, JobLanguage)>> {
+    let mut gaps = Vec::new();
+    for &(language, _) in files.phrases {
+        let vectors = vectors(files, language, rules, baseline);
+        let mut ids: Vec<&'static str> = rules
+            .phrases(language)
+            .iter()
+            .map(|phrase| phrase.rule_id)
+            .filter(|id| {
+                rules
+                    .rule(id)
+                    .or_else(|| baseline.rule(id))
+                    .is_some_and(|rule| rule.scope == RuleScope::KnockoutQuestion)
+            })
+            .collect();
+        ids.dedup();
+        for id in ids {
+            let covered = vectors
+                .iter()
+                .any(|v| v.field == VectorField::KnockoutQuestion && v.expected == Some(id));
+            if !covered {
+                gaps.push((id, language));
+            }
+        }
+    }
+    if gaps.is_empty() { Ok(()) } else { Err(gaps) }
+}
+
+/// ADR 0005 §6, loader check 2, and S2b AC 2: every knockout rule that has phrases in a pack and
+/// language has a knockout question vector there.
+#[test]
+fn every_knockout_rule_has_a_knockout_vector_in_each_language_of_its_phrases() {
+    let baseline = CountryPackRegistry::baseline_job_rules();
+    let mut knockout_rules = 0;
+    for pack in CountryPackRegistry::packs() {
+        assert_eq!(
+            knockout_vector_gaps(pack.job_rule_files(), pack.job_rules(), baseline),
+            Ok(()),
+            "{}",
+            pack.id()
+        );
+        knockout_rules += pack
+            .job_rules()
+            .rules
+            .iter()
+            .filter(|rule| rule.scope == RuleScope::KnockoutQuestion)
+            .count();
+    }
+    assert_eq!(knockout_rules, 13);
+}
+
+/// The check of [`every_knockout_rule_has_a_knockout_vector_in_each_language_of_its_phrases`]
+/// fails for a knockout rule with phrases but no knockout question vector, also when a text
+/// vector expects it.
+#[test]
+fn a_knockout_rule_without_a_knockout_vector_fails_the_coverage_check() {
+    let files = files_with_vectors(
+        SCOPED_RULES,
+        SCOPED_PHRASES,
+        "# h\nx.sex.only\tMen only.\nx.knockout.sex\tWhat is your sex?\n",
+    );
+    let rules = parse(PackId("x"), &files, None);
+    assert_eq!(
+        knockout_vector_gaps(&files, &rules, &rules),
+        Err(vec![("x.knockout.sex", JobLanguage::EnUs)])
+    );
+}
+
+/// S2b AC 1 and spec §6.3: the knockout rules of the baseline and the `us` pack, with their
+/// severity, category, legal reference, and scope, and phrases in both languages. The `eu` and
+/// `br` packs add none.
+#[test]
+fn the_knockout_rules_are_those_of_the_spec() {
+    use RuleCategory as C;
+    use Severity::{Block, Warn};
+    let ilo_111 = "ILO Convention No. 111 (1958), art. 1";
+    let ilo_156 = "ILO Convention No. 156 (1981), art. 3";
+    let r162 = "ILO Recommendation No. 162 (1980), paras. 3 and 5";
+    let expected: &[(&str, &str, Severity, RuleCategory, &str)] = &[
+        (
+            "generic",
+            "generic.knockout.pregnancy",
+            Block,
+            C::PregnancyOrFamily,
+            "ILO Convention No. 183 (2000), art. 9",
+        ),
+        (
+            "generic",
+            "generic.knockout.children",
+            Block,
+            C::PregnancyOrFamily,
+            ilo_156,
+        ),
+        (
+            "generic",
+            "generic.knockout.marital_status",
+            Block,
+            C::MaritalStatus,
+            "ILO Convention No. 156 (1981), art. 3; CEDAW (1979), art. 11(2)",
+        ),
+        (
+            "generic",
+            "generic.knockout.sex",
+            Block,
+            C::SexOrGender,
+            ilo_111,
+        ),
+        ("generic", "generic.knockout.age", Block, C::Age, r162),
+        ("generic", "generic.knockout.age_bound", Warn, C::Age, r162),
+        (
+            "generic",
+            "generic.knockout.religion",
+            Block,
+            C::Religion,
+            ilo_111,
+        ),
+        (
+            "generic",
+            "generic.knockout.race",
+            Block,
+            C::RaceOrColor,
+            ilo_111,
+        ),
+        (
+            "generic",
+            "generic.knockout.origin",
+            Block,
+            C::NationalOriginOrCitizenship,
+            ilo_111,
+        ),
+        (
+            "generic",
+            "generic.knockout.nationality",
+            Warn,
+            C::NationalOriginOrCitizenship,
+            ilo_111,
+        ),
+        (
+            "generic",
+            "generic.knockout.sexual_orientation",
+            Block,
+            C::SexualOrientation,
+            "Yogyakarta Principles (2007), principle 12",
+        ),
+        (
+            "generic",
+            "generic.knockout.disability",
+            Warn,
+            C::Disability,
+            "UN Convention on the Rights of Persons with Disabilities (2006), art. 27",
+        ),
+        (
+            "us",
+            "us.knockout.disability",
+            Block,
+            C::Disability,
+            "ADA, 42 U.S.C. § 12112(d)(2)",
+        ),
+    ];
+    let mut actual = Vec::new();
+    for pack in CountryPackRegistry::packs() {
+        for rule in &pack.job_rules().rules {
+            if rule.scope == RuleScope::KnockoutQuestion {
+                actual.push((
+                    pack.id().as_str(),
+                    rule.id,
+                    rule.severity,
+                    rule.category,
+                    rule.legal_reference,
+                ));
+                for &language in JobLanguage::ALL {
+                    assert!(
+                        pack.job_rules()
+                            .phrases(language)
+                            .iter()
+                            .any(|phrase| phrase.rule_id == rule.id),
+                        "{} has no {language} phrase",
+                        rule.id
+                    );
+                }
+            }
+        }
+    }
+    actual.sort();
+    let mut expected = expected.to_vec();
+    expected.sort();
+    assert_eq!(actual, expected);
+}
+
+/// S2b AC 6: the knockout rules are part of `rules_version`: without them, the version differs.
+#[test]
+fn rules_version_covers_the_knockout_rules() {
+    let files = job_rule_files();
+    let original = rules_version_of(&files);
+    let without_knockout = |text: &str| {
+        text.lines()
+            .filter(|line| !line.contains(".knockout."))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    };
+    for (index, pack) in files.iter().enumerate() {
+        if !pack.rules.text.contains("knockout_question") {
+            continue;
+        }
+        let changed =
+            modified_job_rule_files(&files, index, JobRuleFileKind::Rules, without_knockout);
+        assert_ne!(rules_version_of(&changed), original, "{index}");
+        // The scope column alone counts.
+        let unscoped = modified_job_rule_files(&files, index, JobRuleFileKind::Rules, |text| {
+            text.replace("\tknockout_question\n", "\tall\n")
+        });
+        assert_ne!(rules_version_of(&unscoped), original, "{index}");
     }
 }

@@ -138,7 +138,7 @@ impl GatewaySettings {
     }
 }
 
-/// The only way Talvoro code calls an LLM. Cheap to clone.
+/// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
     settings: GatewaySettings,
@@ -168,6 +168,18 @@ struct Tally {
     usage: TokenUsage,
     attempts: u32,
     truncated_inputs: u32,
+    record_id: Uuid,
+}
+
+/// What a structured call recorded, success or failure: the usage record's ID and the provider
+/// and model the call resolved, when it resolved any. A caller that must audit a failed call
+/// (for example the AI Job Architect, ADR 0005 §3) reads these from
+/// [`LlmGateway::complete_tracked`]; no prompt text, output text, or key is ever included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedCall {
+    pub usage_record_id: Uuid,
+    pub provider: Option<crate::ai::provider::ProviderKind>,
+    pub model: Option<String>,
 }
 
 /// The tokens one attempt holds in the budget, settled exactly once.
@@ -303,10 +315,27 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: StructuredRequest,
     ) -> Result<StructuredResponse<T>, LlmError> {
+        self.complete_tracked(ctx, request).await.0
+    }
+
+    /// A structured completion that also reports what the call recorded (see [`TrackedCall`]),
+    /// on failure as well as on success. The usage record is written exactly as for
+    /// [`Self::complete`].
+    pub async fn complete_tracked<T: DeserializeOwned>(
+        &self,
+        ctx: &AiCallContext,
+        request: StructuredRequest,
+    ) -> (Result<StructuredResponse<T>, LlmError>, TrackedCall) {
         let mut tally = self.tally(Operation::Structured);
         let result = self.run_complete(ctx, &request, &mut tally).await;
-        self.finish(ctx, tally, result.as_ref().err()).await;
-        result
+        let tracked = TrackedCall {
+            usage_record_id: tally.record_id,
+            provider: tally.config.as_ref().map(|config| config.provider),
+            model: tally.config.as_ref().map(|config| config.model.clone()),
+        };
+        let recorded = self.finish(ctx, tally, result.as_ref().err()).await;
+        debug_assert_eq!(recorded, tracked.usage_record_id);
+        (result, tracked)
     }
 
     /// A structured completion over candidate data: the only way candidate data reaches a
@@ -385,6 +414,7 @@ impl LlmGateway {
             usage: TokenUsage::default(),
             attempts: 0,
             truncated_inputs: 0,
+            record_id: Uuid::new_v4(),
         }
     }
 
@@ -448,6 +478,7 @@ impl LlmGateway {
                                     usage: tally.usage,
                                     model: answer.model,
                                     provider: config.provider,
+                                    usage_record_id: tally.record_id,
                                 });
                             }
                             Err(_) => vec![
@@ -706,7 +737,7 @@ impl LlmGateway {
         let now = self.clock.now();
         let outcome = error.map_or(UsageOutcome::Success, LlmError::outcome);
         let record = UsageRecord {
-            id: Uuid::new_v4(),
+            id: tally.record_id,
             organization_id: ctx.organization_id,
             purpose: ctx.purpose,
             operation: tally.operation,

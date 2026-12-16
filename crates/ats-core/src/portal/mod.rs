@@ -25,9 +25,13 @@ pub mod throttle;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use sqlx::PgPool;
+
+use crate::ai::Clock;
+use crate::db::DbError;
 
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
-use crate::tenancy::TenantScope;
+use crate::tenancy::{TenantScope, TenantTx};
 
 /// How long a magic link works (decision P9).
 pub const LINK_VALIDITY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -48,7 +52,7 @@ pub fn open_path(organization_slug: &str) -> String {
     format!("/privacy/{organization_slug}/open")
 }
 
-/// The domain of the Message-IDs Talvoro generates for portal emails: the host of
+/// The domain of the Message-IDs Veytor generates for portal emails: the host of
 /// `PUBLIC_ORIGIN` (`https://ats.example.com:8443` gives `ats.example.com`).
 pub fn message_domain(public_origin: &str) -> String {
     let host = public_origin
@@ -63,13 +67,22 @@ pub fn message_domain(public_origin: &str) -> String {
     {
         host.to_ascii_lowercase()
     } else {
-        "talvoro.invalid".to_owned()
+        "veytor.invalid".to_owned()
     }
 }
 
 /// A new, unique Message-ID (without angle brackets) in `domain`.
 pub fn new_message_id(domain: &str) -> String {
     format!("{}@{domain}", uuid::Uuid::new_v4().simple())
+}
+
+/// The candidate lock needed by a portal operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortalAccess {
+    /// Shares the candidate lock with other readers.
+    Read,
+    /// Takes the exclusive lock up front so writes never need to upgrade a shared lock.
+    Write,
 }
 
 /// An authenticated portal session: the candidate it belongs to and the scope to open tenant
@@ -88,6 +101,33 @@ pub struct PortalPrincipal {
 }
 
 impl PortalPrincipal {
+    /// Opens a tenant transaction if this session is unexpired and proves the current email.
+    /// The candidate stays locked until the operation commits or rolls back.
+    pub async fn begin(
+        &self,
+        pool: &PgPool,
+        access: PortalAccess,
+        clock: &dyn Clock,
+    ) -> Result<Option<TenantTx>, DbError> {
+        let mut tx = TenantTx::begin_read_committed(pool, self.scope()).await?;
+        let role_lock_timeout = bound_candidate_lock_wait(tx.conn(), pool).await?;
+        let current = crate::repo::portal::session_is_current(&mut tx, self, access, clock).await;
+        let current = match current {
+            Ok(current) => current,
+            Err(err) => {
+                tx.rollback().await?;
+                return Err(err);
+            }
+        };
+        if !current {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        // The bound is for the candidate lock only: the operation's own writes wait as usual.
+        set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
+        Ok(Some(tx))
+    }
+
     pub fn scope(&self) -> &TenantScope {
         &self.scope
     }
@@ -95,6 +135,43 @@ impl PortalPrincipal {
     pub fn organization_id(&self) -> OrganizationId {
         self.scope.organization_id()
     }
+}
+
+/// The longest any one statement of a portal transaction may run.
+const STATEMENT_BUDGET: &str = "5s";
+
+/// Bounds how long the rest of the transaction on `conn` waits for a row lock, so a portal
+/// request held up by a candidate write gives up with a lock-timeout error (a retryable
+/// `503`) instead of holding its pool connection. Returns the setting it replaced. With one
+/// connection there is no spare slot to keep for unrelated requests, so the bound is 1 ms.
+pub(crate) async fn bound_candidate_lock_wait(
+    conn: &mut sqlx::PgConnection,
+    pool: &PgPool,
+) -> Result<String, DbError> {
+    let bound = if pool.options().get_max_connections() == 1 {
+        "1ms"
+    } else {
+        "1s"
+    };
+    let previous: String = sqlx::query_scalar("SELECT current_setting('lock_timeout')")
+        .fetch_one(&mut *conn)
+        .await?;
+    set_lock_timeout(conn, bound).await?;
+    // The transaction budget: no statement of a portal transaction runs past it, so a stalled
+    // statement cannot hold a pool connection or the candidate lock.
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(STATEMENT_BUDGET)
+        .execute(conn)
+        .await?;
+    Ok(previous)
+}
+
+async fn set_lock_timeout(conn: &mut sqlx::PgConnection, value: &str) -> Result<(), DbError> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(value)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -109,7 +186,7 @@ mod tests {
             message_domain("https://ATS.Example.com/"),
             "ats.example.com"
         );
-        assert_eq!(message_domain("https://[::1]:80"), "talvoro.invalid");
+        assert_eq!(message_domain("https://[::1]:80"), "veytor.invalid");
         let id = new_message_id("ats.example.com");
         assert!(crate::email::is_valid_message_id(&id), "{id}");
         assert!(id.ends_with("@ats.example.com"));

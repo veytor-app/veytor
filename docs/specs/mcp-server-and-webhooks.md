@@ -2,7 +2,7 @@
 
 - **Status:** Draft (revision 1). Slices S1 to S5 are ready to file once this spec is merged. S1 builds on API keys and Bearer authentication (ATS-001 S8a1, S8a2); S2 on the job approval gate (ATS-003 S3); S3 on applications and stage moves (ATS-004 S1) and on talent pool search (ATS-007 S1); S4 on the Shortlist Room (ATS-013 S1, S3) and on offer approvals (ATS-015 S1). None of them is on `main` yet (§11.4). Every backend slice builds on the architecture decisions B1 to B6 (§11.2), which the CTO answers in an ADR before that slice's own code starts.
 - **Edition:** Community Edition (`AGPL-3.0-only`: `ats-core`, `ats-api`, `ats-workers`, `frontend/`) for everything in this epic. Nothing is added to `crates/ats-ee`. Every slice builds and passes tests in both editions, and both editions serve one OpenAPI contract and one MCP tool catalog (§8).
-- **Epic:** ATS-014. Depends on ATS-001 (`docs/specs/multi-tenant-workspaces.md`, ADR 0003, ADR 0007: API keys, grants, Bearer authentication), ATS-007 (`docs/specs/talent-pool-search-and-rediscovery.md`, pull request #74: talent pool search), and ATS-013 (`docs/specs/autopilot-shortlist-room.md`, pull request #84: the Shortlist Room and its human decision). Also uses ATS-003 (`docs/specs/job-requisitions.md`, ADR 0005: job drafts and the approval gate), ATS-004 (`docs/specs/pipeline-and-scorecards.md`, ADR 0008: stage moves), ATS-015 (`docs/specs/offers-and-onboarding.md`, pull request #79: offer approvals), and ATS-002 (`docs/specs/consent-privacy-and-ai-audit.md`, ADR 0004: `audit_logs`, `PiiMasker`, the consent guard).
+- **Epic:** ATS-014. Depends on ATS-001 (`docs/specs/multi-tenant-workspaces.md`, ADR 0003, ADR 0007: API keys, grants, Bearer authentication), ATS-007 (`docs/specs/talent-pool-search-and-rediscovery.md`, merged: talent pool search), and ATS-013 (`docs/specs/autopilot-shortlist-room.md`, pull request #84: the Shortlist Room and its human decision). Also uses ATS-003 (`docs/specs/job-requisitions.md`, ADR 0005: job drafts and the approval gate), ATS-004 (`docs/specs/pipeline-and-scorecards.md`, ADR 0008: stage moves), ATS-015 (`docs/specs/offers-and-onboarding.md`, merged: offer approvals), and ATS-002 (`docs/specs/consent-privacy-and-ai-audit.md`, ADR 0004: `audit_logs`, `PiiMasker`, the consent guard).
 
 ## 1. Why
 
@@ -238,7 +238,7 @@ Every tool's `inputSchema` has `additionalProperties: false`. IDs are UUID strin
 | :--- | :--- | :--- |
 | `job_approval` | `{ gate, business_unit_id, job_id, approval_id, decision: "approve" \| "reject", comment? }` (`comment` required for `reject`) | `POST …/jobs/{id}/approve` or `…/reject` (job requisitions §7.4) |
 | `shortlist` | `{ gate, business_unit_id, dossier_id, decision: "approve_final_interview" \| "reject_finalist", feedback? }` | `POST …/shortlist-dossiers/{id}/decision` (ATS-013 §7.3) |
-| `offer_approval` | `{ gate, business_unit_id, offer_id, revision, decision: "approve" \| "reject", comment? }` (`comment` required for `reject`) | `POST …/offers/{id}/approve` or `…/reject` (ATS-015 §7.3) |
+| `offer_approval` | `{ gate, business_unit_id, offer_id, revision, recipient_tag?, decision: "approve" \| "reject", comment? }` (`comment` required for `reject`; `recipient_tag` required for `approve`, as the offer response shows it to approvers, and an approval after the recipient changed gets `409 offer-recipient-changed`, ATS-015 §7.3) | `POST …/offers/{id}/approve` or `…/reject` (ATS-015 §7.3) |
 
 Before S4, the `shortlist` and `offer_approval` shapes are not in the schema; a call with them fails the `inputSchema` (tool error `validation-failed`).
 
@@ -416,10 +416,10 @@ Both are raised with the CEO in the epic report; this spec ships option A of eac
 | Bearer authentication in `AuthContext`, the order of checks and the `Origin` exemption, `last_used_at` | ATS-001 S8a2 | S1 |
 | The approval gate: submit, approve, reject, `job_approvals`, `approval_id`, `jobs.approve`, separation of duties | ATS-003 S3 | S2, S3 |
 | `applications`, stages, the single move with `from_stage_id` and its errors, the Underway transactional enqueue (ADR 0008 §2) | ATS-004 S1 | S3 |
-| `POST …/talent-pool/search`, `TalentSearchResult`, its consent filtering, audit rows, and per-user rate limit | ATS-007 S1 (spec pull request #74) | S3 |
+| `POST …/talent-pool/search`, `TalentSearchResult`, its consent filtering, audit rows, and per-user rate limit | ATS-007 S1 (spec merged, code not yet) | S3 |
 | `shortlist_dossiers`, the decision route and its errors, `shortlist.decide`, `shortlist.review`, the run statuses | ATS-013 S1 (spec pull request #84) | S4 |
 | Dossiers settling (`ready` or `failed`), replacements, and the run's transition to `awaiting_human_judgement` | ATS-013 S3 (and S2, on which it builds) | S4 |
-| `job_offers`, `offer_approvals`, submit, approve, reject, `revision`, `offers.approve`, separation of duties | ATS-015 S1 (spec pull request #79) | S4 |
+| `job_offers`, `offer_approvals`, submit, approve, reject, `revision`, `offers.approve`, separation of duties | ATS-015 S1 (spec merged, code not yet) | S4 |
 
 Already on `main`: `candidates`, `PiiMasker`, `audit_logs`, the consent guard (ATS-002); jobs, job drafts, and the legal guardrail (ATS-003 S1, S2); tenancy, roles, `BusinessUnitScope`, the secrets module with `SECRETS_ENCRYPTION_KEYS` (ATS-001); the OpenAPI document and its drift check, the generated API types, the Underway worker, and the injectable clock (ATS-000); ADR 0007, ADR 0008, and ADR 0009.
 
