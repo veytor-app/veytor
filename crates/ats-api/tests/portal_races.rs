@@ -167,6 +167,129 @@ async fn an_erasure_racing_a_redemption_leaves_no_working_credential() {
     assert_eq!(rows_of(&app, "portal_links", &id.to_string()).await, 0);
 }
 
+/// Holds the candidate's link rows `FOR UPDATE` in an open transaction and returns it with its
+/// backend pid: whoever needs those rows next queues behind it.
+async fn hold_links(
+    app: &AuthApp,
+    org: &Org,
+    id: CandidateId,
+) -> (ats_core::tenancy::TenantTx, i32) {
+    let mut holder = testing::tenant_tx(&app.pool, org.id).await;
+    let locked = testing::try_execute(
+        &mut holder,
+        "SELECT 1 FROM portal_links WHERE organization_id = $1 AND candidate_id = $2 FOR UPDATE",
+        org.id.as_uuid(),
+        id.as_uuid(),
+    )
+    .await
+    .expect("lock the links");
+    assert_eq!(locked, 1);
+    let pid = testing::backend_pid(&mut holder).await;
+    (holder, pid)
+}
+
+/// Blocks every insert into `portal_sessions` while the transaction is open: a redemption that
+/// reaches its session step, after it holds the candidate and the link, waits here.
+async fn hold_session_inserts(app: &AuthApp, org: &Org) -> (ats_core::tenancy::TenantTx, i32) {
+    let mut holder = testing::tenant_tx(&app.pool, org.id).await;
+    testing::execute_plain(
+        &mut holder,
+        "LOCK TABLE portal_sessions IN SHARE ROW EXCLUSIVE MODE",
+    )
+    .await;
+    let pid = testing::backend_pid(&mut holder).await;
+    (holder, pid)
+}
+
+async fn erase(app: &AuthApp, org: &Org, id: CandidateId) -> TestResponse {
+    let path = format!("/v1/business-units/{}/candidates/{id}/erasure", org.unit);
+    common::call(
+        &app.router,
+        "POST",
+        &path,
+        &org.owner_token,
+        Some(json!({ "confirm": true })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_erasure_that_holds_the_candidate_first_makes_a_later_redemption_wait_without_deadlock()
+{
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("erased")).await;
+    let token = last_token(&sender, "acme");
+
+    // The erasure locks the candidate, then waits to delete the link that this holder has.
+    let (holder, pid) = hold_links(&app, &acme, id).await;
+    let erasing = erase(&app, &acme, id);
+    let waiting = async {
+        // Wait for the erasure alone, so the redemption is sent after it holds the candidate.
+        testing::until_someone_waits_on(&app.pool, pid).await;
+        let redemption = redeem(&app.router, &token);
+        let release = async {
+            testing::until_waiters_on(&app.pool, pid, 2).await;
+            holder.commit().await.unwrap();
+        };
+        let (redeemed, ()) = tokio::join!(redemption, release);
+        redeemed
+    };
+    let (erased, redeemed) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(erasing, waiting)
+    })
+    .await
+    .expect("both finish once the holder commits");
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    common::team::assert_problem(&redeemed, 400, "invalid-token");
+    assert!(!redeemed.headers.contains_key("set-cookie"));
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+    assert_eq!(rows_of(&app, "portal_links", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn a_redemption_that_holds_the_candidate_first_makes_a_later_erasure_wait_without_deadlock() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("erased")).await;
+    let token = last_token(&sender, "acme");
+
+    // The redemption holds the candidate and the link, then waits to insert its session.
+    let (holder, pid) = hold_session_inserts(&app, &acme).await;
+    let redemption = redeem(&app.router, &token);
+    let waiting = async {
+        // Wait for the redemption alone, so the erasure is sent after it holds the candidate.
+        testing::until_someone_waits_on(&app.pool, pid).await;
+        let erasing = erase(&app, &acme, id);
+        let release = async {
+            testing::until_waiters_on(&app.pool, pid, 2).await;
+            holder.commit().await.unwrap();
+        };
+        let (erased, ()) = tokio::join!(erasing, release);
+        erased
+    };
+    let (redeemed, erased) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(redemption, waiting)
+    })
+    .await
+    .expect("both finish once the holder commits");
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    // The redemption committed first, so it signed the candidate in; the erasure then removed
+    // the session before the route revalidated it, and no cookie leaves.
+    let signed_in = testing::snapshot(&app.pool, "audit_logs")
+        .await
+        .iter()
+        .filter(|row| row.contains("portal.signed_in") && row.contains(&id.to_string()))
+        .count();
+    assert_eq!(signed_in, 1);
+    common::team::assert_problem(&redeemed, 400, "invalid-token");
+    assert!(!redeemed.headers.contains_key("set-cookie"));
+    assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
+    assert_eq!(rows_of(&app, "portal_links", &id.to_string()).await, 0);
+}
+
 #[tokio::test]
 async fn a_link_that_expires_while_its_redemption_waits_is_refused() {
     let sender = Arc::new(RecordingEmailSender::new());
