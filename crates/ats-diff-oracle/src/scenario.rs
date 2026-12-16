@@ -528,12 +528,50 @@ pub async fn run(binary: &Binary) -> String {
         Request::json(json!({ "full_name": "Carla Again", "email": "carla@candidates.example" })),
     )
     .await;
+    // ATS-002 I1: an email is optional; each of the four keys alone identifies a candidate.
+    let phone_only = run
+        .call(
+            "the recruiter creates a candidate with only a phone (no email)",
+            recruiter,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/candidates"),
+            Request::json(json!({ "full_name": "Paulo Phone", "phone": "+1 (415) 555-0188" })),
+        )
+        .await;
+    assert_eq!(phone_only.status, 201, "{}", phone_only.body);
+    run.call(
+        "409: the same phone again, in another spelling, lists the holder",
+        recruiter,
+        Method::POST,
+        &format!("/v1/business-units/{engineering}/candidates"),
+        Request::json(json!({ "full_name": "Paulo Again", "phone": "(415) 555-0188", "phone_country_code": "US" })),
+    )
+    .await;
+    run.call(
+        "422: a candidate with no key",
+        recruiter,
+        Method::POST,
+        &format!("/v1/business-units/{engineering}/candidates"),
+        Request::json(json!({ "full_name": "Nobody" })),
+    )
+    .await;
+    run.call(
+        "422: clearing the last key of a candidate",
+        recruiter,
+        Method::PATCH,
+        &format!(
+            "/v1/business-units/{engineering}/candidates/{}",
+            id(&phone_only.body["id"])
+        ),
+        Request::json(json!({ "phone": null })),
+    )
+    .await;
     run.call(
         "422: a candidate with invalid fields",
         recruiter,
         Method::POST,
         &format!("/v1/business-units/{engineering}/candidates"),
-        Request::json(json!({ "full_name": " ", "email": "nope", "phone": "123" })),
+        Request::json(json!({ "full_name": " ", "email": "nope", "phone": "12ab34" })),
     )
     .await;
     run.call(

@@ -180,8 +180,10 @@ async fn no_canary_and_no_client_ip_reaches_the_ledger_or_the_trail() {
     let trail = ats_core::testing::snapshot(&app.pool, "audit_logs").await;
     let ai_log = ats_core::testing::snapshot(&app.pool, "ai_scoring_audit_logs").await;
     assert_eq!(ledger.len(), 2, "{ledger:?}");
-    // created, updated, two `portal.link_sent`, signed in, granted, withdrawn.
-    assert_eq!(trail.len(), 7, "{trail:?}");
+    // created and its two `candidate.contact_key_changed` (email and phone added), updated and
+    // its `candidate.contact_key_changed` (phone changed), two `portal.link_sent`, signed in,
+    // granted, withdrawn.
+    assert_eq!(trail.len(), 10, "{trail:?}");
     assert_eq!(ai_log.len(), 1, "{ai_log:?}");
     for row in ledger.iter().chain(&trail).chain(&ai_log) {
         for needle in [

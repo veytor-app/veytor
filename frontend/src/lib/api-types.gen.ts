@@ -356,8 +356,10 @@ export interface paths {
         put?: never;
         /**
          * Create a candidate.
-         * @description Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy
-         *     profile of the unit's country and the candidate's `country_code`.
+         * @description Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:
+         *     `email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates
+         *     who are not anonymized. `retention_until` comes from the effective privacy profile of the
+         *     unit's country and the candidate's `country_code`.
          */
         post: operations["createCandidate"];
         delete?: never;
@@ -1567,7 +1569,10 @@ export interface components {
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description `null` once anonymized, or when masked for the caller (listed in `masked_fields`). */
+            /**
+             * @description `null` when not given, once anonymized, or when masked for the caller (listed in
+             *     `masked_fields`).
+             */
             email?: string | null;
             /**
              * @description `null` once anonymized. Shortened to the given name and the last name's initial for a
@@ -1581,12 +1586,18 @@ export interface components {
              * @description Set at creation and by every change to the record by staff.
              */
             last_activity_at: string;
+            /**
+             * @description The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once
+             *     anonymized, or when masked for the caller (listed in `masked_fields`). Veytor never
+             *     requests it.
+             */
+            linkedin_url?: string | null;
             locale: components["schemas"]["CandidateLocale"];
             /**
              * @description The fields masked for the caller, written as `null`. Always empty in the Community
              *     Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-             *     `email` and `phone` here and a `full_name` shortened to the given name and the last
-             *     name's initial.
+             *     `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
+             *     given name and the last name's initial.
              */
             masked_fields: string[];
             /**
@@ -1600,6 +1611,7 @@ export interface components {
              *     retention after the last activity, or its legal hold when that is longer.
              */
             retention_until: string;
+            tax_id?: null | components["schemas"]["TaxIdOnFile"];
         };
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
@@ -1850,14 +1862,27 @@ export interface components {
             country_code?: string | null;
             /**
              * @description A valid address; stored lowercased. Unique in the business unit among candidates who are
-             *     not anonymized.
+             *     not anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and
+             *     `linkedin_url`; with none the request is `422 candidate.identity_required`.
              */
-            email: string;
+            email?: string | null;
             /** @description 1 to 200 characters after trimming. */
             full_name: string;
+            /**
+             * @description A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
+             *     canonical form and unique in the business unit among candidates who are not anonymized.
+             */
+            linkedin_url?: string | null;
             locale?: null | components["schemas"]["CandidateLocale"];
-            /** @description E.164, such as `+14155550123`. */
+            /**
+             * @description A phone number. Stored in E.164, such as `+14155550123`; a national number is read in
+             *     `phone_country_code`, else `country_code`, else the unit's country. Unique in the
+             *     business unit among candidates who are not anonymized.
+             */
             phone?: string | null;
+            /** @description The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored. */
+            phone_country_code?: string | null;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /** @description A new invitation. */
         CreateInvitation: {
@@ -2014,16 +2039,20 @@ export interface components {
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_activity_at: string;
+            /** @description The canonical profile URL, or `null`. */
+            linkedin_url?: string | null;
             locale: string;
             phone?: string | null;
             /** Format: date-time */
             retention_until: string;
+            tax_id?: null | components["schemas"]["ExportTaxId"];
         };
         ExportConsent: {
             action: string;
@@ -2089,6 +2118,12 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        ExportTaxId: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`: the value is never stored. */
+            on_file: boolean;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -2267,6 +2302,16 @@ export interface components {
          * @enum {string}
          */
         JobStatusName: "draft" | "pending_approval" | "open" | "closed" | "filled";
+        /** @description One key of a write that another candidate holds (ADR 0010 section 3). */
+        KeyConflict: {
+            /**
+             * Format: uuid
+             * @description The candidate that holds the key.
+             */
+            candidate_id: string;
+            /** @description `email`, `phone`, `tax_id` or `linkedin_url`. */
+            key: string;
+        };
         /** @description A yes-or-no question asked when a candidate applies. */
         KnockoutQuestionBody: {
             disqualifying_answer: components["schemas"]["DisqualifyingAnswerName"];
@@ -2593,7 +2638,8 @@ export interface components {
         };
         /** @description The candidate's own record. */
         PortalCandidateBody: {
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             locale: components["schemas"]["CandidateLocale"];
         };
@@ -2628,8 +2674,12 @@ export interface components {
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
-            /** @description Compared case-insensitively after trimming. */
-            email: string;
+            /**
+             * @description Compared case-insensitively after trimming. A magic link goes to an email address, so a
+             *     request without one is answered like an address no candidate holds: `202`, nothing sent.
+             *     A candidate without an email signs in with a one-time code to their phone instead.
+             */
+            email?: string | null;
             /** @description The organization's slug, from the portal's address. */
             organization_slug: string;
         };
@@ -2703,6 +2753,11 @@ export interface components {
         ProblemDetails: {
             /** @description The readiness check results. Only on `not-ready`. */
             checks?: components["schemas"]["Check"][];
+            /**
+             * @description The keys of the request that another candidate holds, each with that candidate, for the
+             *     keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
+             */
+            conflicts?: components["schemas"]["KeyConflict"][];
             /** @description An `en-US` explanation that is safe to show to an end user. */
             detail: string;
             /** @description The invalid fields. Only on `validation-failed`. */
@@ -2963,6 +3018,26 @@ export interface components {
             /** @description The `en-US` label, such as `EIN`, `VAT number`, or `CNPJ`. */
             label: string;
         };
+        /** @description A person tax ID that is on file. The value itself is never stored. */
+        TaxIdOnFile: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`. */
+            on_file: boolean;
+        };
+        /** @description A tax ID to validate and keep as a keyed digest. */
+        TaxIdRequest: {
+            /**
+             * @description A person tax ID kind of the country pack of the candidate's country (else the unit's),
+             *     such as `cpf`.
+             */
+            kind: string;
+            /**
+             * @description The number, in any usual spelling. Validated by the pack, checksum included, and never
+             *     stored or returned.
+             */
+            value: string;
+        };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
             /** @description Replaces the whole branding object. */
@@ -2990,15 +3065,24 @@ export interface components {
             /** @description `null` removes the tax ID. */
             tax_id?: string | null;
         };
-        /** @description Changes to a candidate. Every member is optional; a missing member keeps its value. */
+        /**
+         * @description Changes to a candidate. Every member is optional; a missing member keeps its value, and
+         *     `null` clears a key while another remains (`422 candidate.identity_required` otherwise).
+         */
         UpdateCandidate: {
             /** @description `null` removes the country of residence. */
             country_code?: string | null;
-            email?: string;
+            /** @description `null` removes the email. */
+            email?: string | null;
             full_name?: string;
+            /** @description `null` removes the profile URL. */
+            linkedin_url?: string | null;
             locale?: components["schemas"]["CandidateLocale"];
             /** @description `null` removes the phone. */
             phone?: string | null;
+            /** @description The country a national `phone` of this request is read in. Not stored. */
+            phone_country_code?: string;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
@@ -4293,7 +4377,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4302,7 +4386,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4437,7 +4521,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: another candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;

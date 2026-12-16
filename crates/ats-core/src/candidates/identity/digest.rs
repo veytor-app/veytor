@@ -66,7 +66,7 @@ pub enum KeyError {
     /// ID look free and would hide phone-derived rows from erasure.
     #[error("IDENTITY_DIGEST_KEY is not the key this database was first started with")]
     Mismatch,
-    #[error("the identity key check could not be read: {0}")]
+    #[error("the identity key check could not be read (is the database migrated?): {0}")]
     Database(#[from] sqlx::Error),
 }
 

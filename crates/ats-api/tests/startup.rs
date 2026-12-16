@@ -24,6 +24,10 @@ fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
 fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ats-api"));
     command.env_clear().args(args);
+    command.env(
+        "IDENTITY_DIGEST_KEY",
+        ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+    );
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
     }
@@ -138,14 +142,31 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
 }
 
 #[tokio::test]
-async fn migrate_on_start_false_skips_migrations() {
+async fn migrate_on_start_false_skips_migrations_and_needs_a_migrated_database_for_the_key_check() {
     let test_db = TestDatabase::create().await;
 
+    // Nothing applies the migrations, and the identity key check needs their table: the API
+    // refuses to start and says why, instead of serving with a key nobody checked.
+    let err = PreparedApi::prepare(&config_for(&test_db, false))
+        .await
+        .expect_err("an unmigrated database cannot hold the key check");
+    assert!(matches!(err, StartupError::IdentityKey(_)), "{err:?}");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    assert_eq!(
+        db::latest_applied_version(&pool).await.ok().flatten(),
+        None,
+        "no migration was applied"
+    );
+    pool.close().await;
+
+    // Migrated by the operator (`ats-api migrate`), the same configuration starts and is ready.
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    pool.close().await;
     let api = PreparedApi::prepare(&config_for(&test_db, false))
         .await
         .expect("prepare");
-
-    assert_eq!(get(&api.router(), "/readyz").await.status, 503);
+    assert_eq!(get(&api.router(), "/readyz").await.status, 200);
 }
 
 #[tokio::test]

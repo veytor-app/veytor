@@ -303,6 +303,30 @@ impl AuthApp {
         )
     }
 
+    /// A router on this app's database with `masker` as the build's PII masker, as the
+    /// Enterprise binary composes its own (spec §9.1).
+    pub fn router_with_masker(
+        &self,
+        masker: Arc<dyn ats_core::extensions::pii::PiiMasker>,
+    ) -> Router {
+        let mut extensions = ats_core::extensions::Extensions::community();
+        extensions.pii_masker = masker;
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(extensions);
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
     /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
     /// sender and background tasks.
     pub fn router_on(&self, pool: &PgPool) -> Router {
