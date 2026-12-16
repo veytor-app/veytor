@@ -1,6 +1,6 @@
 # The national phone plan of the countries no dedicated pack covers (ADR 0010 section 2).
 # Columns: ISO 3166-1 alpha-2 code, the calling code without `+`, and the national trunk prefix a
-# number may be dialed with inside the country (empty when there is none).
+# number may be dialed with inside the country (`-` when there is none).
 # Source: ITU-T E.164 assigned country calling codes and the national trunk prefixes of the ITU
 # operational bulletin. A country that is not listed has no plan here: a candidate of that
 # country is created with the number in international form (`+` and the calling code). A new
@@ -13,14 +13,14 @@ BD	880	0
 BS	1	1
 CA	1	1
 CH	41	0
-CL	56	
+CL	56	-
 CN	86	0
-CO	57	
+CO	57	-
 DO	1	1
 EG	20	0
 GB	44	0
 GH	233	0
-HK	852	
+HK	852	-
 ID	62	0
 IL	972	0
 IN	91	0
@@ -29,18 +29,18 @@ JP	81	0
 KE	254	0
 KR	82	0
 MA	212	0
-MX	52	
+MX	52	-
 MY	60	0
 NG	234	0
-NO	47	
+NO	47	-
 NZ	64	0
-PE	51	
+PE	51	-
 PH	63	0
 PK	92	0
 PR	1	1
 RU	7	8
 SA	966	0
-SG	65	
+SG	65	-
 TH	66	0
 TR	90	0
 TW	886	0

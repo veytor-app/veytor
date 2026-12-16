@@ -33,6 +33,11 @@ pub(super) fn parse(
         let [code, calling_code, trunk_prefix] = columns[..] else {
             panic!("{file}: malformed line {line:?}");
         };
+        let trunk_prefix = if trunk_prefix == "-" {
+            ""
+        } else {
+            trunk_prefix
+        };
         let country = CountryCode::parse(code)
             .unwrap_or_else(|| panic!("{file}: unknown country code {code:?}"));
         assert!(
