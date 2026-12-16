@@ -787,6 +787,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -854,6 +861,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550188",
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": "channel_unavailable",
+<     "overdue": false,
+<     "status": "undelivered"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1004,6 +1018,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+14155550188",
+<       "privacy_notice": {
+<         "at": null,
+<         "due_at": "<timestamp>",
+<         "outcome": "channel_unavailable",
+<         "overdue": false,
+<         "status": "undelivered"
+<       },
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     },
@@ -1037,6 +1058,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+14155550123",
+<       "privacy_notice": {
+<         "at": "<timestamp>",
+<         "due_at": "<timestamp>",
+<         "outcome": "email",
+<         "overdue": false,
+<         "status": "sent"
+<       },
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -1079,6 +1107,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
+<   "privacy_notice": {
+<     "at": "<timestamp>",
+<     "due_at": "<timestamp>",
+<     "outcome": "email",
+<     "overdue": false,
+<     "status": "sent"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1123,6 +1158,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "pt-BR",
 <   "masked_fields": [],
 <   "phone": null,
+<   "privacy_notice": {
+<     "at": "<timestamp>",
+<     "due_at": "<timestamp>",
+<     "outcome": "email",
+<     "overdue": false,
+<     "status": "sent"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1167,6 +1209,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+5511987654321",
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -1208,6 +1257,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+5511987654321",
+<       "privacy_notice": {
+<         "at": null,
+<         "due_at": "<timestamp>",
+<         "outcome": null,
+<         "overdue": false,
+<         "status": "pending"
+<       },
 <       "retention_until": "<timestamp>",
 <       "tax_id": null
 <     }
@@ -1702,6 +1758,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": null,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
@@ -2214,6 +2277,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": null,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
 <   "retention_until": "<timestamp>",
 <   "tax_id": null
 < }
