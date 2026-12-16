@@ -87,6 +87,17 @@ export function getIdentityEpoch(): number {
   return identityEpoch;
 }
 
+/**
+ * Binds a cache write to the identity that started the request. Call it before the request; run
+ * each write that follows the `await` through the function it returns. When the signed-in
+ * identity changed meanwhile, the write is skipped: its answer belongs to the previous user and
+ * must not repopulate the cache the identity reset just cleared.
+ */
+export function bindToIdentity(): <T>(write: () => T) => T | undefined {
+  const epoch = identityEpoch;
+  return (write) => (identityEpoch === epoch ? write() : undefined);
+}
+
 /** Calls `listener` after each identity change, once the user-scoped cache is cleared. */
 export function subscribeIdentityEpoch(listener: () => void): () => void {
   identityListeners.add(listener);
