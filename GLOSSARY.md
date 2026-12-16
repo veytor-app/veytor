@@ -195,6 +195,29 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Live board event**: an IDs-only notice that a committed change touched a job's board, after which each open board refetches what it shows.
 - **Volume run**: the shared scheduled and on-demand load test (`ats-load`) that runs each epic's scenarios on a seeded dataset and compares them with their p95 budgets; for the pipeline board, 120,000 applications on one job. A green run is a release criterion.
 
+## Analytics and spam clusters
+
+- **Dashboard**: one of the six analytics pages (Executive; Jobs & Funnel Conversion; Sourcing & Channel Attribution; Interviews & SLA; Offers; Talent Pool & Privacy Health), computed from live data for a period and a set of business units.
+- **Widget**: one typed block of a dashboard (a KPI, a duration, a funnel, a breakdown, or a series), identified by a stable key.
+- **Period**: the inclusive UTC date range a dashboard covers, at most 366 days.
+- **Cohort**: the applications created in a period, over which funnels and source conversion are counted.
+- **Hire time**: when an application first entered a `hired`-category stage.
+- **Time to hire**: from an application's creation to its hire time, in days.
+- **Time to fill**: from the later of an opening's creation and its job's first approval to the opening's fill, in days.
+- **Furthest position**: the latest stage, in current board order, that an application ever entered; a hire is past every stage.
+- **Stage passthrough rate**: the share of the applications that reached a stage that also reached the next one.
+- **Offer acceptance rate**: accepted offers as a share of offers accepted, declined, or expired in the period.
+- **Drill-down**: the list of applications behind a funnel bar or a drillable number.
+- **Reference analytics fold** (`ReferenceNaiveAnalyticsFold`): the plain Rust computation of every metric that the differential test compares with PostgreSQL.
+- **Synthetic detector**: the module that fingerprints resumes and finds near-duplicates and bursts to form suspected spam clusters; it never rejects.
+- **Resume fingerprint**: the 64-bit SimHash of a resume's normalized source text.
+- **Near-duplicate resume**: two resumes of different candidates whose fingerprints differ in at most 3 bits.
+- **Network bucket**: a keyed, per-day digest of the network prefix a public submission came from, kept 72 hours.
+- **Network burst**: at least 5 candidates applying from one network bucket within 10 minutes.
+- **Application burst**: one candidate applying to at least 10 jobs of a unit within 60 minutes.
+- **Suspected spam cluster**: a group of applications linked by near-duplicate resumes or bursts, waiting for a person's review.
+- **Spam review**: a person's one decision on a cluster: reject the selected members as spam through the bulk move, or dismiss it as not spam.
+
 ## MCP server and webhooks
 
 - **MCP (Model Context Protocol)**: the open protocol external AI agents use to call tools. Veytor serves it at `/mcp` over Streamable HTTP with JSON-RPC 2.0.
