@@ -306,6 +306,14 @@ pub async fn backend_pid(tx: &mut TenantTx) -> i32 {
         .expect("backend pid")
 }
 
+/// Runs `sql`, a statement without parameters, in `tx`: a test that holds a table lock open.
+pub async fn execute_plain(tx: &mut TenantTx, sql: &str) {
+    sqlx::query(sql)
+        .execute(tx.conn())
+        .await
+        .expect("run the statement");
+}
+
 /// Returns once another backend waits for a lock that the backend `pid` holds: a test that
 /// holds a transaction open learns, without a sleep, that a racing request reached its lock.
 pub async fn until_someone_waits_on(pool: &PgPool, pid: i32) {
