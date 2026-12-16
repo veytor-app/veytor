@@ -49,12 +49,15 @@ fn start() -> Timestamp {
     "2026-12-07T09:00:00Z".parse().unwrap()
 }
 
+/// The attempt to stop at, what the test waits on, and what it signals to go on.
+type Stop = (usize, Arc<Notify>, Arc<Notify>);
+
 /// A usage store that stops the call in `reserve`, before the attempt's authorization, on the
 /// attempt a test names, and counts every reservation.
 struct StoppingStore {
     inner: InMemoryUsageStore,
     reservations: AtomicUsize,
-    stop: Mutex<Option<(usize, Arc<Notify>, Arc<Notify>)>>,
+    stop: Mutex<Option<Stop>>,
 }
 
 impl StoppingStore {
@@ -460,10 +463,22 @@ async fn every_attempt_boundary_is_authorized_again() {
                     );
                     assert_eq!(
                         ids.len(),
-                        usize::from(scenario.boundary > 1),
-                        "{} {change:?}: the usage record of an earlier attempt is named",
+                        before,
+                        "{} {change:?}: one ID per send",
                         scenario.name
                     );
+                    let recorded_ids: Vec<_> = w
+                        .store
+                        .inner
+                        .records()
+                        .into_iter()
+                        .filter(|record| record.attempts > 0)
+                        .map(|record| {
+                            assert_eq!(record.attempts, 1);
+                            record.id
+                        })
+                        .collect();
+                    assert_eq!(ids, recorded_ids, "usage IDs follow dispatch order");
                     assert_eq!(
                         w.reserved_tokens().await,
                         0,
