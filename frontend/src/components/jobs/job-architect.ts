@@ -34,6 +34,11 @@ export function findingsOf(findings: readonly ComplianceFinding[], part: Proposa
   return findings.filter((finding) => findingPart(finding.pointer) === part);
 }
 
+/** The findings that belong to no part of the proposal (pay, location), in the report's order. */
+export function unassignedFindings(findings: readonly ComplianceFinding[]): ComplianceFinding[] {
+  return findings.filter((finding) => findingPart(finding.pointer) === null);
+}
+
 /**
  * The form's values with the chosen parts of `proposal` in place. Criteria keep the proposal's IDs
  * so its scorecard attributes still point at them; attributes whose criteria were not applied rate

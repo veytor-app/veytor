@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { JobProposal } from "@/lib/jobs/api";
+import type { ComplianceFinding, JobProposal } from "@/lib/jobs/api";
 
-import { applyProposal, findingPart, type ProposalPart } from "./job-architect";
+import { applyProposal, findingPart, type ProposalPart, unassignedFindings } from "./job-architect";
 import type { JobFormValues } from "./job-form";
 
 const CRITERION = "6f1c1d0e-0000-4000-8000-000000000001";
@@ -54,5 +54,16 @@ describe("findingPart", () => {
     expect(findingPart("/knockout_questions/0/question")).toBe("knockout");
     expect(findingPart("/scorecard_template/attributes/1/name")).toBe("scorecard");
     expect(findingPart("/salary_min_cents")).toBeNull();
+  });
+});
+
+describe("unassignedFindings", () => {
+  const finding = (pointer: string): ComplianceFinding =>
+    ({ pointer, rule_id: "rule", severity: "warn", legal_reference: "ref" }) as ComplianceFinding;
+
+  it("keeps the findings outside every part, such as a pay finding", () => {
+    const pay = finding("/salary_min_cents");
+    const list = [finding("/title"), pay, finding("/knockout_questions/0/question"), finding("/location")];
+    expect(unassignedFindings(list)).toEqual([pay, list[3]]);
   });
 });

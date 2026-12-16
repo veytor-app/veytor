@@ -580,7 +580,8 @@
         "severity": {
           "block": "Bloqueante",
           "warn": "Aviso"
-        }
+        },
+        "general": "Achados fora das partes"
       },
       "errors": {
         "notConfigured": "A IA não está configurada para a sua organização.",
@@ -591,7 +592,10 @@
         "rateLimitedAfter_other": "Muitas solicitações de IA. Tente novamente em {{count}} segundos.",
         "upstream": "O provedor de IA não deu uma resposta utilizável.",
         "failed": "Não foi possível gerar a proposta.",
-        "retry": "Tentar novamente"
+        "retry": "Tentar novamente",
+        "budgetExhausted": "O orçamento de uso de IA deste período acabou. Tente novamente mais tarde.",
+        "budgetExhaustedAfter_one": "O orçamento de uso de IA deste período acabou. Tente novamente em {{count}} segundo.",
+        "budgetExhaustedAfter_other": "O orçamento de uso de IA deste período acabou. Tente novamente em {{count}} segundos."
       }
     }
   },

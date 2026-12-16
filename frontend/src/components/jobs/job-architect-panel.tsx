@@ -3,8 +3,9 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import type { TFunction } from "i18next";
 import { CircleAlert, PenLine } from "lucide-react";
-import { type FieldPath, useFormContext } from "react-hook-form";
+import { useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
@@ -19,12 +20,14 @@ import { isApiError } from "@/lib/api-client";
 import {
   AI_NOT_CONFIGURED_TYPE,
   type ArchitectAnswer,
+  BUDGET_EXHAUSTED_TYPE,
+  type ComplianceFinding,
   draftWithAi,
   MAX_BRIEF_CHARS,
   RATE_LIMITED_TYPE,
 } from "@/lib/jobs/api";
 
-import { applyProposal, findingsOf, PROPOSAL_PARTS, type ProposalPart } from "./job-architect";
+import { applyProposal, findingsOf, PROPOSAL_PARTS, type ProposalPart, unassignedFindings } from "./job-architect";
 import { characterCount, type JobFormValues } from "./job-form";
 import { USER_CONTENT } from "./user-content";
 
@@ -66,7 +69,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
     const next = applyProposal(getValues(), answer.result.proposal, selected);
     const options = { shouldDirty: true, shouldValidate: formState.isSubmitted };
     for (const field of ["title", "description", "criteria", "knockout_questions", "attributes"] as const) {
-      setValue(field as FieldPath<JobFormValues>, next[field] as never, options);
+      setValue(field, next[field], options);
     }
     setOpen(false);
     onApplied();
@@ -123,12 +126,19 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
               </Button>
               <p
                 data-testid="job-architect-brief-count"
-                className="text-muted-foreground font-mono text-xs"
+                className="text-muted-foreground font-mono text-xs tabular-nums"
                 data-over={briefLength > MAX_BRIEF_CHARS}
               >
                 {t("jobs.architect.brief.count", { current: String(briefLength), max: String(MAX_BRIEF_CHARS) })}
               </p>
             </div>
+            <p role="status" className="sr-only" data-testid="job-architect-status">
+              {mutation.isPending
+                ? t("jobs.architect.generating")
+                : answer
+                  ? findingsSummary(t, answer.result.compliance.findings.length, answer.result.compliance.blocking)
+                  : ""}
+            </p>
             {mutation.isError ? <ArchitectError error={mutation.error} onRetry={() => mutation.mutate()} /> : null}
             {answer ? (
               <Proposal
@@ -197,14 +207,20 @@ function ArchitectError({ error, onRetry }: { error: unknown; onRetry: () => voi
       </div>
     );
   }
-  if (isApiError(error) && error.type === RATE_LIMITED_TYPE) {
+  if (isApiError(error) && (error.type === RATE_LIMITED_TYPE || error.type === BUDGET_EXHAUSTED_TYPE)) {
+    const kind = error.type === BUDGET_EXHAUSTED_TYPE ? "budgetExhausted" : "rateLimited";
     return (
-      <div role="alert" data-testid="job-architect-error" data-kind="rate-limited" className={alert}>
+      <div
+        role="alert"
+        data-testid="job-architect-error"
+        data-kind={kind === "budgetExhausted" ? "budget-exhausted" : "rate-limited"}
+        className={alert}
+      >
         <p className="text-card-foreground flex items-start gap-2 font-medium">
           <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-destructive mt-0.5 shrink-0" />
           {error.retryAfterSeconds === undefined
-            ? t("jobs.architect.errors.rateLimited")
-            : t("jobs.architect.errors.rateLimitedAfter", { count: error.retryAfterSeconds })}
+            ? t(`jobs.architect.errors.${kind}`)
+            : t(`jobs.architect.errors.${kind}After`, { count: error.retryAfterSeconds })}
         </p>
       </div>
     );
@@ -230,6 +246,55 @@ function ArchitectError({ error, onRetry }: { error: unknown; onRetry: () => voi
       >
         {t("jobs.architect.errors.retry")}
       </Button>
+    </div>
+  );
+}
+
+function findingsSummary(t: TFunction, count: number, blocking: boolean): string {
+  if (count === 0) {
+    return t("jobs.architect.findings.none");
+  }
+  return blocking ? t("jobs.architect.findings.blocking", { count }) : t("jobs.architect.findings.warnings", { count });
+}
+
+function FindingRow({ finding, testId }: { finding: ComplianceFinding; testId: string }) {
+  const { t } = useTranslation();
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-sm" data-testid={testId} data-severity={finding.severity}>
+      <Badge variant={finding.severity === "block" ? "destructive" : "outline"}>
+        {t(`jobs.architect.findings.severity.${finding.severity}`)}
+      </Badge>
+      <span className="font-mono text-xs">{finding.rule_id}</span>
+      {finding.excerpt ? (
+        <span className="text-muted-foreground" {...USER_CONTENT}>
+          “{finding.excerpt}”
+        </span>
+      ) : null}
+      <span className="text-muted-foreground text-xs">{finding.legal_reference}</span>
+    </li>
+  );
+}
+
+/** Findings outside every part (pay, location): shown on their own, so the count matches the list. */
+function UnassignedFindings({ findings }: { findings: ComplianceFinding[] }) {
+  const { t } = useTranslation();
+  if (findings.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-2" data-testid="job-architect-general-findings">
+      <h4 className="font-display text-card-foreground text-sm font-semibold">
+        {t("jobs.architect.findings.general")}
+      </h4>
+      <ul className="flex flex-col gap-2">
+        {findings.map((finding) => (
+          <FindingRow
+            key={`${finding.pointer}:${finding.rule_id}:${finding.start ?? ""}`}
+            finding={finding}
+            testId="job-architect-general-finding"
+          />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -267,12 +332,9 @@ function Proposal({
         data-blocking={blocking}
         className={blocking ? "text-destructive text-sm font-medium" : "text-muted-foreground text-sm"}
       >
-        {findings.length === 0
-          ? t("jobs.architect.findings.none")
-          : blocking
-            ? t("jobs.architect.findings.blocking", { count: findings.length })
-            : t("jobs.architect.findings.warnings", { count: findings.length })}
+        {findingsSummary(t, findings.length, blocking)}
       </p>
+      <UnassignedFindings findings={unassignedFindings(findings)} />
       {PROPOSAL_PARTS.map((part) => (
         <ProposalPartCard
           key={part}
@@ -312,12 +374,12 @@ function ProposalPartCard({
   const currentView = (() => {
     switch (part) {
       case "title":
-        return <Text value={current.title} />;
+        return <TextValue value={current.title} />;
       case "description":
-        return <Text value={current.description} />;
+        return <TextValue value={current.description} />;
       case "criteria":
         return (
-          <Items
+          <ItemList
             items={current.criteria.map((criterion) => ({
               text: criterion.name,
               detail: criterion.weight === "" ? undefined : criterion.weight,
@@ -325,20 +387,20 @@ function ProposalPartCard({
           />
         );
       case "knockout":
-        return <Items items={current.knockout_questions.map(({ question }) => ({ text: question }))} />;
+        return <ItemList items={current.knockout_questions.map(({ question }) => ({ text: question }))} />;
       case "scorecard":
-        return <Items items={current.attributes.map(({ name }) => ({ text: name }))} />;
+        return <ItemList items={current.attributes.map(({ name }) => ({ text: name }))} />;
     }
   })();
   const proposedView = (() => {
     switch (part) {
       case "title":
-        return <Text value={proposal.title} />;
+        return <TextValue value={proposal.title} />;
       case "description":
-        return <Text value={proposal.description} />;
+        return <TextValue value={proposal.description} />;
       case "criteria":
         return (
-          <Items
+          <ItemList
             items={proposal.criteria.map((criterion) => ({
               text: criterion.name,
               detail: String(criterion.weight),
@@ -347,15 +409,16 @@ function ProposalPartCard({
         );
       case "knockout":
         return (
-          <Items
+          <ItemList
             items={proposal.knockout_questions.map((question) => ({
               text: question.question,
               detail: t(`jobs.disqualifyingAnswers.${question.disqualifying_answer}`),
+              detailIsUserContent: false,
             }))}
           />
         );
       case "scorecard":
-        return <Items items={proposal.scorecard_template.attributes.map(({ name }) => ({ text: name }))} />;
+        return <ItemList items={proposal.scorecard_template.attributes.map(({ name }) => ({ text: name }))} />;
     }
   })();
 
@@ -385,23 +448,11 @@ function ProposalPartCard({
       {findings.length > 0 ? (
         <ul className="flex flex-col gap-2 border-t pt-3" data-testid={`${id}-findings`}>
           {findings.map((finding) => (
-            <li
+            <FindingRow
               key={`${finding.pointer}:${finding.rule_id}:${finding.start ?? ""}`}
-              className="flex flex-wrap items-center gap-2 text-sm"
-              data-testid={`${id}-finding`}
-              data-severity={finding.severity}
-            >
-              <Badge variant={finding.severity === "block" ? "destructive" : "outline"}>
-                {t(`jobs.architect.findings.severity.${finding.severity}`)}
-              </Badge>
-              <span className="font-mono text-xs">{finding.rule_id}</span>
-              {finding.excerpt ? (
-                <span className="text-muted-foreground" {...USER_CONTENT}>
-                  “{finding.excerpt}”
-                </span>
-              ) : null}
-              <span className="text-muted-foreground text-xs">{finding.legal_reference}</span>
-            </li>
+              finding={finding}
+              testId={`${id}-finding`}
+            />
           ))}
         </ul>
       ) : null}
@@ -409,7 +460,7 @@ function ProposalPartCard({
   );
 }
 
-function Text({ value }: { value: string }) {
+function TextValue({ value }: { value: string }) {
   const { t } = useTranslation();
   return value.trim() === "" ? (
     <p className="text-muted-foreground text-sm">{t("jobs.architect.empty")}</p>
@@ -420,7 +471,11 @@ function Text({ value }: { value: string }) {
   );
 }
 
-function Items({ items }: { items: { text: string; detail?: string | undefined }[] }) {
+function ItemList({
+  items,
+}: {
+  items: { text: string; detail?: string | undefined; detailIsUserContent?: boolean }[];
+}) {
   const { t } = useTranslation();
   if (items.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("jobs.architect.empty")}</p>;
@@ -435,7 +490,10 @@ function Items({ items }: { items: { text: string; detail?: string | undefined }
             {item.text}
           </span>
           {item.detail ? (
-            <span className="text-muted-foreground shrink-0 font-mono text-xs" {...USER_CONTENT}>
+            <span
+              className="text-muted-foreground shrink-0 font-mono text-xs"
+              {...(item.detailIsUserContent === false ? {} : USER_CONTENT)}
+            >
               {item.detail}
             </span>
           ) : null}

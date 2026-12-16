@@ -66,9 +66,7 @@ function apiEnvironment(
     // fixtures (ADR 0005 A5), with no real key: an organization without a stored configuration
     // falls back to it. The Enterprise API has no LLM configuration, so there an organization
     // without one is "not configured".
-    ...(fakeLlm
-      ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" }
-      : {}),
+    ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
   };
 }
 

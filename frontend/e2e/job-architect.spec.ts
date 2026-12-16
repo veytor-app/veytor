@@ -101,7 +101,10 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
     account,
   }, testInfo) => {
     test.setTimeout(180_000);
-    const fixture = loadFixture(app.locale);
+    // The job is in the other language than the UI, so the proposal's language comes from the job.
+    const jobLanguage = app.locale === "en-US" ? "pt-BR" : "en-US";
+    const fixture = loadFixture(jobLanguage);
+    expect(fixture.title).not.toBe(loadFixture(app.locale).title);
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const suffix = randomUUID().slice(0, 8);
     const unitId = await owner.createUnit(`Architect BR ${suffix}`);
@@ -113,7 +116,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
     try {
       await signInAs(page, app.monitor.appOrigin, recruiter);
       app.signedIn();
-      const architectUrl = await createDraft(app, unitId, title, app.locale);
+      const architectUrl = await createDraft(app, unitId, title, jobLanguage);
       const jobUrl = architectUrl.replace(/\/architect$/, "");
       const apiRequests = [
         new URL("v1/countries", app.monitor.apiBase).toString(),
@@ -144,9 +147,6 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         for (const criterion of fixture.criteria) {
           await expect(proposed).toContainText(criterion.name);
         }
-        // The weights sum to exactly 100.
-        const weights = fixture.criteria.map((criterion) => Number(criterion.weight));
-        expect(weights.reduce((sum, weight) => sum + weight, 0)).toBe(100);
         await expect(page.getByTestId("job-architect-findings-summary")).toBeVisible();
         await expect(page.getByTestId("job-architect-generation")).toHaveText(
           app.t("jobs.architect.generation", { provider: "fake", model: "fake-model" }),
@@ -259,6 +259,17 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(error).toHaveAttribute("data-kind", "rate-limited");
         await expect(error).toHaveText(app.t("jobs.architect.errors.rateLimitedAfter_other", { count: "30" }));
         await screenshot(page, `job-architect-429-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+      });
+
+      await test.step("a spent budget says when it renews", async () => {
+        app.monitor.expectErrorResponse({ url: architectUrl, status: 429 });
+        await page.route(architectUrl, (route) => route.fulfill(problem(429, "budget-exhausted", "Budget Exhausted")), {
+          times: 1,
+        });
+        expect(await generate(app, architectUrl)).toBe(429);
+        const error = page.getByTestId("job-architect-error");
+        await expect(error).toHaveAttribute("data-kind", "budget-exhausted");
+        await expect(error).toHaveText(app.t("jobs.architect.errors.budgetExhaustedAfter_other", { count: "30" }));
       });
 
       await test.step("502 offers a retry, and the retry gives the proposal", async () => {

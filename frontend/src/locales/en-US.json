@@ -580,7 +580,8 @@
         "severity": {
           "block": "Blocking",
           "warn": "Warning"
-        }
+        },
+        "general": "Findings outside the parts"
       },
       "errors": {
         "notConfigured": "AI is not configured for your organization.",
@@ -591,7 +592,10 @@
         "rateLimitedAfter_other": "Too many AI requests. Try again in {{count}} seconds.",
         "upstream": "The AI provider did not give a usable answer.",
         "failed": "The proposal could not be generated.",
-        "retry": "Try again"
+        "retry": "Try again",
+        "budgetExhausted": "The AI usage budget for this period is used up. Try again later.",
+        "budgetExhaustedAfter_one": "The AI usage budget for this period is used up. Try again in {{count}} second.",
+        "budgetExhaustedAfter_other": "The AI usage budget for this period is used up. Try again in {{count}} seconds."
       }
     }
   },
