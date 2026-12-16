@@ -42,6 +42,9 @@ pub struct SweepReport {
     pub retention_anonymized: u64,
     /// Deletion jobs enqueued again for erasure outbox rows written and due more than a day ago.
     pub deletions_enqueued: u64,
+    /// Erasure skips: failures that this run left due for the next one (a candidate failing in both
+    /// the scheduled and the retention step counts twice).
+    pub skipped_candidates: u64,
 }
 
 /// System scope: the organizations that have due work at `now`, in ID order. A grant past its
@@ -133,10 +136,12 @@ pub async fn sweep_organization(
         expired_grants: expire_grants(erasure.pool(), &scope, now).await?,
         ..SweepReport::default()
     };
-    report.scheduled_erasures =
-        erase_batches(erasure, &scope, SweepStep::ScheduledErasures, now).await?;
-    report.retention_anonymized =
-        erase_batches(erasure, &scope, SweepStep::RetentionEnded, now).await?;
+    let scheduled = erase_batches(erasure, &scope, SweepStep::ScheduledErasures, now).await?;
+    report.skipped_candidates = scheduled.skipped;
+    report.scheduled_erasures = scheduled.erased;
+    let retention = erase_batches(erasure, &scope, SweepStep::RetentionEnded, now).await?;
+    report.retention_anonymized = retention.erased;
+    report.skipped_candidates += retention.skipped;
     report.deletions_enqueued = reenqueue_stale_deletions(erasure, &scope, now).await?;
     Ok(report)
 }
@@ -157,6 +162,7 @@ async fn expire_grants(
             SweepStep::ExpiredGrants,
             now,
             BATCH_SIZE,
+            &[],
         )
         .await?;
         if batch.is_empty() {
@@ -230,14 +236,19 @@ async fn erase_batches(
     scope: &TenantScope,
     step: SweepStep,
     now: Timestamp,
-) -> Result<u64, PrivacyError> {
-    let mut erased = 0;
+) -> Result<BatchOutcome, PrivacyError> {
+    let mut outcome = BatchOutcome::default();
+    let mut skipped: Vec<CandidateId> = Vec::new();
     loop {
         let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
-        let batch = repo::candidate_data::lock_sweep_batch(&mut tx, step, now, BATCH_SIZE).await?;
+        let batch =
+            repo::candidate_data::lock_sweep_batch(&mut tx, step, now, BATCH_SIZE, &skipped)
+                .await?;
         if batch.is_empty() {
-            return Ok(erased);
+            return Ok(outcome);
         }
+        let mut erased = 0;
+        let mut failed = None;
         for (business_unit_id, candidate_id) in batch {
             // A grant can commit between batch selection's snapshot and the candidate lock.
             // Scheduled erasures already withdraw consent and refuse new grants.
@@ -257,12 +268,49 @@ async fn erase_batches(
                 candidate_id,
                 at: now,
             };
-            erasure
+            if let Err(error) = erasure
                 .erase(&mut tx, &reference, Requester::Retention, None)
-                .await?;
+                .await
+            {
+                failed = Some((candidate_id, error));
+                break;
+            }
             erased += 1;
         }
+        if let Some((candidate_id, error)) = failed {
+            // The failed statement poisons the transaction: roll the whole batch back, leave the
+            // candidate due, and run the batch again without it. The rollback is awaited, so the
+            // batch's row locks are released before the retry's `SKIP LOCKED` selection runs.
+            // Only the error class and IDs are logged; the error text can carry personal data.
+            tx.rollback().await?;
+            tracing::warn!(
+                organization_id = %scope.organization_id().as_uuid(),
+                candidate_id = %candidate_id.as_uuid(),
+                error_class = error_class(&error),
+                "retention sweep skipped a candidate whose erasure failed"
+            );
+            skipped.push(candidate_id);
+            outcome.skipped += 1;
+            continue;
+        }
         tx.commit().await?;
+        outcome.erased += erased;
+    }
+}
+
+/// What one erasure step did.
+#[derive(Default)]
+struct BatchOutcome {
+    erased: u64,
+    skipped: u64,
+}
+
+/// The error's variant, never its text.
+fn error_class(error: &PrivacyError) -> &'static str {
+    match error {
+        PrivacyError::NotFound => "not_found",
+        PrivacyError::Anonymized => "anonymized",
+        PrivacyError::Database(_) => "database",
     }
 }
 

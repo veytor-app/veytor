@@ -12,6 +12,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { bindToIdentity } from "./session";
 
 export type PortalMe = components["schemas"]["PortalMe"];
 export type PortalNotice = components["schemas"]["NoticeBody"];
@@ -118,8 +119,9 @@ export async function openPortalSession(
   token: string,
   client: ApiClient = portalClient,
 ): Promise<PortalMe> {
+  const sameIdentity = bindToIdentity();
   const me = await client.POST("/v1/portal/sessions", { body: { token } });
-  queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me);
+  sameIdentity(() => queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me));
   return me;
 }
 

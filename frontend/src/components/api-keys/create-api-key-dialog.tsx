@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -19,6 +19,7 @@ import { isApiError } from "@/lib/api-client";
 import {
   API_KEY_FIELD_ALIASES,
   API_KEY_FIELDS,
+  API_KEYS_QUERY_KEY,
   type ApiKeyFormValues,
   CREATE_API_KEY_ROLES,
   type CreateApiKeyRole,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/api-keys";
 import { isTranslationKey } from "@/lib/i18n";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
+import { getIdentityEpoch, subscribeIdentityEpoch } from "@/lib/session";
 
 import { apiKeyGeneralError } from "./api-key-errors";
 import { type ApiKeyFormInput, apiKeySchema, emptyApiKeyForm } from "./api-key-schema";
@@ -97,6 +99,24 @@ function CreateApiKeyForm({
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // The signed-in identity this form was opened for. When the session moves to another account
+  // (changed in a second tab), the form closes at once, which drops the reveal and the
+  // unknown-outcome state, and a create that resolves afterwards is discarded.
+  const openedFor = useRef(getIdentityEpoch());
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
+  useEffect(
+    () =>
+      subscribeIdentityEpoch(() => {
+        if (getIdentityEpoch() !== openedFor.current) {
+          onDoneRef.current();
+        }
+      }),
+    [],
+  );
+
   const form = useForm<ApiKeyFormInput, unknown, ApiKeyFormValues>({
     resolver: zodResolver(apiKeySchema),
     defaultValues: emptyApiKeyForm(defaultUnitId),
@@ -114,6 +134,9 @@ function CreateApiKeyForm({
     // drops the (key-free) mutation entry as soon as this form unmounts.
     mutationFn: (values: ApiKeyFormValues) =>
       createApiKey(queryClient, createApiKeyBody(values), (key) => {
+        if (getIdentityEpoch() !== openedFor.current) {
+          return;
+        }
         setCreatedKey(key);
         onDismissalLockedChange(true);
       }),
@@ -135,6 +158,29 @@ function CreateApiKeyForm({
   });
 
   const outcomeUnknown = mutation.isError && isCreateOutcomeUnknown(mutation.error);
+
+  // The refresh the failed create started may have finished before the server committed the key.
+  // So the list is read again whenever the recovery state ends (Back, Close, Escape, unmount) and
+  // on request while it is open; the attempt stays unresolved until the admin has seen a fresh list.
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshList = async () => {
+    setRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
+    } catch {
+      // A failed refresh is recorded on the list query's own state.
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  useEffect(() => {
+    if (!outcomeUnknown) {
+      return;
+    }
+    return () => {
+      void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
+    };
+  }, [outcomeUnknown, queryClient]);
 
   const general = (() => {
     if (!mutation.isError || outcomeUnknown) {
@@ -216,6 +262,17 @@ function CreateApiKeyForm({
             {t("settings.apiKeys.unknownOutcome.message")}
           </p>
           <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={refreshing}
+              onClick={() => void refreshList()}
+              data-testid="api-key-unknown-refresh"
+            >
+              {refreshing
+                ? t("settings.apiKeys.unknownOutcome.refreshing")
+                : t("settings.apiKeys.unknownOutcome.refresh")}
+            </Button>
             <Button type="button" variant="outline" onClick={() => mutation.reset()} data-testid="api-key-unknown-back">
               {t("settings.apiKeys.unknownOutcome.back")}
             </Button>
