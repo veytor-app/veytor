@@ -195,6 +195,24 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Live board event**: an IDs-only notice that a committed change touched a job's board, after which each open board refetches what it shows.
 - **Volume run**: the shared scheduled and on-demand load test (`ats-load`) that runs each epic's scenarios on a seeded dataset and compares them with their p95 budgets; for the pipeline board, 120,000 applications on one job. A green run is a release criterion.
 
+## Autopilot and the Shortlist Room
+
+- **Autopilot run**: one job's automated pass through sourcing, assessment, and asynchronous screening that stops at the Shortlist Room for a person's judgement. It acts with the authority of the user who started it.
+- **Acting user**: the user whose authority a run acts with: its starter, or the last user who resumed it.
+- **Hard pause**: the `awaiting_human_judgement` status, in which a run does nothing until a person decides.
+- **Shortlist Room**: the page where people review a run's 3 to 5 finalists and decide.
+- **Finalist**: a candidate holding one of a run's shortlist places.
+- **Shortlist dossier**: a finalist's evidence: an executive pitch, verified strengths, audio highlights, three judgement questions, and the facts the run used.
+- **Verified strength**: a statement about a finalist with a quote that the verifier found in its cited source.
+- **Audio highlight**: one of the finalist's own audio screening answers, with a verified quote of its transcript.
+- **Judgement question**: a question the dossier suggests a person ask in the final interview.
+- **Human decision**: a finalist's `approve_final_interview` or `reject_finalist`, recorded by a person and final.
+- **Passed over**: a finalist rejected from the shortlist; their application is unchanged.
+- **Replacement**: the next best eligible candidate promoted into a place a rejected or withdrawn finalist freed.
+- **Autopilot calibration**: the bounded change of a job's match settings weights that a rejection's feedback causes.
+- **Outcome Ledger**: the Enterprise, hash-chained record of shortlists delivered, final interviews scheduled and booked, hires, and estimated recruiter minutes saved.
+- **White-label Shortlist Room**: the Shortlist Room as an external client's reviewers see it, in their unit's brand, with masked PII.
+
 ## Messaging and screening
 
 - **Messaging channel**: a way to exchange messages with a candidate outside Veytor: WhatsApp, SMS, or email with an answer page.
