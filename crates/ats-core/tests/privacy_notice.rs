@@ -462,35 +462,32 @@ async fn a_failing_provider_leaves_the_notice_pending_and_the_next_sweep_sends_t
     assert_eq!(recipients(&sender), ["ana@example.com"]);
 }
 
+#[derive(Default)]
+struct DelayFirstAcceptance {
+    inner: RecordingEmailSender,
+    entered: Notify,
+    release: Notify,
+    calls: AtomicUsize,
+}
+
+impl EmailSender for DelayFirstAcceptance {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
+            self.inner.send(email).await
+        })
+    }
+}
+
 #[tokio::test]
 async fn a_correction_before_the_acceptance_gives_the_notice_to_the_corrected_address_and_the_late_acceptance_writes_nothing()
  {
-    // The first attempt is claimed and its provider call is in flight when the email is corrected.
-    struct Gate {
-        inner: RecordingEmailSender,
-        entered: Notify,
-        release: Notify,
-        first: AtomicUsize,
-    }
-    impl EmailSender for Gate {
-        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
-            Box::pin(async move {
-                if self.first.fetch_add(1, Ordering::SeqCst) == 0 {
-                    self.entered.notify_one();
-                    self.release.notified().await;
-                }
-                self.inner.send(email).await
-            })
-        }
-    }
     let w = world().await;
     let (id, attempt) = create(&w, Some("typo@example.com"), None).await;
-    let gate = Arc::new(Gate {
-        inner: RecordingEmailSender::new(),
-        entered: Notify::new(),
-        release: Notify::new(),
-        first: AtomicUsize::new(0),
-    });
+    let gate = Arc::new(DelayFirstAcceptance::default());
     let d = Arc::new(dispatcher(&w, gate.clone()));
     let first = {
         let d = d.clone();
@@ -527,6 +524,102 @@ async fn a_correction_before_the_acceptance_gives_the_notice_to_the_corrected_ad
     assert_eq!(
         state(&w, id).await.address,
         Some(("email".to_owned(), digest_of(&w, "fixed@example.com")))
+    );
+}
+
+#[tokio::test]
+async fn staff_recording_or_erasure_prevents_an_in_flight_acceptance_from_binding() {
+    let w = world().await;
+    for (email, erase) in [("record@example.com", false), ("erase@example.com", true)] {
+        let (id, attempt) = create(&w, Some(email), None).await;
+        let gate = Arc::new(DelayFirstAcceptance::default());
+        let dispatch = dispatcher(&w, gate.clone());
+        let (org, unit) = (w.org, w.unit);
+        let sending =
+            tokio::spawn(async move { dispatch.dispatch(org, unit, id, attempt, None).await });
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .expect("the attempt is in flight");
+
+        if erase {
+            testing::anonymize_candidate(&w.pool, id, start()).await;
+        } else {
+            let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+            repo::candidates::get_for_update(&mut tx, unit, id)
+                .await
+                .unwrap()
+                .unwrap();
+            notice::record(
+                &mut tx,
+                unit,
+                id,
+                ReceivedVia::Letter,
+                start(),
+                &audit_context(),
+                start(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        gate.release.notify_one();
+        assert_eq!(sending.await.unwrap().unwrap(), Dispatched::Late);
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let persisted = repo::privacy_notice::get(&mut tx, unit, id).await.unwrap();
+        if erase {
+            assert!(persisted.is_none());
+        } else {
+            let persisted = persisted.unwrap();
+            assert_eq!(persisted.status, Some(NoticeStatus::Recorded));
+            assert_eq!(persisted.outcome, Some(NoticeOutcome::Letter));
+            assert!(persisted.address.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_second_correction_fences_the_replacement_that_is_already_in_flight() {
+    let w = world().await;
+    let (id, initial) = create(&w, Some("initial@example.com"), None).await;
+    let sender = Arc::new(RecordingEmailSender::new());
+    let first = dispatcher(&w, sender);
+    assert_eq!(
+        first
+            .dispatch(w.org, w.unit, id, initial, None)
+            .await
+            .unwrap(),
+        Dispatched::Sent
+    );
+    let replacement = change_email(&w, id, Some("replacement@example.com")).await;
+    let gate = Arc::new(DelayFirstAcceptance::default());
+    let dispatch = dispatcher(&w, gate.clone());
+    let (org, unit) = (w.org, w.unit);
+    let sending =
+        tokio::spawn(async move { dispatch.dispatch(org, unit, id, replacement, None).await });
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .expect("the replacement is in flight");
+
+    let current = change_email(&w, id, Some("current@example.com")).await;
+    gate.release.notify_one();
+    assert_eq!(sending.await.unwrap().unwrap(), Dispatched::Late);
+    let pending = state(&w, id).await;
+    assert_eq!(pending.status, Some(NoticeStatus::Pending));
+    assert!(pending.address.is_none());
+    assert_eq!(pending.attempt.as_ref().map(|attempt| attempt.id), current);
+
+    let dispatch = dispatcher(&w, gate);
+    assert_eq!(
+        dispatch
+            .dispatch(org, unit, id, current, None)
+            .await
+            .unwrap(),
+        Dispatched::Sent
+    );
+    assert_eq!(
+        state(&w, id).await.address,
+        Some(("email".to_owned(), digest_of(&w, "current@example.com")))
     );
 }
 
