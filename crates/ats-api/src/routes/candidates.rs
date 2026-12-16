@@ -34,7 +34,7 @@ use ats_core::privacy::consents::{self, ConsentState};
 use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus, PublicNotice};
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
-use ats_core::tenancy::{TenantScope, TenantTx};
+use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -601,9 +601,8 @@ fn send_key_notices(
     let Some(sender) = state.email.clone().filter(|_| !messages.is_empty()) else {
         return;
     };
-    let pool = state.pool.clone();
     let clock = state.clock.clone();
-    let tenant = TenantScope::new(scope.ctx.organization_id);
+    let auth = scope.ctx.clone();
     let unit = scope.business_unit.id;
     let context = notice_audit(scope, request_id);
     state.background.spawn(async move {
@@ -619,9 +618,9 @@ fn send_key_notices(
                 },
             };
             let result = async {
-                let mut tx = TenantTx::begin(&pool, &tenant).await?;
+                let mut tx = auth.tenant_tx().await?;
                 notice::audit(&mut tx, unit, candidate, &context, event, clock.now()).await?;
-                tx.commit().await
+                tx.commit().await.map_err(ApiError::from)
             }
             .await;
             if result.is_err() {
