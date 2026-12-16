@@ -1,0 +1,191 @@
+//! The public reads of open jobs (job requisitions spec §7.6; ADR 0005 §2), in a
+//! [`PublicReadTx`]: a read-only transaction scoped to one organization, which no other
+//! repository function accepts.
+//!
+//! The SQL of every read has `status = 'open'` in its `WHERE` clause and selects only the
+//! columns of the public shapes (never `SELECT *`): nothing is filtered in Rust after loading,
+//! and the weights, knockout questions, scorecard, approvals, openings, and user IDs are never
+//! read. The business unit is joined only for its public display name.
+
+use jiff::Timestamp;
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+
+use crate::country_packs::CountryCode;
+use crate::db::DbError;
+use crate::ids::JobId;
+use crate::jobs::drafts::ListCursor;
+use crate::jobs::{JobLanguage, Requirements, SalaryPeriod, WorkplaceType};
+use crate::repo::{from_micros, micros, tenant_sql};
+use crate::tenancy::PublicReadTx;
+
+/// The public columns shared by the list and the single read.
+macro_rules! summary_columns {
+    () => {
+        "j.id, j.title, j.language, j.contract_type, j.workplace_type, j.location_country_code,
+       j.location_subdivision_code, j.location_city, j.salary_min_cents, j.salary_max_cents,
+       j.currency, j.salary_period, o.name AS organization_name,
+       coalesce(nullif(b.branding_config ->> 'display_name', ''), o.name) AS display_name,
+       (extract(epoch FROM j.opened_at) * 1000000)::bigint AS opened_at"
+    };
+}
+
+const LIST_OPEN: &str = concat!(
+    "SELECT ",
+    summary_columns!(),
+    "
+FROM jobs j
+JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
+JOIN organizations o ON o.id = j.organization_id
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+  AND ($2::bigint IS NULL
+       OR (j.opened_at, j.id) < (to_timestamp($2::float8 / 1000000), $3::uuid))
+ORDER BY j.opened_at DESC, j.id DESC
+LIMIT $4"
+);
+
+const GET_OPEN: &str = concat!(
+    "SELECT ",
+    summary_columns!(),
+    ", j.description, j.requirements_json::text AS requirements_json
+FROM jobs j
+JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
+JOIN organizations o ON o.id = j.organization_id
+WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2"
+);
+
+/// The queries of this module, for the REL-01 test.
+pub const QUERIES: [&str; 2] = [LIST_OPEN, GET_OPEN];
+
+/// What the public list and page show of a job (spec §7.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicSummaryRow {
+    pub id: JobId,
+    pub title: String,
+    pub language: JobLanguage,
+    pub contract_type: Option<String>,
+    pub workplace_type: WorkplaceType,
+    pub country: CountryCode,
+    pub subdivision: Option<String>,
+    pub city: Option<String>,
+    pub salary: Option<PublicSalaryRow>,
+    pub currency: String,
+    pub organization_name: String,
+    /// The unit's `branding_config.display_name`, else the organization's name.
+    pub display_name: String,
+    pub opened_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublicSalaryRow {
+    pub min_minor_units: i64,
+    pub max_minor_units: i64,
+    pub period: SalaryPeriod,
+}
+
+/// One criterion as the public sees it: no ID, no weight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicRequirementRow {
+    pub name: String,
+    pub description: String,
+    pub must_have: bool,
+}
+
+/// A job's public page: its summary, description, and requirements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicJobRow {
+    pub summary: PublicSummaryRow,
+    pub description: String,
+    pub requirements: Vec<PublicRequirementRow>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0} holds a value this build does not know")]
+struct UnknownValue(&'static str);
+
+fn unknown(column: &'static str) -> DbError {
+    DbError::Query(Box::new(UnknownValue(column)))
+}
+
+fn read_summary(row: &PgRow) -> Result<PublicSummaryRow, DbError> {
+    let text = |column: &'static str| -> Result<String, DbError> { Ok(row.try_get(column)?) };
+    let min: Option<i64> = row.try_get("salary_min_cents")?;
+    let max: Option<i64> = row.try_get("salary_max_cents")?;
+    let period: Option<String> = row.try_get("salary_period")?;
+    let salary = match (min, max, period) {
+        (Some(min), Some(max), Some(period)) => Some(PublicSalaryRow {
+            min_minor_units: min,
+            max_minor_units: max,
+            period: SalaryPeriod::parse(&period).ok_or_else(|| unknown("jobs.salary_period"))?,
+        }),
+        (None, None, None) => None,
+        _ => return Err(unknown("jobs.salary_min_cents")),
+    };
+    let opened_at: Option<i64> = row.try_get("opened_at")?;
+    Ok(PublicSummaryRow {
+        id: JobId::from_uuid(row.try_get("id")?),
+        title: text("title")?,
+        language: JobLanguage::parse(&text("language")?).ok_or_else(|| unknown("jobs.language"))?,
+        contract_type: row.try_get("contract_type")?,
+        workplace_type: WorkplaceType::parse(&text("workplace_type")?)
+            .ok_or_else(|| unknown("jobs.workplace_type"))?,
+        country: CountryCode::parse(&text("location_country_code")?)
+            .ok_or_else(|| unknown("jobs.location_country_code"))?,
+        subdivision: row.try_get("location_subdivision_code")?,
+        city: row.try_get("location_city")?,
+        salary,
+        currency: text("currency")?,
+        organization_name: text("organization_name")?,
+        display_name: text("display_name")?,
+        // An open job has been approved (`opened_at` is set by a CHECK constraint).
+        opened_at: from_micros(opened_at.ok_or_else(|| unknown("jobs.opened_at"))?),
+    })
+}
+
+/// Up to `limit` open jobs of the transaction's organization, newest `opened_at` first,
+/// starting after `after` (a cursor whose `created_at` is the job's `opened_at`).
+pub async fn list_open(
+    tx: &mut PublicReadTx,
+    after: Option<ListCursor>,
+    limit: u32,
+) -> Result<Vec<PublicSummaryRow>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(LIST_OPEN))
+        .bind(organization_id.as_uuid())
+        .bind(after.map(|cursor| micros(cursor.created_at)))
+        .bind(after.map(|cursor| cursor.id.as_uuid()))
+        .bind(i64::from(limit))
+        .fetch_all(tx.conn())
+        .await?;
+    rows.iter().map(read_summary).collect()
+}
+
+/// The open job `id` of the transaction's organization, or `None` for a job in any other
+/// status, another organization's job, or no job.
+pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJobRow>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(GET_OPEN))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let requirements: String = row.try_get("requirements_json")?;
+    let requirements: Requirements =
+        serde_json::from_str(&requirements).map_err(|_| unknown("jobs.requirements_json"))?;
+    Ok(Some(PublicJobRow {
+        summary: read_summary(&row)?,
+        description: row.try_get("description")?,
+        requirements: requirements
+            .criteria
+            .into_iter()
+            .map(|c| PublicRequirementRow {
+                name: c.name,
+                description: c.description,
+                must_have: c.must_have,
+            })
+            .collect(),
+    }))
+}

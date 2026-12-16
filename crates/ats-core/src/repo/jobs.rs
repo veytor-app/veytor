@@ -274,7 +274,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
     })
 }
 
-fn read_opening(row: PgRow) -> Result<Opening, DbError> {
+pub(crate) fn read_opening(row: PgRow) -> Result<Opening, DbError> {
     let status: String = row.try_get("status")?;
     let date: Option<String> = row.try_get("target_start_date")?;
     let filled_at: Option<i64> = row.try_get("filled_at")?;

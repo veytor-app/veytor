@@ -71,6 +71,8 @@ typed_ids! {
     JobId;
     /// One opening (an approved head) of a job.
     JobOpeningId;
+    /// One submission of a job for approval, and its decision.
+    JobApprovalId;
 }
 
 #[cfg(test)]

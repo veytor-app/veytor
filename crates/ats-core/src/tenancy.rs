@@ -146,6 +146,53 @@ fn lock_timeout_setting(timeout: Duration) -> String {
     format!("{}ms", timeout.as_millis().max(1))
 }
 
+/// A read-only transaction bound to one organization, for the public job reads (ADR 0005 §2).
+///
+/// It is not a [`TenantTx`]: no [`TenantScope`] opens it, and no repository function of a
+/// tenant accepts it. Only the functions of `jobs::public` take it, so a public route reaches no
+/// other tenant data, even by mistake. PostgreSQL refuses every write in it
+/// (`SET TRANSACTION READ ONLY`), and row-level security applies as for any tenant transaction.
+#[derive(Debug)]
+pub struct PublicReadTx {
+    tx: Transaction<'static, Postgres>,
+    organization_id: OrganizationId,
+}
+
+impl PublicReadTx {
+    /// Begins a read-only transaction bound to `organization_id`. Its first statement makes it
+    /// read-only; only then does it set the organization.
+    pub(crate) async fn begin(
+        pool: &PgPool,
+        organization_id: OrganizationId,
+    ) -> Result<Self, DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(organization_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        Ok(Self {
+            tx,
+            organization_id,
+        })
+    }
+
+    /// The organization every query in this transaction belongs to.
+    pub(crate) fn organization_id(&self) -> OrganizationId {
+        self.organization_id
+    }
+
+    pub(crate) async fn commit(self) -> Result<(), DbError> {
+        Ok(self.tx.commit().await?)
+    }
+
+    pub(crate) fn conn(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+}
+
 /// A transaction that may cross tenants. Only named system-scope functions in `ats-core` open
 /// one.
 #[derive(Debug)]

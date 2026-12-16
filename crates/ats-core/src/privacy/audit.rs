@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use crate::country_packs::Purpose;
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobId,
-    OrganizationId, PortalLinkId, PortalSessionId, UserId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
+    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
 };
+use crate::jobs::JobStatus;
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,10 +43,30 @@ pub enum AuditAction {
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
+    /// A job was submitted for approval (job requisitions spec §7.4).
+    JobSubmitted,
+    /// A submission was withdrawn before it was decided.
+    JobWithdrawn,
+    /// A submission was approved and the job opened.
+    JobApproved,
+    /// A submission was rejected; the comment is never recorded here.
+    JobRejected,
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed.
+    JobClosed,
+    /// An opening was filled.
+    JobOpeningFilled,
+    /// An opening was cancelled.
+    JobOpeningCancelled,
+    /// A filled opening was reopened.
+    JobOpeningReopened,
+    /// The last open opening was filled and the job became filled.
+    JobFilled,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 29] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::ConsentGranted,
@@ -65,6 +86,16 @@ impl AuditAction {
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::JobAiDraftGenerated,
+        Self::JobSubmitted,
+        Self::JobWithdrawn,
+        Self::JobApproved,
+        Self::JobRejected,
+        Self::JobUnpublished,
+        Self::JobClosed,
+        Self::JobOpeningFilled,
+        Self::JobOpeningCancelled,
+        Self::JobOpeningReopened,
+        Self::JobFilled,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -89,6 +120,16 @@ impl AuditAction {
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
+            Self::JobSubmitted => "job.submitted",
+            Self::JobWithdrawn => "job.withdrawn",
+            Self::JobApproved => "job.approved",
+            Self::JobRejected => "job.rejected",
+            Self::JobUnpublished => "job.unpublished",
+            Self::JobClosed => "job.closed",
+            Self::JobOpeningFilled => "job.opening_filled",
+            Self::JobOpeningCancelled => "job.opening_cancelled",
+            Self::JobOpeningReopened => "job.opening_reopened",
+            Self::JobFilled => "job.filled",
         }
     }
 
@@ -251,6 +292,53 @@ pub enum AuditEvent {
         outcome: &'static str,
         finding_rule_ids: Vec<String>,
     },
+    /// A job was submitted for approval (job requisitions spec §7.4): the approval's ID, the
+    /// headcount, the rule set version, and the `warn` rule IDs the approver sees.
+    JobSubmitted {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+    },
+    /// A pending submission was withdrawn.
+    JobWithdrawn {
+        approval_id: JobApprovalId,
+    },
+    /// A submission was approved. `self_approved` is true when an owner approved their own
+    /// submission (Q1).
+    JobApproved {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+        self_approved: bool,
+    },
+    /// A submission was rejected. The comment is staff free text and never appears.
+    JobRejected {
+        approval_id: JobApprovalId,
+    },
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed from `previous_status`, which cancelled
+    /// `cancelled_openings` open openings.
+    JobClosed {
+        previous_status: JobStatus,
+        cancelled_openings: u32,
+    },
+    /// An opening was filled.
+    JobOpeningFilled {
+        opening_id: JobOpeningId,
+    },
+    /// An opening was cancelled.
+    JobOpeningCancelled {
+        opening_id: JobOpeningId,
+    },
+    /// A filled opening was reopened.
+    JobOpeningReopened {
+        opening_id: JobOpeningId,
+    },
+    /// The job's last open opening was filled, so the job is `filled`.
+    JobFilled,
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -350,6 +438,16 @@ impl AuditEvent {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
+            Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
+            Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
+            Self::JobApproved { .. } => AuditAction::JobApproved,
+            Self::JobRejected { .. } => AuditAction::JobRejected,
+            Self::JobUnpublished => AuditAction::JobUnpublished,
+            Self::JobClosed { .. } => AuditAction::JobClosed,
+            Self::JobOpeningFilled { .. } => AuditAction::JobOpeningFilled,
+            Self::JobOpeningCancelled { .. } => AuditAction::JobOpeningCancelled,
+            Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
+            Self::JobFilled => AuditAction::JobFilled,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
@@ -389,6 +487,44 @@ impl AuditEvent {
                 "outcome": outcome,
                 "finding_rule_ids": finding_rule_ids,
             }),
+            Self::JobUnpublished | Self::JobFilled => json!({}),
+            Self::JobSubmitted {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+            }),
+            Self::JobWithdrawn { approval_id } | Self::JobRejected { approval_id } => {
+                json!({ "approval_id": approval_id })
+            }
+            Self::JobApproved {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+                self_approved,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+                "self_approved": self_approved,
+            }),
+            Self::JobClosed {
+                previous_status,
+                cancelled_openings,
+            } => json!({
+                "previous_status": previous_status.as_str(),
+                "cancelled_openings": cancelled_openings,
+            }),
+            Self::JobOpeningFilled { opening_id }
+            | Self::JobOpeningCancelled { opening_id }
+            | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
             }

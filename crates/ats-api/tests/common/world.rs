@@ -173,6 +173,11 @@ pub struct Tenant {
     pub invitations: Vec<Invitation>,
     pub candidates: Vec<Candidate>,
     pub jobs: Vec<Job>,
+    /// An `open` job of the first unit, which the public job pages show.
+    pub open_job: Job,
+    /// A `pending_approval` job of the first unit, and its pending approval.
+    pub pending_job: Job,
+    pub pending_approval: ats_core::ids::JobApprovalId,
     pub api_key: ats_core::ids::ApiKeyId,
 }
 
@@ -186,6 +191,11 @@ impl Tenant {
         ids.extend(self.candidates.iter().map(|c| c.id.to_string()));
         ids.extend(self.jobs.iter().map(|j| j.id.to_string()));
         ids.extend(self.jobs.iter().map(|j| j.opening.to_string()));
+        for job in [&self.open_job, &self.pending_job] {
+            ids.insert(job.id.to_string());
+            ids.insert(job.opening.to_string());
+        }
+        ids.insert(self.pending_approval.to_string());
         ids
     }
 }
@@ -294,6 +304,17 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
             opening,
         });
     }
+    // An open job (public) and a pending one (with its approval), both in the first unit.
+    let first_unit = units[0].id;
+    let (open, open_opening) =
+        ats_core::jobs::testing::insert_job(pool, id, first_unit, users[0].id, "Open job", now)
+            .await;
+    ats_core::jobs::testing::set_job_status(pool, open, ats_core::jobs::JobStatus::Open, now).await;
+    let (pending, pending_opening) =
+        ats_core::jobs::testing::insert_job(pool, id, first_unit, users[0].id, "Pending job", now)
+            .await;
+    let pending_approval =
+        ats_core::jobs::testing::insert_pending_approval(pool, pending, users[0].id, now).await;
     let mut tx = testing::tenant_tx(pool, id).await;
     let api_key = ats_core::ids::ApiKeyId::new();
     ats_core::repo::api_keys::create(
@@ -319,6 +340,17 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         invitations,
         candidates,
         jobs,
+        open_job: Job {
+            id: open,
+            unit: first_unit,
+            opening: open_opening,
+        },
+        pending_job: Job {
+            id: pending,
+            unit: first_unit,
+            opening: pending_opening,
+        },
+        pending_approval,
         api_key,
     }
 }

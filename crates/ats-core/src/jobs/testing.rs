@@ -3,7 +3,7 @@
 
 use sqlx::PgPool;
 
-use crate::ids::{BusinessUnitId, JobId, JobOpeningId, OrganizationId, UserId};
+use crate::ids::{BusinessUnitId, JobApprovalId, JobId, JobOpeningId, OrganizationId, UserId};
 use crate::jobs::{JobStatus, OpeningStatus};
 use crate::repo::micros;
 use crate::tenancy::SystemTx;
@@ -117,4 +117,43 @@ pub async fn lock_job(pool: &PgPool, job_id: JobId) -> JobLock {
         .expect("lock job");
     assert!(locked.is_some(), "no job {job_id}");
     JobLock(tx)
+}
+
+/// Stores a pending submission of job `job_id` by `submitted_by` at `now`, and puts the job in
+/// `pending_approval`, as the workflow does: the headcount is the job's non-cancelled
+/// openings, and the pay is the job's. Returns the approval's ID.
+pub async fn insert_pending_approval(
+    pool: &PgPool,
+    job_id: JobId,
+    submitted_by: UserId,
+    now: jiff::Timestamp,
+) -> JobApprovalId {
+    let id = JobApprovalId::new();
+    let mut tx = SystemTx::begin(pool).await.expect("begin");
+    sqlx::query(
+        "INSERT INTO job_approvals (id, organization_id, business_unit_id, job_id, submitted_by,
+             submitted_at, headcount, salary_min_cents, salary_max_cents, currency, salary_period,
+             rules_version)
+         SELECT $1, j.organization_id, j.business_unit_id, j.id,
+             jsonb_build_object('kind', 'user', 'id', $2::text),
+             to_timestamp($3::float8 / 1000000),
+             greatest(1, (SELECT count(*) FROM job_openings o WHERE o.job_id = j.id
+                          AND o.status <> 'cancelled')::int),
+             j.salary_min_cents, j.salary_max_cents, j.currency, j.salary_period, 'jr1-test'
+         FROM jobs j WHERE j.id = $4",
+    )
+    .bind(id.as_uuid())
+    .bind(submitted_by.to_string())
+    .bind(micros(now))
+    .bind(job_id.as_uuid())
+    .execute(tx.conn())
+    .await
+    .expect("insert approval");
+    sqlx::query("UPDATE jobs SET status = 'pending_approval' WHERE id = $1")
+        .bind(job_id.as_uuid())
+        .execute(tx.conn())
+        .await
+        .expect("set job pending");
+    tx.commit().await.expect("commit");
+    id
 }

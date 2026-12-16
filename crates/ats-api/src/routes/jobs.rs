@@ -1,7 +1,7 @@
 //! Job drafts (job requisitions spec §7.1): create, list, read, and edit the jobs of one business
 //! unit, and replace a draft's openings. A job is created as a `draft`; its content and openings
 //! change only while it is one (`409 job-state-conflict` otherwise). Submission, approval, and
-//! the other transitions come with S3.
+//! the other transitions are in [`crate::routes::job_workflow`].
 //!
 //! Every route runs under `/v1/business-units/{business_unit_id}/jobs/…` through
 //! [`BusinessUnitScope`]: a unit of another organization is `404`, a unit the caller may not read
@@ -25,12 +25,13 @@ use ats_core::jobs::drafts::{
 };
 use ats_core::jobs::guardrail::{ComplianceReport, Finding, JobGuardrail};
 use ats_core::jobs::{
-    DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus, SalaryPeriod,
-    WorkplaceType,
+    ApprovalDecision, DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus,
+    SalaryPeriod, WorkplaceType,
 };
 use ats_core::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
+use ats_core::repo::job_workflow::JobApproval;
 use ats_core::repo::jobs::{Job, Opening};
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
@@ -90,6 +91,15 @@ api_enum! {
         Open = "open",
         Closed = "closed",
         Filled = "filled",
+    }
+}
+
+api_enum! {
+    /// How a submission ended: `approved`, `rejected`, or `withdrawn`.
+    ApprovalDecisionName <=> ApprovalDecision {
+        Approved = "approved",
+        Rejected = "rejected",
+        Withdrawn = "withdrawn",
     }
 }
 
@@ -767,24 +777,24 @@ async fn add_openings(
 }
 
 /// A path ID that is not a UUID names no job: `404`.
-fn job_id(raw: &str) -> Result<JobId, ApiError> {
+pub(crate) fn job_id(raw: &str) -> Result<JobId, ApiError> {
     Uuid::parse_str(raw)
         .map(JobId::from_uuid)
         .map_err(|_| ApiError::NotFound)
 }
 
-fn created_by(ctx: &AuthContext) -> CreatedBy {
+pub(crate) fn created_by(ctx: &AuthContext) -> CreatedBy {
     ctx.created_by()
 }
 
-fn actor(ctx: &AuthContext) -> Actor {
+pub(crate) fn actor(ctx: &AuthContext) -> Actor {
     ctx.actor()
 }
 
 /// Before a change locks job `id`: the job is in the unit (`404` otherwise, like a job that does
 /// not exist) and the caller has `jobs.manage` there (`403`). A caller who may not change the job
 /// is refused without waiting for its row lock.
-async fn require_manage(
+pub(crate) async fn require_manage(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     id: JobId,
@@ -807,7 +817,7 @@ fn require_draft(job: &Job) -> Result<(), ApiError> {
     }
 }
 
-fn created_by_body(created_by: CreatedBy) -> CreatedByBody {
+pub(crate) fn created_by_body(created_by: CreatedBy) -> CreatedByBody {
     match created_by {
         CreatedBy::User(id) => CreatedByBody {
             kind: PrincipalKind::User,
@@ -844,7 +854,7 @@ fn headcount(openings: &[Opening]) -> HeadcountBody {
 }
 
 /// The response for `job` with its `openings`.
-fn body(job: Job, openings: &[Opening]) -> JobBody {
+pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>) -> JobBody {
     let compliance = JobGuardrail::check(&job.content).into();
     let JobContent {
         title,
@@ -916,7 +926,11 @@ fn body(job: Job, openings: &[Opening]) -> JobBody {
         autopilot_mode: autopilot_mode.as_str().to_owned(),
         openings: openings.iter().map(opening_body).collect(),
         headcount: headcount(openings),
-        pending_approval: None,
+        pending_approval: pending.map(|approval| PendingApprovalBody {
+            id: approval.id.as_uuid(),
+            submitted_by: created_by_body(approval.submitted_by),
+            submitted_at: approval.submitted_at.to_string(),
+        }),
         created_by: created_by_body(job.created_by),
         created_at: job.created_at.to_string(),
         updated_at: job.updated_at.to_string(),
@@ -928,13 +942,15 @@ fn body(job: Job, openings: &[Opening]) -> JobBody {
 }
 
 /// `job` with its openings, read in `tx`.
-async fn with_openings(
+pub(crate) async fn with_openings(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     job: Job,
 ) -> Result<JobBody, ApiError> {
-    let openings = repo::jobs::openings(tx, scope.business_unit.id, &[job.id]).await?;
-    Ok(body(job, &openings))
+    let unit = scope.business_unit.id;
+    let openings = repo::jobs::openings(tx, unit, &[job.id]).await?;
+    let pending = repo::job_workflow::pending_of(tx, unit, &[job.id]).await?;
+    Ok(body(job, &openings, pending.first()))
 }
 
 /// Create a draft job.
@@ -1103,6 +1119,7 @@ pub async fn list_jobs(
     found.truncate(limit as usize);
     let ids: Vec<JobId> = found.iter().map(|job| job.id).collect();
     let openings = repo::jobs::openings(&mut tx, unit, &ids).await?;
+    let pending = repo::job_workflow::pending_of(&mut tx, unit, &ids).await?;
     tx.commit().await?;
     let next_cursor = found
         .last()
@@ -1117,7 +1134,8 @@ pub async fn list_jobs(
             .into_iter()
             .map(|job| {
                 let openings = by_job.remove(&job.id).unwrap_or_default();
-                body(job, &openings)
+                let pending = pending.iter().find(|approval| approval.job_id == job.id);
+                body(job, &openings, pending)
             })
             .collect(),
         next_cursor,
