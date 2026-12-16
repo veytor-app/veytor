@@ -218,6 +218,22 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Suspected spam cluster**: a group of applications linked by near-duplicate resumes or bursts, waiting for a person's review.
 - **Spam review**: a person's one decision on a cluster: reject the selected members as spam through the bulk move, or dismiss it as not spam.
 
+## MCP server and webhooks
+
+- **MCP (Model Context Protocol)**: the open protocol external AI agents use to call tools. Veytor serves it at `/mcp` over Streamable HTTP with JSON-RPC 2.0.
+- **MCP key**: a personal API key with the single scope `mcp:invoke`, accepted only on `/mcp`, that acts as the user who created it with that user's current permissions. Expires within 90 days, and stops when the user recovers the account with a password change or reset.
+- **Organization key**: an API key with a grant (ATS-001), as opposed to an MCP key.
+- **Tool**: one operation an MCP client can call (`tools/call`), mirroring one REST operation.
+- **Tool error**: a failed tool call reported as a result with `isError: true` and the operation's Problem Details, as opposed to a JSON-RPC error.
+- **MCP playground**: the settings page section that runs tools through `/mcp` with the signed-in person's session.
+- **Candidate dossier**: what `ats_get_candidate_dossier` returns: the candidate's record, their applications in the unit, and their shortlist dossiers, each as its REST read returns it.
+- **Human gate**: a decision only a person may make: approving a job, deciding a shortlist finalist, or approving an offer.
+- **Gate decision proposal**: a decision an MCP tool records for a person, which changes nothing until that person confirms it in Veytor with their own session. Expires after 1 hour.
+- **Webhook endpoint**: an organization's HTTPS URL that receives signed gate events.
+- **Webhook event**: one gate occurrence sent to endpoints, with IDs only.
+- **Webhook delivery**: one event's sending to one endpoint, with up to 8 attempts.
+- **Webhook signature**: `X-Veytor-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the endpoint's secret.
+
 ## Messaging and screening
 
 - **Messaging channel**: a way to exchange messages with a candidate outside Veytor: WhatsApp, SMS, or email with an answer page.
