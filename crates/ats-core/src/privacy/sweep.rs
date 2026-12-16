@@ -42,7 +42,8 @@ pub struct SweepReport {
     pub retention_anonymized: u64,
     /// Deletion jobs enqueued again for erasure outbox rows written and due more than a day ago.
     pub deletions_enqueued: u64,
-    /// Candidates whose erasure failed and that this run left due for the next one.
+    /// Erasure skips: failures that this run left due for the next one (a candidate failing in both
+    /// the scheduled and the retention step counts twice).
     pub skipped_candidates: u64,
 }
 
@@ -278,9 +279,10 @@ async fn erase_batches(
         }
         if let Some((candidate_id, error)) = failed {
             // The failed statement poisons the transaction: roll the whole batch back, leave the
-            // candidate due, and run the batch again without it. Only the error class and IDs are
-            // logged; the error text can carry personal data.
-            drop(tx);
+            // candidate due, and run the batch again without it. The rollback is awaited, so the
+            // batch's row locks are released before the retry's `SKIP LOCKED` selection runs.
+            // Only the error class and IDs are logged; the error text can carry personal data.
+            tx.rollback().await?;
             tracing::warn!(
                 organization_id = %scope.organization_id().as_uuid(),
                 candidate_id = %candidate_id.as_uuid(),
