@@ -16,7 +16,8 @@
 //!
 //! **Active** means: the latest ledger row of the (candidate, purpose) pair is a grant, it has not
 //! expired on the caller's clock, its notice version is at least the effective profile's minimum,
-//! and the candidate is not anonymized. The guard locks the candidate's row `FOR SHARE` first
+//! the candidate is not anonymized, and no erasure of theirs is `scheduled` behind a legal hold
+//! (spec §7.6). The guard locks the candidate's row `FOR SHARE` first
 //! (ADR 0004 §1): consent writers and erasure take it `FOR UPDATE`, so a withdrawal waits for a
 //! commit that holds a proof, and the commit waits for a withdrawal in flight.
 
@@ -167,6 +168,11 @@ pub async fn require_active_consent(
         .ok_or(ConsentError::NotFound)?;
     if locked.anonymized {
         return Err(ConsentError::CandidateAnonymized);
+    }
+    // Under a legal hold the erasure waits, and no AI processing happens meanwhile (spec §7.6):
+    // a scheduled erasure counts as no consent, whatever the ledger says.
+    if repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await? {
+        return Err(ConsentError::NoActiveConsent { purpose });
     }
     let unit_row = repo::business_units::get(tx, unit)
         .await?

@@ -1,4 +1,4 @@
-//! The Enterprise binary `talvoro-ee` (ADR 0003 §5, Board decision 2b): the same commands and
+//! The Enterprise binary `veytor-ee` (ADR 0003 §5, Board decision 2b): the same commands and
 //! the same single OpenAPI contract as `ats-api`, with the Enterprise edition in `Me`.
 #![cfg(feature = "enterprise")]
 
@@ -15,15 +15,15 @@ use axum::http::Request;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-const ORIGIN: &str = "https://ats.talvoro.test";
+const ORIGIN: &str = "https://ats.veytor.test";
 
 #[test]
 fn the_enterprise_binary_serves_the_one_openapi_document() {
-    let output = Command::new(env!("CARGO_BIN_EXE_talvoro-ee"))
+    let output = Command::new(env!("CARGO_BIN_EXE_veytor-ee"))
         .env_clear()
         .arg("openapi")
         .output()
-        .expect("run talvoro-ee openapi");
+        .expect("run veytor-ee openapi");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -33,15 +33,15 @@ fn the_enterprise_binary_serves_the_one_openapi_document() {
 
 #[test]
 fn the_enterprise_binary_has_the_same_commands() {
-    let output = Command::new(env!("CARGO_BIN_EXE_talvoro-ee"))
+    let output = Command::new(env!("CARGO_BIN_EXE_veytor-ee"))
         .env_clear()
         .arg("no-such-command")
         .output()
-        .expect("run talvoro-ee");
+        .expect("run veytor-ee");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("usage: talvoro-ee [serve | migrate | openapi | bootstrap"),
+        stderr.contains("usage: veytor-ee [serve | migrate | openapi | bootstrap"),
         "{stderr}"
     );
 }

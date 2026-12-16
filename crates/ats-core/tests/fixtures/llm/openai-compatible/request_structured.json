@@ -13,7 +13,7 @@
   "model": "test-model",
   "response_format": {
     "json_schema": {
-      "name": "talvoro_response",
+      "name": "veytor_response",
       "schema": {
         "additionalProperties": false,
         "properties": {

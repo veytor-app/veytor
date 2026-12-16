@@ -10,6 +10,7 @@
 //! types that carry them never show them in their `Debug` output, so neither a log line nor a
 //! panic message can (spec §4).
 
+pub mod architect;
 pub mod drafts;
 pub mod guardrail;
 #[cfg(feature = "test-support")]

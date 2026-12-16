@@ -5,25 +5,27 @@
 //! not there), then the permission is checked (`403`), so a unit of another organization is
 //! indistinguishable from one that does not exist (spec §4, ADR 0003 §1).
 
-use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
+use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole, OrgPermission};
 use ats_core::business_units::{self, BrandingConfig, BusinessUnitDraft};
 use ats_core::candidates;
 use ats_core::country_packs::DistanceUnit;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::business_units::{BusinessUnit, WriteError};
-use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, BusinessUnitScope};
+use crate::auth::{AuthContext, BusinessUnitScope, Principal};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
-use crate::routes::auth::DistanceUnitName;
+use crate::request_id::RequestId;
+use crate::routes::auth::{DistanceUnitName, trace_id};
 use crate::routes::masking::PersonMasker;
 use crate::routes::patch::present;
 
@@ -84,6 +86,9 @@ pub struct BusinessUnitBody {
     /// The address notices show as the controller's privacy contact, or `null`: notices then
     /// point to the privacy portal's review request.
     pub privacy_contact_email: Option<String>,
+    /// The unit's retention after a candidate's last activity, in days, or `null` for the
+    /// Country Pack default. Each candidate's effective bounds and legal hold still apply.
+    pub retention_days: Option<u32>,
     pub archived: bool,
     #[schema(format = "date-time")]
     pub archived_at: Option<String>,
@@ -158,6 +163,13 @@ pub struct UpdateBusinessUnit {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub privacy_contact_email: Option<Option<String>>,
+    /// The unit's retention after a candidate's last activity, in days, inside the retention
+    /// bounds of the unit's Country Pack (`422 retention_days.out_of_range` outside them).
+    /// `null` returns to the pack default. A change recomputes the retention date of the unit's
+    /// candidates and is recorded as `business_unit.retention_changed`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub retention_days: Option<Option<u32>>,
 }
 
 /// Query parameters of the list.
@@ -195,6 +207,7 @@ fn body(unit: BusinessUnit) -> BusinessUnitBody {
         is_external_client: unit.is_external_client,
         branding_config: unit.branding_config.into(),
         privacy_contact_email: unit.privacy_contact_email,
+        retention_days: unit.retention_days,
         archived_at: unit.archived_at.map(|at| at.to_string()),
         created_at: unit.created_at.to_string(),
     }
@@ -230,6 +243,19 @@ async fn managed_unit(
     let unit = repo::business_units::get(tx, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // A business unit key naming another unit of its organization gets `404` before
+    // `business_units.manage` is checked (§7.2, item 15); on its own unit the
+    // permission check below answers `403` and changes nothing.
+    if let Principal::ApiKey {
+        grant: ApiKeyGrant::BusinessUnit {
+            business_unit_id, ..
+        },
+        ..
+    } = ctx.principal
+        && business_unit_id != unit.id
+    {
+        return Err(ApiError::NotFound);
+    }
     ctx.require(OrgPermission::BusinessUnitsManage)?;
     Ok(unit)
 }
@@ -301,6 +327,7 @@ pub async fn create_business_unit(
         is_external_client: request.is_external_client.unwrap_or(false),
         branding_config: request.branding_config.unwrap_or_default().into(),
         privacy_contact_email: None,
+        retention_days: None,
     })?;
     let mut tx = ctx.tenant_tx().await?;
     let unit =
@@ -335,7 +362,9 @@ pub async fn get_business_unit(scope: BusinessUnitScope) -> Json<BusinessUnitBod
 /// Update a business unit.
 ///
 /// Needs `business_units.manage`. Any field may change; missing fields keep their values. A
-/// country change recomputes the retention date of the unit's candidates.
+/// change of the country or of `retention_days` recomputes the retention date of the unit's
+/// candidates; a change of `retention_days` writes `business_unit.retention_changed` to the
+/// compliance audit trail.
 #[utoipa::path(
     patch,
     path = "/v1/business-units/{business_unit_id}",
@@ -349,10 +378,12 @@ pub async fn get_business_unit(scope: BusinessUnitScope) -> Json<BusinessUnitBod
         (status = 403, description = "Forbidden: the role lacks `business_units.manage`; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: another active business unit has this name, or `is_external_client` becomes `false` while the unit has `client_reviewer` members.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed, with the codes of `createBusinessUnit` and `privacy_contact_email.invalid`. A country change re-validates the stored tax ID.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed, with the codes of `createBusinessUnit`, `privacy_contact_email.invalid`, and `retention_days.out_of_range` (outside the retention bounds of the unit's Country Pack). A country change re-validates the stored tax ID and the stored retention setting.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_business_unit(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
     ctx: AuthContext,
     Path(raw_id): Path<String>,
     ApiJson(request): ApiJson<UpdateBusinessUnit>,
@@ -368,6 +399,7 @@ pub async fn update_business_unit(
         .await?
         .ok_or(ApiError::NotFound)?;
     let previous_country = current.country_code.clone();
+    let previous_days = current.retention_days;
     let is_external_client = request
         .is_external_client
         .unwrap_or(current.is_external_client);
@@ -390,6 +422,7 @@ pub async fn update_business_unit(
         privacy_contact_email: request
             .privacy_contact_email
             .unwrap_or(current.privacy_contact_email),
+        retention_days: request.retention_days.unwrap_or(current.retention_days),
     })?;
     if current.is_external_client
         && !is_external_client
@@ -409,15 +442,33 @@ pub async fn update_business_unit(
         .await
         .map_err(write_error)?
         .ok_or(ApiError::NotFound)?;
-    if unit.country_code != previous_country {
-        // The unit's country selects its candidates' privacy profile (consent and privacy spec
-        // §6.3): their retention dates follow it.
-        repo::candidates::recompute_retention(
+    if unit.country_code != previous_country || unit.retention_days != previous_days {
+        // The unit's country selects its candidates' privacy profile and its retention setting
+        // their retention (consent and privacy spec §6.3, §6.4): their retention dates follow.
+        let recomputed = repo::candidates::recompute_retention(
             &mut tx,
             unit.id,
-            candidates::retention_days_for(valid.country),
+            candidates::retention_days_for(valid.country, valid.retention_days),
         )
         .await?;
+        if unit.retention_days != previous_days {
+            repo::audit_logs::append(
+                &mut tx,
+                &NewAuditEntry {
+                    business_unit_id: Some(unit.id),
+                    actor: ctx.actor(),
+                    subject: Subject::BusinessUnit(unit.id),
+                    event: AuditEvent::BusinessUnitRetentionChanged {
+                        previous_days,
+                        retention_days: unit.retention_days,
+                        candidates: recomputed,
+                    },
+                    trace_id: TraceId::parse(trace_id(&request_id)),
+                    occurred_at: state.clock.now(),
+                },
+            )
+            .await?;
+        }
     }
     tx.commit().await?;
     Ok(Json(body(unit)))

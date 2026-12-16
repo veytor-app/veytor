@@ -1,4 +1,4 @@
-//! Talvoro Community Edition core domain crate (AGPL-3.0).
+//! Veytor Community Edition core domain crate (AGPL-3.0).
 
 pub mod ai;
 pub mod auth;
@@ -23,7 +23,7 @@ pub mod tenancy;
 pub mod testing;
 
 pub fn edition_name() -> &'static str {
-    "Talvoro Community Edition"
+    "Veytor Community Edition"
 }
 
 #[cfg(test)]
@@ -32,6 +32,6 @@ mod tests {
 
     #[test]
     fn returns_community_edition_name() {
-        assert_eq!(edition_name(), "Talvoro Community Edition");
+        assert_eq!(edition_name(), "Veytor Community Edition");
     }
 }

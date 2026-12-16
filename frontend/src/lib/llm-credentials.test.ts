@@ -16,6 +16,7 @@ import {
   removeLlmCredentials,
   saveLlmCredentials,
 } from "./llm-credentials";
+import { SESSION_QUERY_KEY, type Session, watchSessionIdentity } from "./session";
 
 function stored(overrides: Partial<LlmCredentials> = {}): LlmCredentials {
   return {
@@ -227,5 +228,25 @@ describe("the LLM credentials calls", () => {
     await removeLlmCredentials(queryClient, client);
     expect(calls[1]).toEqual({ method: "DELETE", url: "/v1/llm-credentials", init: undefined });
     expect(queryClient.getQueryData(LLM_CREDENTIALS_QUERY_KEY)).toBeNull();
+  });
+
+  it("discards a save that resolves after the signed-in identity changed", async () => {
+    const queryClient = new QueryClient();
+    const session = (organizationId: string): Session =>
+      ({ organization: { id: organizationId }, user: { id: "user" } }) as Session;
+    queryClient.setQueryData(SESSION_QUERY_KEY, session("org-a"));
+    const stop = watchSessionIdentity(queryClient);
+    let release: (value: LlmCredentials) => void = () => undefined;
+    const { client } = fakeClient(() => new Promise<LlmCredentials>((resolve) => (release = resolve)));
+
+    const pending = saveLlmCredentials(queryClient, { provider: "openai-compatible", model: "model-a" }, client);
+    queryClient.setQueryData(SESSION_QUERY_KEY, session("org-b"));
+    const organizationB = stored({ model: "model-b" });
+    queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, organizationB);
+    release(stored({ model: "model-a" }));
+
+    await expect(pending).resolves.toMatchObject({ model: "model-a" });
+    expect(queryClient.getQueryData(LLM_CREDENTIALS_QUERY_KEY)).toEqual(organizationB);
+    stop();
   });
 });

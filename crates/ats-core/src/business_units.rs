@@ -34,6 +34,9 @@ pub struct BusinessUnitDraft {
     pub branding_config: BrandingConfig,
     /// The controller's privacy contact shown in notices (consent and privacy spec §5.2).
     pub privacy_contact_email: Option<String>,
+    /// The unit's retention after last activity, in days (consent and privacy spec §5.2). `None`
+    /// is the Country Pack default.
+    pub retention_days: Option<u32>,
 }
 
 /// A validated unit, ready to store.
@@ -50,6 +53,8 @@ pub struct ValidBusinessUnit {
     pub branding_config: BrandingConfig,
     /// Trimmed and lowercased.
     pub privacy_contact_email: Option<String>,
+    /// Inside the retention bounds of the unit's Country Pack.
+    pub retention_days: Option<u32>,
 }
 
 /// One invalid field: a JSON Pointer into the request body, a stable code for the frontend, and
@@ -147,6 +152,16 @@ pub fn validate(draft: BusinessUnitDraft) -> Result<ValidBusinessUnit, Vec<Field
             valid
         }
     };
+    if let (Some(country), Some(days)) = (country, draft.retention_days) {
+        let bounds = CountryPackRegistry::privacy_profile(country).retention;
+        if !(bounds.min_days()..=bounds.max_days()).contains(&days) {
+            issues.push(FieldIssue {
+                pointer: "/retention_days",
+                code: "retention_days.out_of_range",
+                message: "Enter a number of days inside the retention bounds of the unit's country.",
+            });
+        }
+    }
     let tax_id = match (country, &draft.tax_id) {
         (Some(country), Some(input)) => match validate_tax_id(country, input) {
             Ok(normalized) => Some(normalized),
@@ -172,6 +187,7 @@ pub fn validate(draft: BusinessUnitDraft) -> Result<ValidBusinessUnit, Vec<Field
         is_external_client: draft.is_external_client,
         branding_config: draft.branding_config,
         privacy_contact_email,
+        retention_days: draft.retention_days,
     })
 }
 
@@ -218,7 +234,40 @@ mod tests {
             is_external_client: false,
             branding_config: BrandingConfig::default(),
             privacy_contact_email: None,
+            retention_days: None,
         }
+    }
+
+    #[test]
+    fn retention_days_must_lie_inside_the_country_pack_bounds() {
+        let with_days = |country: &str, days: u32| {
+            validate(BusinessUnitDraft {
+                retention_days: Some(days),
+                ..draft(country)
+            })
+        };
+        // `eu`: 30 to 730 days; `us`: 365 to 1095 days (consent and privacy spec §6.2).
+        for (country, days) in [("DE", 30), ("DE", 730), ("US", 365), ("US", 1095)] {
+            assert_eq!(with_days(country, days).unwrap().retention_days, Some(days));
+        }
+        for (country, days) in [
+            ("DE", 29),
+            ("DE", 731),
+            ("US", 364),
+            ("US", 1096),
+            ("BR", 0),
+        ] {
+            let issues = with_days(country, days).unwrap_err();
+            assert_eq!(
+                issues
+                    .iter()
+                    .map(|issue| (issue.pointer, issue.code))
+                    .collect::<Vec<_>>(),
+                [("/retention_days", "retention_days.out_of_range")],
+                "{country} {days}"
+            );
+        }
+        assert_eq!(validate(draft("DE")).unwrap().retention_days, None);
     }
 
     #[test]
@@ -290,6 +339,7 @@ mod tests {
                 accent_color: Some("#12345G".to_owned()),
             },
             privacy_contact_email: Some("not an address".to_owned()),
+            retention_days: None,
         })
         .unwrap_err();
         let codes: Vec<_> = issues.iter().map(|issue| issue.code).collect();

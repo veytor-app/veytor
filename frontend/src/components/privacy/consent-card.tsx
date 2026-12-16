@@ -12,6 +12,7 @@ import {
   type ConsentReceipt,
   decideConsent,
   endPortalSession,
+  isErasureScheduled,
   isNoticeChanged,
   isSignedOutOfPortal,
   PORTAL_ME_QUERY_KEY,
@@ -99,9 +100,13 @@ export function ConsentCard({
     if (!mutation.isError || isSignedOutOfPortal(mutation.error)) {
       return null;
     }
-    return isNoticeChanged(mutation.error)
-      ? { testId: `consent-notice-changed-${purpose}`, text: t("privacy.consents.noticeChanged") }
-      : { testId: `consent-error-${purpose}`, text: t("privacy.consents.failed") };
+    if (isNoticeChanged(mutation.error)) {
+      return { testId: `consent-notice-changed-${purpose}`, text: t("privacy.consents.noticeChanged") };
+    }
+    if (isErasureScheduled(mutation.error)) {
+      return { testId: `consent-erasure-scheduled-${purpose}`, text: t("privacy.consents.erasureScheduled") };
+    }
+    return { testId: `consent-error-${purpose}`, text: t("privacy.consents.failed") };
   })();
 
   return (

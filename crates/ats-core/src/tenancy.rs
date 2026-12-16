@@ -15,11 +15,23 @@
 //!   system-scope functions in `ats-core` (session lookup, sign-in lookup, bootstrap, cleanup) open
 //!   one.
 
+use std::time::Duration;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::OrganizationId;
+
+// Guarded operations read credentials again after acquiring the candidate lock. The
+// second statement must see transactions committed while the lock was unavailable.
+async fn begin_read_committed(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
 
 /// Proof that the holder authenticated as a principal of one organization. Only `ats-core`
 /// creates it.
@@ -52,11 +64,53 @@ pub struct TenantTx {
 impl TenantTx {
     /// Begins a transaction and binds it to the scope's organization for its whole lifetime.
     pub async fn begin(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        Self::bind_scope(pool.begin().await?, scope).await
+    }
+
+    pub(crate) async fn begin_read_committed(
+        pool: &PgPool,
+        scope: &TenantScope,
+    ) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_committed(pool).await?, scope).await
+    }
+
+    async fn bind_scope(
+        mut tx: Transaction<'static, Postgres>,
+        scope: &TenantScope,
+    ) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
             .bind(scope.organization_id.to_string())
             .execute(&mut *tx)
             .await?;
+        Ok(Self {
+            tx,
+            organization_id: scope.organization_id,
+            identity: Uuid::new_v4(),
+        })
+    }
+
+    /// Begins a guarded transaction (ADR 0007 §1): its first statement sets `READ COMMITTED`, so
+    /// a role or database default of `REPEATABLE READ` cannot give it a snapshot taken before
+    /// its locks, and `lock_timeout` bounds every lock wait before its first lock. A lock that is
+    /// not granted in time fails the statement with [`DbError::LockTimeout`]; dropping the
+    /// transaction then rolls it back and releases every lock it holds.
+    pub async fn begin_guarded(
+        pool: &PgPool,
+        scope: &TenantScope,
+        lock_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "SELECT set_config('talvoro.organization_id', $1, true), \
+                    set_config('lock_timeout', $2, true)",
+        )
+        .bind(scope.organization_id.to_string())
+        .bind(lock_timeout_setting(lock_timeout))
+        .execute(&mut *tx)
+        .await?;
         Ok(Self {
             tx,
             organization_id: scope.organization_id,
@@ -73,6 +127,10 @@ impl TenantTx {
         Ok(self.tx.commit().await?)
     }
 
+    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+        Ok(self.tx.rollback().await?)
+    }
+
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
         &mut self.tx
     }
@@ -81,6 +139,11 @@ impl TenantTx {
     pub(crate) fn identity(&self) -> Uuid {
         self.identity
     }
+}
+
+/// `lock_timeout` in whole milliseconds, at least one: PostgreSQL reads `0` as "no timeout".
+fn lock_timeout_setting(timeout: Duration) -> String {
+    format!("{}ms", timeout.as_millis().max(1))
 }
 
 /// A transaction that may cross tenants. Only named system-scope functions in `ats-core` open
@@ -92,7 +155,14 @@ pub(crate) struct SystemTx {
 
 impl SystemTx {
     pub(crate) async fn begin(pool: &PgPool) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        Self::bind_scope(pool.begin().await?).await
+    }
+
+    pub(crate) async fn begin_read_committed(pool: &PgPool) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_committed(pool).await?).await
+    }
+
+    async fn bind_scope(mut tx: Transaction<'static, Postgres>) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
             .execute(&mut *tx)
             .await?;
@@ -103,7 +173,23 @@ impl SystemTx {
         Ok(self.tx.commit().await?)
     }
 
+    pub(crate) async fn rollback(self) -> Result<(), DbError> {
+        Ok(self.tx.rollback().await?)
+    }
+
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
         &mut self.tx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lock_timeout_is_never_zero() {
+        assert_eq!(lock_timeout_setting(Duration::from_secs(2)), "2000ms");
+        assert_eq!(lock_timeout_setting(Duration::from_micros(10)), "1ms");
+        assert_eq!(lock_timeout_setting(Duration::ZERO), "1ms");
     }
 }

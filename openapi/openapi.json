@@ -110,7 +110,7 @@
             "type": "string"
           },
           "input_digest": {
-            "description": "Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.\nIt is not proof of what was sent, and chain verification never checks it.\ncomparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data.\nWhile the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.",
+            "description": "Input digest (comparison only): HMAC-SHA-256 of the canonical inputs under the entry's salt, 64 lowercase hex digits.\nIt is not proof of what was sent, and chain verification never checks it.\ncomparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data.\nWhile the salt exists, a copy of the claimed inputs can be compared with it; after erasure, nothing can.",
             "type": "string"
           },
           "llm_purpose": {
@@ -148,7 +148,7 @@
             "type": "string"
           },
           "request_id": {
-            "description": "The request ID of the request or job that made the call, when Talvoro generated it.",
+            "description": "The request ID of the request or job that made the call, when Veytor generated it.",
             "type": [
               "string",
               "null"
@@ -214,6 +214,149 @@
         ],
         "type": "object"
       },
+      "ApiKeyBody": {
+        "description": "An API key, without the key itself.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The user who created the key. The key keeps working when that user is deactivated.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "display_prefix": {
+            "description": "`tlv_<key_id>`: identifies the key and cannot authenticate.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "`null` for a key that does not expire.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "$ref": "#/components/schemas/ApiKeyGrantBody"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Recorded at most once per minute; `null` until the key is first used.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "`null` until the key is revoked.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "grant",
+          "created_by",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ApiKeyGrantBody": {
+        "description": "The grant recorded for an API key.",
+        "properties": {
+          "business_unit_id": {
+            "description": "The unit of a business unit role; absent or `null` for `admin`.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/ApiKeyRoleName"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "ApiKeyList": {
+        "description": "The organization's API keys.",
+        "properties": {
+          "api_keys": {
+            "description": "Newest first, revoked and expired keys included.",
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "api_keys"
+        ],
+        "type": "object"
+      },
+      "ApiKeyRoleName": {
+        "description": "The role recorded for an API key.",
+        "enum": [
+          "admin",
+          "recruiter",
+          "hiring_manager",
+          "interviewer",
+          "client_reviewer"
+        ],
+        "type": "string"
+      },
+      "ArchitectBody": {
+        "description": "The answer of the AI Job Architect operation (spec §7.7).",
+        "properties": {
+          "compliance": {
+            "$ref": "#/components/schemas/ComplianceBody",
+            "description": "The legal guardrail's findings on the proposal, as if it were the job's content."
+          },
+          "generation": {
+            "$ref": "#/components/schemas/GenerationBody"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ProposalBody"
+          }
+        },
+        "required": [
+          "proposal",
+          "compliance",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "ArchitectRequest": {
+        "additionalProperties": false,
+        "description": "A brief for the AI Job Architect: what the role is for, in the person's own words (spec\n§7.7). Staff free text: it never appears in logs, Problem Details, or `audit_logs` details.",
+        "properties": {
+          "brief": {
+            "description": "1 to 4,000 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brief"
+        ],
+        "type": "object"
+      },
       "AuditActor": {
         "description": "Who acted.",
         "properties": {
@@ -268,7 +411,7 @@
             "$ref": "#/components/schemas/AuditSubject"
           },
           "trace_id": {
-            "description": "The request ID of the request that caused it, when Talvoro generated it.",
+            "description": "The request ID of the request that caused it, when Veytor generated it.",
             "type": [
               "string",
               "null"
@@ -399,6 +542,15 @@
             "description": "The address notices show as the controller's privacy contact, or `null`: notices then\npoint to the privacy portal's review request.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "retention_days": {
+            "description": "The unit's retention after a candidate's last activity, in days, or `null` for the\nCountry Pack default. Each candidate's effective bounds and legal hold still apply.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -1062,6 +1214,63 @@
         ],
         "type": "object"
       },
+      "CreateApiKey": {
+        "additionalProperties": false,
+        "description": "A new API key.",
+        "properties": {
+          "expires_at": {
+            "description": "An RFC 3339 timestamp in the future; absent or `null` for a key that does not expire.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "$ref": "#/components/schemas/CreateApiKeyGrant"
+          },
+          "name": {
+            "description": "1 to 80 characters after trimming, unique among the organization's keys that are not\nrevoked.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "grant"
+        ],
+        "type": "object"
+      },
+      "CreateApiKeyGrant": {
+        "additionalProperties": false,
+        "description": "Organization-wide `admin` or one supported role in a business unit.",
+        "properties": {
+          "business_unit_id": {
+            "description": "The unit of a business unit role; absent or `null` for `admin`.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/CreateApiKeyRole"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "CreateApiKeyRole": {
+        "description": "The roles that either edition can issue to an API key.",
+        "enum": [
+          "admin",
+          "recruiter",
+          "hiring_manager",
+          "interviewer"
+        ],
+        "type": "string"
+      },
       "CreateBusinessUnit": {
         "additionalProperties": false,
         "description": "A new business unit.",
@@ -1371,6 +1580,23 @@
         ],
         "type": "object"
       },
+      "CreatedApiKey": {
+        "description": "A created API key and the full key, shown this once.",
+        "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/ApiKeyBody"
+          },
+          "key": {
+            "description": "`tlv_<key_id>_<secret>`, returned only in this response:\nit is never stored or shown again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "key"
+        ],
+        "type": "object"
+      },
       "CreatedByBody": {
         "description": "The principal that created a job.",
         "properties": {
@@ -1474,6 +1700,62 @@
         "enum": [
           "community",
           "enterprise"
+        ],
+        "type": "string"
+      },
+      "ErasureBody": {
+        "description": "The erasure receipt. Erasing again returns the same receipt.",
+        "properties": {
+          "erased_at": {
+            "description": "When the personal data was erased; absent while the erasure is scheduled.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "execute_after": {
+            "description": "When a scheduled erasure runs: the end of the legal hold. Absent otherwise.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "description": "The erasure request in the privacy request register.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ErasureStatusBody"
+          }
+        },
+        "required": [
+          "request_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ErasureRequest": {
+        "additionalProperties": false,
+        "description": "The confirmation every erasure needs: erasure cannot be undone.",
+        "properties": {
+          "confirm": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "ErasureStatusBody": {
+        "description": "Whether the erasure happened or waits for the end of a legal hold.",
+        "enum": [
+          "completed",
+          "scheduled"
         ],
         "type": "string"
       },
@@ -1827,6 +2109,33 @@
           "code",
           "legal_reference",
           "pointer"
+        ],
+        "type": "object"
+      },
+      "GenerationBody": {
+        "description": "How one AI Job Architect call was answered.",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "description": "The prompt version that produced the proposal.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "The provider kind name, such as `fake` or `openai-compatible`.",
+            "type": "string"
+          },
+          "usage_record_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "prompt_version",
+          "usage_record_id"
         ],
         "type": "object"
       },
@@ -2300,8 +2609,12 @@
         "type": "object"
       },
       "Me": {
-        "description": "The signed-in user, their organization, the business units they can read, and their\npermissions.",
+        "description": "The caller (the signed-in user, or the API key), their organization, the business units\nthey can read, and their permissions.",
         "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/MeApiKey",
+            "description": "The API key of a request authenticated with one; absent for a signed-in user."
+          },
           "business_units": {
             "items": {
               "$ref": "#/components/schemas/MeBusinessUnit"
@@ -2318,15 +2631,48 @@
             "$ref": "#/components/schemas/MePermissions"
           },
           "user": {
-            "$ref": "#/components/schemas/MeUser"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MeUser",
+                "description": "The signed-in user; `null` for a request authenticated by an API key (§7.3)."
+              }
+            ]
           }
         },
         "required": [
           "edition",
-          "user",
           "organization",
           "business_units",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "MeApiKey": {
+        "description": "The API key a request authenticated with.",
+        "properties": {
+          "display_prefix": {
+            "description": "`tlv_<key_id>`: identifies the key and cannot authenticate.",
+            "type": "string"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/ApiKeyGrantBody"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_prefix",
+          "grant"
         ],
         "type": "object"
       },
@@ -3291,6 +3637,41 @@
         ],
         "type": "object"
       },
+      "ProposalBody": {
+        "description": "A job proposal drafted by the AI Job Architect. IDs are assigned by the server; the weights\nsum to exactly 100. Nothing is stored until a person applies it with `PATCH`.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionBody"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Plain text, never HTML.",
+            "type": "string"
+          },
+          "knockout_questions": {
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionBody"
+            },
+            "type": "array"
+          },
+          "scorecard_template": {
+            "$ref": "#/components/schemas/ScorecardTemplateBody"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "criteria",
+          "knockout_questions",
+          "scorecard_template"
+        ],
+        "type": "object"
+      },
       "PurposeBody": {
         "description": "A consent purpose.",
         "enum": [
@@ -3918,6 +4299,15 @@
               "null"
             ]
           },
+          "retention_days": {
+            "description": "The unit's retention after a candidate's last activity, in days, inside the retention\nbounds of the unit's Country Pack (`422 retention_days.out_of_range` outside them).\n`null` returns to the pack default. A change recomputes the retention date of the unit's\ncandidates and is recorded as `business_unit.retention_changed`.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "tax_id": {
             "description": "`null` removes the tax ID.",
             "type": [
@@ -4193,12 +4583,12 @@
     }
   },
   "info": {
-    "description": "The Talvoro HTTP API. Every error response is RFC 7807 Problem Details (`application/problem+json`).",
+    "description": "The Veytor HTTP API. Every error response is RFC 7807 Problem Details (`application/problem+json`).",
     "license": {
       "identifier": "AGPL-3.0-only",
       "name": "AGPL-3.0-only"
     },
-    "title": "Talvoro API",
+    "title": "Veytor API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
@@ -4483,6 +4873,255 @@
         "summary": "Verify the AI audit chain.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/api-keys": {
+      "get": {
+        "description": "Every key of the organization, newest first, revoked and expired ones included. Never the key\nitself: the display prefix `tlv_<key_id>` identifies it. Needs `api_keys.manage`.",
+        "operationId": "listApiKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            },
+            "description": "The organization's keys, without their secrets."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List API keys.",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "post": {
+        "description": "Returns the full key `tlv_<key_id>_<secret>` in this response only. Its grant is\norganization-wide `admin`, or `recruiter`, `hiring_manager`, or `interviewer` in one business\nunit. Both editions accept the same roles. Needs `api_keys.manage`, which keys never hold.",
+        "operationId": "createApiKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Created. The only response that carries the full key."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the grant's business unit is not in the caller's organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: a key that is not revoked already has this name."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `name.invalid_length`, `name.control_characters`, `grant.business_unit_id.not_allowed`, `grant.business_unit_id.required`, `grant.archived_unit`, `expires_at.invalid`, `expires_at.in_past`; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create an API key.",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/{api_key_id}": {
+      "delete": {
+        "description": "Idempotent: revoking a\nrevoked key changes nothing and still answers `204`. Needs `api_keys.manage`.",
+        "operationId": "revokeApiKey",
+        "parameters": [
+          {
+            "description": "The key's ID (not its key ID).",
+            "in": "path",
+            "name": "api_key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked, now or before."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no live user session."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `api_keys.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no key with this ID in the caller's organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A database lock wait timed out. Retry the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke an API key.",
+        "tags": [
+          "api-keys"
         ]
       }
     },
@@ -4780,7 +5419,7 @@
                 }
               }
             },
-            "description": "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause."
+            "description": "Invalid Credentials: the organization, email, or password is incorrect, or the user is deactivated. One body for every cause. Or Unauthenticated: the request carries an `Authorization` header, so it sets no session."
           },
           "403": {
             "content": {
@@ -4854,6 +5493,16 @@
                 }
               }
             }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header. A request with an API key never ends or clears a session."
           },
           "403": {
             "content": {
@@ -5109,7 +5758,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `business_units.manage`. Any field may change; missing fields keep their values. A\ncountry change recomputes the retention date of the unit's candidates.",
+        "description": "Needs `business_units.manage`. Any field may change; missing fields keep their values. A\nchange of the country or of `retention_days` recomputes the retention date of the unit's\ncandidates; a change of `retention_days` writes `business_unit.retention_changed` to the\ncompliance audit trail.",
         "operationId": "updateBusinessUnit",
         "parameters": [
           {
@@ -5192,7 +5841,7 @@
                 }
               }
             },
-            "description": "Validation Failed, with the codes of `createBusinessUnit` and `privacy_contact_email.invalid`. A country change re-validates the stored tax ID."
+            "description": "Validation Failed, with the codes of `createBusinessUnit`, `privacy_contact_email.invalid`, and `retention_days.out_of_range` (outside the retention bounds of the unit's Country Pack). A country change re-validates the stored tax ID and the stored retention setting."
           },
           "500": {
             "content": {
@@ -5717,6 +6366,120 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
+      "post": {
+        "description": "Needs `privacy.manage`, which only owner and admin users hold: no API key can erase. Without\na legal hold, the candidate's personal data is erased at once (`completed`); under one, every\nconsent is withdrawn at once and the erasure is `scheduled` for the end of the hold. Erasing\nagain returns the same receipt. The candidate row stays, without personal data, so counts do\nnot change.",
+        "operationId": "eraseCandidate",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureBody"
+                }
+              }
+            },
+            "description": "The erasure receipt."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `privacy.manage` (every API key does); or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit or candidate in the caller's organization."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized: the candidate's personal data was erased without an erasure request."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Erase a candidate's personal data.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export": {
       "post": {
         "operationId": "exportCandidate",
@@ -6215,6 +6978,150 @@
           }
         },
         "summary": "Update a draft job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit, and the job must be a `draft`. The brief and the job's\nfields go to the LLM gateway as delimited untrusted input; the proposal comes back in the\njob's language with normalized weights and its guardrail report. Nothing is stored on the\njob. Every call the gateway was reached for writes one `job.ai_draft_generated` audit row\nwithout the brief or proposal text (ADR 0005 §3).",
+        "operationId": "architectJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchitectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchitectBody"
+                }
+              }
+            },
+            "description": "The drafted proposal, its guardrail report, and the generation record. Nothing is stored on the job."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "AI Not Configured: the organization has no usable LLM configuration; or Job State Conflict: the job is not a draft. `detail` names which."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large: the rendered prompt exceeds the configured input limit."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `brief.invalid_length`; or the brief is missing, unknown members are present, or a field has the wrong type."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited or Budget Exhausted: the gateway's rate limit or token budget is reached. `Retry-After` says when to retry."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt."
+          }
+        },
+        "summary": "Drafts a job proposal with the AI Job Architect.",
         "tags": [
           "jobs"
         ]
@@ -7153,6 +8060,16 @@
             },
             "description": "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -7631,7 +8548,7 @@
                 }
               }
             },
-            "description": "The signed-in user."
+            "description": "The signed-in user, or the API key."
           },
           "401": {
             "content": {
@@ -7641,7 +8558,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired, ended, or was revoked."
           },
           "500": {
             "content": {
@@ -7696,7 +8613,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the request is authenticated by an API key, which never changes its creator's password; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "422": {
             "content": {
@@ -7923,6 +8840,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
         "summary": "A consent receipt.",
@@ -7933,7 +8860,7 @@
     },
     "/v1/portal/consents/{purpose}": {
       "put": {
-        "description": "`grant` records the purpose's notice the candidate saw, which must be the current one\n(`409 notice-changed` otherwise); a `talent_pool` grant expires after the pack's talent pool\nvalidity. Granting a purpose that is already active under the same notice changes nothing and\nreturns the existing receipt. `withdraw` takes effect at once; withdrawing a purpose that is\nnot active changes nothing. Only the candidate can do this: no staff route writes consent.\nThe request must carry `Origin` equal to the public origin.",
+        "description": "`grant` records the purpose's notice the candidate saw, which must be the current one\n(`409 notice-changed` otherwise); a `talent_pool` grant expires after the pack's talent pool\nvalidity. Granting a purpose that is already active under the same notice changes nothing and\nreturns the existing receipt. `withdraw` takes effect at once; withdrawing a purpose that is\nnot active changes nothing. While the candidate's erasure is scheduled behind a legal hold, a\ngrant is refused (`409 erasure-scheduled`) and a withdrawal still works. Only the candidate\ncan do this: no staff route writes consent. The request must carry `Origin` equal to the\npublic origin.",
         "operationId": "putPortalConsent",
         "parameters": [
           {
@@ -8005,7 +8932,7 @@
                 }
               }
             },
-            "description": "Notice Changed: the grant names a notice version or hash that is not the current one."
+            "description": "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
           },
           "410": {
             "content": {
@@ -8036,9 +8963,101 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
         "summary": "Grant or withdraw consent.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/erasure": {
+      "post": {
+        "description": "Needs a portal session opened in the last 15 minutes (`403 recent-sign-in-required`\notherwise) and `Origin` equal to the public origin. Without a legal hold, the candidate's\npersonal data is erased at once and the receipt says `completed`; the portal session ends with\nit. Under a legal hold (the US one-year record hold), every consent is withdrawn at once and\nthe erasure is `scheduled` for the end of the hold. Erasing again returns the same receipt.",
+        "operationId": "erasePortalCandidate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureBody"
+                }
+              }
+            },
+            "description": "The erasure receipt."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the erasure may have been recorded. Do not resubmit blindly: retry once; `401` then means the erasure was recorded (the candidate is anonymized and the session ended) or the session expired, and a repeated request never records a second erasure or audit entry."
+          }
+        },
+        "summary": "Erase the signed-in candidate's personal data.",
         "tags": [
           "portal"
         ]
@@ -8095,6 +9114,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
         "summary": "Download the signed-in candidate's own data as JSON.",
@@ -8180,6 +9209,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: too many portal requests are in progress. Nothing was done; retry the request later. The answer does not depend on the account."
           }
         },
         "summary": "Request a privacy portal link.",
@@ -8222,6 +9261,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
         "summary": "The signed-in candidate's privacy overview.",
@@ -8232,7 +9281,23 @@
     },
     "/v1/portal/requests": {
       "post": {
+        "description": "The `Idempotency-Key` header (a UUID, new for each submission) makes a retry safe: a request\nis stored once per key, with one audit entry, however many times it is sent.",
         "operationId": "createPortalPrivacyRequest",
+        "parameters": [
+          {
+            "description": "A UUID that is new for each submission and reused on every retry of it. The request is stored once per key; a replay answers `200` with it.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8244,6 +9309,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestEntry"
+                }
+              }
+            },
+            "description": "A replay: a request with this `Idempotency-Key` already exists for the candidate, and this is it. Nothing new was stored and no audit entry was written."
+          },
           "201": {
             "content": {
               "application/json": {
@@ -8284,6 +9359,16 @@
             },
             "description": "The evaluation does not belong to this candidate."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: the `Idempotency-Key` was already used for a different request."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -8292,7 +9377,7 @@
                 }
               }
             },
-            "description": "The request is invalid."
+            "description": "The request is invalid, or the `Idempotency-Key` header is not a UUID."
           },
           "500": {
             "content": {
@@ -8303,6 +9388,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request with the same `Idempotency-Key`. For `outcome-unknown` the connection was lost while saving: the request may exist. Retry with the same `Idempotency-Key`; it stores the request once and answers `200` with it when the first attempt had committed."
           }
         },
         "summary": "Open a request for human review or to dispute candidate data.",
@@ -8366,6 +9461,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
           }
         },
         "summary": "Read one of the signed-in candidate's own privacy requests.",
@@ -8466,6 +9571,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No cookie is set. For urn:talvoro:problem:service-unavailable, the database confirmed a rollback: retry with the same link. For urn:talvoro:problem:portal-link-consumed, the link is spent or may be (the commit outcome is unknown, or sign-in could not finish after it): request a new link."
           }
         },
         "summary": "Open a privacy portal session with a link.",
@@ -8509,6 +9624,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the session could not be checked in time: the candidate's record stayed locked by another change, or too many portal requests are in progress. The session and the cookie are kept; retry the request."
           }
         },
         "summary": "Sign out of the privacy portal.",
@@ -9142,6 +10267,10 @@
     {
       "description": "The built-in roles and the role matrix.",
       "name": "roles"
+    },
+    {
+      "description": "Management of an organization's API keys.",
+      "name": "api-keys"
     },
     {
       "description": "Invitations, users, roles, and business unit memberships.",

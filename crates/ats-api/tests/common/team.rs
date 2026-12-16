@@ -29,7 +29,7 @@ pub struct MailpitSender {
 impl MailpitSender {
     pub fn new() -> Arc<Self> {
         let mailpit = Mailpit::from_env();
-        let from = Mailbox::with_name("no-reply@talvoro.test", "Talvoro").unwrap();
+        let from = Mailbox::with_name("no-reply@veytor.test", "Veytor").unwrap();
         Arc::new(Self {
             inner: SmtpSender::new(&mailpit.smtp_settings(), from).unwrap(),
             mailpit,

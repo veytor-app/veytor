@@ -10,6 +10,8 @@
 //!   notice writes nothing and returns the existing grant.
 //! - **Withdraw** takes effect at once. Withdrawing a purpose that is not active writes nothing.
 //!   The withdrawal records the notice of the grant it ends, and is never refused for a notice.
+//! - While the candidate's erasure is `scheduled` behind a legal hold, a grant is
+//!   [`ConsentError::ErasureScheduled`]: no AI processing happens during the hold (spec §7.6).
 
 use jiff::Timestamp;
 
@@ -52,6 +54,10 @@ pub enum ConsentError {
     /// The grant names a notice version or hash that is not the current one.
     #[error("the notice changed")]
     NoticeChanged,
+    /// A grant while the candidate's erasure is `scheduled` behind a legal hold (spec §7.6). A
+    /// withdrawal is never refused for it.
+    #[error("the candidate's erasure is scheduled")]
+    ErasureScheduled,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -84,6 +90,16 @@ pub async fn decide(
         .ok_or(ConsentError::NotFound)?;
     if context.candidate.is_anonymized() {
         return Err(ConsentError::CandidateAnonymized);
+    }
+    if request.decision == Decision::Grant
+        && repo::privacy_requests::erasure_scheduled(
+            tx,
+            principal.business_unit_id,
+            principal.candidate_id,
+        )
+        .await?
+    {
+        return Err(ConsentError::ErasureScheduled);
     }
     let min_version = context.min_valid_version(purpose);
     let latest = repo::privacy_consents::latest(
@@ -160,7 +176,7 @@ pub async fn decide(
             purpose,
             consent_id: record.id,
             notice_version: record.notice.version,
-            portal_session_id: principal.session_id,
+            portal_session_id: Some(principal.session_id),
         },
     };
     repo::audit_logs::append(

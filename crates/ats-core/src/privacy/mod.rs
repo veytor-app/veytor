@@ -9,9 +9,12 @@
 //! - [`ai_inputs`]: reading candidate data for AI, under a proof.
 //! - [`ai_audit`]: the hash-chained AI audit log, its payloads, the commit of an AI result, and
 //!   chain verification (§5.4, §7.2, §7.7).
+//! - [`registry`]: the candidate data providers and the export (§7.5, §7.6).
+//! - [`erasure`]: right-to-erasure anonymization, with legal holds and the object outbox (§7.6).
+//! - [`sweep`] and [`jobs`]: the retention sweeper and the privacy jobs (§7.8).
 //!
 //! Neither table holds personal data: rows carry IDs, closed-set values, timestamps, hashes, and
-//! values Talvoro generates (a Message-ID, a request ID). The repository functions that read and
+//! values Veytor generates (a Message-ID, a request ID). The repository functions that read and
 //! write them are [`crate::repo::privacy_consents`] and [`crate::repo::audit_logs`].
 
 pub mod ai_audit;
@@ -19,6 +22,9 @@ pub mod ai_inputs;
 pub mod append_only;
 pub mod audit;
 pub mod consents;
+pub mod erasure;
 pub mod guard;
+pub mod jobs;
 pub mod registry;
 pub mod requests;
+pub mod sweep;

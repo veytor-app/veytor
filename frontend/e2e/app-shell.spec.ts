@@ -54,10 +54,7 @@ test.describe("App shell", () => {
     // AC-S1: the theme's mark, every Workspace link plus Settings, and the active link.
     const mark = page.getByTestId(appTheme === "dark" ? "sidebar-mark-dark-theme" : "sidebar-mark-light-theme");
     await expect(mark).toBeVisible();
-    await expect(mark).toHaveAttribute(
-      "src",
-      appTheme === "dark" ? "/talvoro-mark-light.svg" : "/talvoro-mark-dark.svg",
-    );
+    await expect(mark).toHaveAttribute("src", appTheme === "dark" ? "/veytor-mark-light.svg" : "/veytor-mark-dark.svg");
     await expect(
       page.getByTestId(appTheme === "dark" ? "sidebar-mark-light-theme" : "sidebar-mark-dark-theme"),
     ).toBeHidden();
@@ -239,7 +236,7 @@ test.describe("App shell", () => {
     }
     await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", "/og-image-1200x630.png");
 
-    for (const file of [...assets.map(([, name]) => name), "og-image-1200x630.png", "talvoro-mark-dark.svg"]) {
+    for (const file of [...assets.map(([, name]) => name), "og-image-1200x630.png", "veytor-mark-dark.svg"]) {
       const response = await page.request.get(`/${file}`);
       expect(response.ok()).toBe(true);
       expect(

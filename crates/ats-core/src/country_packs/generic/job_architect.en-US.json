@@ -1,0 +1,53 @@
+{
+  "title": "Senior Platform Engineer",
+  "description": "We are looking for a senior platform engineer to build and run the services our product teams ship on. You will own reliability work end to end: designing APIs, automating infrastructure, and helping teams observe and operate what they build.\n\nWhat you will do:\n- Design and build shared platform services in Rust and Kubernetes\n- Automate provisioning and incident response with infrastructure as code\n- Partner with product teams on observability, security, and release practices",
+  "criteria": [
+    {
+      "name": "Backend systems",
+      "description": "Designs and builds reliable backend services and APIs.",
+      "weight": 50,
+      "must_have": true
+    },
+    {
+      "name": "Cloud operations",
+      "description": "Operates cloud infrastructure, deployments, and on-call rotations.",
+      "weight": 30,
+      "must_have": true
+    },
+    {
+      "name": "Collaboration",
+      "description": "Works with product engineers and explains trade-offs clearly.",
+      "weight": 20,
+      "must_have": false
+    }
+  ],
+  "knockout_questions": [
+    {
+      "question": "Are you authorized to work in the United States?",
+      "disqualifying_answer": "no"
+    },
+    {
+      "question": "Can you attend the Denver office three days a week?",
+      "disqualifying_answer": "no"
+    }
+  ],
+  "scorecard_template": {
+    "attributes": [
+      {
+        "name": "System design",
+        "description": "Explains and evaluates a service design with the interviewers.",
+        "criterion_index": 0
+      },
+      {
+        "name": "On-call operations",
+        "description": "Walks through responding to a production incident.",
+        "criterion_index": 1
+      },
+      {
+        "name": "Communication",
+        "description": "Writes a clear incident update for a broad audience.",
+        "criterion_index": 2
+      }
+    ]
+  }
+}

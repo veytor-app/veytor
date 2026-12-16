@@ -2,7 +2,7 @@
 
 - **Status:** Draft (revision 1). Slices S1 to S5 are ready to file once this spec is merged. S1 builds on the guarded `TenantTx` of ADR 0007 §1 (ATS-001 S8a1) and on `applications` (ATS-004 S1); S2 on ATS-006 S3 (the match score and match settings), ATS-007 S3 (rediscovery suggestions), ATS-008 S1b and S4 (screening sessions and the email channel), and ATS-011 S2 (sending and scoring assessments); S3 on ATS-006 S4 (the quote verifier), ATS-008 S3 (audio answers and transcripts), and ATS-012 S3 (scheduling links); S5 on ATS-005 S1 (the career site theme). None of them is on `main` yet (§11.4). Every backend slice builds on the architecture decisions B1 to B7 (§11.2), which the CTO answers in an ADR before that slice's own code starts.
 - **Edition:** Community Edition (`AGPL-3.0-only`: `ats-core`, `ats-api`, `ats-workers`, `frontend/`) for the Autopilot loop, the dossiers, the calibration, and the Shortlist Room (S1 to S4). Enterprise Edition (`crates/ats-ee`) for the white-label Shortlist Room of an external client unit and the Outcome Ledger (S5). Every slice builds and passes tests in both editions, and both editions serve one OpenAPI contract (§8).
-- **Epic:** ATS-013. Depends on ATS-007 (`docs/specs/talent-pool-search-and-rediscovery.md`, pull request #74: rediscovery suggestions and their add), ATS-008 (`docs/specs/async-messaging-screening.md`, pull request #75: screening sessions, audio answers, transcripts), ATS-011 (`docs/specs/assessments-and-disc.md`, pull request #76: sending and scoring assessments), and ATS-012 (`docs/specs/interview-scheduling.md`, pull request #77: scheduling links). Also uses ATS-006 (`docs/specs/resume-parsing-matching-and-explainability.md`, pull request #69: the match score, match settings, the quote verifier), ATS-005 (`docs/specs/career-site-and-fast-apply.md`, pull request #68: the career site theme), ATS-004 (`docs/specs/pipeline-and-scorecards.md`, ADR 0008, ADR 0009), ATS-002 + ATS-017 (`docs/specs/consent-privacy-and-ai-audit.md`, ADR 0004), and ATS-001 (`docs/specs/multi-tenant-workspaces.md`, ADR 0003).
+- **Epic:** ATS-013. Depends on ATS-007 (`docs/specs/talent-pool-search-and-rediscovery.md`, merged: rediscovery suggestions and their add), ATS-008 (`docs/specs/async-messaging-screening.md`, merged: screening sessions, audio answers, transcripts), ATS-011 (`docs/specs/assessments-and-disc.md`, merged: sending and scoring assessments), and ATS-012 (`docs/specs/interview-scheduling.md`, pull request #77: scheduling links). Also uses ATS-006 (`docs/specs/resume-parsing-matching-and-explainability.md`, merged: the match score, match settings, the quote verifier), ATS-005 (`docs/specs/career-site-and-fast-apply.md`, merged: the career site theme), ATS-004 (`docs/specs/pipeline-and-scorecards.md`, ADR 0008, ADR 0009), ATS-002 + ATS-017 (`docs/specs/consent-privacy-and-ai-audit.md`, ADR 0004), and ATS-001 (`docs/specs/multi-tenant-workspaces.md`, ADR 0003).
 
 ## 1. Why
 
@@ -494,15 +494,15 @@ All four are raised with the CEO in the epic report; this spec ships option A of
 | The guarded `TenantTx` constructor and `DbError::LockTimeout` (ADR 0007 §1) | ATS-001 S8a1 | every write of S1 to S5 |
 | `applications`, stage categories, the intake | ATS-004 S1 | S1, S2 |
 | The Underway transactional enqueue on a `TenantTx` and the claim pattern of ADR 0008 §2 in code | ATS-004 S2 | S2 |
-| `jobs.match_settings`, its update with `match_settings_version`, `application_fit_evaluations`, `fit_raw`, the ranking from stored subscores, `no_consent` | ATS-006 S3 (spec pull request #69) | S2 |
+| `jobs.match_settings`, its update with `match_settings_version`, `application_fit_evaluations`, `fit_raw`, the ranking from stored subscores, `no_consent` | ATS-006 S3 (spec merged) | S2 |
 | `verify_quote_exists_in_source`, the fit explanation items, `purge_ai_derived_data` | ATS-006 S4 | S3 |
-| `rediscovery_suggestions` and their add with `source = 'talent_rediscovery'` | ATS-007 S3 (spec pull request #74) | S2 |
-| Screening sessions, their start, statuses, `ai_review`, and screening questions | ATS-008 S1b (spec pull request #75) | S2 |
+| `rediscovery_suggestions` and their add with `source = 'talent_rediscovery'` | ATS-007 S3 (spec merged) | S2 |
+| Screening sessions, their start, statuses, `ai_review`, and screening questions | ATS-008 S1b (spec merged) | S2 |
 | The email channel and its page | ATS-008 S4 | S2 |
 | Audio answers, transcripts, and the audio route | ATS-008 S3 | S3 |
-| Assessment templates, sending, results, and `passed` | ATS-011 S2 (spec pull request #76) | S2 |
+| Assessment templates, sending, results, and `passed` | ATS-011 S2 (spec merged) | S2 |
 | Scheduling links, their creation, and their `booked` status | ATS-012 S3 (spec pull request #77) | S3, S5 |
-| The career site theme (`logo_url`, the resolved palette, `theme_mode`) | ATS-005 S1 (spec pull request #68) | S5 |
+| The career site theme (`logo_url`, the resolved palette, `theme_mode`) | ATS-005 S1 (spec merged) | S5 |
 | The `outcome_ledger` license module | ATS-022 (not yet specified) | S5: the Enterprise edition enables the ledger until it lands |
 
 Already on `main`: `candidates`, `PiiMasker` and `ExternalClientMasker`, `audit_logs`, the consent guard, the AI audit chain, the provider registry, export and erasure (ATS-002); jobs, job criteria, and the legal guardrail (ATS-003 S1, S2); roles with `client_reviewer` and `is_external_client`, the Country Pack registry (ATS-001); `EmailSender`, Mailpit, the LLM gateway core, and the Underway worker (ATS-000); ADR 0008 and ADR 0009.

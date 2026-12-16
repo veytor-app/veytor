@@ -51,7 +51,7 @@ pub struct AuditLogEntry {
     /// Typed per action: IDs, purposes, versions, and outcomes only, never personal data.
     #[schema(value_type = Object)]
     pub details: serde_json::Value,
-    /// The request ID of the request that caused it, when Talvoro generated it.
+    /// The request ID of the request that caused it, when Veytor generated it.
     pub trace_id: Option<String>,
     #[schema(format = "date-time")]
     pub occurred_at: String,

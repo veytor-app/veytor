@@ -339,6 +339,7 @@ impl Harness {
         let clock = Arc::new(ManualClock::new(start()).holding(REQUEST_TIMEOUT));
         let store = Arc::new(InMemoryUsageStore::new());
         let config = ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
             provider: case.kind,
             // Always the mock server: no test uses a provider's default URL.
             base_url: Some(mock.url(case.base_path)),
@@ -386,12 +387,16 @@ pub fn without_nonce(text: &str) -> String {
 
 /// Compares `actual` with the committed snapshot `<case>/<name>.json`.
 ///
-/// With `TALVORO_UPDATE_SNAPSHOTS=1`, writes the snapshot instead (review the diff before
+/// With `VEYTOR_UPDATE_SNAPSHOTS=1`, writes the snapshot instead (review the diff before
 /// committing it).
 pub fn assert_snapshot(case: &Case, name: &str, actual: &Value) {
     let path = fixtures_dir().join(case.dir).join(format!("{name}.json"));
     let pretty = format!("{}\n", serde_json::to_string_pretty(actual).unwrap());
-    if std::env::var("TALVORO_UPDATE_SNAPSHOTS").as_deref() == Ok("1") {
+    if std::env::var("VEYTOR_UPDATE_SNAPSHOTS")
+        .or_else(|_| std::env::var("TALVORO_UPDATE_SNAPSHOTS"))
+        .as_deref()
+        == Ok("1")
+    {
         std::fs::write(&path, &pretty).expect("write snapshot");
         return;
     }

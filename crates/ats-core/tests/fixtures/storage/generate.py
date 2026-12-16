@@ -118,7 +118,7 @@ RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 DOCUMENT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body><w:p><w:r><w:t>Talvoro test document.</w:t></w:r></w:p></w:body>
+<w:body><w:p><w:r><w:t>Veytor test document.</w:t></w:r></w:p></w:body>
 </w:document>"""
 
 WORKBOOK = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
