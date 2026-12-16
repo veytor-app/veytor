@@ -594,8 +594,7 @@
         "failed": "Não foi possível gerar a proposta.",
         "retry": "Tentar novamente",
         "budgetExhausted": "O orçamento de uso de IA deste período acabou. Tente novamente mais tarde.",
-        "budgetExhaustedAfter_one": "O orçamento de uso de IA deste período acabou. Tente novamente em {{count}} segundo.",
-        "budgetExhaustedAfter_other": "O orçamento de uso de IA deste período acabou. Tente novamente em {{count}} segundos."
+        "budgetExhaustedUntil": "O orçamento de uso de IA deste período acabou. Ele é renovado em {{moment}}."
       }
     }
   },

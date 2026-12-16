@@ -83,3 +83,12 @@ export function applyProposal(
   }
   return next;
 }
+
+/**
+ * When a spent AI budget renews: `now` plus the `Retry-After` seconds, as a date and time in the
+ * UI locale. A budget window ends at the start of the next month, so the wait is too long to read as seconds.
+ */
+export function formatBudgetRenewal(retryAfterSeconds: number, now: Date, locale: string): string {
+  const renewal = new Date(now.getTime() + retryAfterSeconds * 1000);
+  return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(renewal);
+}

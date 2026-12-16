@@ -594,8 +594,7 @@
         "failed": "The proposal could not be generated.",
         "retry": "Try again",
         "budgetExhausted": "The AI usage budget for this period is used up. Try again later.",
-        "budgetExhaustedAfter_one": "The AI usage budget for this period is used up. Try again in {{count}} second.",
-        "budgetExhaustedAfter_other": "The AI usage budget for this period is used up. Try again in {{count}} seconds."
+        "budgetExhaustedUntil": "The AI usage budget for this period is used up. It renews on {{moment}}."
       }
     }
   },

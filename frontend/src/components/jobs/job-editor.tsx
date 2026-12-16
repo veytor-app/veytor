@@ -143,15 +143,13 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
             }}
           />
         </div>
-        {aiApplied ? (
-          <p
-            role="status"
-            data-testid="job-ai-drafted-notice"
-            className="bg-muted text-muted-foreground rounded-md border p-3 text-sm"
-          >
-            {t("jobs.architect.applied")}
-          </p>
-        ) : null}
+        <p
+          role="status"
+          data-testid={aiApplied ? "job-ai-drafted-notice" : undefined}
+          className={aiApplied ? "bg-muted text-muted-foreground rounded-md border p-3 text-sm" : "sr-only"}
+        >
+          {aiApplied ? t("jobs.architect.applied") : ""}
+        </p>
         <BasicsSection />
         <LocationSection />
         <SalarySection />

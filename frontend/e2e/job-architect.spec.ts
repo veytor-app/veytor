@@ -52,6 +52,8 @@ function loadFixture(locale: string): Fixture {
   };
 }
 
+/** A spent budget renews at the start of the next UTC month: 19 days away, as the API sends it. */
+const BUDGET_RETRY_AFTER = 1_641_600;
 const BRIEF = "A senior engineer to run the reliability work of our platform team.";
 const ORIGINAL_DESCRIPTION = "Original description written by the recruiter.";
 
@@ -241,10 +243,10 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
       await signInAs(page, app.monitor.appOrigin, recruiter);
       app.signedIn();
       const architectUrl = await createDraft(app, unitId, `Errors role ${suffix}`, app.locale);
-      const problem = (status: number, type: string, title: string) => ({
+      const problem = (status: number, type: string, title: string, retryAfter = 30) => ({
         status,
         contentType: "application/problem+json",
-        ...(status === 429 ? { headers: { "retry-after": "30" } } : {}),
+        ...(status === 429 ? { headers: { "retry-after": String(retryAfter) } } : {}),
         body: JSON.stringify({ type: `urn:talvoro:problem:${type}`, title, status }),
       });
       await page.getByTestId("job-architect-open").click();
@@ -263,13 +265,21 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
 
       await test.step("a spent budget says when it renews", async () => {
         app.monitor.expectErrorResponse({ url: architectUrl, status: 429 });
-        await page.route(architectUrl, (route) => route.fulfill(problem(429, "budget-exhausted", "Budget Exhausted")), {
-          times: 1,
-        });
+        await page.route(
+          architectUrl,
+          (route) => route.fulfill(problem(429, "budget-exhausted", "Budget Exhausted", BUDGET_RETRY_AFTER)),
+          {
+            times: 1,
+          },
+        );
         expect(await generate(app, architectUrl)).toBe(429);
         const error = page.getByTestId("job-architect-error");
         await expect(error).toHaveAttribute("data-kind", "budget-exhausted");
-        await expect(error).toHaveText(app.t("jobs.architect.errors.budgetExhaustedAfter_other", { count: "30" }));
+        // The wait is a month-scale number of seconds: the panel shows the renewal date, never the seconds.
+        const renewal = new Date(Date.now() + BUDGET_RETRY_AFTER * 1000);
+        const day = new Intl.DateTimeFormat(app.locale, { dateStyle: "long" }).format(renewal);
+        await expect(error).toContainText(day);
+        await expect(error).not.toContainText(String(BUDGET_RETRY_AFTER));
       });
 
       await test.step("502 offers a retry, and the retry gives the proposal", async () => {

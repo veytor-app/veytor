@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { ComplianceFinding, JobProposal } from "@/lib/jobs/api";
 
-import { applyProposal, findingPart, type ProposalPart, unassignedFindings } from "./job-architect";
+import {
+  applyProposal,
+  findingPart,
+  formatBudgetRenewal,
+  type ProposalPart,
+  unassignedFindings,
+} from "./job-architect";
 import type { JobFormValues } from "./job-form";
 
 const CRITERION = "6f1c1d0e-0000-4000-8000-000000000001";
@@ -65,5 +71,17 @@ describe("unassignedFindings", () => {
     const pay = finding("/salary_min_cents");
     const list = [finding("/title"), pay, finding("/knockout_questions/0/question"), finding("/location")];
     expect(unassignedFindings(list)).toEqual([pay, list[3]]);
+  });
+});
+
+describe("formatBudgetRenewal", () => {
+  const now = new Date("2026-12-14T08:00:00Z");
+  // 1,641,600 seconds is 19 days: the budget window ends at the start of the next month.
+  it("gives the renewal moment as a date and time in the UI locale", () => {
+    const en = formatBudgetRenewal(1_641_600, now, "en-US");
+    const pt = formatBudgetRenewal(1_641_600, now, "pt-BR");
+    expect(en).toMatch(/January 2, 2027/);
+    expect(pt).toMatch(/2 de janeiro de 2027/);
+    expect(en).not.toContain("1641600");
   });
 });

@@ -27,7 +27,14 @@ import {
   RATE_LIMITED_TYPE,
 } from "@/lib/jobs/api";
 
-import { applyProposal, findingsOf, PROPOSAL_PARTS, type ProposalPart, unassignedFindings } from "./job-architect";
+import {
+  applyProposal,
+  findingsOf,
+  formatBudgetRenewal,
+  PROPOSAL_PARTS,
+  type ProposalPart,
+  unassignedFindings,
+} from "./job-architect";
 import { characterCount, type JobFormValues } from "./job-form";
 import { USER_CONTENT } from "./user-content";
 
@@ -178,7 +185,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
 
 /** The translated message of a failed call, with what the person can do next. */
 function ArchitectError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const me = useMe();
   const status = isApiError(error) ? error.status : undefined;
   const alert = "border-destructive/40 flex flex-col gap-2 rounded-md border p-3 text-sm";
@@ -209,6 +216,16 @@ function ArchitectError({ error, onRetry }: { error: unknown; onRetry: () => voi
   }
   if (isApiError(error) && (error.type === RATE_LIMITED_TYPE || error.type === BUDGET_EXHAUSTED_TYPE)) {
     const kind = error.type === BUDGET_EXHAUSTED_TYPE ? "budgetExhausted" : "rateLimited";
+    const wait = error.retryAfterSeconds;
+    let errorMessage = t(`jobs.architect.errors.${kind}`);
+    if (wait !== undefined) {
+      errorMessage =
+        kind === "budgetExhausted"
+          ? t("jobs.architect.errors.budgetExhaustedUntil", {
+              moment: formatBudgetRenewal(wait, new Date(), i18n.language),
+            })
+          : t("jobs.architect.errors.rateLimitedAfter", { count: wait });
+    }
     return (
       <div
         role="alert"
@@ -218,9 +235,7 @@ function ArchitectError({ error, onRetry }: { error: unknown; onRetry: () => voi
       >
         <p className="text-card-foreground flex items-start gap-2 font-medium">
           <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-destructive mt-0.5 shrink-0" />
-          {error.retryAfterSeconds === undefined
-            ? t(`jobs.architect.errors.${kind}`)
-            : t(`jobs.architect.errors.${kind}After`, { count: error.retryAfterSeconds })}
+          {errorMessage}
         </p>
       </div>
     );
@@ -495,7 +510,7 @@ function ItemList({
           </span>
           {item.detail ? (
             <span
-              className="text-muted-foreground shrink-0 font-mono text-xs"
+              className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums"
               {...(item.detailIsUserContent === false ? {} : USER_CONTENT)}
             >
               {item.detail}
