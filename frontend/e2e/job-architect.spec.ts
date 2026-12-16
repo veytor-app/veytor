@@ -158,6 +158,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await page.keyboard.press("Escape");
         release();
         await canceled;
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
         await page.getByTestId("job-architect-open").click();
         await expect(page.getByTestId("job-architect-proposal")).toHaveCount(0);
       });
@@ -268,14 +269,13 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
           app.t("jobs.architect.link", { name: fixture.criteria[0]?.name ?? "" }),
         );
         const viewport = page.viewportSize();
-        if (viewport) {
-          for (const width of [1440, 1024, 768, 390]) {
-            await page.setViewportSize({ ...viewport, width });
-            await criteria.scrollIntoViewIfNeeded();
-            await page.screenshot({ path: testInfo.outputPath(`job-architect-proposal-${width}.png`) });
-          }
-          await page.setViewportSize(viewport);
+        if (!viewport) throw new Error("The comparison screenshots require a configured viewport.");
+        for (const width of [1440, 1024, 768, 390]) {
+          await page.setViewportSize({ ...viewport, width });
+          await criteria.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: testInfo.outputPath(`job-architect-proposal-${width}.png`) });
         }
+        await page.setViewportSize(viewport);
       });
 
       await test.step("a change to pay marks the report stale and disables Apply", async () => {
