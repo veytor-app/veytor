@@ -30,7 +30,6 @@ import {
 import {
   appliedScorecard,
   applyProposal,
-  CONTEXT_FIELDS,
   contextKey,
   findingsOf,
   formatBudgetRenewal,
@@ -58,30 +57,27 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
   const { getValues, setValue, formState, control } = useFormContext<JobFormValues>();
   // The Current column and the staleness check read the live form, not a copy taken at generation.
   const live = useWatch({ control }) as JobFormValues;
-  const { dirtyFields } = useFormState({ control, name: [...CONTEXT_FIELDS] });
-  const contextChanged = CONTEXT_FIELDS.some((field) => dirtyFields[field]);
+  const { defaultValues } = useFormState({ control });
+  const context = contextKey(live);
+  const savedContext = contextKey(defaultValues ?? {});
+  const contextChanged = context !== savedContext;
   const abortRef = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
-  const [answer, setAnswer] = useState<{ result: ArchitectAnswer; context: string; contextWasUnsaved: boolean } | null>(
-    null,
-  );
+  const [answer, setAnswer] = useState<{ result: ArchitectAnswer; context: string } | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<ProposalPart>>(new Set(PROPOSAL_PARTS));
 
   const mutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (savedContext: string) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       const result = await draftWithAi(businessUnitId, jobId, brief.trim(), controller.signal);
-      // A request that finished as the sheet closed must not store a proposal the person abandoned.
-      if (controller.signal.aborted) {
-        throw controller.signal.reason;
-      }
-      return result;
+      controller.signal.throwIfAborted();
+      return { result, context: savedContext };
     },
-    onSuccess: (result) => {
-      setAnswer({ result, context: contextKey(getValues()), contextWasUnsaved: contextChanged });
+    onSuccess: (nextAnswer) => {
+      setAnswer(nextAnswer);
       setSelected(new Set(PROPOSAL_PARTS));
     },
   });
@@ -95,9 +91,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
   // Leaving the editor ends a request still in flight.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  // The API drafted against the saved job: the report is stale when the form's context was unsaved
-  // then, or has changed since.
-  const stale = answer !== null && (answer.contextWasUnsaved || answer.context !== contextKey(live));
+  const stale = answer !== null && answer.context !== context;
 
   const briefLength = characterCount(brief.trim());
   const canDraft = briefLength >= 1 && briefLength <= MAX_BRIEF_CHARS && !mutation.isPending;
@@ -171,7 +165,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
-                onClick={() => mutation.mutate()}
+                onClick={() => mutation.mutate(savedContext)}
                 disabled={!canDraft}
                 data-testid="job-architect-generate"
               >
@@ -197,7 +191,9 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
                   ? findingsSummary(t, answer.result.compliance.findings.length, answer.result.compliance.blocking)
                   : ""}
             </p>
-            {mutation.isError ? <ArchitectError error={mutation.error} onRetry={() => mutation.mutate()} /> : null}
+            {mutation.isError ? (
+              <ArchitectError error={mutation.error} onRetry={() => mutation.mutate(savedContext)} />
+            ) : null}
             {answer ? (
               <Proposal
                 answer={answer}
@@ -432,7 +428,6 @@ function Proposal({
           answer={answer}
           current={current}
           selected={selected}
-          checked={selected.has(part)}
           onToggle={(on) => onToggle(part, on)}
         />
       ))}
@@ -451,14 +446,12 @@ function ProposalPartCard({
   answer,
   current,
   selected,
-  checked,
   onToggle,
 }: {
   part: ProposalPart;
   answer: { result: ArchitectAnswer };
   current: JobFormValues;
   selected: ReadonlySet<ProposalPart>;
-  checked: boolean;
   onToggle: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -554,7 +547,7 @@ function ProposalPartCard({
       <div className="flex flex-wrap items-center gap-3">
         <Checkbox
           id={id}
-          checked={checked}
+          checked={selected.has(part)}
           onCheckedChange={(value) => onToggle(value === true)}
           data-testid={`field-${id}`}
         />
@@ -624,7 +617,7 @@ function ItemList({
       {items.map((item, index) => (
         // The list is a snapshot that never reorders.
         // biome-ignore lint/suspicious/noArrayIndexKey: static snapshot
-        <li key={index} className="flex flex-col gap-0.5 text-sm" data-testid="job-architect-item">
+        <li key={index} className="flex flex-col gap-0.5 text-sm">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-card-foreground min-w-0 break-words" {...USER_CONTENT}>
               {item.text}

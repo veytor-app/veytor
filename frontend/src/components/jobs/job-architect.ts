@@ -41,21 +41,12 @@ export function unassignedFindings(findings: readonly ComplianceFinding[]): Comp
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The attributes the form would hold after the apply, and the names of those whose criterion link is lost. */
-export type AppliedScorecard = { attributes: JobFormValues["attributes"]; cleared: string[] };
-
-/**
- * What the scorecard becomes under `parts`. With both Criteria and Scorecard, attributes point at
- * the proposal's criterion IDs. With one of them, links are kept by criterion name: Criteria alone
- * re-points the existing attributes at the proposal criterion of the same name, Scorecard alone
- * re-points the proposal's attributes at the existing criterion of the same name. A link with no
- * counterpart is cleared, and its attribute is named in `cleared` so the panel can say so.
- */
+/** Resolve links for the selected parts and report any attributes that lose a criterion. */
 export function appliedScorecard(
   values: JobFormValues,
   proposal: JobProposal,
   parts: ReadonlySet<ProposalPart>,
-): AppliedScorecard {
+): { attributes: JobFormValues["attributes"]; cleared: string[] } {
   const cleared: string[] = [];
   if (parts.has("scorecard")) {
     const criteriaApplied = parts.has("criteria");
@@ -110,14 +101,6 @@ export function applyProposal(
   if (parts.has("description")) {
     next.description = proposal.description;
   }
-  if (parts.has("knockout")) {
-    next.knockout_questions = proposal.knockout_questions.map((question) => ({
-      id: null,
-      question: question.question,
-      disqualifying_answer: question.disqualifying_answer,
-    }));
-  }
-  next.attributes = appliedScorecard(values, proposal, parts).attributes;
   if (parts.has("criteria")) {
     next.criteria = proposal.criteria.map((criterion) => ({
       key: criterion.id,
@@ -127,11 +110,19 @@ export function applyProposal(
       must_have: criterion.must_have,
     }));
   }
+  if (parts.has("knockout")) {
+    next.knockout_questions = proposal.knockout_questions.map((question) => ({
+      id: null,
+      question: question.question,
+      disqualifying_answer: question.disqualifying_answer,
+    }));
+  }
+  next.attributes = appliedScorecard(values, proposal, parts).attributes;
   return next;
 }
 
 /** The form fields the API reads from the saved draft when it drafts and checks a proposal. */
-export const CONTEXT_FIELDS = [
+const CONTEXT_FIELDS = [
   "language",
   "location_country_code",
   "location_subdivision_code",
@@ -143,7 +134,7 @@ export const CONTEXT_FIELDS = [
 ] as const satisfies readonly (keyof JobFormValues)[];
 
 /** The context fields of the form as one comparable string. */
-export function contextKey(values: Pick<JobFormValues, (typeof CONTEXT_FIELDS)[number]>): string {
+export function contextKey(values: Partial<Pick<JobFormValues, (typeof CONTEXT_FIELDS)[number]>>): string {
   return JSON.stringify(CONTEXT_FIELDS.map((field) => values[field]));
 }
 
