@@ -230,6 +230,103 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
     }
   });
 
+  test("the comparison shows every field Apply writes, reads the live form, and goes stale when the context changes", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(180_000);
+    const fixture = loadFixture(app.locale);
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const suffix = randomUUID().slice(0, 8);
+    const unitId = await owner.createUnit(`Architect Compare ${suffix}`);
+    const recruiter = await owner.createUser("architect-compare", "member", [
+      { business_unit_id: unitId, role: "recruiter" },
+    ]);
+
+    try {
+      await signInAs(page, app.monitor.appOrigin, recruiter);
+      app.signedIn();
+      const architectUrl = await createDraft(app, unitId, `Compare role ${suffix}`, app.locale);
+      await page.getByTestId("job-architect-open").click();
+      expect(await generate(app, architectUrl)).toBe(200);
+
+      await test.step("must-have, descriptions and attribute links are shown on the proposed side", async () => {
+        const criteria = page.getByTestId("job-architect-part-criteria-proposed");
+        await expect(criteria.getByTestId("job-architect-must-have")).toHaveCount(2);
+        await expect(criteria.getByTestId("job-architect-item-note").first()).not.toBeEmpty();
+        const scorecard = page.getByTestId("job-architect-part-scorecard-proposed");
+        await expect(scorecard.getByTestId("job-architect-item-link").first()).toHaveText(
+          app.t("jobs.architect.link", { name: fixture.criteria[0]?.name ?? "" }),
+        );
+      });
+
+      await test.step("the Current column follows edits made while the panel was closed", async () => {
+        await page.getByTestId("job-architect-cancel").click();
+        await page.getByTestId("field-job-title").fill("Edited while closed");
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-part-title-current")).toContainText("Edited while closed");
+      });
+
+      await test.step("a change to pay marks the report stale and disables Apply", async () => {
+        await page.getByTestId("job-architect-cancel").click();
+        await page.getByTestId("field-job-salary-min").fill("1234");
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-unsaved-warning")).toHaveText(
+          app.t("jobs.architect.unsavedContext"),
+        );
+        await expect(page.getByTestId("job-architect-stale")).toBeVisible();
+        await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
+      });
+    } finally {
+      await owner.archiveUnit(unitId);
+      await owner.dispose();
+    }
+  });
+
+  test("closing the panel aborts the request and drops its answer", async ({ app, page, account }) => {
+    test.setTimeout(180_000);
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const suffix = randomUUID().slice(0, 8);
+    const unitId = await owner.createUnit(`Architect Abort ${suffix}`);
+    const recruiter = await owner.createUser("architect-abort", "member", [
+      { business_unit_id: unitId, role: "recruiter" },
+    ]);
+
+    try {
+      await signInAs(page, app.monitor.appOrigin, recruiter);
+      app.signedIn();
+      const architectUrl = await createDraft(app, unitId, `Abort role ${suffix}`, app.locale);
+      await page.getByTestId("job-architect-open").click();
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const held = page.waitForRequest((request) => request.url() === architectUrl && request.method() === "POST");
+      await page.route(
+        architectUrl,
+        async (route) => {
+          await released;
+          await route.continue().catch(() => undefined);
+        },
+        { times: 1 },
+      );
+      await page.getByTestId("field-job-architect-brief").fill(BRIEF);
+      await page.getByTestId("job-architect-generate").click();
+      await held;
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+      release();
+      await page.getByTestId("job-architect-open").click();
+      await expect(page.getByTestId("job-architect-generate")).toBeEnabled();
+      await expect(page.getByTestId("job-architect-proposal")).toHaveCount(0);
+      await expect(page.getByTestId("job-architect-error")).toHaveCount(0);
+    } finally {
+      await owner.archiveUnit(unitId);
+      await owner.dispose();
+    }
+  });
+
   test("a 429 says when to try again and a 502 offers a retry that works", async ({ app, page, account }, testInfo) => {
     test.setTimeout(180_000);
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);

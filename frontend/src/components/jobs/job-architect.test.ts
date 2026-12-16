@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { ComplianceFinding, JobProposal } from "@/lib/jobs/api";
 
 import {
+  appliedScorecard,
   applyProposal,
+  contextKey,
   findingPart,
   formatBudgetRenewal,
   type ProposalPart,
@@ -50,6 +52,45 @@ describe("applyProposal", () => {
     const next = applyProposal(current, proposal, parts("scorecard"));
     expect(next.attributes[0]?.criterion_key).toBe("");
     expect(next.attributes[0]?.id).toBeNull();
+  });
+});
+
+const OLD = "old-criterion";
+const linked = {
+  ...current,
+  criteria: [{ key: OLD, name: " rust ", description: "", weight: "100", must_have: false }],
+  attributes: [{ id: "x", name: "Depth", description: "", criterion_key: OLD }],
+} as unknown as JobFormValues;
+
+describe("attribute links when only one of criteria and scorecard is applied", () => {
+  it("criteria only: keeps a link whose criterion has a same-named proposal criterion", () => {
+    const next = applyProposal(linked, proposal, parts("criteria"));
+    expect(next.attributes[0]).toMatchObject({ id: "x", criterion_key: CRITERION });
+    expect(appliedScorecard(linked, proposal, parts("criteria")).cleared).toEqual([]);
+  });
+
+  it("criteria only: names the attribute whose link has no counterpart", () => {
+    const renamed = { ...linked, criteria: [{ ...linked.criteria[0], name: "Go" }] } as unknown as JobFormValues;
+    const applied = appliedScorecard(renamed, proposal, parts("criteria"));
+    expect(applied.attributes[0]?.criterion_key).toBe("");
+    expect(applied.cleared).toEqual(["Depth"]);
+  });
+
+  it("scorecard only: re-points the proposal's links at the existing criterion of the same name", () => {
+    const next = applyProposal(linked, proposal, parts("scorecard"));
+    expect(next.attributes[0]?.criterion_key).toBe(OLD);
+  });
+
+  it("scorecard only: names the attribute whose criterion does not exist in the form", () => {
+    expect(appliedScorecard(current, proposal, parts("scorecard")).cleared).toEqual(["Depth"]);
+  });
+});
+
+describe("contextKey", () => {
+  const base = { language: "en-US", location_country_code: "US", salary_min: "1" } as unknown as JobFormValues;
+  it("changes with any field the API reads from the saved job", () => {
+    expect(contextKey(base)).not.toBe(contextKey({ ...base, salary_min: "2" }));
+    expect(contextKey(base)).toBe(contextKey({ ...base }));
   });
 });
 
