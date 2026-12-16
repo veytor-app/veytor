@@ -405,15 +405,59 @@ pub async fn insert_portal_session(
     evidence_message_id: &str,
     now: jiff::Timestamp,
 ) -> (crate::ids::PortalSessionId, SessionToken) {
+    insert_bound_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence_message_id,
+        now,
+        crate::candidates::identity::ProofKind::Email,
+    )
+    .await
+}
+
+/// [`insert_portal_session`] for a candidate who proved their phone: the session is bound to the
+/// number the candidate holds. Stands in for a sign-in by code.
+pub async fn insert_phone_portal_session(
+    pool: &PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: crate::ids::CandidateId,
+    evidence_message_id: &str,
+    now: jiff::Timestamp,
+) -> (crate::ids::PortalSessionId, SessionToken) {
+    insert_bound_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence_message_id,
+        now,
+        crate::candidates::identity::ProofKind::Phone,
+    )
+    .await
+}
+
+async fn insert_bound_portal_session(
+    pool: &PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: crate::ids::CandidateId,
+    evidence_message_id: &str,
+    now: jiff::Timestamp,
+    proof: crate::candidates::identity::ProofKind,
+) -> (crate::ids::PortalSessionId, SessionToken) {
     let token = SessionToken::generate();
     let id = crate::ids::PortalSessionId::new();
     let absolute = crate::ai::clock::add(now, crate::portal::SESSION_ABSOLUTE_TIMEOUT);
     let idle = crate::ai::clock::add(now, crate::portal::SESSION_IDLE_TIMEOUT).min(absolute);
     let mut tx = SystemTx::begin(pool).await.expect("begin");
-    let email: Option<String> = sqlx::query_scalar(
-        "SELECT email FROM candidates
+    let key: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT {} FROM candidates
          WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3",
-    )
+        proof.as_str()
+    ))
     .bind(organization_id.as_uuid())
     .bind(business_unit_id.as_uuid())
     .bind(candidate_id.as_uuid())
@@ -422,8 +466,8 @@ pub async fn insert_portal_session(
     .expect("the session must have a candidate");
     let digest = crate::testing::digest_keys().proof_key_digest(
         organization_id,
-        crate::candidates::identity::ProofKind::Email,
-        &email.expect("a test session is opened for a candidate with an email"),
+        proof,
+        &key.expect("a test session is opened for a candidate who holds the key it proves"),
     );
     let inserted = sqlx::query(
         "INSERT INTO portal_sessions (id, organization_id, business_unit_id, candidate_id,
@@ -431,7 +475,7 @@ pub async fn insert_portal_session(
              absolute_expires_at, proof_kind, proof_key_digest)
          VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
              to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-             to_timestamp($9::float8 / 1000000), 'email', $10)",
+             to_timestamp($9::float8 / 1000000), $11, $10)",
     )
     .bind(id.as_uuid())
     .bind(organization_id.as_uuid())
@@ -443,6 +487,7 @@ pub async fn insert_portal_session(
     .bind(micros(idle))
     .bind(micros(absolute))
     .bind(digest.as_bytes())
+    .bind(proof.as_str())
     .execute(tx.conn())
     .await
     .expect("insert portal session")
