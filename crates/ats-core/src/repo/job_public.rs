@@ -8,6 +8,7 @@
 //! read. The business unit is joined only for its public display name.
 
 use jiff::Timestamp;
+use serde::Deserialize;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
@@ -15,7 +16,7 @@ use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::JobId;
 use crate::jobs::drafts::ListCursor;
-use crate::jobs::{JobLanguage, Requirements, SalaryPeriod, WorkplaceType};
+use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::PublicReadTx;
 
@@ -47,7 +48,15 @@ LIMIT $4"
 const GET_OPEN: &str = concat!(
     "SELECT ",
     summary_columns!(),
-    ", j.description, j.requirements_json::text AS requirements_json
+    ", j.description,
+       ARRAY(SELECT jsonb_build_object(
+           'name', criterion -> 'name',
+           'description', coalesce(criterion -> 'description', '\"\"'::jsonb),
+           'must_have', coalesce(criterion -> 'must_have', 'false'::jsonb)
+       )
+       FROM jsonb_array_elements(j.requirements_json -> 'criteria')
+           WITH ORDINALITY AS requirements(criterion, position)
+       ORDER BY position) AS requirements
 FROM jobs j
 JOIN business_units b ON b.organization_id = j.organization_id AND b.id = j.business_unit_id
 JOIN organizations o ON o.id = j.organization_id
@@ -84,7 +93,7 @@ pub struct PublicSalaryRow {
 }
 
 /// One criterion as the public sees it: no ID, no weight.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PublicRequirementRow {
     pub name: String,
     pub description: String,
@@ -172,20 +181,10 @@ pub async fn get_open(tx: &mut PublicReadTx, id: JobId) -> Result<Option<PublicJ
     let Some(row) = row else {
         return Ok(None);
     };
-    let requirements: String = row.try_get("requirements_json")?;
-    let requirements: Requirements =
-        serde_json::from_str(&requirements).map_err(|_| unknown("jobs.requirements_json"))?;
+    let requirements: Vec<sqlx::types::Json<PublicRequirementRow>> = row.try_get("requirements")?;
     Ok(Some(PublicJobRow {
         summary: read_summary(&row)?,
         description: row.try_get("description")?,
-        requirements: requirements
-            .criteria
-            .into_iter()
-            .map(|c| PublicRequirementRow {
-                name: c.name,
-                description: c.description,
-                must_have: c.must_have,
-            })
-            .collect(),
+        requirements: requirements.into_iter().map(|item| item.0).collect(),
     }))
 }

@@ -16,7 +16,7 @@ CREATE TABLE job_approvals (
     -- The submitting principal: { kind: "user" | "api_key", id }.
     submitted_by jsonb NOT NULL
         CHECK (jsonb_typeof(submitted_by) = 'object'
-               AND submitted_by ->> 'kind' IN ('user', 'api_key')
+               AND (submitted_by ->> 'kind' IN ('user', 'api_key')) IS TRUE
                AND (submitted_by ->> 'id') IS NOT NULL),
     submitted_at timestamptz NOT NULL,
     -- The non-cancelled openings at submission.
@@ -35,7 +35,7 @@ CREATE TABLE job_approvals (
     decided_by jsonb
         CHECK (decided_by IS NULL
                OR (jsonb_typeof(decided_by) = 'object'
-                   AND decided_by ->> 'kind' IN ('user', 'api_key')
+                   AND (decided_by ->> 'kind' IN ('user', 'api_key')) IS TRUE
                    AND (decided_by ->> 'id') IS NOT NULL)),
     decided_at timestamptz,
     -- The approver's reason, 1 to 1,000 characters: staff free text.
@@ -45,7 +45,8 @@ CREATE TABLE job_approvals (
     CHECK ((decision IS NULL) = (decided_at IS NULL)),
     CHECK ((decision IS NULL) = (decided_by IS NULL)),
     CHECK (decision IS NULL OR decision = 'withdrawn' OR decided_by ->> 'kind' = 'user'),
-    CHECK (NOT self_approved OR decision = 'approved'),
+    CHECK (NOT self_approved OR decision IS NOT DISTINCT FROM 'approved'),
+    CHECK (decision IS DISTINCT FROM 'rejected' OR comment IS NOT NULL),
     CHECK ((salary_min_cents IS NULL) = (salary_max_cents IS NULL)),
     CHECK ((salary_min_cents IS NULL) = (salary_period IS NULL)),
     FOREIGN KEY (organization_id, business_unit_id) REFERENCES business_units (organization_id, id),

@@ -2400,17 +2400,21 @@ fn the_tenant_switches_take_every_documented_write() {
 
 /// The check names a write as soon as the pass leaves it out: each write step in turn.
 #[test]
-fn the_write_check_names_a_dropped_step() {
-    for (index, &(method, path)) in SWITCH_STEPS.iter().enumerate() {
-        if method == "get" {
-            continue;
-        }
-        let mut steps = SWITCH_STEPS.to_vec();
-        steps.remove(index);
+fn the_write_check_names_a_dropped_operation() {
+    let writes: std::collections::BTreeSet<_> = SWITCH_STEPS
+        .into_iter()
+        .filter(|(method, _)| *method != "get")
+        .collect();
+    for (method, path) in writes {
+        // The history exercises submit more than once, so drop every occurrence.
+        let steps: Vec<_> = SWITCH_STEPS
+            .into_iter()
+            .filter(|step| *step != (method, path))
+            .collect();
         assert_eq!(
             uncovered_writes(&steps, SWITCH_EXCLUSIONS),
             vec![(method.to_owned(), path.to_owned())],
-            "without step {index}"
+            "without {method} {path}"
         );
     }
 }

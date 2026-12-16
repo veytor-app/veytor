@@ -2,8 +2,7 @@
 //! §7.4, §7.5; ADR 0005 §1).
 //!
 //! The functions that change `jobs.status`, `job_openings.status`, or `job_approvals.decision`
-//! are `pub(crate)`, and only [`crate::jobs::workflow`] and [`crate::jobs::openings`] call them:
-//! one module changes a status, so a review of that module reviews the gate. Every write names
+//! are private to [`crate::jobs::workflow`], including its opening transitions. Every write names
 //! the status it expects in its `WHERE` clause, so even a caller that forgot the row lock cannot
 //! make a transition from a status it did not check. The reads are public.
 //!
@@ -62,7 +61,7 @@ impl fmt::Debug for JobApproval {
 
 /// What a submission records (spec §5.4).
 #[derive(Debug, Clone)]
-pub(crate) struct NewApproval {
+pub(super) struct NewApproval {
     pub id: JobApprovalId,
     pub submitted_by: CreatedBy,
     pub headcount: u32,
@@ -219,7 +218,7 @@ fn read_approval(row: PgRow) -> Result<JobApproval, DbError> {
 }
 
 /// The pending approval of `job`, locking its row. At most one exists.
-pub(crate) async fn lock_pending(
+pub(super) async fn lock_pending(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -268,7 +267,7 @@ pub async fn list(
 }
 
 /// Records a submission of `job` at `now`: a pending approval.
-pub(crate) async fn insert_approval(
+pub(super) async fn insert_approval(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -298,7 +297,7 @@ pub(crate) async fn insert_approval(
 
 /// Records the decision on the pending approval `id` of `job`. Whether a row changed.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn decide(
+pub(super) async fn decide(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -328,7 +327,7 @@ pub(crate) async fn decide(
 /// Moves `job` of `unit` from status `from` to `to` at `now`; `approved` sets `opened_at`.
 /// Whether a row changed: `false` means the status was not `from`, which cannot happen while
 /// the caller holds the row lock.
-pub(crate) async fn set_job_status(
+pub(super) async fn set_job_status(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -352,7 +351,7 @@ pub(crate) async fn set_job_status(
 }
 
 /// The openings of `job`, locking their rows in `id` order (after the job row).
-pub(crate) async fn lock_openings(
+pub(super) async fn lock_openings(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -370,7 +369,7 @@ pub(crate) async fn lock_openings(
 }
 
 /// Moves opening `id` of `job` from `from` to `to` at `now`. Whether a row changed.
-pub(crate) async fn set_opening_status(
+pub(super) async fn set_opening_status(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
@@ -394,7 +393,7 @@ pub(crate) async fn set_opening_status(
 }
 
 /// Cancels every `open` opening of `job` at `now`. How many.
-pub(crate) async fn cancel_open_openings(
+pub(super) async fn cancel_open_openings(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,

@@ -13,7 +13,6 @@
 pub mod architect;
 pub mod drafts;
 pub mod guardrail;
-pub mod openings;
 pub mod public;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -21,6 +20,7 @@ pub mod weights;
 pub mod workflow;
 
 pub use weights::normalize_weights;
+pub use workflow::openings;
 
 use std::fmt;
 

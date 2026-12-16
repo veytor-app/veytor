@@ -28,9 +28,15 @@ use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::candidates::CreatedBy;
-use crate::repo::job_workflow::{self, JobApproval, NewApproval};
 use crate::repo::jobs::{Job, Opening};
 use crate::tenancy::TenantTx;
+
+pub mod openings;
+#[path = "../repo/job_workflow.rs"]
+mod repository;
+
+use repository::NewApproval;
+pub use repository::{JobApproval, UNIT_QUERIES, list, pending_of};
 
 /// The longest approver comment, in characters (spec §5.4).
 pub const MAX_COMMENT_CHARS: usize = 1_000;
@@ -102,20 +108,17 @@ pub enum WorkflowError {
     Db(#[from] DbError),
 }
 
-/// A job after a transition, with its openings and the approval the transition touched.
+/// A job and its openings after a transition.
 #[derive(Clone)]
 pub struct Transition {
     pub job: Job,
     pub openings: Vec<Opening>,
-    /// The approval a submission created or a decision decided; `None` for the others.
-    pub approval: Option<JobApproval>,
 }
 
 impl fmt::Debug for Transition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Transition")
             .field("job", &self.job)
-            .field("approval", &self.approval)
             .finish_non_exhaustive()
     }
 }
@@ -146,7 +149,7 @@ pub(crate) fn actor(by: CreatedBy) -> Actor {
     }
 }
 
-pub(crate) async fn audit(
+async fn audit(
     tx: &mut TenantTx,
     ctx: &Context,
     job: JobId,
@@ -168,7 +171,7 @@ pub(crate) async fn audit(
 }
 
 /// Locks the job's row (the first lock of every transition), or `NotFound`.
-pub(crate) async fn lock_job(
+async fn lock_job(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: JobId,
@@ -179,21 +182,16 @@ pub(crate) async fn lock_job(
 }
 
 /// The job and its openings as a transition returns them.
-pub(crate) async fn finish(
+async fn finish(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: JobId,
-    approval: Option<JobApproval>,
 ) -> Result<Transition, WorkflowError> {
     let job = repo::jobs::get(tx, unit, id)
         .await?
         .ok_or(WorkflowError::Defect("a locked job vanished"))?;
     let openings = repo::jobs::openings(tx, unit, &[id]).await?;
-    Ok(Transition {
-        job,
-        openings,
-        approval,
-    })
+    Ok(Transition { job, openings })
 }
 
 fn require_status(job: &Job, allowed: &[JobStatus]) -> Result<(), WorkflowError> {
@@ -204,7 +202,7 @@ fn require_status(job: &Job, allowed: &[JobStatus]) -> Result<(), WorkflowError>
     }
 }
 
-pub(crate) fn changed(done: bool) -> Result<(), WorkflowError> {
+fn changed(done: bool) -> Result<(), WorkflowError> {
     if done {
         Ok(())
     } else {
@@ -327,7 +325,7 @@ pub async fn submit(
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Draft])?;
-    let openings = job_workflow::lock_openings(tx, ctx.unit, id).await?;
+    let openings = repository::lock_openings(tx, ctx.unit, id).await?;
     let report = check(&job.content);
     let issues = readiness(&job, &openings, &report);
     if !issues.is_empty() {
@@ -344,9 +342,9 @@ pub async fn submit(
         rules_version: report.rules_version.clone(),
         warning_rule_ids: warning_rule_ids(&report),
     };
-    job_workflow::insert_approval(tx, ctx.unit, id, &approval, ctx.now).await?;
+    repository::insert_approval(tx, ctx.unit, id, &approval, ctx.now).await?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -369,8 +367,7 @@ pub async fn submit(
         },
     )
     .await?;
-    let pending = job_workflow::lock_pending(tx, ctx.unit, id).await?;
-    finish(tx, ctx.unit, id, pending).await
+    finish(tx, ctx.unit, id).await
 }
 
 /// The pending approval of a `pending_approval` job, locked. The partial unique index and this
@@ -380,7 +377,7 @@ async fn pending_approval(
     unit: BusinessUnitId,
     id: JobId,
 ) -> Result<JobApproval, WorkflowError> {
-    job_workflow::lock_pending(tx, unit, id)
+    repository::lock_pending(tx, unit, id)
         .await?
         .ok_or(WorkflowError::Defect(
             "a pending_approval job has no pending approval",
@@ -395,10 +392,10 @@ pub async fn withdraw(
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::PendingApproval])?;
-    job_workflow::lock_openings(tx, ctx.unit, id).await?;
+    repository::lock_openings(tx, ctx.unit, id).await?;
     let approval = pending_approval(tx, ctx.unit, id).await?;
     changed(
-        job_workflow::decide(
+        repository::decide(
             tx,
             ctx.unit,
             id,
@@ -412,7 +409,7 @@ pub async fn withdraw(
         .await?,
     )?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -432,32 +429,7 @@ pub async fn withdraw(
         },
     )
     .await?;
-    finish_decided(tx, ctx.unit, id, approval.id).await
-}
-
-/// The transition's result, with the approval `approval_id` read back after its decision.
-async fn finish_decided(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    job: JobId,
-    approval_id: JobApprovalId,
-) -> Result<Transition, WorkflowError> {
-    let approval = decided(tx, unit, job, approval_id).await?;
-    finish(tx, unit, job, Some(approval)).await
-}
-
-/// The approval `id` of `job`, read back after its decision.
-async fn decided(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    job: JobId,
-    id: JobApprovalId,
-) -> Result<JobApproval, WorkflowError> {
-    job_workflow::list(tx, unit, job)
-        .await?
-        .into_iter()
-        .find(|a| a.id == id)
-        .ok_or(WorkflowError::Defect("a decided approval vanished"))
+    finish(tx, ctx.unit, id).await
 }
 
 /// Locks the job, checks it is `pending_approval` and that `approval_id` is its pending
@@ -470,7 +442,7 @@ async fn lock_pending_for_decision(
 ) -> Result<(Job, JobApproval), WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::PendingApproval])?;
-    job_workflow::lock_openings(tx, ctx.unit, id).await?;
+    repository::lock_openings(tx, ctx.unit, id).await?;
     let approval = pending_approval(tx, ctx.unit, id).await?;
     if approval.id != approval_id {
         return Err(WorkflowError::JobState(job.status));
@@ -506,7 +478,7 @@ pub async fn approve(
         return Err(WorkflowError::NotReady(issues));
     }
     changed(
-        job_workflow::decide(
+        repository::decide(
             tx,
             ctx.unit,
             id,
@@ -520,7 +492,7 @@ pub async fn approve(
         .await?,
     )?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -544,7 +516,7 @@ pub async fn approve(
         },
     )
     .await?;
-    finish_decided(tx, ctx.unit, id, approval.id).await
+    finish(tx, ctx.unit, id).await
 }
 
 /// `pending_approval` → `draft`, with the approver's comment, which is required.
@@ -559,7 +531,7 @@ pub async fn reject(
     let comment = validate_comment(Some(comment), true)?;
     let (_, approval) = lock_pending_for_decision(tx, ctx, id, approval_id).await?;
     changed(
-        job_workflow::decide(
+        repository::decide(
             tx,
             ctx.unit,
             id,
@@ -573,7 +545,7 @@ pub async fn reject(
         .await?,
     )?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -593,7 +565,7 @@ pub async fn reject(
         },
     )
     .await?;
-    finish_decided(tx, ctx.unit, id, approval.id).await
+    finish(tx, ctx.unit, id).await
 }
 
 /// `open` → `draft`: the job stops being public until it is approved again.
@@ -604,9 +576,9 @@ pub async fn unpublish(
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Open])?;
-    job_workflow::lock_openings(tx, ctx.unit, id).await?;
+    repository::lock_openings(tx, ctx.unit, id).await?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -618,7 +590,7 @@ pub async fn unpublish(
         .await?,
     )?;
     audit(tx, ctx, id, AuditEvent::JobUnpublished).await?;
-    finish(tx, ctx.unit, id, None).await
+    finish(tx, ctx.unit, id).await
 }
 
 /// `draft` or `open` → `closed`, which is final: every `open` opening becomes `cancelled`.
@@ -629,10 +601,10 @@ pub async fn close(
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Draft, JobStatus::Open])?;
-    job_workflow::lock_openings(tx, ctx.unit, id).await?;
-    let cancelled = job_workflow::cancel_open_openings(tx, ctx.unit, id, ctx.now).await?;
+    repository::lock_openings(tx, ctx.unit, id).await?;
+    let cancelled = repository::cancel_open_openings(tx, ctx.unit, id, ctx.now).await?;
     changed(
-        job_workflow::set_job_status(
+        repository::set_job_status(
             tx,
             ctx.unit,
             id,
@@ -653,7 +625,7 @@ pub async fn close(
         },
     )
     .await?;
-    finish(tx, ctx.unit, id, None).await
+    finish(tx, ctx.unit, id).await
 }
 
 /// The approver's comment, trimmed: 1 to 1,000 characters, and required to reject.

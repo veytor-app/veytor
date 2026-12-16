@@ -138,8 +138,8 @@ async fn me_describes_the_owner_and_requires_a_session() {
                 ],
                 "business_units": {
                     unit.clone(): [
-                        "business_unit.read", "jobs.read", "jobs.manage", "candidates.read",
-                        "candidates.manage", "candidates.pii.read", "interviews.feedback.write",
+                        "business_unit.read", "jobs.read", "jobs.manage", "jobs.approve",
+                        "candidates.read", "candidates.manage", "candidates.pii.read", "interviews.feedback.write",
                     ],
                 },
             },

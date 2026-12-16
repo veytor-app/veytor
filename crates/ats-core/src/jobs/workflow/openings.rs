@@ -1,19 +1,20 @@
 //! Openings and the filled state (job requisitions spec §7.5; ADR 0005 §1): `fill`, `cancel`,
 //! and `reopen` change one opening, and the job follows its openings in the same transaction
-//! ([`super::workflow::status_after_openings`]). `fill` is the function ATS-015 calls when an
+//! ([`super::status_after_openings`]). `fill` is the function ATS-015 calls when an
 //! offer is accepted.
 //!
 //! Like every transition, each one locks the job's row first, then the job's openings in `id`
 //! order, and writes with the expected status in its `WHERE` clause.
 
 use crate::ids::{JobId, JobOpeningId};
-use crate::jobs::workflow::{
-    Context, Transition, WorkflowError, audit, changed, finish, lock_job, status_after_openings,
-};
 use crate::jobs::{JobStatus, OpeningStatus};
 use crate::privacy::audit::AuditEvent;
-use crate::repo::job_workflow;
 use crate::tenancy::TenantTx;
+
+use super::{
+    Context, Transition, WorkflowError, audit, changed, finish, lock_job, repository,
+    status_after_openings,
+};
 
 /// One of the three operations on an opening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +100,7 @@ async fn change(
     operation: Operation,
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
-    let mut openings = job_workflow::lock_openings(tx, ctx.unit, id).await?;
+    let mut openings = repository::lock_openings(tx, ctx.unit, id).await?;
     let opening = openings
         .iter_mut()
         .find(|o| o.id == opening_id)
@@ -111,7 +112,7 @@ async fn change(
         return Err(WorkflowError::OpeningState(opening.status));
     }
     changed(
-        job_workflow::set_opening_status(
+        repository::set_opening_status(
             tx,
             ctx.unit,
             id,
@@ -127,8 +128,7 @@ async fn change(
     let next = status_after_openings(job.status, &statuses);
     if next != job.status {
         changed(
-            job_workflow::set_job_status(tx, ctx.unit, id, job.status, next, false, ctx.now)
-                .await?,
+            repository::set_job_status(tx, ctx.unit, id, job.status, next, false, ctx.now).await?,
         )?;
     }
     audit(tx, ctx, id, operation.event(opening_id)).await?;
@@ -150,5 +150,5 @@ async fn change(
         }
         _ => {}
     }
-    finish(tx, ctx.unit, id, None).await
+    finish(tx, ctx.unit, id).await
 }

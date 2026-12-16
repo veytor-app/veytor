@@ -15,6 +15,7 @@ use ats_core::ids::JobId;
 use ats_core::jobs::drafts::ListCursor;
 use ats_core::jobs::public::{self, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary};
 use axum::Json;
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
@@ -60,7 +61,7 @@ impl IntoResponse for PublicRouteError {
     fn into_response(self) -> Response {
         match self {
             Self::NotFound => PublicNotFound.into_response(),
-            Self::Other(err) => err.into_response(),
+            Self::Other(err) => no_store(err),
         }
     }
 }
@@ -238,9 +239,11 @@ fn no_store<T: IntoResponse>(body: T) -> Response {
 )]
 pub async fn list_public_jobs(
     State(state): State<AppState>,
-    Path(slug): Path<String>,
-    Query(query): Query<PublicListQuery>,
+    slug: Result<Path<String>, PathRejection>,
+    query: Result<Query<PublicListQuery>, QueryRejection>,
 ) -> Result<Response, PublicRouteError> {
+    let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
+    let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(PublicRouteError::Other(ApiError::MalformedRequest));
@@ -275,8 +278,9 @@ pub async fn list_public_jobs(
 )]
 pub async fn get_public_job(
     State(state): State<AppState>,
-    Path((slug, raw_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<Response, PublicRouteError> {
+    let Path((slug, raw_id)) = path.map_err(|_| PublicRouteError::NotFound)?;
     let id = Uuid::parse_str(&raw_id)
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;

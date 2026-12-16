@@ -107,6 +107,16 @@ pub async fn set_opening_status(
 #[must_use = "the lock ends when this value is dropped"]
 pub struct JobLock(#[allow(dead_code)] SystemTx);
 
+impl JobLock {
+    /// The PostgreSQL backend that holds the lock, for [`crate::testing::until_waiters_on`].
+    pub async fn backend_pid(&mut self) -> i32 {
+        sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(self.0.conn())
+            .await
+            .expect("read the backend")
+    }
+}
+
 /// Locks job `job_id`'s row as every change to a job does, in a transaction of its own.
 pub async fn lock_job(pool: &PgPool, job_id: JobId) -> JobLock {
     let mut tx = SystemTx::begin(pool).await.expect("begin");
