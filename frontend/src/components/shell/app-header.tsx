@@ -22,9 +22,9 @@ export function AppHeader({ page }: { page: PageMeta }) {
   return (
     <header
       data-testid="app-header"
-      className="bg-background sticky top-0 z-20 flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2"
+      className="bg-background sticky top-0 z-20 flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 lg:flex-nowrap"
     >
-      <div className="flex max-w-full min-w-0 items-center gap-3">
+      <div className="flex max-w-full min-w-0 items-center gap-3 lg:shrink-0">
         <SidebarTrigger data-testid="sidebar-toggle" aria-label={t("shell.toggleSidebar")} className="size-8" />
         <Separator orientation="vertical" className="h-5!" />
         <Breadcrumb data-testid="breadcrumb" aria-label={t("shell.breadcrumbLabel")} className="min-w-0">
