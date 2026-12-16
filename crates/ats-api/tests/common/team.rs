@@ -297,37 +297,56 @@ impl EmailSender for HoldingSender {
 // ---------------------------------------------------------------------------------------------
 // A database proxy that loses the acknowledgment of one `COMMIT` (spec S8a item 14 (g)).
 
-/// A TCP proxy between a pool and the database. While it is armed, the first `COMMIT` it sees is
-/// forwarded and applied, and the connection is then dropped before the acknowledgment reaches
+/// A proxy between a pool and the database. It listens on a loopback TCP port of its own and
+/// reaches the database as the test environment does: by a Unix socket, or by host and port when
+/// the database URL names a TCP host (as CI's does). While it is armed, the first `COMMIT` it sees
+/// is forwarded and applied, and the connection is then dropped before the acknowledgment reaches
 /// the client: the requester gets no success body for a write that committed.
 pub struct CommitFault {
     pub router: axum::Router,
     armed: Arc<std::sync::atomic::AtomicBool>,
     accept: tokio::task::JoinHandle<()>,
-    directory: std::path::PathBuf,
+}
+
+/// `url` with its host replaced by the proxy's loopback address and its query dropped.
+fn through_url(url: &str, port: u16) -> String {
+    let without_query = url.split_once('?').map_or(url, |(base, _)| base);
+    let (scheme, rest) = without_query.split_once("://").expect("a postgres:// URL");
+    let (userinfo, rest) = rest
+        .rsplit_once('@')
+        .map_or(("", rest), |(user, rest)| (user, rest));
+    let database = rest.split_once('/').map_or("", |(_, database)| database);
+    let at = if userinfo.is_empty() { "" } else { "@" };
+    format!("{scheme}://{userinfo}{at}127.0.0.1:{port}/{database}")
+}
+
+/// Where the proxy connects: the database the test environment uses.
+#[derive(Clone)]
+enum Upstream {
+    Unix(std::path::PathBuf),
+    Tcp(String, u16),
 }
 
 impl CommitFault {
     /// Starts a proxy to the database of `app` and a router of `app`'s on a pool behind it. The
-    /// proxy listens on a Unix socket of its own, as the database does.
+    /// proxy listens on `127.0.0.1` with a port the system picks, whatever the upstream is, so a
+    /// long `TMPDIR` cannot break a socket path either.
     pub async fn start(app: &AuthApp) -> Self {
-        use sqlx::postgres::PgPoolOptions;
+        use sqlx::postgres::{PgPoolOptions, PgSslMode};
         let target = app.test_db.connect_options();
         let port = target.get_port();
-        let database_directory = target
-            .get_socket()
-            .cloned()
-            .or_else(|| {
-                let host = target.get_host();
-                host.starts_with('/').then(|| host.into())
-            })
-            .expect("the commit fault needs a database on a Unix socket");
-        let upstream_path = database_directory.join(format!(".s.PGSQL.{port}"));
-        let directory =
-            std::env::temp_dir().join(format!("commit-fault-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&directory).expect("create the proxy directory");
-        let listener = tokio::net::UnixListener::bind(directory.join(format!(".s.PGSQL.{port}")))
+        let socket_directory = target.get_socket().cloned().or_else(|| {
+            let host = target.get_host();
+            host.starts_with('/').then(|| host.into())
+        });
+        let upstream = match socket_directory {
+            Some(directory) => Upstream::Unix(directory.join(format!(".s.PGSQL.{port}"))),
+            None => Upstream::Tcp(target.get_host().to_owned(), port),
+        };
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
             .expect("bind the proxy");
+        let proxy_port = listener.local_addr().expect("the proxy address").port();
         let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let accept = tokio::spawn({
             let armed = armed.clone();
@@ -336,23 +355,39 @@ impl CommitFault {
                     let Ok((client, _)) = listener.accept().await else {
                         return;
                     };
-                    let Ok(upstream) = tokio::net::UnixStream::connect(&upstream_path).await else {
-                        return;
-                    };
-                    tokio::spawn(relay(client, upstream, armed.clone()));
+                    // One failed upstream connect refuses that client only.
+                    match &upstream {
+                        Upstream::Unix(path) => {
+                            if let Ok(stream) = tokio::net::UnixStream::connect(path).await {
+                                tokio::spawn(relay(client, stream, armed.clone()));
+                            }
+                        }
+                        Upstream::Tcp(host, port) => {
+                            if let Ok(stream) =
+                                tokio::net::TcpStream::connect((host.as_str(), *port)).await
+                            {
+                                tokio::spawn(relay(client, stream, armed.clone()));
+                            }
+                        }
+                    }
                 }
             }
         });
+        // The proxy reads the protocol, so the connection through it is not encrypted. The URL
+        // keeps the credentials and the database; only the host, the port and the query change.
+        let through: sqlx::postgres::PgConnectOptions = through_url(&app.test_db.url(), proxy_port)
+            .parse::<sqlx::postgres::PgConnectOptions>()
+            .expect("a URL for the proxy")
+            .ssl_mode(PgSslMode::Disable);
         let pool = PgPoolOptions::new()
             .max_connections(4)
-            .connect_with(target.socket(&directory))
+            .connect_with(through)
             .await
             .expect("connect through the proxy");
         Self {
             router: app.router_on(&pool),
             armed,
             accept,
-            directory,
         }
     }
 
@@ -370,7 +405,6 @@ impl CommitFault {
 impl Drop for CommitFault {
     fn drop(&mut self) {
         self.accept.abort();
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 

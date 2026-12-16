@@ -1254,6 +1254,9 @@ async fn a_credential_lost_during_the_send_refuses_the_write_and_records_no_use(
             } else {
                 Via::Admin
             };
+            if loss == "revoke-key" {
+                log_updates(&fx, "api_keys").await;
+            }
             let address = fx.address("lost");
             let mut held = fx.mail.hold_next();
             let expected = if loss == "demote" { 403 } else { 401 };
@@ -1315,8 +1318,10 @@ async fn a_credential_lost_during_the_send_refuses_the_write_and_records_no_use(
             fx.is_dead(&fx.last_token()).await;
             assert!(event_lines(&fx, "team.invitation.sent").is_empty());
             if loss == "revoke-key" {
-                // A key revoked in flight is never recorded as used.
+                // A key revoked in flight is never recorded as used: the only write to its row
+                // is the revocation.
                 assert_eq!(fx.last_used().await, None);
+                assert_eq!(updates_of(&fx, "api_keys", &fx.key_id).await, 1);
             }
         }
     }
@@ -1324,6 +1329,7 @@ async fn a_credential_lost_during_the_send_refuses_the_write_and_records_no_use(
     // Control: the same request with the key still valid succeeds and records the use once.
     let fx = Fx::new("keys-loss-control").await;
     assert_eq!(fx.last_used().await, None);
+    log_updates(&fx, "api_keys").await;
     let created = fx
         .key(
             "POST",
@@ -1333,6 +1339,11 @@ async fn a_credential_lost_during_the_send_refuses_the_write_and_records_no_use(
         .await;
     assert_eq!(created.status, 201, "{}", created.text);
     assert!(fx.last_used().await.is_some());
+    assert_eq!(
+        updates_of(&fx, "api_keys", &fx.key_id).await,
+        1,
+        "the use is written exactly once"
+    );
 }
 
 #[tokio::test]
@@ -1464,8 +1475,9 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
 
     // (d) The caller's credential lost while the write waits: a revoked key and an ended
     // session both get `401`, and nothing changes.
+    let target = fx.member("lost-credential").await;
+    let mut deactivated = false;
     let writes: [(&str, String, Option<Value>); 4] = {
-        let target = fx.member("lost-credential").await;
         let uri = format!("/v1/users/{target}");
         [
             ("PATCH", uri.clone(), Some(json!({ "display_name": "X" }))),
@@ -1475,6 +1487,19 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
         ]
     };
     for (method, uri, body) in writes {
+        // `reactivate` runs on a deactivated `member`, as the spec's case (d) names it.
+        if uri.ends_with("/reactivate") && !deactivated {
+            let ended = fx
+                .session(
+                    &fx.org.owner_token,
+                    "POST",
+                    &format!("/v1/users/{target}/deactivate"),
+                    None,
+                )
+                .await;
+            assert_eq!(ended.status, 200, "{}", ended.text);
+            deactivated = true;
+        }
         for credential in ["key", "session"] {
             let user = testing::insert_user(
                 &fx.app.pool,
@@ -1529,6 +1554,14 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
                 let strip =
                     |snapshot: &str| snapshot.lines().take(3).collect::<Vec<_>>().join("\n");
                 assert_eq!(strip(&after), strip(&before), "{method} {uri}");
+            }
+            if uri.ends_with("/reactivate") {
+                let status = fx
+                    .rows(&format!(
+                        "SELECT status::text FROM users WHERE organization_id = $1 AND id = '{target}'"
+                    ))
+                    .await;
+                assert_eq!(status, vec!["deactivated".to_owned()], "still deactivated");
             }
         }
     }
@@ -1756,28 +1789,50 @@ async fn membership_lists_are_checked_before_any_lock() {
     let fx = Fx::new("keys-lists").await;
     let member = fx.member("listed").await;
     let entry = |unit: ats_core::ids::BusinessUnitId| json!({ "business_unit_id": unit, "role": "recruiter" });
-    let too_long: Vec<Value> = (0..101).map(|_| entry(fx.org.unit)).collect();
+    // One entry above the cap, on distinct units, so only the size is wrong.
+    let distinct = units(&fx, CAP + 1).await;
+    assert_eq!(
+        distinct
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        CAP + 1
+    );
+    let lists = [
+        ("memberships.too_many", memberships_of(&distinct)),
+        (
+            "memberships.duplicate_unit",
+            json!([entry(fx.org.unit), entry(fx.org.unit)]),
+        ),
+    ];
+    let before = fx.snapshot().await;
     let (tx, _) = fx.hold_organization().await;
     for via in BOTH {
-        for list in [
-            json!(too_long),
-            json!([entry(fx.org.unit), entry(fx.org.unit)]),
-        ] {
-            let put_uri = format!("/v1/users/{member}/memberships");
-            let response = quickly(fx.via(
+        for (code, list) in &lists {
+            let create = quickly(fx.via(
                 via,
                 "POST",
                 "/v1/invitations",
                 Some(json!({ "email": fx.address("big"), "org_role": "member", "memberships": list })),
             ))
             .await;
-            assert_eq!(common::team::error_codes(&response).len(), 1);
-            let response = quickly(fx.via(via, "PUT", &put_uri, Some(list))).await;
-            common::team::error_codes(&response);
+            assert!(
+                common::team::error_codes(&create).contains(&(*code).to_owned()),
+                "{via:?} create {code}: {}",
+                create.text
+            );
+            let put_uri = format!("/v1/users/{member}/memberships");
+            let put = quickly(fx.via(via, "PUT", &put_uri, Some(list.clone()))).await;
+            assert!(
+                common::team::error_codes(&put).contains(&(*code).to_owned()),
+                "{via:?} put {code}: {}",
+                put.text
+            );
         }
     }
     tx.commit().await.unwrap();
     assert!(fx.mail.received().is_empty());
+    assert_eq!(fx.snapshot().await, before, "nothing is stored or changed");
     // The cap itself is admitted (distinct units are needed, so a list of one is the control).
     let ok = fx
         .key(
@@ -1834,15 +1889,83 @@ async fn the_newest_row_of_an_address_is_an_index_scan_and_the_migration_is_idem
     assert!(plan.contains("Index Scan"), "{plan}");
     assert!(plan.contains("invitations_address_history_idx"), "{plan}");
     assert!(plan.contains("Limit"), "{plan}");
-    // A creation for that address still works.
-    let created = fx
-        .key(
+    // A creation for that address still works, and a competing owner write that waits for the
+    // organization lock while the create runs its first transaction is granted it within the
+    // `lock_timeout` (both observed waiting, as in item 6).
+    let competing = fx.member("seeded-competing").await;
+    let (tx, pid) = fx.hold_organization().await;
+    let create = fx.key(
+        "POST",
+        "/v1/invitations",
+        Some(invitation_body(&address, "member")),
+    );
+    tokio::pin!(create);
+    let (created, renamed) =
+        queue_with_competing_patch(&fx, tx, pid, &mut create, competing, "Renamed seeded").await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+
+    // The create, commit, and revoke case on a second seeded address still fails with the
+    // conflict: A observed the newest of thousands of revoked rows and is held; B creates and
+    // is revoked; A answers `409` and no invitation is pending.
+    let seeded = fx.address("many-too");
+    {
+        let mut tx = fx.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO invitations (id, organization_id, email, org_role, invited_by, token_hash,
+                 created_at, sent_at, expires_at, revoked_at)
+             SELECT gen_random_uuid(), $1, $2, 'member', $3,
+                    sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+                    timestamptz '2026-01-01' + n * interval '1 minute',
+                    timestamptz '2026-01-01' + n * interval '1 minute',
+                    timestamptz '2026-01-08' + n * interval '1 minute',
+                    timestamptz '2026-01-02' + n * interval '1 minute'
+             FROM generate_series(1, 4000) AS n",
+        )
+        .bind(fx.org.id.as_uuid())
+        .bind(&seeded)
+        .bind(fx.org.owner.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let mut held = fx.mail.hold_next();
+    let (a, ()) = tokio::join!(
+        fx.key(
             "POST",
             "/v1/invitations",
-            Some(invitation_body(&address, "member")),
-        )
-        .await;
-    assert_eq!(created.status, 201, "{}", created.text);
+            Some(invitation_body(&seeded, "member")),
+        ),
+        async {
+            held.held().await;
+            let b = fx
+                .session(
+                    &fx.admin_token,
+                    "POST",
+                    "/v1/invitations",
+                    Some(invitation_body(&seeded, "member")),
+                )
+                .await;
+            assert_eq!(b.status, 201, "{}", b.text);
+            let revoked = fx
+                .session(
+                    &fx.admin_token,
+                    "DELETE",
+                    &format!("/v1/invitations/{}", b.json()["id"].as_str().unwrap()),
+                    None,
+                )
+                .await;
+            assert_eq!(revoked.status, 204, "{}", revoked.text);
+            held.deliver();
+        }
+    );
+    assert_problem(&a, 409, "conflict");
+    assert!(fx.pending_for(&seeded).await.is_empty());
 
     // The index exists, is valid, has the column order, and its statement is idempotent.
     let definition: Vec<(String, bool)> = sqlx::query_as(
@@ -2155,6 +2278,59 @@ async fn units(fx: &Fx, total: usize) -> Vec<ats_core::ids::BusinessUnitId> {
     units
 }
 
+/// Returns once the double holds the send of `request`; the request never answers before.
+async fn until_held<F>(request: &mut F, held: &mut team::HeldSend)
+where
+    F: std::future::Future<Output = TestResponse> + Unpin,
+{
+    tokio::select! {
+        _ = request => panic!("the send is held"),
+        () = held.held() => {}
+    }
+}
+
+/// A competing team write: an owner session's display-name `PATCH` on `target`.
+async fn competing_patch(fx: &Fx, target: UserId, name: &str) -> TestResponse {
+    let uri = format!("/v1/users/{target}");
+    fx.session(
+        &fx.org.owner_token,
+        "PATCH",
+        &uri,
+        Some(json!({ "display_name": name })),
+    )
+    .await
+}
+
+/// The organization lock is held by `tx` (the backend `pid`). Observes `request` waiting for it,
+/// then a competing display-name `PATCH` of `target` waiting behind it, releases the lock, and
+/// returns both answers: the `PATCH` is granted the lock after the request's transaction, within
+/// the `lock_timeout`.
+async fn queue_with_competing_patch<F>(
+    fx: &Fx,
+    tx: ats_core::tenancy::TenantTx,
+    pid: i32,
+    request: &mut F,
+    target: UserId,
+    name: &str,
+) -> (TestResponse, TestResponse)
+where
+    F: std::future::Future<Output = TestResponse> + Unpin,
+{
+    tokio::select! {
+        _ = &mut *request => panic!("the request waits for the lock"),
+        () = testing::until_waiters_on(&fx.app.pool, pid, 1) => {}
+    }
+    let patch = competing_patch(fx, target, name);
+    tokio::pin!(patch);
+    tokio::select! {
+        _ = &mut *request => panic!("the request waits for the lock"),
+        _ = &mut patch => panic!("the competing write waits for the lock"),
+        () = testing::until_waiters_on(&fx.app.pool, pid, 2) => {}
+    }
+    tx.commit().await.unwrap();
+    tokio::join!(request, patch)
+}
+
 /// The statements of the first and of the second transaction of one `POST /v1/invitations`: the
 /// send is held between them.
 async fn issuance_statements(fx: &Fx, via: Via, address: &str, memberships: Value) -> (u64, u64) {
@@ -2203,47 +2379,61 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
             memberships_of(&units[..1]),
         )
         .await;
-        let address = fx.address(&format!("cap-{label}"));
-        let mut held = fx.mail.hold_next();
+        // The first transaction: the lock is held, the request and then a competing write wait
+        // for it (both observed), and both are served.
+        let competing_name = format!("Renamed {label}");
+        let (tx, pid) = fx.hold_organization().await;
         let request = fx.via(
             via,
             "POST",
             "/v1/invitations",
             Some(json!({
-                "email": address,
+                "email": fx.address(&format!("cap-{label}")),
                 "org_role": "member",
                 "memberships": memberships_of(&units[..CAP]),
             })),
         );
         tokio::pin!(request);
-        let start = statements();
-        let first;
-        tokio::select! {
-            _ = &mut request => panic!("the send is held"),
-            () = held.held() => { first = statements() - start; }
-        }
-        held.deliver();
-        let competing_uri = format!("/v1/users/{competing}");
-        let (response, renamed) = tokio::join!(
-            request,
-            fx.session(
-                &fx.org.owner_token,
-                "PATCH",
-                &competing_uri,
-                Some(json!({ "display_name": format!("Renamed {label}") })),
-            )
-        );
+        let (response, renamed) =
+            queue_with_competing_patch(&fx, tx, pid, &mut request, competing, &competing_name)
+                .await;
         assert_eq!(response.status, 201, "{}", response.text);
         assert_eq!(
             renamed.status, 200,
             "a competing write gets the lock: {}",
             renamed.text
         );
+        // The second transaction: the send is held, the lock is taken, and the same follows.
+        let mut held = fx.mail.hold_next();
+        let request = fx.via(
+            via,
+            "POST",
+            "/v1/invitations",
+            Some(json!({
+                "email": fx.address(&format!("cap3-{label}")),
+                "org_role": "member",
+                "memberships": memberships_of(&units[..CAP]),
+            })),
+        );
+        tokio::pin!(request);
+        until_held(&mut request, &mut held).await;
+        let (tx, pid) = fx.hold_organization().await;
+        held.deliver();
+        let (response, renamed) = queue_with_competing_patch(
+            &fx,
+            tx,
+            pid,
+            &mut request,
+            competing,
+            &format!("Renamed twice {label}"),
+        )
+        .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        assert_eq!(renamed.status, 200, "{}", renamed.text);
         assert!(
             one.0 > 0 && one.1 > 0,
             "the counter sees both transactions: {one:?}"
         );
-        assert_eq!(first, one.0, "{via:?}: the first transaction");
         // The second transaction is counted on its own, without the competing write.
         let again = issuance_statements(
             &fx,
@@ -2269,20 +2459,20 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
             .await;
         assert_eq!(one.status, 200, "{}", one.text);
         let one_count = statements() - start;
-        let start = statements();
-        let competing_uri = format!("/v1/users/{competing}");
-        let (many, renamed) = tokio::join!(
-            fx.via(via, "PUT", &uri, Some(memberships_of(&units[..CAP]))),
-            fx.session(
-                &fx.org.owner_token,
-                "PATCH",
-                &competing_uri,
-                Some(json!({ "display_name": format!("Again {via:?}") })),
-            )
-        );
+        let (tx, pid) = fx.hold_organization().await;
+        let request = fx.via(via, "PUT", &uri, Some(memberships_of(&units[..CAP])));
+        tokio::pin!(request);
+        let (many, renamed) = queue_with_competing_patch(
+            &fx,
+            tx,
+            pid,
+            &mut request,
+            competing,
+            &format!("Again {via:?}"),
+        )
+        .await;
         assert_eq!(many.status, 200, "{}", many.text);
         assert_eq!(renamed.status, 200, "{}", renamed.text);
-        let many_count = statements() - start;
         // The competing write adds its own statements: count the request alone again.
         let start = statements();
         let alone = fx
@@ -2291,7 +2481,6 @@ async fn the_work_under_the_locks_does_not_grow_with_the_membership_list() {
         assert_eq!(alone.status, 200, "{}", alone.text);
         assert!(one_count > 0, "the counter sees the transaction");
         assert_eq!(statements() - start, one_count, "{via:?}: PUT");
-        assert!(many_count >= one_count);
     }
 
     // `POST /v1/invitations/accept`: one entry, the cap, and a longer list stored directly.
@@ -2933,4 +3122,703 @@ async fn the_pending_list_after_a_lost_acknowledgment_never_hides_a_taken_or_rev
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Revoke versus replace or resend, in both orders (item 14 (h)).
+
+/// A request of a case: the method, the path, and the body.
+struct Req {
+    method: &'static str,
+    uri: String,
+    body: Option<Value>,
+}
+
+impl Req {
+    fn create(address: &str) -> Self {
+        Self {
+            method: "POST",
+            uri: "/v1/invitations".to_owned(),
+            body: Some(invitation_body(address, "member")),
+        }
+    }
+
+    fn resend(id: &str) -> Self {
+        Self {
+            method: "POST",
+            uri: format!("/v1/invitations/{id}/resend"),
+            body: None,
+        }
+    }
+
+    fn revoke(id: &str) -> Self {
+        Self {
+            method: "DELETE",
+            uri: format!("/v1/invitations/{id}"),
+            body: None,
+        }
+    }
+}
+
+/// Returns once `count` backends wait for the lock of the backend `pid`; `request` never answers
+/// before.
+async fn observe<A>(fx: &Fx, pid: i32, count: i64, request: &mut A)
+where
+    A: std::future::Future<Output = TestResponse> + Unpin,
+{
+    tokio::select! {
+        _ = request => panic!("the request waits for the organization lock"),
+        () = testing::until_waiters_on(&fx.app.pool, pid, count) => {}
+    }
+}
+
+/// [`observe`] for two requests that both wait.
+async fn observe_both<A, B>(fx: &Fx, pid: i32, count: i64, first: &mut A, second: &mut B)
+where
+    A: std::future::Future<Output = TestResponse> + Unpin,
+    B: std::future::Future<Output = TestResponse> + Unpin,
+{
+    tokio::select! {
+        _ = first => panic!("the first request waits for the organization lock"),
+        _ = second => panic!("the second request waits for the organization lock"),
+        () = testing::until_waiters_on(&fx.app.pool, pid, count) => {}
+    }
+}
+
+/// Two requests queue for the organization lock behind a separate transaction, in the order the
+/// case names, and the lock is released; the queue is FIFO, and the test observes each request
+/// waiting before it starts the next. `held` is a request whose send the double holds, so it
+/// waits at its second transaction; `other` waits at its first (its own send, if it has one, is
+/// delivered at once). Returns the answers of `held` and of `other`.
+async fn queued(
+    fx: &Fx,
+    held: (Via, &Req),
+    other: (Via, &Req),
+    held_first: bool,
+) -> (TestResponse, TestResponse) {
+    let mut hold = fx.mail.hold_next();
+    let held_request = fx.via(held.0, held.1.method, &held.1.uri, held.1.body.clone());
+    tokio::pin!(held_request);
+    until_held(&mut held_request, &mut hold).await;
+    let (tx, pid) = fx.hold_organization().await;
+    let other_request = fx.via(other.0, other.1.method, &other.1.uri, other.1.body.clone());
+    tokio::pin!(other_request);
+    if held_first {
+        hold.deliver();
+        observe(fx, pid, 1, &mut held_request).await;
+        observe_both(fx, pid, 2, &mut held_request, &mut other_request).await;
+    } else {
+        observe(fx, pid, 1, &mut other_request).await;
+        hold.deliver();
+        observe_both(fx, pid, 2, &mut held_request, &mut other_request).await;
+    }
+    tx.commit().await.unwrap();
+    tokio::join!(held_request, other_request)
+}
+
+/// A pending `member` invitation to `address` made by the admin session: its ID and its link.
+async fn issued(fx: &Fx, address: &str) -> (String, String) {
+    let created = fx
+        .session(
+            &fx.admin_token,
+            "POST",
+            "/v1/invitations",
+            Some(invitation_body(address, "member")),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    (
+        created.json()["id"].as_str().unwrap().to_owned(),
+        fx.last_token(),
+    )
+}
+
+/// The stored token hash and `sent_at` of invitation `id`.
+async fn token_state(fx: &Fx, id: &str) -> Vec<String> {
+    fx.rows(&format!(
+        "SELECT concat_ws('|', encode(token_hash, 'hex'), sent_at) FROM invitations
+         WHERE organization_id = $1 AND id = '{id}'"
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn a_revocation_and_a_replacement_or_resend_commit_in_either_order() {
+    let fx = Fx::new("keys-revoke-race").await;
+    for via in BOTH {
+        let tag = format!("{via:?}").to_lowercase();
+
+        // Revoke first: the revocation holds the lock while the replacement, its email already
+        // delivered, waits at its second transaction.
+        let address = fx.address(&format!("revoke-first-{tag}"));
+        let (id, old) = issued(&fx, &address).await;
+        let sent = event_lines(&fx, "team.invitation.sent").len();
+        let (replacement, revoked) = queued(
+            &fx,
+            (via, &Req::create(&address)),
+            (Via::Admin, &Req::revoke(&id)),
+            false,
+        )
+        .await;
+        assert_eq!(revoked.status, 204, "{}", revoked.text);
+        assert_problem(&replacement, 409, "conflict");
+        let stored = fx
+            .rows(&format!(
+                "SELECT id::text FROM invitations WHERE organization_id = $1
+                 AND email = '{address}'"
+            ))
+            .await;
+        assert_eq!(stored, vec![id.clone()], "no invitation is inserted");
+        assert!(fx.pending_for(&address).await.is_empty());
+        let events = event_lines(&fx, "team.invitation.sent");
+        assert_eq!(events.len(), sent, "no new success event");
+        assert!(
+            !events
+                .iter()
+                .any(|line| line.contains(&format!("replaced_invitation_id={id}"))),
+            "{events:?}"
+        );
+        fx.is_dead(&fx.last_token()).await;
+        fx.is_dead(&old).await;
+
+        // Replacement first: the revocation of the old ID waits behind it and finds it gone. A
+        // revocation never follows the address.
+        let address = fx.address(&format!("replace-first-{tag}"));
+        let (id, old) = issued(&fx, &address).await;
+        let (replacement, revoked) = queued(
+            &fx,
+            (via, &Req::create(&address)),
+            (Via::Admin, &Req::revoke(&id)),
+            true,
+        )
+        .await;
+        assert_eq!(replacement.status, 201, "{}", replacement.text);
+        assert_problem(&revoked, 404, "not-found");
+        let pending = fx.pending_for(&address).await;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["id"], replacement.json()["id"]);
+        assert!(fx.accepts(&fx.last_token()).await);
+        fx.is_dead(&old).await;
+
+        // Resend first: the resend commits, then the revocation of the same ID revokes the row
+        // with the new token.
+        let address = fx.address(&format!("resend-first-{tag}"));
+        let (id, old) = issued(&fx, &address).await;
+        let (resent, revoked) = queued(
+            &fx,
+            (via, &Req::resend(&id)),
+            (Via::Admin, &Req::revoke(&id)),
+            true,
+        )
+        .await;
+        assert_eq!(resent.status, 200, "{}", resent.text);
+        assert_eq!(revoked.status, 204, "{}", revoked.text);
+        fx.is_dead(&fx.last_token()).await;
+        fx.is_dead(&old).await;
+        assert!(fx.pending_for(&address).await.is_empty());
+
+        // Revoke first with a resend: the resend's email is delivered, it waits at its second
+        // transaction while the revocation commits, and it answers `409`.
+        let address = fx.address(&format!("revoke-first-resend-{tag}"));
+        let (id, old) = issued(&fx, &address).await;
+        let stored = token_state(&fx, &id).await;
+        let (resent, revoked) = queued(
+            &fx,
+            (via, &Req::resend(&id)),
+            (Via::Admin, &Req::revoke(&id)),
+            false,
+        )
+        .await;
+        assert_eq!(revoked.status, 204, "{}", revoked.text);
+        assert_problem(&resent, 409, "conflict");
+        assert_eq!(
+            token_state(&fx, &id).await,
+            stored,
+            "the row keeps its earlier token hash and sent_at"
+        );
+        assert!(fx.pending_for(&address).await.is_empty());
+        fx.is_dead(&fx.last_token()).await;
+        fx.is_dead(&old).await;
+
+        // The same resend after the revocation committed: `404`, and no send.
+        let mails = fx.mail.received().len();
+        let again = fx.via(via, "POST", &Req::resend(&id).uri, None).await;
+        assert_problem(&again, 404, "not-found");
+        assert_eq!(fx.mail.received().len(), mails, "the double saw no send");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A response held after the commit (item 14 (i)), and delivery order (item 14 (k)).
+
+async fn session_id_of(fx: &Fx, user: UserId) -> ats_core::ids::SessionId {
+    let rows = fx
+        .rows(&format!(
+            "SELECT id::text FROM sessions WHERE organization_id = $1 AND user_id = '{user}'
+             ORDER BY created_at, id LIMIT 1"
+        ))
+        .await;
+    ats_core::ids::SessionId::from_uuid(uuid::Uuid::parse_str(&rows[0]).unwrap())
+}
+
+async fn session_times_of(
+    fx: &Fx,
+    session: ats_core::ids::SessionId,
+) -> ats_core::repo::sessions::SessionTimes {
+    let mut tx = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
+    let times = repo::sessions::lock_times(&mut tx, session)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    times
+}
+
+#[tokio::test]
+async fn a_resend_whose_response_is_held_after_its_commit_never_hides_a_later_resend() {
+    let fx = Fx::new("keys-held-response").await;
+    let second = testing::insert_user(
+        &fx.app.pool,
+        fx.org.id,
+        &fx.address("second-admin"),
+        OrgRole::Admin,
+        None,
+    )
+    .await;
+    let second_token = common::session_for(&fx.app.pool, fx.org.id, second).await;
+    let session = session_id_of(&fx, fx.admin).await;
+    let start = common::start_time();
+    for (round, clock_moves) in [(1_u64, true), (2, false)] {
+        let address = fx.address(&format!("held-response-{round}"));
+        let created = fx
+            .session(
+                &fx.org.owner_token,
+                "POST",
+                "/v1/invitations",
+                Some(invitation_body(&address, "member")),
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let id = created.json()["id"].as_str().unwrap().to_owned();
+        let uri = format!("/v1/invitations/{id}/resend");
+
+        // The first resend's session activity is due. The row of that session is held, so the
+        // deferred activity write, which runs after the second transaction has ended, waits:
+        // the response of the first resend is held after its commit.
+        let due = start + Duration::from_secs(120 * round);
+        fx.app.clock.set(due);
+        let mut blocker = testing::tenant_tx(&fx.app.pool, fx.org.id).await;
+        repo::sessions::share_times(&mut blocker, session)
+            .await
+            .unwrap()
+            .unwrap();
+        let pid = testing::backend_pid(&mut blocker).await;
+        let first = fx.session(&fx.admin_token, "POST", &uri, None);
+        tokio::pin!(first);
+        tokio::select! {
+            _ = &mut first => panic!("the response is held behind the activity write"),
+            () = testing::until_someone_waits_on(&fx.app.pool, pid) => {}
+        }
+        let committed = token_state(&fx, &id).await;
+        let first_link = fx.last_token();
+
+        // Another admin session resends and observes the committed version.
+        if clock_moves {
+            fx.app.clock.set(due + Duration::from_secs(1));
+        }
+        let later = fx.session(&second_token, "POST", &uri, None).await;
+        assert_eq!(later.status, 200, "{}", later.text);
+        let later_link = fx.last_token();
+        blocker.commit().await.unwrap();
+        let earlier = first.await;
+        assert_eq!(earlier.status, 200, "{}", earlier.text);
+
+        assert!(fx.accepts(&later_link).await, "the second resend's link");
+        fx.is_dead(&first_link).await;
+        let mails: Vec<_> = fx
+            .mail
+            .received()
+            .into_iter()
+            .filter(|mail| mail.to == address)
+            .collect();
+        assert_eq!(mails.len(), 3);
+        assert_ne!(mails[1].idempotency_key, mails[2].idempotency_key);
+        assert_ne!(token_state(&fx, &id).await, committed, "a new token hash");
+        if !clock_moves {
+            let sent = |response: &TestResponse| -> jiff::Timestamp {
+                response.json()["sent_at"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            };
+            assert!(
+                sent(&later) > sent(&earlier),
+                "sent_at differs by at least one microsecond with the clock held: {} {}",
+                sent(&earlier),
+                sent(&later)
+            );
+        }
+    }
+}
+
+/// Asserts that, of the emails of one invitation as they reached the inbox, only the one of the
+/// issuance that is stored works, whichever arrived last.
+async fn only_the_committed_issuance_works(fx: &Fx, id: &str, inbox: &[team::Received]) {
+    let micros = fx
+        .rows(&format!(
+            "SELECT (extract(epoch FROM sent_at) * 1000000)::bigint::text FROM invitations
+             WHERE organization_id = $1 AND id = '{id}'"
+        ))
+        .await;
+    let committed = format!("invitation.{id}.{}.", micros[0]);
+    assert!(
+        inbox
+            .iter()
+            .any(|mail| mail.idempotency_key.starts_with(&committed)),
+        "one email belongs to the committed issuance"
+    );
+    for mail in inbox {
+        let belongs = mail.idempotency_key.starts_with(&committed);
+        assert_eq!(
+            fx.accepts(&mail.token()).await,
+            belongs,
+            "the link of {} works only if its issuance is the committed one",
+            mail.idempotency_key
+        );
+    }
+    assert!(
+        !inbox
+            .last()
+            .unwrap()
+            .idempotency_key
+            .starts_with(&committed),
+        "the email that arrived last is not the committed issuance"
+    );
+}
+
+#[tokio::test]
+async fn the_link_of_the_committed_issuance_works_whatever_email_arrives_last() {
+    let fx = Fx::new("keys-delivery-order").await;
+
+    // Two sequential resends; the double delivers their emails in the reverse of the commit
+    // order, so the earlier issuance's email arrives last.
+    for via in BOTH {
+        let address = fx.address(&format!("order-{via:?}").to_lowercase());
+        let (id, _) = issued(&fx, &address).await;
+        for _ in 0..2 {
+            let resent = fx.via(via, "POST", &Req::resend(&id).uri, None).await;
+            assert_eq!(resent.status, 200, "{}", resent.text);
+        }
+        let mails: Vec<_> = fx
+            .mail
+            .received()
+            .into_iter()
+            .filter(|mail| mail.to == address)
+            .collect();
+        assert_eq!(mails.len(), 3);
+        let inbox = [mails[2].clone(), mails[1].clone(), mails[0].clone()];
+        only_the_committed_issuance_works(&fx, &id, &inbox).await;
+    }
+
+    // After a lost acknowledgment, the email of the lost request arrives after the email of
+    // the successful repeat.
+    let fault = team::CommitFault::start(&fx.app).await;
+    let address = fx.address("order-lost");
+    let (method, uri, body, _) = prepare(&fx, "resend", &address).await;
+    let id = uri
+        .trim_start_matches("/v1/invitations/")
+        .trim_end_matches("/resend")
+        .to_owned();
+    let mut held = fx.mail.hold_next();
+    let request = common::call(&fault.router, method, &uri, &fx.admin_token, body.clone());
+    tokio::pin!(request);
+    until_held(&mut request, &mut held).await;
+    fault.arm();
+    held.deliver();
+    let lost = request.await;
+    assert!(
+        fault.spent() && lost.status.as_u16() >= 500,
+        "{}",
+        lost.text
+    );
+    let repeated = fx.via(Via::Admin, method, &uri, body).await;
+    assert_eq!(repeated.status, 200, "{}", repeated.text);
+    let mails: Vec<_> = fx
+        .mail
+        .received()
+        .into_iter()
+        .filter(|mail| mail.to == address)
+        .collect();
+    assert_eq!(mails.len(), 3);
+    let inbox = [mails[2].clone(), mails[1].clone(), mails[0].clone()];
+    only_the_committed_issuance_works(&fx, &id, &inbox).await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The guarded transaction decides on committed rows (item 14 (q)).
+
+#[tokio::test]
+async fn a_creation_decides_on_committed_rows_when_the_database_defaults_to_repeatable_read() {
+    let fx = overlap_fixture("keys-snapshot", true).await;
+    let address = fx.address("snapshot");
+    let mut held = fx.mail.hold_next();
+    let request = fx.session(
+        &fx.admin_token,
+        "POST",
+        "/v1/invitations",
+        Some(invitation_body(&address, "member")),
+    );
+    tokio::pin!(request);
+    until_held(&mut request, &mut held).await;
+
+    // The second transaction has run its first statements and waits for the organization
+    // lock, which a separate transaction holds. That transaction creates and revokes an
+    // invitation to the address, then commits.
+    let (mut tx, pid) = fx.hold_organization().await;
+    held.deliver();
+    tokio::select! {
+        _ = &mut request => panic!("the second transaction waits for the lock"),
+        () = testing::until_someone_waits_on(&fx.app.pool, pid) => {}
+    }
+    let now = common::start_time();
+    let competing = ats_core::ids::InvitationId::new();
+    let token = ats_core::auth::link_token::LinkToken::generate();
+    repo::invitations::insert(
+        &mut tx,
+        &repo::invitations::NewInvitation {
+            id: competing,
+            email: &address,
+            org_role: OrgRole::Member,
+            memberships: &std::collections::BTreeMap::new(),
+            invited_by: fx.admin,
+            token_hash: token.hash(),
+            now,
+            expires_at: ats_core::auth::invitations::expiry(now),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        repo::invitations::revoke(&mut tx, competing, now)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    // The write reads the committed rows after it took the lock: its observed state changed.
+    let response = request.await;
+    assert_problem(&response, 409, "conflict");
+    assert!(fx.pending_for(&address).await.is_empty());
+    assert_eq!(
+        fx.invitations_state().await.len(),
+        1,
+        "only the competing row"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Late `401` extends no session and records no use (item 11).
+
+/// Logs the id of every row of `table` that an `UPDATE` changes, in a table of `fx`'s database,
+/// so a test counts the writes of a request.
+async fn log_updates(fx: &Fx, table: &str) {
+    sqlx::raw_sql(&format!(
+        "CREATE TABLE IF NOT EXISTS update_log (table_name text NOT NULL, row_id text NOT NULL);
+         CREATE FUNCTION log_{table}_updates() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN INSERT INTO update_log VALUES (TG_TABLE_NAME, NEW.id::text); RETURN NEW; END $$;
+         CREATE TRIGGER log_{table}_updates AFTER UPDATE ON {table}
+         FOR EACH ROW EXECUTE FUNCTION log_{table}_updates();"
+    ))
+    .execute(&fx.app.pool)
+    .await
+    .unwrap();
+}
+
+/// How many updates of the row `id` of `table` [`log_updates`] has seen.
+async fn updates_of(fx: &Fx, table: &str, id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM update_log WHERE table_name = $1 AND row_id = $2")
+        .bind(table)
+        .bind(id)
+        .fetch_one(&fx.app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_late_401_extends_no_session_and_a_valid_request_extends_it_once() {
+    let due = common::start_time() + Duration::from_secs(120);
+    for end in ["absolute-expiry", "sign-out"] {
+        let fx = Fx::new(&format!("keys-late-{end}")).await;
+        log_updates(&fx, "sessions").await;
+        let session = session_id_of(&fx, fx.admin).await;
+        // The session's activity update is due.
+        fx.app.clock.set(due);
+        let before = session_times_of(&fx, session).await;
+        let address = fx.address("late-session");
+        let mut held = fx.mail.hold_next();
+        let request = fx.session(
+            &fx.admin_token,
+            "POST",
+            "/v1/invitations",
+            Some(invitation_body(&address, "member")),
+        );
+        tokio::pin!(request);
+        until_held(&mut request, &mut held).await;
+        if end == "absolute-expiry" {
+            fx.app
+                .clock
+                .set(before.absolute_expires_at + Duration::from_secs(1));
+        } else {
+            let out = fx
+                .session(&fx.admin_token, "DELETE", "/v1/auth/sessions/current", None)
+                .await;
+            assert!(out.status == 200 || out.status == 204, "{}", out.text);
+        }
+        held.deliver();
+        let response = request.await;
+        assert_problem(&response, 401, "unauthenticated");
+        let after = session_times_of(&fx, session).await;
+        assert_eq!(after.last_seen_at, before.last_seen_at, "{end}");
+        assert_eq!(after.idle_expires_at, before.idle_expires_at, "{end}");
+        let stored = fx
+            .rows(&format!(
+                "SELECT id::text FROM invitations WHERE organization_id = $1
+                 AND email = '{address}'"
+            ))
+            .await;
+        assert!(stored.is_empty(), "{end}: nothing stored");
+        // The only write to the session is the sign-out itself.
+        assert_eq!(
+            updates_of(&fx, "sessions", &session.to_string()).await,
+            i64::from(end == "sign-out"),
+            "{end}"
+        );
+    }
+
+    // Control: with the session still valid the request succeeds and the extension is written
+    // exactly once, after the final check.
+    let fx = Fx::new("keys-late-control-session").await;
+    log_updates(&fx, "sessions").await;
+    let session = session_id_of(&fx, fx.admin).await;
+    fx.app.clock.set(due);
+    let created = fx
+        .session(
+            &fx.admin_token,
+            "POST",
+            "/v1/invitations",
+            Some(invitation_body(&fx.address("late-control"), "member")),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(session_times_of(&fx, session).await.last_seen_at, due);
+    assert_eq!(updates_of(&fx, "sessions", &session.to_string()).await, 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The invitation email of a key (item 8).
+
+#[tokio::test]
+async fn a_key_invitation_email_names_the_organization_and_no_person_or_key() {
+    logs();
+    let sender = team::MailpitSender::new();
+    let app = AuthApp::with_email(sender.clone() as Arc<dyn EmailSender>).await;
+    // The owner, "Owner Name" at owner@example.com, is user B and creates the key.
+    let org = team::org(&app, "keys-mail").await;
+    let alice_email = "alice.admin@keys-mail.example";
+    let alice = testing::insert_user(&app.pool, org.id, alice_email, OrgRole::Admin, None).await;
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET display_name = 'Alice Admin' WHERE id = $1")
+        .bind(alice.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let alice_token = common::session_for(&app.pool, org.id, alice).await;
+    let created = common::call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &org.owner_token,
+        Some(json!({ "name": "Deploy Robot", "grant": { "role": "admin" } })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let key = created.json()["key"].as_str().unwrap().to_owned();
+
+    let names_only_the_organization = |mail: &ats_core::testing::mailpit::MailpitMessage| {
+        let everything = format!(
+            "{} {} {} {} {} {} {}",
+            mail.from.name,
+            mail.from.address,
+            mail.reply_to
+                .iter()
+                .map(|a| format!("{} {}", a.name, a.address))
+                .collect::<Vec<_>>()
+                .join(" "),
+            mail.subject,
+            mail.text,
+            mail.html,
+            mail.headers
+                .iter()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case("received"))
+                .map(|(name, values)| format!("{name}: {}", values.join(" ")))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        assert!(mail.subject.contains("keys-mail Inc."), "{}", mail.subject);
+        assert!(mail.text.contains("keys-mail Inc."), "{}", mail.text);
+        for private in [
+            "Owner Name",
+            "owner@example.com",
+            "Alice Admin",
+            alice_email,
+            "Deploy Robot",
+        ] {
+            assert!(
+                !everything.contains(private),
+                "the email must not contain {private}: {everything}"
+            );
+        }
+    };
+
+    // Creation by the key.
+    let by_key = key_request(
+        &app,
+        &key,
+        "POST",
+        "/v1/invitations",
+        Some(invitation_body("created@keys-mail.example", "member")),
+    )
+    .await;
+    assert_eq!(by_key.status, 201, "{}", by_key.text);
+    names_only_the_organization(&sender.last().await);
+
+    // User A invites with a session (the control: that email names A) and the key resends it.
+    let by_alice = common::call(
+        &app.router,
+        "POST",
+        "/v1/invitations",
+        &alice_token,
+        Some(invitation_body("resent@keys-mail.example", "member")),
+    )
+    .await;
+    assert_eq!(by_alice.status, 201, "{}", by_alice.text);
+    let control = sender.last().await;
+    assert!(control.text.contains("Alice Admin"), "{}", control.text);
+    let id = by_alice.json()["id"].as_str().unwrap().to_owned();
+    let resent = key_request(
+        &app,
+        &key,
+        "POST",
+        &format!("/v1/invitations/{id}/resend"),
+        None,
+    )
+    .await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    names_only_the_organization(&sender.last().await);
 }

@@ -176,9 +176,6 @@ fn body(invitation: Invitation, now: Timestamp) -> InvitationBody {
     }
 }
 
-/// The longest the whole send of one email may take, retries included (ADR 0007 §2 step 2).
-const SEND_DEADLINE: Duration = Duration::from_secs(30);
-
 /// The sender and the public origin an invitation email needs. Without either, nothing can be
 /// sent: `503`.
 fn mail_setup(state: &AppState) -> Result<(&dyn EmailSender, &str), ApiError> {
@@ -194,8 +191,12 @@ fn mail_setup(state: &AppState) -> Result<(&dyn EmailSender, &str), ApiError> {
 }
 
 /// Sends `email` with no transaction open and no lock held, under one end-to-end deadline.
-async fn send(sender: &dyn EmailSender, email: OutboundEmail) -> Result<(), ApiError> {
-    match tokio::time::timeout(SEND_DEADLINE, sender.send(email)).await {
+async fn send(
+    sender: &dyn EmailSender,
+    deadline: Duration,
+    email: OutboundEmail,
+) -> Result<(), ApiError> {
+    match tokio::time::timeout(deadline, sender.send(email)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(error)) => Err(emails::send_error(error)),
         Err(_) => Err(emails::send_error(EmailError::Unavailable)),
@@ -480,7 +481,7 @@ async fn deliver(state: &AppState, prepared: &Prepared, token: &LinkToken) -> Re
         issuance_id: Uuid::new_v4(),
     })
     .map_err(emails::send_error)?;
-    send(sender, email).await
+    send(sender, state.email_send_deadline, email).await
 }
 
 /// The caller's own invitation by ID, pending, in the caller's organization (`404` otherwise).

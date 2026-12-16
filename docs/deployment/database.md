@@ -2014,6 +2014,10 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
   request that does not get a lock in time rolls back, stores nothing, and answers a retryable
   `503` with a `Retry-After` of the timeout rounded up to whole seconds. Raise it only when the
   team and key writes of one organization queue behind each other for longer than that.
+- **`VEYTOR_EMAIL_SEND_DEADLINE_SECS`** (default `30`, at least `1`) bounds the whole send of one
+  invitation email, retries included. The send runs with no transaction open and no lock held, so
+  this wait never blocks another team write. A send that is not done in time answers `502
+  upstream-failed` and stores nothing.
 - **Cutover: stop, then start.** A release that contains the invitation changes (ATS-001 S8a3)
   is deployed stop-then-start: every old API process has exited before a process of the new
   release accepts invitation writes. The previous release resent invitations without the
