@@ -186,12 +186,7 @@ async fn throttle_failures(pool: &PgPool) -> Vec<i32> {
     failures
 }
 
-/// A sign-in that runs to its end, with the production hasher.
-async fn plain_sign_in(pool: &PgPool, password: &str) -> Result<SignedIn, SignInError> {
-    plain_sign_in_at(pool, password, now()).await
-}
-
-/// Like `plain_sign_in`, for a sign-in made at `at`.
+/// A sign-in made at `at` that runs to its end, with the production hasher.
 async fn plain_sign_in_at(
     pool: &PgPool,
     password: &str,
