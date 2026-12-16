@@ -10129,6 +10129,7 @@
                 "items": {
                   "$ref": "#/components/schemas/MembershipBody"
                 },
+                "maxItems": 100,
                 "type": "array"
               }
             }

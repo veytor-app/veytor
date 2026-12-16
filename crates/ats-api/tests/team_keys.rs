@@ -1724,7 +1724,7 @@ async fn the_newest_row_of_an_address_is_an_index_scan_and_the_migration_is_idem
         definition[0].0
     );
     sqlx::raw_sql(include_str!(
-        "../../../migrations/20261220000000_invitations_address_history_idx.sql"
+        "../../../migrations/20261222000000_invitations_address_history_idx.sql"
     ))
     .execute(&fx.app.pool)
     .await

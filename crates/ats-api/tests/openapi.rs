@@ -390,4 +390,10 @@ fn team_operations_document_what_an_api_key_may_do() {
         doc["components"]["schemas"]["CreateInvitation"]["properties"]["memberships"]["maxItems"],
         100
     );
+    assert_eq!(
+        doc["paths"]["/v1/users/{user_id}/memberships"]["put"]["requestBody"]["content"]["application/json"]
+            ["schema"]["maxItems"],
+        100,
+        "the replacement body states the same cap"
+    );
 }
