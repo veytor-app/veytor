@@ -118,7 +118,12 @@ impl LlmProvider for AnthropicProvider {
             );
             let reply = self
                 .http
-                .post_json(&url, headers, &messages_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    headers,
+                    &messages_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));

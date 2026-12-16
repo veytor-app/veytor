@@ -71,6 +71,7 @@ pub struct FakeProvider {
 #[derive(Debug, Default)]
 struct State {
     responses: HashMap<&'static str, Value>,
+    marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
     embeds: VecDeque<LlmError>,
     requests: Vec<ProviderRequest>,
@@ -108,6 +109,16 @@ impl FakeProvider {
     /// Always answers calls with this `purpose` with `response` (unless a step is scripted).
     pub fn respond_for(&self, purpose: &'static str, response: Value) {
         self.lock().responses.insert(purpose, response);
+    }
+
+    /// Answers calls with `purpose` whose trusted instructions contain `marker` with
+    /// `response` (ADR 0005 §5). Scripted steps keep their precedence, then the per-purpose
+    /// response, then a marker match. The marker is matched in the instructions only, which
+    /// are server text: untrusted input can never pick the answer.
+    pub fn respond_for_marker(&self, purpose: &'static str, marker: &str, response: Value) {
+        self.lock()
+            .marker_responses
+            .push((purpose, marker.to_owned(), response));
     }
 
     /// Queues the next completion answer.
@@ -160,6 +171,16 @@ impl FakeProvider {
                     .responses
                     .get(request.purpose)
                     .cloned()
+                    .or_else(|| {
+                        state
+                            .marker_responses
+                            .iter()
+                            .find(|(purpose, marker, _)| {
+                                *purpose == request.purpose
+                                    && request.instructions.contains(marker.as_str())
+                            })
+                            .map(|(_, _, response)| response.clone())
+                    })
                     .unwrap_or_else(|| minimal_instance(&request.schema, &request.schema));
                 Ok((value.to_string(), None))
             }

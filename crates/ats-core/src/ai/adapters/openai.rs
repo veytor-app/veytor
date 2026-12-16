@@ -113,7 +113,12 @@ impl LlmProvider for OpenAiCompatibleProvider {
             let url = format!("{}/chat/completions", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &completion_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &completion_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));
@@ -147,7 +152,12 @@ impl LlmProvider for OpenAiCompatibleProvider {
             let url = format!("{}/embeddings", base_url(config, DEFAULT_BASE_URL));
             let reply = self
                 .http
-                .post_json(&url, Self::headers(config)?, &embeddings_body(request))
+                .post_json(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    &embeddings_body(request),
+                )
                 .await?;
             if !reply.is_success() {
                 return Err(Self::failure(&reply));

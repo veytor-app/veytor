@@ -1,0 +1,53 @@
+{
+  "title": "Engenheira de Plataforma Sênior",
+  "description": "Procuramos uma pessoa engenheira de plataforma sênior para construir e operar os serviços nos quais as equipes de produto publicam suas entregas. Você será responsável pelo trabalho de confiabilidade de ponta a ponta: projetar APIs, automatizar infraestrutura e ajudar as equipes a observar e operar o que constroem.\n\nO que você fará:\n- Projetar e construir serviços compartilhados de plataforma em Rust e Kubernetes\n- Automatizar o provisionamento e a resposta a incidentes com infraestrutura como código\n- Trabalhar com as equipes de produto em observabilidade, segurança e práticas de publicação",
+  "criteria": [
+    {
+      "name": "Sistemas de backend",
+      "description": "Projeta e constrói serviços e APIs de backend confiáveis.",
+      "weight": 50,
+      "must_have": true
+    },
+    {
+      "name": "Operações em nuvem",
+      "description": "Opera infraestrutura em nuvem, implantações e rodízios de plantão.",
+      "weight": 30,
+      "must_have": true
+    },
+    {
+      "name": "Colaboração",
+      "description": "Trabalha com equipes de produto e explica compromissos com clareza.",
+      "weight": 20,
+      "must_have": false
+    }
+  ],
+  "knockout_questions": [
+    {
+      "question": "Você tem autorização para trabalhar no Brasil?",
+      "disqualifying_answer": "no"
+    },
+    {
+      "question": "Você consegue comparecer ao escritório de São Paulo três dias por semana?",
+      "disqualifying_answer": "no"
+    }
+  ],
+  "scorecard_template": {
+    "attributes": [
+      {
+        "name": "Desenho de sistemas",
+        "description": "Explica e avalia um desenho de serviço com as pessoas entrevistadoras.",
+        "criterion_index": 0
+      },
+      {
+        "name": "Operações de plantão",
+        "description": "Descreve como responder a um incidente em produção.",
+        "criterion_index": 1
+      },
+      {
+        "name": "Comunicação",
+        "description": "Escreve uma atualização clara de incidente para um público amplo.",
+        "criterion_index": 2
+      }
+    ]
+  }
+}

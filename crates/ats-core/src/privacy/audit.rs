@@ -39,10 +39,13 @@ pub enum AuditAction {
     AiAuditChainVerified,
     BusinessUnitRetentionChanged,
     JobCreated,
+    /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
+    /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
+    JobAiDraftGenerated,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::ConsentGranted,
@@ -61,6 +64,7 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
+        Self::JobAiDraftGenerated,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -84,6 +88,7 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
+            Self::JobAiDraftGenerated => "job.ai_draft_generated",
         }
     }
 
@@ -234,6 +239,18 @@ pub enum AuditEvent {
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
     JobCreated,
+    /// The AI Job Architect generated a draft proposal for a job (ADR 0005 §3). `provider` is
+    /// the provider kind name, `model` the model name, `outcome` the gateway outcome name
+    /// (`success`, `not_configured`, ...), and `finding_rule_ids` the guardrail rules the
+    /// proposal broke. The brief and the proposal text never appear.
+    JobAiDraftGenerated {
+        provider: Option<&'static str>,
+        model: Option<String>,
+        prompt_version: &'static str,
+        usage_record_id: Uuid,
+        outcome: &'static str,
+        finding_rule_ids: Vec<String>,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -332,6 +349,7 @@ impl AuditEvent {
         match self {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
@@ -355,6 +373,22 @@ impl AuditEvent {
     pub fn details(&self) -> Value {
         match self {
             Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::JobAiDraftGenerated {
+                provider,
+                model,
+                prompt_version,
+                usage_record_id,
+                outcome,
+                finding_rule_ids,
+            } => json!({
+                "llm_purpose": crate::jobs::architect::PURPOSE,
+                "provider": provider,
+                "model": model,
+                "prompt_version": prompt_version,
+                "usage_record_id": usage_record_id,
+                "outcome": outcome,
+                "finding_rule_ids": finding_rule_ids,
+            }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
             }

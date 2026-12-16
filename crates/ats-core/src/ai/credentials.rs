@@ -12,16 +12,35 @@ use crate::ai::{BoxFuture, LlmError};
 use crate::config::{ConfigError, env_lookup, lookup_var, parse_base_url, require_var};
 use crate::secret::Secret;
 
+/// Where a provider configuration's `base_url` came from. The egress policy
+/// (`LLM_PRIVATE_ENDPOINTS`) is decided by this source, never by comparing URLs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointSource {
+    /// The operator's own setting (`LLM_BASE_URL`), or a configuration built in code.
+    Operator,
+    /// Stored by an organization through the API.
+    Stored,
+}
+
 /// The provider an organization uses, and how to reach it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
     pub provider: ProviderKind,
     pub base_url: Option<String>,
+    /// The source of `base_url`. A provider default (no `base_url`) is always exempt.
+    pub endpoint_source: EndpointSource,
     pub model: String,
     /// Redacted in `Debug` and `Display`. Empty for providers that need no key.
     pub api_key: Secret<String>,
     /// The model for embeddings; `None` when the organization has none.
     pub embedding_model: Option<String>,
+}
+
+impl ProviderConfig {
+    /// Whether the egress policy applies: an organization stored the `base_url`.
+    pub(crate) fn has_stored_endpoint(&self) -> bool {
+        self.base_url.is_some() && self.endpoint_source == EndpointSource::Stored
+    }
 }
 
 /// Finds the provider configuration for an organization.
@@ -76,6 +95,7 @@ impl EnvCredentialResolver {
             config: Some(ProviderConfig {
                 provider,
                 base_url,
+                endpoint_source: EndpointSource::Operator,
                 model,
                 api_key: Secret::new(api_key.trim().to_owned()),
                 embedding_model,
@@ -88,6 +108,11 @@ impl EnvCredentialResolver {
     /// The configured provider, if any.
     pub fn provider(&self) -> Option<ProviderKind> {
         self.config.as_ref().map(|config| config.provider)
+    }
+
+    /// The operator's `LLM_BASE_URL`, if set.
+    pub fn base_url(&self) -> Option<&str> {
+        self.config.as_ref()?.base_url.as_deref()
     }
 
     /// The adapter for `LLM_PROVIDER`, to install in the gateway. `None` when it is unset.
@@ -276,6 +301,7 @@ mod tests {
     #[tokio::test]
     async fn static_resolver_prefers_the_organization_entry() {
         let config = |model: &str| ProviderConfig {
+            endpoint_source: crate::ai::EndpointSource::Operator,
             provider: ProviderKind::Fake,
             base_url: None,
             model: model.to_owned(),

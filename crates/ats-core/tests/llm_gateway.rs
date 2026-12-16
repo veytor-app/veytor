@@ -45,6 +45,7 @@ fn start() -> Timestamp {
 
 fn fake_config() -> ProviderConfig {
     ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: "fake-model".to_owned(),
@@ -445,6 +446,7 @@ async fn without_credentials_the_call_fails_with_not_configured_and_contacts_not
     // A configured provider without an installed adapter is not configured either: there is no
     // fallback provider and no fallback key.
     let anthropic = ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
         provider: ProviderKind::Anthropic,
         api_key: Secret::new("sk-test-not-real".to_owned()),
         ..fake_config()
@@ -634,6 +636,7 @@ async fn embeddings_are_unit_vectors_with_model_and_dimensions_under_the_same_gu
         },
         FakeProvider::new().without_embeddings(),
         Arc::new(StaticCredentialResolver::new(ProviderConfig {
+            endpoint_source: ats_core::ai::EndpointSource::Operator,
             embedding_model: None,
             ..fake_config()
         })),
