@@ -176,9 +176,14 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     );
     assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
     assert!(
-        sessions::authenticate(&pool, &session, &ManualClock::new(at))
-            .await
-            .unwrap()
-            .is_none()
+        sessions::authenticate(
+            &pool,
+            &ats_core::testing::digest_keys(),
+            &session,
+            &ManualClock::new(at)
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
 }

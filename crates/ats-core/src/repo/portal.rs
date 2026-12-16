@@ -160,11 +160,7 @@ pub(crate) async fn session_is_current(
     else {
         return Ok(false);
     };
-    Ok(binding_holds(
-        principal.keys(),
-        tx.organization_id(),
-        &row,
-    )?)
+    Ok(binding_holds(principal.keys(), tx.organization_id(), &row)?)
 }
 
 /// Whether the session row's `proof_kind` and `proof_key_digest` are those of the key the

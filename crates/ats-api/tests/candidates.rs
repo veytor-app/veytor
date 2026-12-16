@@ -881,13 +881,23 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
         .await
         .unwrap()
         .unwrap();
-    let valid = candidates::validate(CandidateDraft {
-        full_name: "Dirk".to_owned(),
-        email: "dirk@example.com".to_owned(),
-        phone: None,
-        country_code: Some("DE".to_owned()),
-        locale: None,
-    })
+    let valid = candidates::validate(
+        CandidateDraft {
+            full_name: "Dirk".to_owned(),
+            email: Some("dirk@example.com".to_owned()),
+            phone: None,
+            phone_country_code: None,
+            tax_id: None,
+            linkedin_url: None,
+            country_code: Some("DE".to_owned()),
+            locale: None,
+        },
+        &candidates::ValidationContext {
+            organization: org.id,
+            unit_country: CountryCode::parse("DE").unwrap(),
+            keys: &testing::digest_keys(),
+        },
+    )
     .unwrap();
     let now = common::start_time();
     let de = CountryCode::parse("DE").unwrap();
@@ -902,7 +912,8 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
     )
     .await
     .unwrap()
-    .unwrap();
+    .unwrap()
+    .0;
 
     let (unit, waited) = commit_during(
         &org.app.pool,

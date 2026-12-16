@@ -73,9 +73,12 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
     .await;
 
     let clock = Arc::new(ManualClock::new(now));
-    let sweep = jobs::sweep_organization_job(Erasure::new(pool.clone()), clock.clone())
-        .await
-        .unwrap();
+    let sweep = jobs::sweep_organization_job(
+        Erasure::new(pool.clone(), testing::digest_keys()),
+        clock.clone(),
+    )
+    .await
+    .unwrap();
     let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), clock)
         .await
         .unwrap();
@@ -124,7 +127,7 @@ async fn the_workers_record_the_retention_sweep_schedule() {
         pool.clone(),
         WorkerSettings {
             retention_sweep: retention_sweep_schedule("30 4 * * 1").unwrap(),
-            ..WorkerSettings::new()
+            ..WorkerSettings::new(testing::digest_keys())
         },
     )
     .await

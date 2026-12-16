@@ -34,7 +34,9 @@ async fn noop_job_completes_on_a_worker_and_the_worker_stops_cleanly() {
     let mut done = PgListener::connect_with(&pool).await.expect("listener");
     done.listen(DONE_CHANNEL).await.expect("listen");
 
-    let workers = Workers::start(pool.clone()).await.expect("start workers");
+    let workers = Workers::start(pool.clone(), ats_core::testing::digest_keys())
+        .await
+        .expect("start workers");
     workers.noop().enqueue(&Noop {}).await.expect("enqueue");
 
     let notification = done.recv().await.expect("task completion notification");

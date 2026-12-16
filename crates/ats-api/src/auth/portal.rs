@@ -143,9 +143,13 @@ async fn authenticate_token(
     state: &AppState,
 ) -> Result<Option<PortalContext>, ApiError> {
     let admission = admit_portal_request(state)?;
-    let principal =
-        portal::sessions::authenticate(&state.pool, &state.digest_keys, &token, state.clock.as_ref())
-            .await?;
+    let principal = portal::sessions::authenticate(
+        &state.pool,
+        &state.digest_keys,
+        &token,
+        state.clock.as_ref(),
+    )
+    .await?;
     Ok(principal.map(|principal| PortalContext {
         principal,
         pool: state.pool.clone(),

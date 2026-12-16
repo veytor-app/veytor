@@ -168,8 +168,11 @@ pub async fn request(
     let mut prepared = Vec::with_capacity(candidates.len());
     for recipient in candidates {
         let (token, link) = new_link(now, message_domain);
-        let digest =
-            keys.proof_key_digest(recipient.organization_id, ProofKind::Email, &recipient.email);
+        let digest = keys.proof_key_digest(
+            recipient.organization_id,
+            ProofKind::Email,
+            &recipient.email,
+        );
         let inserted = repo::portal::insert_link(
             &mut tx,
             recipient.business_unit_id,

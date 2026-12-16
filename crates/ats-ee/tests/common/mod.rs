@@ -63,7 +63,7 @@ impl EnterpriseApp {
             .cookie_value()
             .to_owned();
         let email = Arc::new(RecordingEmailSender::new());
-        let state = AppState::new(pool.clone())
+        let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
             .with_extensions(ats_ee::extensions())
             .with_email(email.clone())
             .with_clock(Arc::new(ManualClock::new(now())))

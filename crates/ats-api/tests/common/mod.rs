@@ -108,7 +108,7 @@ pub fn lazy_pool(port: u16) -> PgPool {
 }
 
 pub fn state(pool: PgPool) -> AppState {
-    AppState::new(pool)
+    AppState::new(pool, ats_core::testing::digest_keys())
 }
 
 /// Captures formatted log output for assertions.
@@ -402,7 +402,7 @@ fn router_with_gateway(
     background: BackgroundTasks,
     gateway: Option<ats_core::ai::LlmGateway>,
 ) -> Router {
-    let mut state = AppState::new(pool.clone())
+    let mut state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_clock(clock.clone())
         .with_passwords(passwords)
         .with_auth(AuthConfig {

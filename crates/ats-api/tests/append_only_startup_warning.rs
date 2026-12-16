@@ -13,6 +13,7 @@ use common::get;
 
 fn config_for(test_db: &TestDatabase) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some("true".to_owned()),
         _ => None,

@@ -53,8 +53,20 @@ fn a_national_number_needs_a_country_with_a_calling_code() {
 
 #[test]
 fn a_phone_with_other_characters_or_a_bad_length_is_invalid() {
-    for bad in ["", "+", "+0123456", "+1", "+1234567890123456", "+55 11 9x", "abc"] {
-        assert_eq!(normalize_phone(bad, Some(country("BR"))), Err(PhoneError::Invalid), "{bad:?}");
+    for bad in [
+        "",
+        "+",
+        "+0123456",
+        "+1",
+        "+1234567890123456",
+        "+55 11 9x",
+        "abc",
+    ] {
+        assert_eq!(
+            normalize_phone(bad, Some(country("BR"))),
+            Err(PhoneError::Invalid),
+            "{bad:?}"
+        );
     }
 }
 
@@ -164,7 +176,12 @@ fn digests_depend_on_the_key_the_organization_and_the_purpose() {
 
 #[test]
 fn the_digest_key_must_be_32_base64_bytes() {
-    for bad in ["", "not base64!", "AAAA", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="] {
+    for bad in [
+        "",
+        "not base64!",
+        "AAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    ] {
         assert!(DigestKeys::parse_for_tests(bad).is_err(), "{bad:?}");
     }
 }

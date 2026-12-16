@@ -181,7 +181,6 @@ impl ApiConfig {
             LayerConfig::default().max_body_bytes,
         )?;
         Ok(Self {
-            identity_digest_key: DigestKeys::configured_key(&lookup)?,
             database,
             listen_addr,
             migrate_on_start,
@@ -213,6 +212,7 @@ impl ApiConfig {
                 })?;
                 schedule
             },
+            identity_digest_key: DigestKeys::configured_key(&lookup)?,
         })
     }
 }
@@ -603,8 +603,7 @@ impl PreparedApi {
         let digest_keys = {
             let raw = config.identity_digest_key.clone();
             match DigestKeys::load_with(&pool, |name| {
-                (name == ats_core::candidates::identity::KEY_VARIABLE)
-                    .then(|| raw.expose().clone())
+                (name == ats_core::candidates::identity::KEY_VARIABLE).then(|| raw.expose().clone())
             })
             .await
             {

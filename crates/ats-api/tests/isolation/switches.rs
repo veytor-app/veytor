@@ -376,7 +376,7 @@ impl SwitchApp {
             .fetch_one(&pool)
             .await
             .expect("record the single connection's backend");
-        let mut state = ats_api::app::AppState::new(pool.clone())
+        let mut state = ats_api::app::AppState::new(pool.clone(), ats_core::testing::digest_keys())
             .with_clock(app.clock.clone())
             .with_passwords(app.passwords.clone())
             .with_auth(ats_api::app::AuthConfig {

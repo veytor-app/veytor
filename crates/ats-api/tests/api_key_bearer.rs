@@ -2244,7 +2244,7 @@ async fn logs_of_a_key_authenticated_request_never_contain_the_secret() {
 }
 
 fn router_with_lock_timeout(app: &AuthApp, lock_timeout: Duration) -> Router {
-    let state = AppState::new(app.pool.clone())
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),

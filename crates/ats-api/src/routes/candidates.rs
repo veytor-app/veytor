@@ -672,8 +672,7 @@ pub async fn create_candidate(
     )
     .await?;
     let holders =
-        repo::candidates::conflicts(&mut tx, scope.business_unit.id, None, (&valid).into())
-            .await?;
+        repo::candidates::conflicts(&mut tx, scope.business_unit.id, None, (&valid).into()).await?;
     if !holders.is_empty() {
         drop(tx);
         return Err(ApiError::CandidateKeyHeld {
@@ -707,12 +706,25 @@ pub async fn create_candidate(
         now,
     )
     .await?;
-    audit_contact_keys(&mut tx, &scope, candidate.id, None, &valid, &request_id, now).await?;
+    audit_contact_keys(
+        &mut tx,
+        &scope,
+        candidate.id,
+        None,
+        &valid,
+        &request_id,
+        now,
+    )
+    .await?;
     // The privacy notice goes to the candidate because their data was not collected from them
     // (GDPR art. 14). Its link is stored with the candidate; the email is sent after the
     // response. A candidate with no email gets no link: the notice outcome of a candidate
     // without one is the privacy notice work of the phone path.
-    let notice_email = match (&state.email, &state.auth.public_origin, valid.email.as_deref()) {
+    let notice_email = match (
+        &state.email,
+        &state.auth.public_origin,
+        valid.email.as_deref(),
+    ) {
         (Some(_), Some(origin), Some(email)) => {
             let organization = repo::organizations::current(&mut tx)
                 .await?
@@ -1070,6 +1082,11 @@ mod tests {
             full_name: Some("Ana Souza".to_owned()),
             email: Some("ana@example.com".to_owned()),
             phone: Some("+5511987654321".to_owned()),
+            tax_id: Some(TaxIdOnFile {
+                kind: "cpf".to_owned(),
+                on_file: true,
+            }),
+            linkedin_url: Some("https://www.linkedin.com/in/ana-souza".to_owned()),
             country_code: None,
             locale: CandidateLocale::EnUs,
             created_at: String::new(),

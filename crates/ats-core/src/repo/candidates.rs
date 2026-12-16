@@ -404,7 +404,12 @@ pub async fn create(
         .bind(micros(now))
         .bind(micros(retention_until))
         .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
-        .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.digest.as_bytes()))
+        .bind(
+            candidate
+                .tax_id
+                .as_ref()
+                .map(|tax_id| tax_id.digest.as_bytes()),
+        )
         .bind(candidate.linkedin_url.as_deref())
         .execute(tx.conn())
         .await?;
@@ -478,7 +483,12 @@ pub async fn update(
         .bind(micros(last_activity_at))
         .bind(micros(retention_until))
         .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
-        .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.digest.as_bytes()))
+        .bind(
+            candidate
+                .tax_id
+                .as_ref()
+                .map(|tax_id| tax_id.digest.as_bytes()),
+        )
         .bind(candidate.linkedin_url.as_deref())
         .fetch_optional(tx.conn())
         .await?;
@@ -489,7 +499,10 @@ pub async fn update(
         email: changed.try_get("email_changed").map_err(DbError::from)?,
         phone: changed.try_get("phone_changed").map_err(DbError::from)?,
     };
-    for (changed, kind) in [(change.email, ProofKind::Email), (change.phone, ProofKind::Phone)] {
+    for (changed, kind) in [
+        (change.email, ProofKind::Email),
+        (change.phone, ProofKind::Phone),
+    ] {
         if changed {
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }

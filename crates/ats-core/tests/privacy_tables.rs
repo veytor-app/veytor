@@ -19,6 +19,7 @@
 //!   through.
 
 use ats_core::auth::OrgRole;
+use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::{NoticeLocale, Purpose};
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId, PortalLinkId};
@@ -464,7 +465,15 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         created_at: now(),
         expires_at: now(),
     };
-    let err = repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link, None).await;
+    let err = repo::portal::insert_link(
+        &mut tx,
+        w.a1,
+        w.in_a1,
+        &link,
+        "a1@example.com",
+        &testing::digest_keys().proof_key_digest(w.a, ProofKind::Email, "a1@example.com"),
+    )
+    .await;
     assert!(err.is_err(), "a link must expire after it is created");
     tx.commit().await.ok();
     let mut tx = open(w.a).await;
@@ -472,9 +481,16 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         expires_at: "2026-12-02T10:00:00Z".parse().unwrap(),
         ..link
     };
-    repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link, None)
-        .await
-        .unwrap();
+    repo::portal::insert_link(
+        &mut tx,
+        w.a1,
+        w.in_a1,
+        &link,
+        "a1@example.com",
+        &testing::digest_keys().proof_key_digest(w.a, ProofKind::Email, "a1@example.com"),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let links = testing::snapshot(&pool, "portal_links").await;
     assert_eq!(links.len(), 1);

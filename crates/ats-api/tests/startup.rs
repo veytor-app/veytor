@@ -11,6 +11,7 @@ use common::get;
 
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -235,6 +236,7 @@ fn an_unknown_llm_provider_fails_at_startup() {
 #[test]
 fn llm_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -266,6 +268,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
 #[test]
 fn email_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -339,6 +342,7 @@ fn invalid_email_settings_fail_at_startup() {
 #[test]
 fn storage_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };

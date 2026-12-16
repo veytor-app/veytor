@@ -116,9 +116,9 @@ impl DigestKeys {
     pub fn configured_key(
         lookup: &impl Fn(&str) -> Option<String>,
     ) -> Result<Secret<String>, ConfigError> {
-        let raw = Secret::new(lookup_var(lookup, KEY_VARIABLE).ok_or(ConfigError::Missing {
-            name: KEY_VARIABLE,
-        })?);
+        let raw = Secret::new(
+            lookup_var(lookup, KEY_VARIABLE).ok_or(ConfigError::Missing { name: KEY_VARIABLE })?,
+        );
         Self::decode(&raw)?;
         Ok(raw)
     }
@@ -185,7 +185,10 @@ impl DigestKeys {
         let mut message = Vec::new();
         field(&mut message, kind.as_bytes());
         field(&mut message, normalized.as_bytes());
-        Digest(hmac(&self.organization_key("tax-id", organization), &message))
+        Digest(hmac(
+            &self.organization_key("tax-id", organization),
+            &message,
+        ))
     }
 
     /// Whether `stored` is the digest of the key `current` that the candidate holds now: the

@@ -3,9 +3,7 @@
 
 use std::fmt;
 
-use crate::country_packs::{
-    CountryCode, CountryPackRegistry, TaxIdError, TaxIdKind, TaxIdSubject,
-};
+use crate::country_packs::{CountryCode, CountryPackRegistry, TaxIdError, TaxIdKind, TaxIdSubject};
 
 /// A validated person tax ID: its kind, and the value the pack normalized. `Debug` shows the kind
 /// only.

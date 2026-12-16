@@ -45,7 +45,10 @@ async fn readyz_passes_on_a_migrated_database() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
-    let router = app::router(AppState::new(pool.clone()), LayerConfig::default());
+    let router = app::router(
+        AppState::new(pool.clone(), ats_core::testing::digest_keys()),
+        LayerConfig::default(),
+    );
 
     let response = get(&router, "/readyz").await;
 
@@ -67,7 +70,10 @@ async fn readyz_passes_on_a_migrated_database() {
 async fn readyz_fails_migrations_on_an_unmigrated_database() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
-    let router = app::router(AppState::new(pool.clone()), LayerConfig::default());
+    let router = app::router(
+        AppState::new(pool.clone(), ats_core::testing::digest_keys()),
+        LayerConfig::default(),
+    );
 
     let response = get(&router, "/readyz").await;
 
@@ -110,7 +116,7 @@ async fn readyz_answers_in_time_when_the_database_accepts_but_never_responds() {
             held.push(socket);
         }
     });
-    let mut state = AppState::new(common::lazy_pool(port));
+    let mut state = AppState::new(common::lazy_pool(port), ats_core::testing::digest_keys());
     state.readiness = ReadinessConfig {
         database_timeout: Duration::from_millis(200),
         migrations_timeout: Duration::from_millis(200),

@@ -11,7 +11,10 @@
 //! - AC 4: an email is unique per unit among candidates that are not anonymized.
 
 use ats_core::auth::OrgRole;
-use ats_core::candidates::{CandidateDraft, ListCursor, ValidCandidate, validate};
+use ats_core::candidates::identity::KeyKind;
+use ats_core::candidates::{
+    CandidateDraft, ListCursor, ValidCandidate, ValidationContext, validate,
+};
 use ats_core::country_packs::CountryCode;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
@@ -44,15 +47,37 @@ async fn migrated(test_db: &TestDatabase) -> PgPool {
     pool
 }
 
-fn candidate(name: &str, email: &str, country: Option<&str>) -> ValidCandidate {
-    validate(CandidateDraft {
+fn draft(name: &str) -> CandidateDraft {
+    CandidateDraft {
         full_name: name.to_owned(),
-        email: email.to_owned(),
-        phone: Some("+14155550123".to_owned()),
-        country_code: country.map(str::to_owned),
+        email: None,
+        phone: None,
+        phone_country_code: None,
+        tax_id: None,
+        linkedin_url: None,
+        country_code: None,
         locale: None,
-    })
+    }
+}
+
+fn valid(draft: CandidateDraft) -> ValidCandidate {
+    validate(
+        draft,
+        &ValidationContext {
+            organization: OrganizationId::new(),
+            unit_country: CountryCode::parse("US").unwrap(),
+            keys: &testing::digest_keys(),
+        },
+    )
     .unwrap()
+}
+
+fn candidate(name: &str, email: &str, country: Option<&str>) -> ValidCandidate {
+    valid(CandidateDraft {
+        email: Some(email.to_owned()),
+        country_code: country.map(str::to_owned),
+        ..draft(name)
+    })
 }
 
 /// Every `candidates` row, read in system scope.
@@ -195,7 +220,8 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     )
     .await
     .unwrap()
-    .unwrap();
+    .unwrap()
+    .0;
     tx.commit().await.unwrap();
     assert_eq!(updated.full_name.as_deref(), Some("Renamed"));
     assert_eq!(updated.country, CountryCode::parse("DE"));
@@ -283,7 +309,10 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     )
     .await
     .unwrap_err();
-    assert!(matches!(err, WriteError::EmailTaken), "{err:?}");
+    assert!(
+        matches!(err, WriteError::KeyHeld(KeyKind::Email)),
+        "{err:?}"
+    );
     drop(tx);
 
     // Changing another candidate of the unit to that email is refused too.
@@ -302,7 +331,10 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     let err = repo::candidates::update(&mut tx, w.a1, other.id, &duplicate, later(), later())
         .await
         .unwrap_err();
-    assert!(matches!(err, WriteError::EmailTaken), "{err:?}");
+    assert!(
+        matches!(err, WriteError::KeyHeld(KeyKind::Email)),
+        "{err:?}"
+    );
     drop(tx);
 
     // Once the first candidate is anonymized, the email is free in that unit.
