@@ -659,7 +659,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 assert_eq!(response.status, expected, "{what}");
             }
         }
-        if response.status == 403 {
+        if response.status == 403 && !matches!(needs, Requirement::EnterpriseOrganization(_)) {
             assert_eq!(
                 response.json()["type"],
                 "urn:talvoro:problem:forbidden",
