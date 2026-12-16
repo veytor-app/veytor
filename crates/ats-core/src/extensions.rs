@@ -4,13 +4,15 @@
 //! Community binary passes [`Extensions::community`], and the Enterprise binary builds its own
 //! value. Every route is defined once and behaves according to this value, so both builds serve
 //! one API contract. The extension traits join this value in their slices: PII masking
-//! ([`pii::PiiMasker`]) now, SSO later.
+//! ([`pii::PiiMasker`]) and compliance export packs ([`compliance::ComplianceExporter`]) now, SSO later.
 
+pub mod compliance;
 pub mod pii;
 
 use std::fmt;
 use std::sync::Arc;
 
+use compliance::{CommunityExporter, ComplianceExporter};
 use pii::{CommunityMasker, PiiMasker};
 
 /// The build's edition, reported as `edition` in `Me`.
@@ -44,6 +46,8 @@ pub struct Extensions {
     pub edition: Edition,
     /// Masks the PII of people shown in a business unit (spec §9.1).
     pub pii_masker: Arc<dyn PiiMasker>,
+    /// Exports the compliance packs (spec §7.9).
+    pub compliance_exporter: Arc<dyn ComplianceExporter>,
 }
 
 impl Extensions {
@@ -52,6 +56,7 @@ impl Extensions {
         Self {
             edition: Edition::Community,
             pii_masker: Arc::new(CommunityMasker),
+            compliance_exporter: Arc::new(CommunityExporter),
         }
     }
 }
@@ -61,6 +66,7 @@ impl fmt::Debug for Extensions {
         f.debug_struct("Extensions")
             .field("edition", &self.edition)
             .field("pii_masker", &self.pii_masker)
+            .field("compliance_exporter", &self.compliance_exporter)
             .finish()
     }
 }
@@ -76,7 +82,8 @@ mod tests {
         assert_eq!(extensions.edition.product_name(), crate::edition_name());
         assert_eq!(
             format!("{extensions:?}"),
-            "Extensions { edition: Community, pii_masker: CommunityMasker }"
+            "Extensions { edition: Community, pii_masker: CommunityMasker, \
+             compliance_exporter: CommunityExporter }"
         );
     }
 }
