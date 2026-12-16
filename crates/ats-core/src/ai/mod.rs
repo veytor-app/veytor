@@ -31,11 +31,12 @@ pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
 pub use candidate::{CandidateCallError, CandidateCompletion, CandidateRequest};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
-    CredentialResolver, EnvCredentialResolver, ProviderConfig, StaticCredentialResolver,
+    CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,
+    StaticCredentialResolver,
 };
 pub use error::LlmError;
 pub use fake::{FakeProvider, FakeStep};
-pub use gateway::{GatewaySettings, LlmGateway};
+pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
 pub use pg_usage::PgUsageStore;
 pub use provider::{LlmProvider, ProviderError, ProviderKind};
 pub use schema::JsonSchema;
@@ -166,6 +167,9 @@ pub struct StructuredResponse<T> {
     pub usage: TokenUsage,
     pub model: String,
     pub provider: ProviderKind,
+    /// The ID of the usage record this call wrote, when the gateway assigns one (always, for
+    /// calls through [`LlmGateway::complete`]). `Uuid::nil()` only in hand-built test values.
+    pub usage_record_id: Uuid,
 }
 
 impl<T> fmt::Debug for StructuredResponse<T> {
@@ -233,6 +237,7 @@ mod tests {
             },
             model: "m-1".to_owned(),
             provider: ProviderKind::Fake,
+            usage_record_id: Uuid::nil(),
         };
         let shown = format!("{response:?} {response:#?}");
         assert!(!shown.contains("Ana"), "{shown}");

@@ -8,6 +8,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { type ApiClient, type ApiError, apiClient } from "../api-client";
 import type { components } from "../api-types.gen";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
+import { bindToIdentity } from "../session";
 
 export type Job = components["schemas"]["JobBody"];
 export type JobStatus = components["schemas"]["JobStatusName"];
@@ -85,9 +86,14 @@ export function jobProfileQueryOptions(countryCode: string, client: ApiClient = 
 }
 
 /** After a write: the unit's lists, and the job's cached answer replaced by the new one. */
-async function refreshJob(queryClient: QueryClient, businessUnitId: string, job: Job): Promise<void> {
-  queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job);
-  await queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] });
+async function refreshJob(
+  queryClient: QueryClient,
+  businessUnitId: string,
+  job: Job,
+  sameIdentity: ReturnType<typeof bindToIdentity>,
+): Promise<void> {
+  sameIdentity(() => queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job));
+  await sameIdentity(() => queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }));
 }
 
 /** `POST /v1/business-units/{bu}/jobs`: a draft with a title; everything else takes its defaults. */
@@ -97,11 +103,12 @@ export async function createJob(
   title: string,
   client: ApiClient = apiClient,
 ): Promise<Job> {
+  const sameIdentity = bindToIdentity();
   const job = await client.POST("/v1/business-units/{business_unit_id}/jobs", {
     params: { path: { business_unit_id: businessUnitId } },
     body: { title },
   });
-  await refreshJob(queryClient, businessUnitId, job);
+  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
 }
 
@@ -118,6 +125,7 @@ export async function saveJob(
   openings: OpeningRequest[] | null,
   client: ApiClient = apiClient,
 ): Promise<Job> {
+  const sameIdentity = bindToIdentity();
   const path = { business_unit_id: businessUnitId, job_id: jobId };
   let job: Job;
   try {
@@ -136,14 +144,16 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
-        queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-      ]);
+      await sameIdentity(() =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
+          queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
+        ]),
+      );
       throw new JobSaveError("openings", error);
     }
   }
-  await refreshJob(queryClient, businessUnitId, job);
+  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
 }
 

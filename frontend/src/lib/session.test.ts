@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { type ApiClient, type ApiError, createApiClient, HTTP_ERROR_TYPE } from "./api-client";
 import {
+  bindToIdentity,
   endSession,
   getIdentityEpoch,
   INVALID_CREDENTIALS_TYPE,
@@ -260,6 +261,22 @@ describe("identity change", () => {
     expect(client.getQueryData(["api-keys"])).toBeUndefined();
     expect(client.getQueryData(SESSION_QUERY_KEY)).toEqual(OTHER);
     unsubscribe();
+    stop();
+  });
+
+  it("bindToIdentity runs a write while the identity is the same and skips it after a change", () => {
+    const client = queryClient();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    const stop = watchSessionIdentity(client);
+
+    const sameIdentity = bindToIdentity();
+    expect(sameIdentity(() => "written")).toBe("written");
+
+    client.setQueryData(SESSION_QUERY_KEY, OTHER);
+    const write = vi.fn(() => "written");
+    expect(sameIdentity(write)).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+    expect(bindToIdentity()(write)).toBe("written");
     stop();
   });
 

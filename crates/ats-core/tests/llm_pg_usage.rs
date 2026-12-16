@@ -45,6 +45,7 @@ fn gateway(
 ) -> (LlmGateway, Arc<FakeProvider>) {
     let fake = Arc::new(FakeProvider::new());
     let config = ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
         provider: ProviderKind::Fake,
         base_url: None,
         model: "fake-model".to_owned(),

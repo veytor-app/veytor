@@ -187,6 +187,13 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/openings",
             Some(json!([{ "target_start_date": "2027-03-01" }, {}])),
         ),
+        // Job requisitions spec §7.7, on the same draft job.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
+            Unit(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{j}/architect",
+            Some(json!({ "brief": "Draft this role {k}" })),
+        ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
             Nothing,
@@ -594,6 +601,11 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
+                            ) => 200,
+                            // The AI Job Architect answers 200 with a proposal (§7.7).
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
                             ) => 200,
                             ("POST", _) => 201,
                             _ => 200,

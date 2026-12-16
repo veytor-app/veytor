@@ -306,6 +306,14 @@ pub async fn backend_pid(tx: &mut TenantTx) -> i32 {
         .expect("backend pid")
 }
 
+/// Runs `sql`, a statement without parameters, in `tx`: a test that holds a table lock open.
+pub async fn execute_plain(tx: &mut TenantTx, sql: &str) {
+    sqlx::query(sql)
+        .execute(tx.conn())
+        .await
+        .expect("run the statement");
+}
+
 /// Returns once another backend waits for a lock that the backend `pid` holds: a test that
 /// holds a transaction open learns, without a sleep, that a racing request reached its lock.
 pub async fn until_someone_waits_on(pool: &PgPool, pid: i32) {
@@ -324,29 +332,66 @@ pub async fn until_someone_waits_on(pool: &PgPool, pid: i32) {
     }
 }
 
+/// How long a test observes lock waits before it fails: far above any real wait, so only a
+/// waiter that cannot appear reaches it.
+const WAIT_OBSERVATION_BOUND: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How many other backends wait, directly or behind another waiter, for a lock that the backend
+/// `pid` holds. Postgres queues a second waiter for the same row behind the first one, so
+/// `pg_blocking_pids` of that waiter names the first waiter, not `pid`.
+async fn waiters_on(pool: &PgPool, pid: i32) -> i64 {
+    sqlx::query_scalar(
+        "WITH RECURSIVE waiters(pid) AS (
+             SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+             UNION
+             SELECT a.pid FROM pg_stat_activity a, waiters w
+             WHERE w.pid = ANY(pg_blocking_pids(a.pid))
+         )
+         SELECT count(*) FROM waiters",
+    )
+    .bind(pid)
+    .fetch_one(pool)
+    .await
+    .expect("read lock waits")
+}
+
+async fn observe_waiters(pool: &PgPool, pid: i32, count: i64) {
+    while waiters_on(pool, pid).await < count {
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Returns once at least `count` other backends wait, directly or behind another waiter, for a
 /// lock that the backend `pid` holds: a test that holds a row lock learns, without a sleep, that
-/// every racing request reached it. Postgres queues a second waiter for the same row behind the
-/// first one, so `pg_blocking_pids` of that waiter names the first waiter, not `pid`.
+/// every racing request reached it. Fails after a bound instead of hanging when they never do;
+/// prefer [`until_waiters_on_or_done`] when a spawned task is the waiter being waited for.
 pub async fn until_waiters_on(pool: &PgPool, pid: i32, count: i64) {
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "WITH RECURSIVE waiters(pid) AS (
-                 SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
-                 UNION
-                 SELECT a.pid FROM pg_stat_activity a, waiters w
-                 WHERE w.pid = ANY(pg_blocking_pids(a.pid))
-             )
-             SELECT count(*) FROM waiters",
-        )
-        .bind(pid)
-        .fetch_one(pool)
+    tokio::time::timeout(WAIT_OBSERVATION_BOUND, observe_waiters(pool, pid, count))
         .await
-        .expect("read lock waits");
-        if waiting >= count {
-            return;
+        .unwrap_or_else(|_| {
+            panic!("fewer than {count} backends waited on backend {pid} within the bound")
+        });
+}
+
+/// [`until_waiters_on`] for a test whose last expected waiter is the spawned `task`: when the
+/// task finishes before the waiters appear (it failed early, or never needed the lock), the
+/// test fails at once with the task's real result, not after the bound. The task's result is
+/// consumed then; a task that is still running stays joinable.
+pub async fn until_waiters_on_or_done<T: std::fmt::Debug>(
+    pool: &PgPool,
+    pid: i32,
+    count: i64,
+    task: &mut tokio::task::JoinHandle<T>,
+) {
+    tokio::select! {
+        biased;
+        () = until_waiters_on(pool, pid, count) => {}
+        result = &mut *task => {
+            panic!(
+                "the expected waiter finished before {count} backends waited on backend {pid}: \
+                 {result:?}"
+            );
         }
-        tokio::task::yield_now().await;
     }
 }
 
