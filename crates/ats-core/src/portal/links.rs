@@ -224,18 +224,53 @@ pub async fn create_for_candidate(
         return Ok(None);
     };
     let (token, link) = new_link(now, message_domain);
+    insert_candidate_link(tx, keys, unit, candidate, email, token, link)
+        .await
+        .map(Some)
+}
+
+/// Stores the link for a candidate notice with the attempt's stable Message-ID.
+pub(crate) async fn create_notice_link(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: &str,
+    now: Timestamp,
+    message_id: String,
+) -> Result<CandidateLink, DbError> {
+    let token = LinkToken::generate();
+    let link = NewLink {
+        id: PortalLinkId::new(),
+        token_sha256: token.hash(),
+        message_id,
+        created_at: now,
+        expires_at: clock::add(now, LINK_VALIDITY),
+    };
+    insert_candidate_link(tx, keys, unit, candidate, email, token, link).await
+}
+
+async fn insert_candidate_link(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: &str,
+    token: LinkToken,
+    link: NewLink,
+) -> Result<CandidateLink, DbError> {
     let digest = keys.proof_key_digest(tx.organization_id(), ProofKind::Email, email);
     if !repo::portal::insert_link(tx, unit, candidate, &link, email, &digest).await? {
         return Err(DbError::Query(
             "the candidate does not hold the link's email address".into(),
         ));
     }
-    Ok(Some(CandidateLink {
+    Ok(CandidateLink {
         link_id: link.id,
         token,
         message_id: link.message_id,
         expires_at: link.expires_at,
-    }))
+    })
 }
 
 /// Why a redemption failed. Carries IDs only, safe to log.

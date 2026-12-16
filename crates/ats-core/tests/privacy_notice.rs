@@ -325,6 +325,18 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
         d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
         Dispatched::Uncertain
     );
+    let mail = sender.0.sent().pop().expect("one accepted message");
+    let attempt_id = attempt.expect("an attempt to send");
+    assert!(
+        mail.message_id
+            .starts_with(&format!("{}@", attempt_id.simple()))
+    );
+    assert!(
+        mail.email
+            .idempotency_key()
+            .as_str()
+            .ends_with(&attempt_id.to_string())
+    );
     let ambiguous = state(&w, id).await;
     assert_eq!(ambiguous.status, Some(NoticeStatus::Ambiguous));
     assert!(

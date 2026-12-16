@@ -761,17 +761,20 @@ impl Dispatcher {
                 retention_days: retention_days(&profile, controller.retention_days),
                 portal_url,
             });
-        let link = links::create_for_candidate(
+        let link = links::create_notice_link(
             &mut tx,
             &self.keys,
             unit,
             candidate,
-            Some(&to),
+            &to,
             now,
-            &message_domain(&self.public_origin),
+            format!(
+                "{}@{}",
+                attempt.id.simple(),
+                message_domain(&self.public_origin)
+            ),
         )
-        .await?
-        .ok_or_else(|| DbError::Query("a candidate with an email has no link".into()))?;
+        .await?;
         tx.commit().await?;
         Ok(Some(Prepared {
             claim_id,
