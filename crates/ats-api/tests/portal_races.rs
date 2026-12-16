@@ -522,3 +522,108 @@ async fn a_stalled_request_body_holds_no_portal_admission() {
     assert_eq!(served.status, 200, "{}", served.text);
     stalled.abort();
 }
+
+/// A portal session opened now for a fresh candidate, with the candidate lock held by another
+/// connection and a privacy request already waiting on it. `before_release` moves the clock while
+/// the request waits; the answer comes after the lock is released.
+async fn request_waiting_across(
+    app: &AuthApp,
+    org: &Org,
+    cookie: &str,
+    id: CandidateId,
+    before_release: impl FnOnce(&AuthApp),
+) -> TestResponse {
+    let mut holder = hold_candidate(app, org, id).await;
+    let pid = testing::backend_pid(&mut holder).await;
+    let body = json!({ "kind": "dispute", "message": "Please check my record." });
+    let mut request = portal_request(
+        "POST",
+        "/v1/portal/requests",
+        Some(cookie),
+        Some(&body),
+        common::PEER,
+    );
+    request.headers_mut().insert(
+        "idempotency-key",
+        uuid::Uuid::new_v4().to_string().parse().unwrap(),
+    );
+    let waiting = common::send(&app.router, request);
+    tokio::pin!(waiting);
+    tokio::select! {
+        response = &mut waiting => panic!("the request answered before waiting: {}", response.status),
+        () = testing::until_someone_waits_on(&app.pool, pid) => {}
+    }
+    before_release(app);
+    holder.commit().await.unwrap();
+    waiting.await
+}
+
+async fn session_for(app: &AuthApp, org: &Org) -> (String, CandidateId) {
+    let id = candidate_in(app, org, org.unit, &unique_email("expiry")).await;
+    let (_, token) = testing::insert_portal_session(
+        &app.pool,
+        org.id,
+        org.unit,
+        id,
+        "expiry@ats.veytor.test",
+        app.clock.now(),
+    )
+    .await;
+    (token.cookie_value().to_owned(), id)
+}
+
+async fn assert_refused_without_effect(app: &AuthApp, response: &TestResponse, id: CandidateId) {
+    assert_eq!(response.status, 401, "{}", response.text);
+    assert!(!response.text.contains("Please check my record."));
+    assert_eq!(rows_of(app, "privacy_requests", &id.to_string()).await, 0);
+}
+
+#[tokio::test]
+async fn a_session_that_passes_its_idle_deadline_while_waiting_for_the_candidate_lock_is_refused() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let (cookie, id) = session_for(&app, &acme).await;
+    let response = request_waiting_across(&app, &acme, &cookie, id, |app| {
+        app.clock
+            .advance(ats_core::portal::SESSION_IDLE_TIMEOUT + Duration::from_secs(1));
+    })
+    .await;
+    assert_refused_without_effect(&app, &response, id).await;
+}
+
+#[tokio::test]
+async fn a_session_that_passes_its_absolute_deadline_while_waiting_for_the_candidate_lock_is_refused()
+ {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let (cookie, id) = session_for(&app, &acme).await;
+    // Activity keeps the idle deadline sliding, so only the absolute deadline is left to pass.
+    let step = ats_core::portal::SESSION_IDLE_TIMEOUT - Duration::from_secs(60);
+    let mut elapsed = Duration::ZERO;
+    while elapsed + step < ats_core::portal::SESSION_ABSOLUTE_TIMEOUT - Duration::from_secs(60) {
+        app.clock.advance(step);
+        elapsed += step;
+        let seen = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
+        assert_eq!(seen.status, 200, "{}", seen.text);
+    }
+    let response = request_waiting_across(&app, &acme, &cookie, id, |app| {
+        app.clock
+            .advance(ats_core::portal::SESSION_ABSOLUTE_TIMEOUT - elapsed + Duration::from_secs(1));
+    })
+    .await;
+    assert_refused_without_effect(&app, &response, id).await;
+}
+
+#[tokio::test]
+async fn a_session_with_time_left_after_the_candidate_lock_is_served() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let (cookie, id) = session_for(&app, &acme).await;
+    let response = request_waiting_across(&app, &acme, &cookie, id, |app| {
+        app.clock
+            .advance(ats_core::portal::SESSION_IDLE_TIMEOUT - Duration::from_secs(60));
+    })
+    .await;
+    assert!(response.status.is_success(), "{}", response.text);
+    assert_eq!(rows_of(&app, "privacy_requests", &id.to_string()).await, 1);
+}
