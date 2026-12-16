@@ -156,6 +156,15 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}",
             Some(json!({ "full_name": "Renamed {k}" })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-notice",
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+        ),
         // Job requisitions spec §7.1, on a draft job `{j}` of the caller's unit.
         ("get", "/v1/business-units/{business_unit_id}/jobs") => (
             Unit(UnitPermission::JobsRead),
@@ -539,6 +548,21 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     })
     .expect("a valid configuration");
     let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::privacy::notice::on_created(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit.id,
+        candidate,
+        None,
+        false,
+        &ats_core::privacy::notice::AuditContext {
+            actor: ats_core::privacy::audit::Actor::System,
+            trace_id: None,
+        },
+        common::start_time(),
+    )
+    .await
+    .expect("store an outstanding notice for the matrix");
     ats_core::llm_credentials::save(
         &mut tx,
         None,
@@ -606,6 +630,10 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+                            ) => 200,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
                             ("POST", _) => 201,
                             _ => 200,

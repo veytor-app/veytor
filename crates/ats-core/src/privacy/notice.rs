@@ -29,9 +29,9 @@ use uuid::Uuid;
 use crate::ai::Clock;
 use crate::candidates::identity::{Digest, DigestKeys, ProofKind};
 use crate::candidates::{effective_profile, retention_days};
-use crate::country_packs::{CountryCode, NoticeKind, NoticeValues};
+use crate::country_packs::{CountryCode, NoticeKind, NoticeLocale, NoticeValues};
 use crate::db::DbError;
-use crate::email::{EmailError, EmailSender};
+use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::portal::emails::{self, PortalEmail, PortalEmailKind};
 use crate::portal::links;
@@ -364,7 +364,8 @@ pub struct AuditContext {
     pub trace_id: Option<TraceId>,
 }
 
-async fn audit(
+/// Records a notice outcome without persisting the destination or message.
+pub async fn audit(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -385,6 +386,48 @@ async fn audit(
     )
     .await?;
     Ok(())
+}
+
+/// Builds the informational notice for a changed contact key. The only link is the
+/// public privacy page. It carries no sign-in credential or contact key value.
+pub fn key_change_email(
+    key: ContactKey,
+    to: &str,
+    locale: NoticeLocale,
+    origin: &str,
+    organization_slug: &str,
+    organization_name: &str,
+) -> Result<OutboundEmail, EmailError> {
+    let url = format!(
+        "{}{}",
+        origin.trim_end_matches('/'),
+        portal_path(organization_slug)
+    );
+    let template = match (locale, key) {
+        (NoticeLocale::EnUs, ContactKey::Email) => {
+            include_str!("../country_packs/generic/emails/key_changed_email.en-US.txt")
+        }
+        (NoticeLocale::EnUs, ContactKey::Phone) => {
+            include_str!("../country_packs/generic/emails/key_changed_phone.en-US.txt")
+        }
+        (NoticeLocale::PtBr, ContactKey::Email) => {
+            include_str!("../country_packs/generic/emails/key_changed_email.pt-BR.txt")
+        }
+        (NoticeLocale::PtBr, ContactKey::Phone) => {
+            include_str!("../country_packs/generic/emails/key_changed_phone.pt-BR.txt")
+        }
+    };
+    let (subject, body) = template
+        .split_once('\n')
+        .expect("key change email has a subject");
+    OutboundEmail::new(
+        vec![Mailbox::new(to)?],
+        subject,
+        body.trim()
+            .replace("{link}", &url)
+            .replace("{organization}", organization_name),
+        IdempotencyKey::new(&format!("key_changed.{}", Uuid::new_v4()))?,
+    )
 }
 
 fn email_digest(
@@ -601,18 +644,21 @@ impl Dispatcher {
             .link
             .token
             .link(&self.public_origin, &open_path(&prepared.organization_slug));
-        let sent = match emails::build(&PortalEmail {
-            kind: PortalEmailKind::PrivacyNotice,
-            link_id: prepared.link.link_id,
-            to: &prepared.to,
-            locale: prepared.locale,
-            organization_name: &prepared.organization_name,
-            business_unit_name: &prepared.business_unit_name,
-            link: &url,
-            expires_at: prepared.link.expires_at,
-            notice: Some(&prepared.notice),
-            message_id: &prepared.link.message_id,
-        }) {
+        let sent = match emails::build_for_attempt(
+            &PortalEmail {
+                kind: PortalEmailKind::PrivacyNotice,
+                link_id: prepared.link.link_id,
+                to: &prepared.to,
+                locale: prepared.locale,
+                organization_name: &prepared.organization_name,
+                business_unit_name: &prepared.business_unit_name,
+                link: &url,
+                expires_at: prepared.link.expires_at,
+                notice: Some(&prepared.notice),
+                message_id: &prepared.link.message_id,
+            },
+            prepared.attempt,
+        ) {
             Ok(message) => self.sender.send(message).await.map(|_| ()),
             Err(err) => Err(err),
         };

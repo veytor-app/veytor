@@ -98,6 +98,14 @@ fn fill(template: &str, email: &PortalEmail<'_>) -> String {
 
 /// Builds the message. The idempotency key is the link's ID: one link, one email.
 pub fn build(email: &PortalEmail<'_>) -> Result<OutboundEmail, EmailError> {
+    build_for_attempt(email, email.link_id.as_uuid())
+}
+
+/// Builds a message keyed by one durable notice attempt, including after a known rejection.
+pub(crate) fn build_for_attempt(
+    email: &PortalEmail<'_>,
+    attempt_id: uuid::Uuid,
+) -> Result<OutboundEmail, EmailError> {
     let template = email.kind.template(email.locale);
     let subject = template
         .subject
@@ -106,7 +114,7 @@ pub fn build(email: &PortalEmail<'_>) -> Result<OutboundEmail, EmailError> {
         vec![Mailbox::new(email.to)?],
         subject,
         fill(template.body, email),
-        IdempotencyKey::new(&format!("{}.{}", email.kind.tag(), email.link_id))?,
+        IdempotencyKey::new(&format!("{}.{}", email.kind.tag(), attempt_id))?,
     )?
     .with_message_id(email.message_id)
     .map(|built| {

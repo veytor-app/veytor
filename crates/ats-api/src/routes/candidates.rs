@@ -23,17 +23,18 @@ use ats_core::candidates::{
     self, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
 };
 use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
+use ats_core::email::OutboundEmail;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::CandidateId;
 use ats_core::privacy::audit::{
     Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, ReceivedVia,
-    Subject, TraceId,
+    Subject, TraceId, Undelivered,
 };
 use ats_core::privacy::consents::{self, ConsentState};
 use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus, PublicNotice};
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
-use ats_core::tenancy::TenantTx;
+use ats_core::tenancy::{TenantScope, TenantTx};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -521,6 +522,115 @@ async fn audit_contact_keys(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+/// Prepares one email per changed key that has an eligible inbox. With no reachable channel,
+/// records the outcome in the same transaction as the change.
+async fn prepare_key_notices(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+    before: &ValidCandidate,
+    after: &ValidCandidate,
+    request_id: &Option<Extension<RequestId>>,
+) -> Result<Vec<(ContactKey, OutboundEmail)>, ApiError> {
+    let targets = [
+        (
+            ContactKey::Email,
+            before.email != after.email,
+            before.email.as_deref(),
+        ),
+        (
+            ContactKey::Phone,
+            before.phone != after.phone,
+            after.email.as_deref(),
+        ),
+    ];
+    let organization = if state.email.is_some()
+        && state.auth.public_origin.is_some()
+        && targets
+            .iter()
+            .any(|(_, changed, address)| *changed && address.is_some())
+    {
+        repo::organizations::current(tx).await?
+    } else {
+        None
+    };
+    let mut messages = Vec::new();
+    for (key, changed, address) in targets {
+        if !changed {
+            continue;
+        }
+        if let (Some(to), Some(origin), Some(org)) =
+            (address, &state.auth.public_origin, &organization)
+        {
+            let message =
+                notice::key_change_email(key, to, after.locale, origin, &org.slug, &org.name);
+            if let Ok(message) = message {
+                messages.push((key, message));
+                continue;
+            }
+        }
+        let reason = if address.is_some() || (key == ContactKey::Email && after.phone.is_some()) {
+            Undelivered::ChannelUnavailable
+        } else {
+            Undelivered::NoAddress
+        };
+        audit(
+            tx,
+            scope,
+            candidate,
+            AuditEvent::KeyNoticeUndelivered { key, reason },
+            request_id,
+            state.clock.now(),
+        )
+        .await?;
+    }
+    Ok(messages)
+}
+
+/// Sends the informational emails only after the key write commits. Old addresses are held
+/// in memory for this send and never stored in the job queue or the audit log.
+fn send_key_notices(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+    messages: Vec<(ContactKey, OutboundEmail)>,
+    request_id: &Option<Extension<RequestId>>,
+) {
+    let Some(sender) = state.email.clone().filter(|_| !messages.is_empty()) else {
+        return;
+    };
+    let pool = state.pool.clone();
+    let clock = state.clock.clone();
+    let tenant = TenantScope::new(scope.ctx.organization_id);
+    let unit = scope.business_unit.id;
+    let context = notice_audit(scope, request_id);
+    state.background.spawn(async move {
+        for (key, message) in messages {
+            let event = match sender.send(message).await {
+                Ok(_) => AuditEvent::KeyNoticeSent {
+                    key,
+                    channel: "email",
+                },
+                Err(_) => AuditEvent::KeyNoticeUndelivered {
+                    key,
+                    reason: Undelivered::ChannelUnavailable,
+                },
+            };
+            let result = async {
+                let mut tx = TenantTx::begin(&pool, &tenant).await?;
+                notice::audit(&mut tx, unit, candidate, &context, event, clock.now()).await?;
+                tx.commit().await
+            }
+            .await;
+            if result.is_err() {
+                tracing::warn!(%candidate, "could not record the key change notice outcome");
+            }
+        }
+    });
+}
+
 /// Who writes the audit rows of a notice change, under which trace.
 fn notice_audit(
     scope: &BusinessUnitScope,
@@ -1003,6 +1113,9 @@ pub async fn record_privacy_notice(
     let mut candidate = repo::candidates::get_for_update(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesManage)?;
     if candidate.is_anonymized() {
         return Err(ApiError::CandidateAnonymized);
     }
@@ -1199,6 +1312,8 @@ pub async fn update_candidate(
     )
     .await?;
     audit_contact_keys(&mut tx, &scope, id, Some(&stored), &valid, &request_id, now).await?;
+    let key_notices =
+        prepare_key_notices(&mut tx, &state, &scope, id, &stored, &valid, &request_id).await?;
     // A change of the email may end the attempt the notice is on, or reopen a notice that went to
     // the old address, in this transaction; the email is sent after the commit.
     let contact_changed = stored.email != valid.email || stored.phone != valid.phone;
@@ -1230,6 +1345,7 @@ pub async fn update_candidate(
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await?;
     send_notice(&state, &scope, id, attempt, &request_id);
+    send_key_notices(&state, &scope, id, key_notices, &request_id);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
     Ok(Json(body(&scope, &state, candidate, consents)))

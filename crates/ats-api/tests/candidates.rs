@@ -45,7 +45,10 @@ struct Org {
 
 impl Org {
     async fn new() -> Self {
-        let app = AuthApp::new().await;
+        Self::with_app(AuthApp::new().await).await
+    }
+
+    async fn with_app(app: AuthApp) -> Self {
         common::assert_rls_applies(&app.pool).await;
         let (id, us_unit) = testing::create_organization(&app.pool, "acme").await;
         let de_unit = testing::create_business_unit(&app.pool, id, "Acme Deutschland").await;
@@ -1590,7 +1593,29 @@ async fn staff_can_record_an_outstanding_notice_once() {
 
 #[tokio::test]
 async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_31() {
-    let org = Org::new().await;
+    use ats_core::email::{EmailError, EmailSender, OutboundEmail, SentEmail};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct RejectingSender(AtomicUsize);
+
+    impl EmailSender for RejectingSender {
+        fn send(
+            &self,
+            _: OutboundEmail,
+        ) -> Pin<Box<dyn Future<Output = Result<SentEmail, EmailError>> + Send + '_>> {
+            Box::pin(async {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(EmailError::Rejected { permanent: false })
+            })
+        }
+    }
+
+    let sender = Arc::new(RejectingSender::default());
+    let org = Org::with_app(AuthApp::with_email(sender.clone()).await).await;
     let candidate = org
         .created(
             org.us_unit,
@@ -1599,9 +1624,22 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
         .await;
     assert_eq!(candidate["privacy_notice"]["status"], "pending");
     assert_eq!(candidate["privacy_notice"]["overdue"], false);
-    org.app.clock.set("2026-12-31T10:00:00Z".parse().unwrap());
+    org.app.background.idle().await;
+    assert_eq!(sender.0.load(Ordering::SeqCst), 1);
+    let day_31 = "2026-12-31T10:00:00Z".parse().unwrap();
+    org.app.clock.set(day_31);
+    let user = testing::insert_user(
+        &org.app.pool,
+        org.id,
+        "second-owner@example.com",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let session = testing::insert_session(&org.app.pool, org.id, user, day_31).await;
+    let token = session.cookie_value();
     let detail = org
-        .call(&org.owner, "GET", &uri(org.us_unit, &candidate), None)
+        .call(token, "GET", &uri(org.us_unit, &candidate), None)
         .await;
     assert_eq!(detail.status, 200, "{}", detail.text);
     assert_eq!(
@@ -1611,7 +1649,7 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
     assert_eq!(detail.json()["privacy_notice"]["overdue"], true);
     let list = org
         .call(
-            &org.owner,
+            token,
             "GET",
             &format!("/v1/business-units/{}/candidates", org.us_unit),
             None,
