@@ -1,12 +1,16 @@
+import type { ReactNode } from "react";
+
 import type { LucideIcon } from "lucide-react";
 
 type EmptyStateProps = {
   icon: LucideIcon;
   title: string;
   description: string;
+  /** The one next step, when the empty state has one (clearing filters, creating the first row). */
+  action?: ReactNode;
 };
 
-export function EmptyState({ icon: Icon, title, description }: EmptyStateProps) {
+export function EmptyState({ icon: Icon, title, description, action }: EmptyStateProps) {
   return (
     <section
       data-testid="empty-state"
@@ -17,6 +21,7 @@ export function EmptyState({ icon: Icon, title, description }: EmptyStateProps) 
       </div>
       <h2 className="font-display text-card-foreground text-base font-semibold">{title}</h2>
       <p className="text-muted-foreground max-w-md text-sm">{description}</p>
+      {action}
     </section>
   );
 }

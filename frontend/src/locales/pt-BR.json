@@ -253,6 +253,12 @@
       "ZA": "África do Sul",
       "ZM": "Zâmbia",
       "ZW": "Zimbábue"
+    },
+    "filters": {
+      "results": "{{count}} resultados",
+      "reset": "Limpar",
+      "showResults": "Mostrar {{count}} resultados",
+      "clear": "Limpar filtros"
     }
   },
   "nav": {
@@ -331,8 +337,8 @@
     "retry": "Tentar novamente",
     "noSalary": "Não informado",
     "emptyFiltered": {
-      "title": "Nenhuma vaga com este status",
-      "description": "Escolha outro status ou mostre todas as vagas."
+      "title": "Nenhum resultado para estes filtros",
+      "description": "Nenhuma vaga corresponde à busca e aos filtros atuais. Limpe-os para ver todas as vagas."
     },
     "filter": {
       "label": "Status da vaga",
@@ -536,6 +542,10 @@
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
       }
+    },
+    "filters": {
+      "searchLabel": "Buscar vagas por título",
+      "searchPlaceholder": "Buscar por título…"
     }
   },
   "candidates": {
@@ -674,6 +684,20 @@
         "responseRequired": "Escreva uma resposta ao candidato.",
         "responseTooLong": "Use no máximo 4.000 caracteres."
       }
+    },
+    "filters": {
+      "searchLabel": "Buscar candidatos por nome",
+      "searchPlaceholder": "Buscar por nome…",
+      "consentLabel": "Consentimento",
+      "consentSegments": {
+        "any": "Qualquer",
+        "allGranted": "Todos concedidos",
+        "notAllGranted": "Nem todos concedidos"
+      }
+    },
+    "emptyFiltered": {
+      "title": "Nenhum resultado para estes filtros",
+      "description": "Nenhum candidato corresponde à busca e aos filtros atuais. Limpe-os para ver todos os candidatos."
     }
   },
   "pipeline": {

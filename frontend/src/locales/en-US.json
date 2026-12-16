@@ -253,6 +253,12 @@
       "ZA": "South Africa",
       "ZM": "Zambia",
       "ZW": "Zimbabwe"
+    },
+    "filters": {
+      "results": "{{count}} results",
+      "reset": "Reset",
+      "showResults": "Show {{count}} results",
+      "clear": "Clear filters"
     }
   },
   "nav": {
@@ -331,8 +337,8 @@
     "retry": "Try again",
     "noSalary": "Not stated",
     "emptyFiltered": {
-      "title": "No jobs in this status",
-      "description": "Choose another status, or show every job."
+      "title": "No matches for these filters",
+      "description": "No job matches the current search and filters. Clear them to see every job."
     },
     "filter": {
       "label": "Status",
@@ -536,6 +542,10 @@
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
       }
+    },
+    "filters": {
+      "searchLabel": "Search jobs by title",
+      "searchPlaceholder": "Search by title…"
     }
   },
   "candidates": {
@@ -674,6 +684,20 @@
         "responseRequired": "Write an answer to the candidate.",
         "responseTooLong": "Use at most 4,000 characters."
       }
+    },
+    "filters": {
+      "searchLabel": "Search candidates by name",
+      "searchPlaceholder": "Search by name…",
+      "consentLabel": "Consent",
+      "consentSegments": {
+        "any": "Any",
+        "allGranted": "All granted",
+        "notAllGranted": "Not all granted"
+      }
+    },
+    "emptyFiltered": {
+      "title": "No matches for these filters",
+      "description": "No candidate matches the current search and filters. Clear them to see every candidate."
     }
   },
   "pipeline": {

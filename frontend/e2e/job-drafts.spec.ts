@@ -73,6 +73,37 @@ async function choose(page: Page, triggerTestId: string, optionTestId: string): 
   await expect(option).toBeHidden();
 }
 
+/** Ticks one option in the jobs filter popover and closes it with "Show results". */
+async function chooseFilterOption(page: Page, optionTestId: string): Promise<void> {
+  await page.getByTestId("jobs-filter").click();
+  const option = page.getByTestId(optionTestId);
+  await option.click();
+  await page.getByTestId("jobs-filter-apply").click();
+  await expect(option).toBeHidden();
+}
+
+/** The `status` values in the URL: the router JSON-serializes the array, comma lists parse too. */
+async function expectStatusParam(page: Page, expected: string[]): Promise<void> {
+  await expect
+    .poll(() => {
+      const parsed: string[] = [];
+      for (const value of new URL(page.url()).searchParams.getAll("status")) {
+        if (!value.startsWith("[")) {
+          parsed.push(value);
+          continue;
+        }
+        try {
+          const list: unknown = JSON.parse(value);
+          parsed.push(...(Array.isArray(list) ? list.map((item: unknown) => String(item)) : [value]));
+        } catch {
+          parsed.push(value);
+        }
+      }
+      return parsed;
+    })
+    .toEqual(expected);
+}
+
 /**
  * Clicks "Save draft" and returns the statuses of the answers: `PATCH` alone, or `PATCH` then
  * `PUT …/openings` when `openings` says the openings changed and the content is valid.
@@ -178,7 +209,8 @@ test.describe("Job drafts", () => {
         const empty = page.getByTestId("empty-state");
         await expect(empty.getByRole("heading")).toHaveText(app.t("jobs.empty.title"));
         await expect(empty).toContainText(app.t("jobs.empty.description"));
-        await expect(page.getByTestId("jobs-status-filter")).toHaveText(app.t("jobs.filter.all"));
+        await expect(page.getByTestId("jobs-filter")).toHaveText(app.t("jobs.filter.label"));
+        await expect(page.getByTestId("jobs-filter-count")).toHaveCount(0);
         await expect(page.getByTestId("job-create")).toHaveText(app.t("jobs.newJob"));
         await app.expectGlobalCriteria("nav.jobs", { apiRequests: calls.list() });
         await screenshot(page, `jobs-empty-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
@@ -343,16 +375,22 @@ test.describe("Job drafts", () => {
       });
 
       await test.step("the status filter narrows the list and lives in the URL", async () => {
-        await choose(page, "jobs-status-filter", "jobs-status-option-open");
-        await expect(page).toHaveURL("/jobs?status=open");
+        await chooseFilterOption(page, "jobs-option-open");
+        await expectStatusParam(page, ["open"]);
+        await expect(page.getByTestId("jobs-filter-count")).toHaveText("1");
         const empty = page.getByTestId("empty-state");
         await expect(empty.getByRole("heading")).toHaveText(app.t("jobs.emptyFiltered.title"));
         await expect(jobRow(page, jobId)).toHaveCount(0);
-        await choose(page, "jobs-status-filter", "jobs-status-option-draft");
-        await expect(page).toHaveURL("/jobs?status=draft");
+        await chooseFilterOption(page, "jobs-option-draft");
+        await expectStatusParam(page, ["open", "draft"]);
+        await expect(page.getByTestId("jobs-filter-count")).toHaveText("2");
         await expect(jobRow(page, jobId)).toBeVisible();
-        await choose(page, "jobs-status-filter", "jobs-status-option-all");
+        await page.getByTestId("jobs-filter").click();
+        await page.getByTestId("jobs-filter-reset").click();
+        await page.getByTestId("jobs-filter-apply").click();
+        await expectStatusParam(page, []);
         await expect(page).toHaveURL("/jobs");
+        await expect(page.getByTestId("jobs-filter-count")).toHaveCount(0);
         await expect(jobRow(page, jobId)).toBeVisible();
         await app.expectGlobalCriteria("nav.jobs", { apiRequests: calls.list() });
       });
