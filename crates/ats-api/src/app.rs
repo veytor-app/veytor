@@ -314,6 +314,18 @@ impl AppState {
         }
     }
 
+    /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
+    /// email sender or a `PUBLIC_ORIGIN`, in which case the notices wait for the daily sweep.
+    pub fn notice_dispatcher(&self) -> Option<ats_core::privacy::notice::Dispatcher> {
+        Some(ats_core::privacy::notice::Dispatcher {
+            pool: self.pool.clone(),
+            keys: self.digest_keys.clone(),
+            sender: self.email.clone()?,
+            clock: self.clock.clone(),
+            public_origin: self.auth.public_origin.clone()?,
+        })
+    }
+
     pub fn with_llm_gateway(mut self, gateway: LlmGateway) -> Self {
         self.llm_gateway = Some(gateway);
         self

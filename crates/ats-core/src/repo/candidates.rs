@@ -17,6 +17,7 @@ use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::ids::{ApiKeyId, BusinessUnitId, CandidateId, UserId};
+use crate::privacy::notice::{NoticeOutcome, NoticeStatus, PublicNotice};
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -62,6 +63,8 @@ pub struct Candidate {
     pub linkedin_url: Option<String>,
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
+    /// `None` for a candidate who was never owed a privacy notice.
+    pub privacy_notice: Option<PublicNotice>,
     pub created_by: CreatedBy,
     pub last_activity_at: Timestamp,
     pub retention_until: Timestamp,
@@ -114,6 +117,7 @@ impl fmt::Debug for Candidate {
             .field("linkedin_url", &redacted(&self.linkedin_url))
             .field("country", &self.country)
             .field("locale", &self.locale)
+            .field("privacy_notice", &self.privacy_notice)
             .field("created_by", &self.created_by)
             .field("last_activity_at", &self.last_activity_at)
             .field("retention_until", &self.retention_until)
@@ -191,6 +195,9 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
        country_code, locale, created_by::text AS created_by,
+       privacy_notice_status, privacy_notice_outcome,
+       (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
+       (extract(epoch FROM privacy_notice_at) * 1000000)::bigint AS privacy_notice_at,
        (extract(epoch FROM last_activity_at) * 1000000)::bigint AS last_activity_at,
        (extract(epoch FROM retention_until) * 1000000)::bigint AS retention_until,
        (extract(epoch FROM anonymized_at) * 1000000)::bigint AS anonymized_at,
@@ -304,6 +311,26 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
         }),
         _ => None,
     };
+    let notice_status: Option<String> = row.try_get("privacy_notice_status")?;
+    let notice_outcome: Option<String> = row.try_get("privacy_notice_outcome")?;
+    let notice_due_at: Option<i64> = row.try_get("privacy_notice_due_at")?;
+    let notice_at: Option<i64> = row.try_get("privacy_notice_at")?;
+    let privacy_notice = notice_status
+        .map(|status| {
+            Ok::<_, DbError>(PublicNotice {
+                status: NoticeStatus::parse(&status)
+                    .ok_or_else(|| unknown("privacy_notice_status"))?,
+                outcome: notice_outcome
+                    .map(|outcome| {
+                        NoticeOutcome::parse(&outcome)
+                            .ok_or_else(|| unknown("privacy_notice_outcome"))
+                    })
+                    .transpose()?,
+                due_at: notice_due_at.map(from_micros),
+                at: notice_at.map(from_micros),
+            })
+        })
+        .transpose()?;
     Ok(Candidate {
         id: CandidateId::from_uuid(row.try_get("id")?),
         business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
@@ -316,6 +343,7 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
             .map(|code| CountryCode::parse(&code).ok_or_else(|| unknown("country_code")))
             .transpose()?,
         locale: NoticeLocale::parse(&locale).ok_or_else(|| unknown("locale"))?,
+        privacy_notice,
         created_by: CreatedBy::from_json(&created_by).ok_or_else(|| unknown("created_by"))?,
         last_activity_at: from_micros(row.try_get("last_activity_at")?),
         retention_until: from_micros(row.try_get("retention_until")?),

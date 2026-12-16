@@ -338,6 +338,25 @@ impl NoticeState {
     }
 }
 
+/// What a candidate's record shows of its notice: the status, its closed reason, and the dates.
+/// Never an address, a digest or an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublicNotice {
+    pub status: NoticeStatus,
+    pub outcome: Option<NoticeOutcome>,
+    /// The legal deadline: creation plus 30 days, whatever a correction did since.
+    pub due_at: Option<Timestamp>,
+    /// When the notice was sent, or the date staff recorded that it was given.
+    pub at: Option<Timestamp>,
+}
+
+impl PublicNotice {
+    /// Whether the person is still owed the notice and the legal deadline has come.
+    pub fn is_overdue(&self, now: Timestamp) -> bool {
+        self.status.is_owed() && self.due_at.is_some_and(|due| due <= now)
+    }
+}
+
 /// Who writes the audit rows of a change, and under which trace.
 #[derive(Debug, Clone)]
 pub struct AuditContext {

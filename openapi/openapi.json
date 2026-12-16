@@ -695,6 +695,17 @@
               "null"
             ]
           },
+          "privacy_notice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PrivacyNoticeBody",
+                "description": "The state of the privacy notice the candidate is owed because their data was not collected\nfrom them (GDPR art. 14, LGPD art. 9); `null` for a candidate who is not owed one."
+              }
+            ]
+          },
           "retention_until": {
             "description": "When the candidate's data is due for anonymization: the effective privacy profile's\nretention after the last activity, or its legal hold when that is longer.",
             "format": "date-time",
@@ -3691,6 +3702,47 @@
           "api_key"
         ],
         "type": "string"
+      },
+      "PrivacyNoticeBody": {
+        "description": "The privacy notice of a candidate: whether it was given, and whether it is overdue.",
+        "properties": {
+          "at": {
+            "description": "When the notice was sent, or the date staff recorded that it was given.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_at": {
+            "description": "The legal deadline: the candidate's creation plus 30 days. A correction never moves it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or\n`channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overdue": {
+            "description": "Whether the person is still owed the notice and its deadline has come. A notice reopened\nafter its deadline is overdue at once and stays overdue until the replacement is accepted.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`pending` (an email not yet accepted by the provider, or a notice reopened by a correction\nof the address it went to), `sent`, `ambiguous` (a send that may or may not have reached\nthe person: give the notice another way), `undelivered`, or `recorded` (staff gave it\noutside Veytor).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "overdue"
+        ],
+        "type": "object"
       },
       "ProblemDetails": {
         "description": "An RFC 7807 Problem Details body: the body of every error response\n(`application/problem+json`).",

@@ -22,15 +22,15 @@ use ats_core::candidates::identity::KeyKind;
 use ats_core::candidates::{
     self, CandidateDraft, ListCursor, TaxIdInput, ValidCandidate, ValidationContext,
 };
-use ats_core::country_packs::{CountryCode, NoticeKind, NoticeLocale, NoticeValues, Purpose};
+use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::CandidateId;
-use ats_core::portal::{links, message_domain, portal_path};
 use ats_core::privacy::audit::{
     Actor, AuditEvent, CandidateField, ContactKey, ContactKeyChange, NewAuditEntry, Subject,
     TraceId,
 };
 use ats_core::privacy::consents::{self, ConsentState};
+use ats_core::privacy::notice::{self, AuditContext as NoticeAudit};
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
 use ats_core::tenancy::TenantTx;
@@ -48,7 +48,7 @@ use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::masking::PersonMasker;
 use crate::routes::patch::present;
-use crate::routes::portal::{ConsentSummary, PrivacyNoticeEmail, send_privacy_notice};
+use crate::routes::portal::ConsentSummary;
 
 /// The default and the largest page of the list.
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -121,6 +121,9 @@ pub struct CandidateBody {
     /// Set once by erasure. Every PII field is `null` from then on.
     #[schema(format = "date-time")]
     pub anonymized_at: Option<String>,
+    /// The state of the privacy notice the candidate is owed because their data was not collected
+    /// from them (GDPR art. 14, LGPD art. 9); `null` for a candidate who is not owed one.
+    pub privacy_notice: Option<PrivacyNoticeBody>,
     /// The state of each consent purpose, from the consent ledger. Only the candidate changes
     /// it, in the privacy portal.
     pub consents: ConsentSummary,
@@ -129,6 +132,28 @@ pub struct CandidateBody {
     /// `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
     /// given name and the last name's initial.
     pub masked_fields: Vec<String>,
+}
+
+/// The privacy notice of a candidate: whether it was given, and whether it is overdue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PrivacyNoticeBody {
+    /// `pending` (an email not yet accepted by the provider, or a notice reopened by a correction
+    /// of the address it went to), `sent`, `ambiguous` (a send that may or may not have reached
+    /// the person: give the notice another way), `undelivered`, or `recorded` (staff gave it
+    /// outside Veytor).
+    pub status: String,
+    /// For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or
+    /// `channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.
+    pub outcome: Option<String>,
+    /// The legal deadline: the candidate's creation plus 30 days. A correction never moves it.
+    #[schema(format = "date-time")]
+    pub due_at: Option<String>,
+    /// When the notice was sent, or the date staff recorded that it was given.
+    #[schema(format = "date-time")]
+    pub at: Option<String>,
+    /// Whether the person is still owed the notice and its deadline has come. A notice reopened
+    /// after its deadline is overdue at once and stays overdue until the replacement is accepted.
+    pub overdue: bool,
 }
 
 /// A person tax ID that is on file. The value itself is never stored.
@@ -496,6 +521,45 @@ async fn audit_contact_keys(
     Ok(())
 }
 
+/// Who writes the audit rows of a notice change, under which trace.
+fn notice_audit(
+    scope: &BusinessUnitScope,
+    request_id: &Option<Extension<RequestId>>,
+) -> NoticeAudit {
+    NoticeAudit {
+        actor: actor(&scope.ctx),
+        trace_id: TraceId::parse(trace_id(request_id)),
+    }
+}
+
+/// Sends the notice attempt a committed write queued, after the response, when email is
+/// configured. Without email, or when this task is lost, the daily notice sweep sends it.
+fn send_notice(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    candidate: CandidateId,
+    attempt: Option<uuid::Uuid>,
+    request_id: &Option<Extension<RequestId>>,
+) {
+    let (Some(attempt), Some(dispatcher)) = (attempt, state.notice_dispatcher()) else {
+        return;
+    };
+    let (organization, unit) = (scope.ctx.organization_id, scope.business_unit.id);
+    let trace = TraceId::parse(trace_id(request_id));
+    state.background.spawn(async move {
+        let outcome = dispatcher
+            .dispatch(organization, unit, candidate, Some(attempt), trace)
+            .await;
+        tracing::info!(
+            event = "candidate.privacy_notice",
+            outcome = ?outcome.as_ref().map_err(|_| "database_error"),
+            organization_id = %organization,
+            candidate_id = %candidate,
+            "privacy notice email"
+        );
+    });
+}
+
 /// The consent summaries of `found` (candidates of the scope's unit) at `now`.
 async fn consent_summaries(
     tx: &mut TenantTx,
@@ -600,6 +664,13 @@ fn body(
         last_activity_at: candidate.last_activity_at.to_string(),
         retention_until: candidate.retention_until.to_string(),
         anonymized_at: candidate.anonymized_at.map(|at| at.to_string()),
+        privacy_notice: candidate.privacy_notice.map(|notice| PrivacyNoticeBody {
+            status: notice.status.as_str().to_owned(),
+            outcome: notice.outcome.map(|outcome| outcome.as_str().to_owned()),
+            due_at: notice.due_at.map(|at| at.to_string()),
+            at: notice.at.map(|at| at.to_string()),
+            overdue: notice.is_overdue(state.clock.now()),
+        }),
         consents,
         masked_fields,
     }
@@ -716,69 +787,24 @@ pub async fn create_candidate(
         now,
     )
     .await?;
-    // The privacy notice goes to the candidate because their data was not collected from them
-    // (GDPR art. 14). Its link is stored with the candidate; the email is sent after the
-    // response. A candidate with no email gets no link: the notice outcome of a candidate
-    // without one is the privacy notice work of the phone path.
-    let notice_email = match (
-        &state.email,
-        &state.auth.public_origin,
+    // The privacy notice is owed to the candidate because their data was not collected from them
+    // (GDPR art. 14): an attempt for the email, or the undelivered outcome, in this transaction.
+    // The email is sent after the commit.
+    let attempt = notice::on_created(
+        &mut tx,
+        &state.digest_keys,
+        scope.business_unit.id,
+        candidate.id,
         valid.email.as_deref(),
-    ) {
-        (Some(_), Some(origin), Some(email)) => {
-            let organization = repo::organizations::current(&mut tx)
-                .await?
-                .ok_or(ApiError::Unauthenticated)?;
-            let link = links::create_for_candidate(
-                &mut tx,
-                &state.digest_keys,
-                scope.business_unit.id,
-                candidate.id,
-                Some(email),
-                now,
-                &message_domain(origin),
-            )
-            .await?
-            .ok_or_else(|| ApiError::internal("a candidate with an email has no link"))?;
-            let unit_country = CountryCode::parse(&unit_country).ok_or_else(|| {
-                ApiError::internal("a business unit holds an unknown country code")
-            })?;
-            let profile = candidates::effective_profile(unit_country, valid.country);
-            let portal_url = format!(
-                "{}{}",
-                origin.trim_end_matches('/'),
-                portal_path(&organization.slug)
-            );
-            let notice = profile
-                .notices
-                .get(NoticeKind::Privacy, valid.locale)
-                .render(&NoticeValues {
-                    organization_name: organization.name.clone(),
-                    business_unit_name: scope.business_unit.name.clone(),
-                    privacy_contact: scope
-                        .business_unit
-                        .privacy_contact_email
-                        .clone()
-                        .unwrap_or_else(|| portal_url.clone()),
-                    retention_days: candidates::retention_days(&profile, unit_days),
-                    portal_url,
-                });
-            Some(PrivacyNoticeEmail {
-                organization_id: scope.ctx.organization_id,
-                business_unit_id: scope.business_unit.id,
-                candidate_id: candidate.id,
-                organization_slug: organization.slug,
-                organization_name: organization.name,
-                business_unit_name: scope.business_unit.name.clone(),
-                to: email.to_owned(),
-                locale: valid.locale,
-                notice,
-                link,
-                trace_id: trace_id(&request_id).to_owned(),
-            })
-        }
-        _ => None,
-    };
+        valid.phone.is_some(),
+        &notice_audit(&scope, &request_id),
+        now,
+    )
+    .await?;
+    // The record as the transaction leaves it, with its notice.
+    let candidate = repo::candidates::get(&mut tx, scope.business_unit.id, candidate.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await?;
@@ -787,9 +813,7 @@ pub async fn create_candidate(
         business_unit_id = %scope.business_unit.id,
         "candidate created"
     );
-    if let Some(email) = notice_email {
-        send_privacy_notice(&state, email);
-    }
+    send_notice(&state, &scope, candidate.id, attempt, &request_id);
     let consents = summary_of(&summaries, candidate.id);
     let body = body(&scope, &state, candidate, consents);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1043,9 +1067,31 @@ pub async fn update_candidate(
     )
     .await?;
     audit_contact_keys(&mut tx, &scope, id, Some(&stored), &valid, &request_id, now).await?;
+    // A change of the email may end the attempt the notice is on, or reopen a notice that went to
+    // the old address, in this transaction; the email is sent after the commit.
+    let attempt = if stored.email == valid.email {
+        None
+    } else {
+        notice::after_change(
+            &mut tx,
+            &state.digest_keys,
+            unit,
+            id,
+            stored.email.as_deref(),
+            valid.email.as_deref(),
+            valid.phone.is_some(),
+            &notice_audit(&scope, &request_id),
+            now,
+        )
+        .await?
+    };
+    let candidate = repo::candidates::get(&mut tx, unit, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await?;
+    send_notice(&state, &scope, id, attempt, &request_id);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
     Ok(Json(body(&scope, &state, candidate, consents)))
@@ -1093,6 +1139,7 @@ mod tests {
             last_activity_at: String::new(),
             retention_until: String::new(),
             anonymized_at: None,
+            privacy_notice: None,
             consents: ConsentSummary::from_states(|_| {
                 ConsentState::of(None, jiff::Timestamp::UNIX_EPOCH, 1, false)
             }),

@@ -1605,6 +1605,7 @@ export interface components {
              *     `masked_fields`).
              */
             phone?: string | null;
+            privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
             /**
              * Format: date-time
              * @description When the candidate's data is due for anonymization: the effective privacy profile's
@@ -2746,6 +2747,36 @@ export interface components {
          * @enum {string}
          */
         PrincipalKind: "user" | "api_key";
+        /** @description The privacy notice of a candidate: whether it was given, and whether it is overdue. */
+        PrivacyNoticeBody: {
+            /**
+             * Format: date-time
+             * @description When the notice was sent, or the date staff recorded that it was given.
+             */
+            at?: string | null;
+            /**
+             * Format: date-time
+             * @description The legal deadline: the candidate's creation plus 30 days. A correction never moves it.
+             */
+            due_at?: string | null;
+            /**
+             * @description For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or
+             *     `channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.
+             */
+            outcome?: string | null;
+            /**
+             * @description Whether the person is still owed the notice and its deadline has come. A notice reopened
+             *     after its deadline is overdue at once and stays overdue until the replacement is accepted.
+             */
+            overdue: boolean;
+            /**
+             * @description `pending` (an email not yet accepted by the provider, or a notice reopened by a correction
+             *     of the address it went to), `sent`, `ambiguous` (a send that may or may not have reached
+             *     the person: give the notice another way), `undelivered`, or `recorded` (staff gave it
+             *     outside Veytor).
+             */
+            status: string;
+        };
         /**
          * @description An RFC 7807 Problem Details body: the body of every error response
          *     (`application/problem+json`).

@@ -123,7 +123,8 @@ async fn every_action_of_the_slice_writes_one_row_listed_newest_first() {
         [
             "candidate.contact_key_changed",
             "candidate.created",
-            "portal.link_sent"
+            "portal.link_sent",
+            "privacy_notice.sent"
         ]
     );
     let times: Vec<&str> = items
@@ -198,9 +199,9 @@ async fn the_trail_filters_and_pages() {
             .collect()
     };
     let all = ids(&trail(&app, &acme.owner_token, "").await);
-    // Per candidate: created, two contact key changes (email, phone), updated, two links, signed
-    // in, granted, withdrawn.
-    assert_eq!(all.len(), 18);
+    // Per candidate: created, two contact key changes (email, phone), updated, two links, the
+    // privacy notice sent, signed in, granted, withdrawn.
+    assert_eq!(all.len(), 20);
 
     let about_first = trail(
         &app,
@@ -208,7 +209,7 @@ async fn the_trail_filters_and_pages() {
         &format!("?subject_kind=candidate&subject_id={first}"),
     )
     .await;
-    assert_eq!(ids(&about_first).len(), 9);
+    assert_eq!(ids(&about_first).len(), 10);
     assert!(
         about_first.json()["items"]
             .as_array()
