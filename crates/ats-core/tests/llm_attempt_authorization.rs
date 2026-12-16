@@ -57,6 +57,7 @@ type Stop = (usize, Arc<Notify>, Arc<Notify>);
 struct StoppingStore {
     inner: InMemoryUsageStore,
     reservations: AtomicUsize,
+    refuse_usage_write: AtomicBool,
     stop: Mutex<Option<Stop>>,
 }
 
@@ -65,6 +66,7 @@ impl StoppingStore {
         Self {
             inner: InMemoryUsageStore::new(),
             reservations: AtomicUsize::new(0),
+            refuse_usage_write: AtomicBool::new(false),
             stop: Mutex::new(None),
         }
     }
@@ -144,6 +146,13 @@ impl UsageStore for StoppingStore {
         &'a self,
         record: &'a UsageRecord,
     ) -> BoxFuture<'a, Result<(), ats_core::db::DbError>> {
+        if self.refuse_usage_write.load(Ordering::SeqCst) {
+            return Box::pin(async {
+                Err(ats_core::db::DbError::Query(Box::new(
+                    std::io::Error::other("injected usage write failure"),
+                )))
+            });
+        }
         self.inner.record(record)
     }
 }
@@ -489,6 +498,31 @@ async fn every_attempt_boundary_is_authorized_again() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_failed_usage_write_ends_the_call_with_only_committed_ids() {
+    let w = world().await;
+    w.fake.script(FakeStep::Respond("not json".to_owned()));
+    w.fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    w.fake.script(FakeStep::Respond(valid()));
+    let (reached, proceed) = w.store.stop_at(2);
+    let gateway = w.gateway(Some(&w.pool), Duration::from_secs(5));
+    let task = w.spawn_call(gateway, Arc::new(NoFurtherCheck)).await;
+    tokio::time::timeout(BOUND, reached.notified())
+        .await
+        .expect("the repair boundary");
+    let first = &w.store.inner.records()[0];
+    w.store.refuse_usage_write.store(true, Ordering::SeqCst);
+    proceed.notify_one();
+
+    let Err(CandidateCallError::AccountingUnavailable { sent }) = finished(task).await else {
+        panic!("dispatch accounting fails the call");
+    };
+    assert_eq!(sent, vec![first.id]);
+    assert_eq!(w.fake.requests().len(), 2);
+    assert_eq!(w.store.inner.records().len(), 1);
+    assert_eq!(w.reserved_tokens().await, 0);
 }
 
 #[tokio::test]

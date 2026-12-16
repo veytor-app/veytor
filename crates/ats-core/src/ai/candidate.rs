@@ -61,6 +61,10 @@ pub enum CandidateCallError {
     /// failure is a retryable [`LlmError::Storage`].
     #[error("the authorization of an outbound attempt could not be decided")]
     AuthorizationUnavailable { sent: Vec<Uuid> },
+    /// Accounting failed after dispatch. The call makes no further attempt and reports only
+    /// usage IDs whose records committed.
+    #[error("the usage of a dispatched candidate attempt could not be accounted for")]
+    AccountingUnavailable { sent: Vec<Uuid> },
     #[error(transparent)]
     Llm(#[from] LlmError),
 }
@@ -134,8 +138,10 @@ pub struct CandidateCompletion<T> {
     pub usage: TokenUsage,
     pub model: String,
     pub provider: ProviderKind,
-    /// The gateway usage record of the call.
+    /// The usage record for the attempt that returned this answer.
     pub usage_record_id: Uuid,
+    /// The committed usage record IDs of all dispatched attempts, in dispatch order.
+    pub sent: Vec<Uuid>,
     pub(crate) ticket: ConsentTicket,
     pub(crate) llm_purpose: &'static str,
     pub(crate) request_id: String,

@@ -179,6 +179,7 @@ struct Tally {
     attempts: u32,
     truncated_inputs: u32,
     record_id: Uuid,
+    sent: Vec<Uuid>,
 }
 
 /// What a structured call recorded, success or failure: the usage record's ID and the provider
@@ -290,6 +291,7 @@ enum Stop {
     Refused(RefusalReason),
     /// The authorization of an outbound attempt could not be decided.
     Unavailable(DbError),
+    AccountingUnavailable,
 }
 
 impl From<LlmError> for Stop {
@@ -304,16 +306,8 @@ impl Stop {
     fn without_gate(self) -> LlmError {
         match self {
             Self::Llm(err) => err,
-            Self::Refused(_) => LlmError::NotConfigured,
+            Self::Refused(_) | Self::AccountingUnavailable => LlmError::NotConfigured,
             Self::Unavailable(err) => LlmError::Storage(err),
-        }
-    }
-
-    fn outcome(&self) -> UsageOutcome {
-        match self {
-            Self::Llm(err) => err.outcome(),
-            Self::Refused(_) => UsageOutcome::AttemptRefused,
-            Self::Unavailable(_) => UsageOutcome::StorageFailed,
         }
     }
 }
@@ -456,16 +450,7 @@ impl LlmGateway {
         let result = self
             .run_complete(ctx, &structured, &mut tally, Some(&gate))
             .await;
-        let sent = if tally.attempts > 0 {
-            vec![tally.record_id]
-        } else {
-            Vec::new()
-        };
-        let outcome = result
-            .as_ref()
-            .err()
-            .map_or(UsageOutcome::Success, Stop::outcome);
-        let usage_record_id = self.finish(ctx, tally, outcome).await;
+        let sent = tally.sent;
         let response: StructuredResponse<T> = match result {
             Ok(response) => response,
             Err(Stop::Llm(err)) => return Err(err.into()),
@@ -478,13 +463,17 @@ impl LlmGateway {
             Err(Stop::Unavailable(_)) => {
                 return Err(CandidateCallError::AuthorizationUnavailable { sent });
             }
+            Err(Stop::AccountingUnavailable) => {
+                return Err(CandidateCallError::AccountingUnavailable { sent });
+            }
         };
         Ok(CandidateCompletion {
             value: response.value,
             usage: response.usage,
             model: response.model,
             provider: response.provider,
-            usage_record_id,
+            usage_record_id: response.usage_record_id,
+            sent,
             ticket: ticket.clone(),
             llm_purpose: ctx.purpose,
             request_id: ctx.request_id.clone(),
@@ -518,6 +507,7 @@ impl LlmGateway {
             attempts: 0,
             truncated_inputs: 0,
             record_id: Uuid::new_v4(),
+            sent: Vec::new(),
         }
     }
 
@@ -785,6 +775,7 @@ impl LlmGateway {
                     return Err(stop);
                 }
             }
+            let started = self.clock.now();
             tally.attempts += 1;
             let outcome = tokio::select! {
                 biased;
@@ -793,19 +784,36 @@ impl LlmGateway {
                     Err(ProviderError::from(LlmError::Timeout))
                 }
             };
+            let (billed, usage_outcome) = match &outcome {
+                Ok(answer) => (clamp(usage(answer)), UsageOutcome::Success),
+                Err(failure) => (clamp(failure.billed), failure.error.outcome()),
+            };
+            tally.usage.add(billed);
+            let settled = held.settle(billed.total()).await;
+            if gate.is_some() {
+                let attempt = Tally {
+                    operation: tally.operation,
+                    started,
+                    config: tally.config.clone(),
+                    usage: billed,
+                    attempts: 1,
+                    truncated_inputs: tally.truncated_inputs,
+                    record_id: Uuid::new_v4(),
+                    sent: Vec::new(),
+                };
+                let id = self
+                    .record_usage(ctx, attempt, usage_outcome)
+                    .await
+                    .map_err(|_| Stop::AccountingUnavailable)?;
+                tally.sent.push(id);
+                tally.record_id = id;
+                settled.map_err(|_| Stop::AccountingUnavailable)?;
+            } else {
+                settled?;
+            }
             let err = match outcome {
-                Ok(answer) => {
-                    let billed = clamp(usage(&answer));
-                    tally.usage.add(billed);
-                    held.settle(billed.total()).await?;
-                    return Ok(answer);
-                }
-                Err(failure) => {
-                    let billed = clamp(failure.billed);
-                    tally.usage.add(billed);
-                    held.settle(billed.total()).await?;
-                    failure.error
-                }
+                Ok(answer) => return Ok(answer),
+                Err(failure) => failure.error,
             };
             let waits_too_long = matches!(
                 err,
@@ -903,6 +911,18 @@ impl LlmGateway {
 
     /// Writes the call's usage record and log line. Returns the record's ID.
     async fn finish(&self, ctx: &AiCallContext, tally: Tally, outcome: UsageOutcome) -> Uuid {
+        let id = tally.record_id;
+        // Other calls keep best-effort accounting even if the answer was already paid for.
+        let _ = self.record_usage(ctx, tally, outcome).await;
+        id
+    }
+
+    async fn record_usage(
+        &self,
+        ctx: &AiCallContext,
+        tally: Tally,
+        outcome: UsageOutcome,
+    ) -> Result<Uuid, DbError> {
         let now = self.clock.now();
         let record = UsageRecord {
             id: tally.record_id,
@@ -939,15 +959,15 @@ impl LlmGateway {
             "llm call finished"
         );
         if let Err(err) = self.store.record(&record).await {
-            // The answer is already paid for; a lost record must not turn it into a failure.
             tracing::error!(
                 organization_id = %record.organization_id,
                 request_id = record.request_id.as_str(),
                 error = %err,
                 "llm usage record could not be written"
             );
+            return Err(err);
         }
-        record.id
+        Ok(record.id)
     }
 }
 
