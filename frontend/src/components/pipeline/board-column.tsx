@@ -151,7 +151,7 @@ export function BoardColumn({
       data-testid={`pipeline-column-${stage}`}
       className={cn(
         "bg-muted/35 flex w-68 max-w-[84vw] shrink-0 flex-col rounded-md border",
-        isOver && "border-ring bg-accent",
+        isOver && "border-ring bg-muted",
       )}
     >
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
