@@ -31,8 +31,7 @@ import { USER_CONTENT } from "./user-content";
 export type WorkflowActions = {
   busy: boolean;
   error: unknown;
-  lastTransition: JobTransition | undefined;
-  run: (action: JobTransition) => void;
+  run: (action: JobTransition, options?: { onError: (error: unknown) => void }) => void;
 };
 
 type JobWorkflowProps = {
@@ -56,19 +55,16 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
     (!submittedByMe || me.user.org_role === "owner");
   const snapshot = approvals.data?.items.find(({ id }) => id === pending?.id);
   const hasActions = editable || job.status === "pending_approval" || job.status === "open";
-  const [rejecting, setRejecting] = useState(false);
   const locked = actions.busy || draftLocked;
-  const lastTransition = actions.lastTransition;
-  const rejectionError =
-    lastTransition?.action === "reject" && lastTransition.approvalId === pending?.id ? actions.error : null;
+  const workflowError = rejectionCommentError(actions.error) ? null : actions.error;
 
   return (
     <div className="flex flex-col gap-4">
       <JobCompliance job={job} editable={editable} />
-      {hasActions || actions.error ? (
+      {hasActions || workflowError ? (
         <EditorSection testId="job-workflow" title={t("jobs.workflow.title")}>
           {pending && snapshot ? <ApprovalSnapshot approval={snapshot} /> : null}
-          <WorkflowError error={actions.error} job={job} editable={editable} />
+          <WorkflowError error={workflowError} job={job} editable={editable} />
           <div className="flex flex-wrap items-center gap-2">
             {editable ? (
               <>
@@ -118,25 +114,12 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
                 >
                   {t("jobs.workflow.actions.approve")}
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="job-reject"
-                  className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                <RejectAction
+                  key={pending.id}
+                  approvalId={pending.id}
                   disabled={locked || !snapshot}
-                  onClick={() => setRejecting(true)}
-                >
-                  {t("jobs.workflow.actions.reject")}
-                </Button>
-                {rejecting ? (
-                  <RejectDialog
-                    key={pending.id}
-                    busy={actions.busy}
-                    error={rejectionError}
-                    onClose={() => setRejecting(false)}
-                    onReject={(comment) => actions.run({ action: "reject", approvalId: pending.id, comment })}
-                  />
-                ) : null}
+                  actions={actions}
+                />
               </>
             ) : null}
             {job.status === "open" && me ? (
@@ -302,22 +285,54 @@ function WorkflowError({ error, job, editable }: { error: unknown; job: Job; edi
   );
 }
 
-function RejectDialog({
-  busy,
-  error,
-  onClose,
-  onReject,
+function rejectionCommentError(error: unknown) {
+  return isApiError(error) ? error.errors?.find(({ pointer }) => pointer === "/comment") : undefined;
+}
+
+function RejectAction({
+  approvalId,
+  disabled,
+  actions,
 }: {
-  busy: boolean;
-  error: unknown;
+  approvalId: string;
+  disabled: boolean;
+  actions: WorkflowActions;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        data-testid="job-reject"
+        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        {t("jobs.workflow.actions.reject")}
+      </Button>
+      {open ? <RejectDialog approvalId={approvalId} actions={actions} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+function RejectDialog({
+  approvalId,
+  actions,
+  onClose,
+}: {
+  approvalId: string;
+  actions: WorkflowActions;
   onClose: () => void;
-  onReject: (comment: string) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { busy } = actions;
   const [comment, setComment] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const value = comment.trim();
   const valid = value.length > 0 && [...value].length <= 1000;
-  const fieldError = isApiError(error) ? error.errors?.find(({ pointer }) => pointer === "/comment") : undefined;
+  const fieldError = rejectionCommentError(error);
   return (
     <Dialog
       open
@@ -332,7 +347,20 @@ function RejectDialog({
           className="grid gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !busy) onReject(value);
+            if (!valid || busy) return;
+            setError(null);
+            actions.run(
+              { action: "reject", approvalId, comment: value },
+              {
+                onError: (error) => {
+                  if (isApiError(error) && error.type === JOB_STATE_CONFLICT_TYPE) {
+                    onClose();
+                    return;
+                  }
+                  setError(error);
+                },
+              },
+            );
           }}
         >
           <Label htmlFor="job-reject-comment">{t("jobs.workflow.comment")}</Label>

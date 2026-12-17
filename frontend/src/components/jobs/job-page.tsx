@@ -79,7 +79,6 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
   const actions: WorkflowActions = {
     busy: mutation.isPending,
     error: mutation.error,
-    lastTransition: mutation.variables,
     run: mutation.mutate,
   };
   const workflow = (draftLocked = false) => (

@@ -56,6 +56,11 @@ test("a compliant Colorado job goes live only after approval and disappears when
     const jobUrl = new URL(`v1/business-units/${unitId}${jobPath}`, app.monitor.apiBase).toString();
     const careers = `/careers/${account.organizationSlug}`;
     const publicJob = `${careers}${jobPath}`;
+    const revisedPay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(
+      80000,
+      105000,
+    );
+    const revisedPayLabel = app.t("jobs.salaryPerPeriod.year", { amount: revisedPay });
 
     async function saveDescriptionThroughApi(value: string) {
       const response = await page.request.patch(jobUrl, { headers: { Origin: origin }, data: { description: value } });
@@ -226,6 +231,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(rejectDialog.getByRole("alert")).toBeVisible();
       await page.getByTestId("job-reject-cancel").click();
       await expect(rejectDialog).toBeHidden();
+      await expect(page.getByTestId("job-workflow-error")).toHaveCount(0);
       await rejectButton.click();
       await expect(comment).toHaveValue("");
       await expect(comment).toHaveAttribute("aria-invalid", "false");
@@ -261,13 +267,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(rejectDialog).toBeHidden();
       await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.editor.errors.conflict"));
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
-      const revisedPay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(
-        80000,
-        105000,
-      );
-      await expect(page.getByTestId("job-approval-pay")).toHaveText(
-        app.t("jobs.salaryPerPeriod.year", { amount: revisedPay }),
-      );
+      await expect(page.getByTestId("job-approval-pay")).toHaveText(revisedPayLabel);
 
       await rejectButton.click();
       await expect(comment).toHaveValue("");
@@ -280,7 +280,13 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await animationsFinished(page);
       expect(await findContrastFailures(page, dialog)).toEqual([]);
       await captureLayouts(page, "reject-dialog", false);
+      const freshRejectionResponse = page.waitForResponse(
+        (response) => response.url() === rejectUrl && response.request().method() === "POST",
+      );
       await reject.click();
+      const freshRejection = await freshRejectionResponse;
+      expect(freshRejection.status()).toBe(200);
+      expect(freshRejection.request().postDataJSON().approval_id).toBe(replacementApproval);
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
       await expect(page.getByTestId("job-approval-history")).toContainText(rejection);
 
@@ -344,10 +350,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
     await test.step("the public list and detail show pay and plain text", async () => {
       await publicPage.goto(careers);
       await expect(publicPage.locator("html")).toHaveAttribute("lang", app.locale);
-      const pay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(80000, 105000);
-      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(
-        app.t("jobs.salaryPerPeriod.year", { amount: pay }),
-      );
+      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
       await captureLayouts(publicPage, "careers-list");
       const detailUrl = new URL(`v1/public/organizations/${account.organizationSlug}${jobPath}`, app.monitor.apiBase);
       const detailResponse = publicPage.waitForResponse(
@@ -358,9 +361,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       const detail = await detailResponse;
       expect((await detail.json()).description).toBe(description);
       await expect(publicPage).toHaveURL(new URL(publicJob, origin).toString());
-      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(
-        app.t("jobs.salaryPerPeriod.year", { amount: pay }),
-      );
+      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
       await expect(publicPage.getByTestId("careers-contract-type")).toHaveText(
         app.t("jobs.contractTypes.us.full_time"),
       );
