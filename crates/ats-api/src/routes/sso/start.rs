@@ -12,7 +12,7 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{callback_uri, provider};
+use super::{FLOW_COOKIE, callback_uri, provider};
 use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
@@ -167,7 +167,7 @@ pub async fn start_sign_in(
         )
             .into_response();
         let cookie = format!(
-            "__Host-talvoro_sso={}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={}",
+            "{FLOW_COOKIE}={}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={}",
             cookie.expose(),
             FLOW_LIFETIME.as_secs()
         );

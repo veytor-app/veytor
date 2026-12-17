@@ -1,6 +1,9 @@
 //! The owner-only OIDC provider configuration (ATS-001 §9.2.2).
 
+pub mod callback;
 pub mod start;
+
+const FLOW_COOKIE: &str = "__Host-talvoro_sso";
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::sso::{ConfigurationError, OidcConfiguration};

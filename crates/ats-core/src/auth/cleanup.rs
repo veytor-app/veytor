@@ -43,8 +43,13 @@ pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<PurgeReport,
 async fn purge_sso_flows(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let deleted = sqlx::query(
-        "DELETE FROM sso_sign_in_flows
-         WHERE expires_at <= to_timestamp($1::float8 / 1000000) OR used_at IS NOT NULL",
+        "DELETE FROM sso_sign_in_flows AS flow
+         USING (
+             SELECT id, organization_id FROM sso_sign_in_flows
+             WHERE expires_at <= to_timestamp($1::float8 / 1000000) OR used_at IS NOT NULL
+             FOR UPDATE SKIP LOCKED
+         ) AS expired
+         WHERE flow.id = expired.id AND flow.organization_id = expired.organization_id",
     )
     .bind(micros(now))
     .execute(tx.conn())

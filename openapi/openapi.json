@@ -5658,6 +5658,80 @@
         ]
       }
     },
+    "/v1/auth/sso/callback": {
+      "get": {
+        "operationId": "finishSso",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
+            "headers": {
+              "Location": {
+                "description": "A same-origin redirect path.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Enterprise Feature: OIDC single sign-on requires Enterprise."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Complete a browser OIDC flow and redirect to the application.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/sso/start": {
       "post": {
         "operationId": "startSso",

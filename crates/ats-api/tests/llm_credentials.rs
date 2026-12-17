@@ -488,3 +488,53 @@ async fn changing_the_endpoint_requires_the_key_again() {
     assert_eq!(read.json()["api_key_set"], false);
     assert_eq!(ciphertext(&rows(&app.pool).await), ["null"]);
 }
+
+#[tokio::test]
+async fn startup_requires_the_key_version_used_by_a_stored_oidc_secret() {
+    let test_db = TestDatabase::create().await;
+    let pool = ats_core::db::connect(&test_db.settings()).await.unwrap();
+    ats_core::db::migrate(&pool).await.unwrap();
+
+    let tenant = org(&pool, "oidc-startup").await;
+    let oidc_key = test_key_entry(5, 9);
+    let keys =
+        ats_core::secrets::SecretKeys::parse(&ats_core::secret::Secret::new(oidc_key.clone()))
+            .unwrap();
+    let mut tx = testing::tenant_tx(&pool, tenant.id).await;
+    ats_core::repo::sso::save(
+        &mut tx,
+        &ats_core::auth::sso::OidcConfiguration {
+            issuer: "https://identity.example.com/".into(),
+            client_id: "oidc-client".into(),
+            client_secret: Some(ats_core::secret::Secret::new(
+                "synthetic-oidc-secret".into(),
+            )),
+            allowed_email_domains: vec!["example.com".into()],
+            enabled: true,
+        },
+        tenant.owner,
+        common::start_time(),
+        Some(&keys),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    pool.close().await;
+
+    for configured in [None, Some(test_key_entry(6, 1))] {
+        let result = PreparedApi::prepare(&config_for(&test_db, configured)).await;
+        assert!(
+            matches!(
+                result,
+                Err(StartupError::SecretKeyMissing(MissingKeyVersion {
+                    version: 5
+                }))
+            ),
+            "startup must refuse the missing OIDC key version"
+        );
+    }
+    let rotated = format!("{},{}", test_key_entry(6, 1), oidc_key);
+    PreparedApi::prepare(&config_for(&test_db, Some(rotated)))
+        .await
+        .expect("retaining the old OIDC key version allows startup");
+}

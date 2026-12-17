@@ -8,7 +8,8 @@ use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::ai::{BoxFuture, clock::ManualClock};
 use ats_core::auth::OrgRole;
 use ats_core::extensions::sso::{
-    AuthorizationEndpoint, DiscoveryError, DiscoveryMode, SsoProvider,
+    AuthorizationEndpoint, CodeExchange, DiscoveryError, DiscoveryMode, ExchangeError, SsoProvider,
+    VerifiedIdentity,
 };
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
@@ -17,7 +18,23 @@ use serde_json::json;
 
 const PATH: &str = "/v1/sso/oidc";
 
+// One subscriber for this test binary so parallel tests share tracing's callsite cache.
+fn logs() -> &'static common::CapturedLogs {
+    static LOGS: std::sync::OnceLock<common::CapturedLogs> = std::sync::OnceLock::new();
+    LOGS.get_or_init(|| {
+        let logs = common::CapturedLogs::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        logs
+    })
+}
+
 fn state(pool: sqlx::PgPool) -> AppState {
+    logs();
     common::state(pool)
         .with_clock(Arc::new(ManualClock::new(common::start_time())))
         .with_auth(AuthConfig {
@@ -109,11 +126,48 @@ struct TestProvider;
 impl SsoProvider for TestProvider {
     fn discover<'a>(
         &'a self,
-        _issuer: &'a str,
+        issuer: &'a str,
         _mode: DiscoveryMode,
         _now: jiff::Timestamp,
     ) -> BoxFuture<'a, Result<AuthorizationEndpoint, DiscoveryError>> {
-        Box::pin(async { Ok("https://identity.example.com/authorize".parse().unwrap()) })
+        Box::pin(async move {
+            match issuer {
+                "https://private.example.com/" => Err(DiscoveryError::PrivateAddress),
+                "https://unreachable.example.com/" => Err(DiscoveryError::Unreachable),
+                "https://invalid.example.com/" => Err(DiscoveryError::InvalidDiscovery),
+                _ => Ok("https://identity.example.com/authorize".parse().unwrap()),
+            }
+        })
+    }
+
+    fn exchange<'a>(
+        &'a self,
+        request: CodeExchange<'a>,
+    ) -> BoxFuture<'a, Result<VerifiedIdentity, ExchangeError>> {
+        Box::pin(async move {
+            assert_eq!(request.issuer, "https://identity.example.com/");
+            assert_eq!(request.client_id, "client");
+            assert_eq!(request.client_secret, "synthetic-oidc-secret");
+            assert_eq!(
+                request.redirect_uri,
+                format!("{}/v1/auth/sso/callback", common::ORIGIN)
+            );
+            let (email, email_verified) = match request.code {
+                "valid-code" => (Some("OWNER@EXAMPLE.COM"), Some(true)),
+                "email-unverified" => (Some("owner@example.com"), Some(false)),
+                "email-missing" => (None, None),
+                "domain-mismatch" => (Some("owner@outside.example"), None),
+                "no-active-account" => (Some("no-account@example.com"), None),
+                "deactivated-account" => (Some("deactivated@example.com"), None),
+                "bad-id-token" => return Err(ExchangeError::IdTokenInvalid),
+                "wrong-nonce" => return Err(ExchangeError::NonceMismatch),
+                _ => return Err(ExchangeError::TokenExchangeFailed),
+            };
+            Ok(VerifiedIdentity {
+                email: email.map(str::to_owned),
+                email_verified,
+            })
+        })
     }
 }
 
@@ -283,6 +337,33 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
         assert!(cookie.contains(attribute), "{cookie}");
     }
     assert!(!cookie.contains("; Domain="));
+    let cookie_value = cookie
+        .split(';')
+        .next()
+        .unwrap()
+        .strip_prefix("__Host-talvoro_sso=")
+        .unwrap();
+    let flow = ats_core::auth::sso::FlowCookie::parse(cookie_value).unwrap();
+    let authorization: AuthorizationEndpoint = authorization_url.parse().unwrap();
+    let parameters: std::collections::BTreeMap<_, _> = authorization.query_pairs().collect();
+    assert_eq!(parameters["state"], flow.state());
+    assert_eq!(parameters["nonce"], flow.nonce());
+    assert_eq!(parameters["code_challenge"], flow.pkce_challenge());
+    let rows = testing::snapshot(&pool, "sso_sign_in_flows").await;
+    let [row] = rows.as_slice() else {
+        panic!("the browser flow must create exactly one row");
+    };
+    for sensitive in [
+        cookie_value,
+        &flow.state(),
+        &flow.nonce(),
+        &flow.pkce_verifier(),
+    ] {
+        assert!(
+            !row.contains(sensitive),
+            "the persisted flow contains a secret"
+        );
+    }
 
     let mut rejected = start.clone();
     rejected["email"] = "unknown@elsewhere.example".into();
@@ -302,5 +383,444 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
     assert_eq!(throttled.status, 429);
     assert!(throttled.headers.contains_key("retry-after"));
     assert_eq!(testing::snapshot(&pool, "sso_sign_in_flows").await.len(), 1);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn callback_applies_the_edition_gate_and_clears_missing_enterprise_flows() {
+    let uri = "/v1/auth/sso/callback?code=synthetic-code&state=synthetic-state";
+    let community = router(state(common::unreachable_pool()), LayerConfig::default());
+    let request = axum::http::Request::get(uri)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let disabled = common::send(&community, request).await;
+    assert_eq!(disabled.status, 403);
+    assert_eq!(
+        disabled.json()["type"],
+        "urn:talvoro:problem:enterprise-feature"
+    );
+
+    let state = state(common::unreachable_pool());
+    let mut extensions = state.extensions.clone();
+    extensions.edition = ats_core::extensions::Edition::Enterprise;
+    extensions.sso_provider = Some(Arc::new(TestProvider));
+    let app = router(state.with_extensions(extensions), LayerConfig::default());
+    let request = axum::http::Request::get(uri)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let expired = common::send(&app, request).await;
+    assert_eq!(expired.status, 303);
+    assert_eq!(
+        expired.headers["location"],
+        "/auth/sign-in?sso_error=expired"
+    );
+    assert_eq!(
+        expired.set_cookie(),
+        "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+    );
+    assert!(expired.text.is_empty());
+}
+
+#[tokio::test]
+async fn callback_rotates_the_browser_session_and_refuses_replay() {
+    assert_session_rotation(false).await;
+}
+
+#[tokio::test]
+async fn callback_replaces_a_session_from_another_organization() {
+    assert_session_rotation(true).await;
+}
+
+async fn assert_session_rotation(previous_tenant_differs: bool) {
+    let (_db, pool, owner, _) = setup().await;
+    let (other_org, _) = testing::create_organization(&pool, "other-sso-org").await;
+    let other_user =
+        testing::insert_user(&pool, other_org, "owner@example.com", OrgRole::Owner, None).await;
+    let old_session = if previous_tenant_differs {
+        common::session_for(&pool, other_org, other_user).await
+    } else {
+        owner.clone()
+    };
+    let (app, _) = configured_callback_app(&pool, &owner).await;
+    let expected_identity = common::call(&app, "GET", "/v1/me", &owner, None)
+        .await
+        .json();
+    let (flow_cookie, state) = begin_callback(&app).await;
+    let callback_request = || {
+        callback_request(
+            &format!("code=valid-code&state={state}"),
+            &flow_cookie,
+            &old_session,
+        )
+    };
+
+    let callback = common::send(&app, callback_request()).await;
+    assert_eq!(callback.status, 303);
+    assert_eq!(callback.headers["location"], "/jobs?view=mine");
+    assert!(callback.text.is_empty());
+    let mut cookies = callback.headers.get_all("set-cookie").iter();
+    assert!(
+        cookies
+            .next()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let session = cookies
+        .next()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix("__Host-talvoro_session=")
+        .unwrap();
+    let (session, attributes) = session.split_once(';').unwrap();
+    assert_eq!(attributes, " HttpOnly; Secure; SameSite=Lax; Path=/");
+    assert!(cookies.next().is_none());
+    assert_ne!(session, old_session);
+    assert_eq!(
+        common::call(&app, "GET", "/v1/me", &old_session, None)
+            .await
+            .status,
+        401
+    );
+    let me = common::call(&app, "GET", "/v1/me", session, None).await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.json()["user"]["id"], expected_identity["user"]["id"]);
+    assert_ne!(me.json()["user"]["id"], other_user.as_uuid().to_string());
+    let users = testing::snapshot(&pool, "users").await;
+    let user_id = &expected_identity["user"]["id"];
+    assert!(users.iter().any(|row| {
+        let row: serde_json::Value = serde_json::from_str(row).unwrap();
+        row["id"] == *user_id && row["last_sign_in_at"].is_string()
+    }));
+
+    let replay = common::send(&app, callback_request()).await;
+    assert_eq!(replay.status, 303);
+    assert_eq!(
+        replay.headers["location"],
+        "/auth/sign-in?sso_error=expired"
+    );
+    assert!(replay.set_cookie().contains("Max-Age=0"));
+    pool.close().await;
+}
+
+async fn configured_callback_app(
+    pool: &sqlx::PgPool,
+    owner: &str,
+) -> (axum::Router, Arc<ManualClock>) {
+    let clock = Arc::new(ManualClock::new(common::start_time()));
+    let state = state(pool.clone()).with_clock(clock.clone());
+    let mut extensions = state.extensions.clone();
+    extensions.edition = ats_core::extensions::Edition::Enterprise;
+    extensions.sso_provider = Some(Arc::new(TestProvider));
+    let keys = SecretKeys::parse(&Secret::new(
+        "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+    ))
+    .unwrap();
+    let app = router(
+        state
+            .with_extensions(extensions)
+            .with_secrets(Arc::new(keys)),
+        LayerConfig::default(),
+    );
+    assert_eq!(
+        common::call(
+            &app,
+            "PUT",
+            PATH,
+            owner,
+            Some(json!({
+                "issuer": "https://identity.example.com/",
+                "client_id": "client",
+                "client_secret": "synthetic-oidc-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        )
+        .await
+        .status,
+        200
+    );
+    (app, clock)
+}
+
+async fn begin_callback(app: &axum::Router) -> (String, String) {
+    let start = common::send(
+        app,
+        common::session_request(
+            "POST",
+            "/v1/auth/sso/start",
+            None,
+            Some(&json!({
+                "organization_slug": "sso-config",
+                "email": "owner@example.com",
+                "redirect": "/jobs?view=mine",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(start.status, 200);
+    let body = start.json();
+    let authorization: AuthorizationEndpoint =
+        body["authorization_url"].as_str().unwrap().parse().unwrap();
+    let state = authorization
+        .query_pairs()
+        .find(|(name, _)| name == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let cookie = start.set_cookie().split(';').next().unwrap().to_owned();
+    (cookie, state)
+}
+
+fn callback_request(
+    query: &str,
+    flow_cookie: &str,
+    session: &str,
+) -> axum::http::Request<axum::body::Body> {
+    axum::http::Request::get(format!("/v1/auth/sso/callback?{query}"))
+        .header(
+            "cookie",
+            format!("{flow_cookie}; __Host-talvoro_session={session}"),
+        )
+        .body(axum::body::Body::empty())
+        .unwrap()
+}
+
+fn assert_callback_failure(response: common::TestResponse, result: &str) {
+    assert_eq!(response.status, 303);
+    assert_eq!(
+        response.headers["location"],
+        format!("/auth/sign-in?sso_error={result}")
+    );
+    assert_eq!(response.headers["referrer-policy"], "no-referrer");
+    assert!(response.text.is_empty());
+    assert_eq!(
+        response.set_cookie(),
+        "__Host-talvoro_sso=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"
+    );
+}
+
+#[tokio::test]
+async fn callback_failures_leave_the_existing_browser_session_untouched() {
+    let (_db, pool, owner, _) = setup().await;
+
+    let (app, clock) = configured_callback_app(&pool, &owner).await;
+    let session = ats_core::auth::sessions::SessionToken::from_cookie_value(&owner).unwrap();
+    let principal = ats_core::auth::sessions::resolve(&pool, &session, common::start_time())
+        .await
+        .unwrap()
+        .unwrap();
+    let deactivated = testing::insert_user(
+        &pool,
+        principal.organization_id(),
+        "deactivated@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::set_user_status(&pool, deactivated, ats_core::auth::UserStatus::Deactivated).await;
+    let sessions_before = testing::snapshot(&pool, "sessions").await;
+    for (query, result) in [
+        ("error=access_denied", "cancelled"),
+        ("error=server_error", "failed"),
+        ("code=invalid-code", "failed"),
+        ("code=bad-id-token", "failed"),
+        ("code=wrong-nonce", "failed"),
+        ("code=email-missing", "no_account"),
+        ("code=email-unverified", "no_account"),
+        ("code=domain-mismatch", "no_account"),
+        ("code=no-active-account", "no_account"),
+        ("code=deactivated-account", "no_account"),
+    ] {
+        let (cookie, state) = begin_callback(&app).await;
+        let request = callback_request(&format!("{query}&state={state}"), &cookie, &owner);
+        assert_callback_failure(common::send(&app, request).await, result);
+        let replay = callback_request(&format!("code=valid-code&state={state}"), &cookie, &owner);
+        assert_callback_failure(common::send(&app, replay).await, "expired");
+    }
+
+    let (cookie, state) = begin_callback(&app).await;
+    clock.advance(ats_core::auth::sso::FLOW_LIFETIME);
+    let expired = callback_request(&format!("code=valid-code&state={state}"), &cookie, &owner);
+    assert_callback_failure(common::send(&app, expired).await, "expired");
+    clock.set(common::start_time());
+
+    let (cookie, state) = begin_callback(&app).await;
+    let wrong_state = callback_request("code=valid-code&state=other-flow", &cookie, &owner);
+    assert_callback_failure(common::send(&app, wrong_state).await, "expired");
+    assert_eq!(
+        common::call(&app, "DELETE", PATH, &owner, None)
+            .await
+            .status,
+        204
+    );
+    let deleted_config =
+        callback_request(&format!("code=valid-code&state={state}"), &cookie, &owner);
+    assert_callback_failure(common::send(&app, deleted_config).await, "failed");
+    assert_eq!(testing::snapshot(&pool, "sessions").await, sessions_before);
+    let output = logs().contents();
+    let organization_id = principal.organization_id().to_string();
+    let organization_events: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains(&organization_id))
+        .collect();
+    for event in [
+        "sso.configuration.saved",
+        "sso.configuration.deleted",
+        "sso.sign_in.failed",
+        "token_exchange_failed",
+        "id_token_invalid",
+        "nonce_mismatch",
+        "email_unverified",
+        "domain_not_allowed",
+        "no_active_user",
+    ] {
+        assert!(
+            organization_events.iter().any(|line| line.contains(event)),
+            "{event} was not logged for the organization"
+        );
+    }
+    for secret in [
+        "owner@example.com",
+        "synthetic-oidc-secret",
+        "invalid-code",
+        "deactivated@example.com",
+        &owner,
+        &state,
+        &cookie,
+    ] {
+        assert!(
+            !output.contains(secret),
+            "a sensitive value appeared in the logs"
+        );
+    }
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn invalid_configuration_reports_its_field_without_storing_a_row() {
+    let (_db, pool, owner, _) = setup().await;
+    let state = state(pool.clone());
+    let mut extensions = state.extensions.clone();
+    extensions.edition = ats_core::extensions::Edition::Enterprise;
+    extensions.sso_provider = Some(Arc::new(TestProvider));
+    let state = state.with_extensions(extensions);
+    let app = router(
+        state.clone().with_secrets(common::test_secret_keys()),
+        LayerConfig::default(),
+    );
+    let valid = json!({
+        "issuer": "https://identity.example.com/",
+        "client_id": "client",
+        "client_secret": "synthetic-oidc-secret",
+        "allowed_email_domains": ["example.com"],
+        "enabled": true,
+    });
+    let many_domains: Vec<_> = (0..21).map(|n| format!("example-{n}.com")).collect();
+    let cases = [
+        (
+            "issuer",
+            json!("http://identity.example.com/"),
+            "/issuer",
+            "issuer.invalid_url",
+        ),
+        (
+            "issuer",
+            json!("https://identity.example.com/?query"),
+            "/issuer",
+            "issuer.invalid_url",
+        ),
+        (
+            "issuer",
+            json!("https://identity.example.com/#fragment"),
+            "/issuer",
+            "issuer.invalid_url",
+        ),
+        (
+            "issuer",
+            json!("https://user@identity.example.com/"),
+            "/issuer",
+            "issuer.invalid_url",
+        ),
+        (
+            "issuer",
+            json!("https://private.example.com/"),
+            "/issuer",
+            "issuer.private_address",
+        ),
+        (
+            "issuer",
+            json!("https://unreachable.example.com/"),
+            "/issuer",
+            "issuer.unreachable",
+        ),
+        (
+            "issuer",
+            json!("https://invalid.example.com/"),
+            "/issuer",
+            "issuer.invalid_discovery",
+        ),
+        ("client_id", json!(""), "/client_id", "client_id.invalid"),
+        (
+            "client_secret",
+            json!(""),
+            "/client_secret",
+            "client_secret.invalid",
+        ),
+        (
+            "client_secret",
+            json!(null),
+            "/client_secret",
+            "client_secret.required",
+        ),
+        (
+            "allowed_email_domains",
+            json!([]),
+            "/allowed_email_domains",
+            "allowed_email_domains.required",
+        ),
+        (
+            "allowed_email_domains",
+            json!(many_domains),
+            "/allowed_email_domains",
+            "allowed_email_domains.too_many",
+        ),
+        (
+            "allowed_email_domains",
+            json!(["example.com", "*.example.org"]),
+            "/allowed_email_domains/1",
+            "allowed_email_domains.invalid",
+        ),
+    ];
+    for (field, value, pointer, code) in cases {
+        let mut input = valid.clone();
+        input[field] = value;
+        let response = common::call(&app, "PUT", PATH, &owner, Some(input)).await;
+        assert_eq!(response.status, 422, "{code}: {}", response.text);
+        let body = response.json();
+        assert_eq!(body["errors"][0]["pointer"], pointer);
+        assert_eq!(body["errors"][0]["code"], code);
+        assert!(!response.text.contains("synthetic-oidc-secret"));
+        assert!(
+            testing::snapshot(&pool, "sso_oidc_configurations")
+                .await
+                .is_empty()
+        );
+    }
+
+    let no_keys = router(state, LayerConfig::default());
+    let response = common::call(&no_keys, "PUT", PATH, &owner, Some(valid)).await;
+    assert_eq!(response.status, 503);
+    assert_eq!(
+        response.json()["type"],
+        "urn:talvoro:problem:encryption-not-configured"
+    );
+    assert!(
+        testing::snapshot(&pool, "sso_oidc_configurations")
+            .await
+            .is_empty()
+    );
     pool.close().await;
 }

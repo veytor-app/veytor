@@ -92,9 +92,13 @@ type MediaType = `${string}/${string}`;
 /** A generated `paths` interface, or a test's stand-in for one. */
 type PathsObject = object;
 
-/** The paths of `Paths` that document `Method`. */
+/** The documented endpoints with a successful fetch response for this method. */
 type PathsWithMethod<Paths, Method extends HttpMethod> = {
-  [Path in keyof Paths]: Paths[Path] extends { [M in Method]: unknown } ? Path : never;
+  [Path in keyof Paths]: Paths[Path] extends Record<Method, { responses: infer Responses }>
+    ? Extract<`${Extract<keyof Responses, string | number>}`, `2${string}`> extends never
+      ? never
+      : Path
+    : never;
 }[keyof Paths];
 
 /** Required when the operation has required parameters or a required body, optional otherwise. */

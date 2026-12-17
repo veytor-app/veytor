@@ -56,6 +56,9 @@ fn requirement(
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
         ("get", "/v1/edition") => (Nothing, "GET", "/v1/edition", None),
+        ("get", "/v1/auth/sso/callback") => {
+            (EnterpriseFeature, "GET", "/v1/auth/sso/callback", None)
+        }
         ("get", "/v1/sso/oidc") => (EnterpriseFeature, "GET", "/v1/sso/oidc", None),
         ("post", "/v1/auth/sso/start") => (
             EnterpriseFeature,

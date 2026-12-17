@@ -74,6 +74,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::get_me))
         .routes(routes!(auth::get_edition))
         .routes(routes!(sso::start::start_sign_in))
+        .routes(routes!(sso::callback::finish_sign_in))
         .routes(routes!(
             sso::get_configuration,
             sso::put_configuration,

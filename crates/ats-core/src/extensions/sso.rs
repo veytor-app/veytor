@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use jiff::Timestamp;
 
 use crate::ai::BoxFuture;
+use crate::auth::sso::FlowCookie;
 
 pub type AuthorizationEndpoint = reqwest::Url;
 
@@ -21,6 +22,36 @@ pub trait SsoProvider: Debug + Send + Sync {
         mode: DiscoveryMode,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<AuthorizationEndpoint, DiscoveryError>>;
+    /// Exchange one authorization code and verify the resulting identity.
+    fn exchange<'a>(
+        &'a self,
+        request: CodeExchange<'a>,
+    ) -> BoxFuture<'a, Result<VerifiedIdentity, ExchangeError>>;
+}
+
+/// The input to an OIDC exchange. The code, flow cookie, and secret are never logged.
+pub struct CodeExchange<'a> {
+    pub issuer: &'a str,
+    pub client_id: &'a str,
+    pub client_secret: &'a str,
+    pub redirect_uri: &'a str,
+    pub code: &'a str,
+    pub flow_cookie: &'a FlowCookie,
+    pub now: Timestamp,
+}
+
+/// The email and verification flag from the same verified identity source.
+pub struct VerifiedIdentity {
+    pub email: Option<String>,
+    pub email_verified: Option<bool>,
+}
+
+/// Redacted exchange outcomes used by the callback's security log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeError {
+    TokenExchangeFailed,
+    IdTokenInvalid,
+    NonceMismatch,
 }
 
 /// Whether to use cached provider metadata or require a fresh discovery document.

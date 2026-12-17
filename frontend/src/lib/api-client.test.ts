@@ -467,6 +467,8 @@ async function typeOnlyChecks(client: ApiClient): Promise<void> {
   await client.GET("/jobs");
   // @ts-expect-error A documented path with an undocumented method is not callable.
   await client.POST("/readyz");
+  // @ts-expect-error The OIDC callback is a browser navigation with redirect responses.
+  await client.GET("/v1/auth/sso/callback");
   // @ts-expect-error The body is typed by the document: `/readyz` returns no `uptime`.
   (await client.GET("/readyz")).uptime;
 }

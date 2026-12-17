@@ -328,6 +328,9 @@ fn plans(
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
         ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
+        ("get", "/v1/auth/sso/callback") => {
+            vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
+        }
         ("get", "/v1/sso/oidc") => vec![Plan::own("GET", "/v1/sso/oidc", None)],
         ("post", "/v1/auth/sso/start") => vec![Plan::own(
             "POST",
@@ -1061,6 +1064,7 @@ async fn run_case(
         n,
     )
     .await;
+    super::sso::run(app, digest, own, target).await;
 }
 
 /// Whether `(method, path)` is open to an API key principal (S8a2, S8a3): a route that
@@ -1082,6 +1086,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("post", "/v1/auth/sessions")
             | ("post", "/v1/auth/sso/start")
+            | ("get", "/v1/auth/sso/callback")
             | ("delete", "/v1/auth/sessions/current")
             | ("post", "/v1/auth/password-reset")
             | ("post", "/v1/auth/password-reset/confirm")
@@ -1763,6 +1768,8 @@ fn check(seed: u64, cases: u32) {
         "privacy_requests",
         "sessions",
         "llm_credentials",
+        "sso_oidc_configurations",
+        "sso_sign_in_flows",
     ] {
         assert!(tables.contains(&table.to_owned()), "{table} in {tables:?}");
     }

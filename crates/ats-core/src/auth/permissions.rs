@@ -14,10 +14,10 @@
 //!   `users.read` and `roles.read` are held by every member except one whose memberships are all
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
-//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`, or
-//!   `privacy.manage` or `sso.manage`. An organization-wide `admin` key holds the rest of the admin row. A
-//!   business unit key holds `organization.read` and its role's permissions in its unit, nothing
-//!   else.
+//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
+//!   `privacy.manage`, or `sso.manage`. An organization-wide `admin` key holds the rest of the
+//!   admin row. A business unit key holds `organization.read` and its role's permissions in its
+//!   unit, nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
