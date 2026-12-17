@@ -128,13 +128,16 @@ impl SsoProvider for TestProvider {
     fn discover<'a>(
         &'a self,
         issuer: &'a str,
-        _mode: DiscoveryMode,
+        mode: DiscoveryMode,
         _now: jiff::Timestamp,
     ) -> BoxFuture<'a, Result<AuthorizationEndpoint, DiscoveryError>> {
         Box::pin(async move {
             match issuer {
                 "https://private.example.com/" => Err(DiscoveryError::PrivateAddress),
                 "https://unreachable.example.com/" => Err(DiscoveryError::Unreachable),
+                "https://offline-at-start.example.com/" if mode == DiscoveryMode::Cached => {
+                    Err(DiscoveryError::Unreachable)
+                }
                 "https://invalid.example.com/" => Err(DiscoveryError::InvalidDiscovery),
                 _ => Ok("https://identity.example.com/authorize".parse().unwrap()),
             }
@@ -232,13 +235,23 @@ async fn owner_can_round_trip_configuration_without_exposing_the_secret() {
     let changed = common::call(&app, "PUT", PATH, &owner, Some(input.clone())).await;
     assert_eq!(changed.status, 200, "{}", changed.text);
     assert_eq!(changed.json()["enabled"], false);
-    input["issuer"] = "https://another.example.com/".into();
-    let rejected = common::call(&app, "PUT", PATH, &owner, Some(input)).await;
-    assert_eq!(rejected.status, 422, "{}", rejected.text);
-    assert_eq!(
-        rejected.json()["errors"][0]["code"],
-        "client_secret.required"
-    );
+    let before = testing::snapshot(&pool, "sso_oidc_configurations").await;
+    for (field, replacement) in [
+        ("issuer", "https://another.example.com/"),
+        ("client_id", "replacement-client"),
+    ] {
+        let mut replacement_input = input.clone();
+        replacement_input[field] = replacement.into();
+        let rejected = common::call(&app, "PUT", PATH, &owner, Some(replacement_input)).await;
+        assert_eq!(rejected.status, 422, "{}", rejected.text);
+        let body = rejected.json();
+        assert_eq!(body["errors"][0]["pointer"], "/client_secret");
+        assert_eq!(body["errors"][0]["code"], "client_secret.required");
+        assert_eq!(
+            testing::snapshot(&pool, "sso_oidc_configurations").await,
+            before
+        );
+    }
     for _ in 0..2 {
         assert_eq!(
             common::call(&app, "DELETE", PATH, &owner, None)
@@ -394,6 +407,77 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
     assert_eq!(throttled.status, 429);
     assert!(throttled.headers.contains_key("retry-after"));
     assert_eq!(testing::snapshot(&pool, "sso_sign_in_flows").await.len(), 1);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn start_rejects_unavailable_organizations_without_disclosing_the_reason() {
+    let (_db, pool, owner, _) = setup().await;
+    let (app, _) = configured_callback_app(&pool, &owner).await;
+    testing::create_organization(&pool, "no-sso-config").await;
+    let start = |slug: &str, email: &str, redirect: &str| {
+        common::session_request(
+            "POST",
+            "/v1/auth/sso/start",
+            None,
+            Some(&json!({"organization_slug": slug, "email": email, "redirect": redirect})),
+        )
+    };
+    let outside_domain = common::send(&app, start("sso-config", "user@outside.example", "/")).await;
+    assert_eq!(outside_domain.status, 400);
+    let mut expected = outside_domain.json();
+    assert_eq!(expected["type"], "urn:talvoro:problem:sso-not-available");
+    expected.as_object_mut().unwrap().remove("trace_id");
+
+    let mut configuration = json!({
+        "issuer": "https://offline-at-start.example.com/",
+        "client_id": "client",
+        "client_secret": "synthetic-oidc-secret",
+        "allowed_email_domains": ["example.com"],
+        "enabled": false,
+    });
+    let saved = common::call(&app, "PUT", PATH, &owner, Some(configuration.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    for slug in ["unknown-sso-org", "no-sso-config", "sso-config"] {
+        let response = common::send(&app, start(slug, "user@example.com", "/")).await;
+        assert_eq!(response.status, 400, "{slug}: {}", response.text);
+        let mut actual = response.json();
+        actual.as_object_mut().unwrap().remove("trace_id");
+        assert_eq!(actual, expected);
+        assert!(!response.headers.contains_key("set-cookie"));
+    }
+
+    configuration["enabled"] = true.into();
+    let saved = common::call(&app, "PUT", PATH, &owner, Some(configuration)).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    for redirect in [
+        "//outside.example",
+        r"/\outside.example",
+        "https://outside.example",
+        "/a/../b",
+        "/./a",
+        "/%2foutside.example",
+        "/%5Coutside.example",
+    ] {
+        let response = common::send(&app, start("sso-config", "user@example.com", redirect)).await;
+        assert_eq!(response.status, 422, "{redirect}: {}", response.text);
+        let body = response.json();
+        assert_eq!(body["errors"][0]["pointer"], "/redirect");
+        assert_eq!(body["errors"][0]["code"], "redirect.invalid");
+        assert!(!response.headers.contains_key("set-cookie"));
+    }
+    let unavailable = common::send(&app, start("sso-config", "user@example.com", "/")).await;
+    assert_eq!(unavailable.status, 502, "{}", unavailable.text);
+    assert_eq!(
+        unavailable.json()["type"],
+        "urn:talvoro:problem:sso-provider-unavailable"
+    );
+    assert!(!unavailable.headers.contains_key("set-cookie"));
+    assert!(
+        testing::snapshot(&pool, "sso_sign_in_flows")
+            .await
+            .is_empty()
+    );
     pool.close().await;
 }
 
