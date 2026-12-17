@@ -1,0 +1,181 @@
+import { type FormEvent, useState } from "react";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { useTranslation } from "react-i18next";
+
+import { FieldShell } from "@/components/forms/field-shell";
+import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "@/components/privacy/portal-format";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isApiError } from "@/lib/api-client";
+import { type Candidate, candidateQueryOptions, recordPrivacyNotice } from "@/lib/candidates";
+import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
+
+const METHODS = ["in_person", "phone_call", "letter", "other"] as const;
+const STATUSES = ["pending", "sent", "ambiguous", "undelivered", "recorded"] as const;
+const REASONS = ["no_address", "channel_unavailable"] as const;
+const RECORD_FIELDS = ["received_via", "given_on"] as const;
+
+export function CandidateNotice({ candidate, canManage }: { candidate: Candidate; canManage: boolean }) {
+  const { t, i18n } = useTranslation();
+  const formatDate = useFormatDate();
+  const [open, setOpen] = useState(false);
+  const notice = candidate.privacy_notice;
+  if (!notice) return null;
+
+  const status = STATUSES.find((value) => value === notice.status);
+  const owed = status === "pending" || status === "ambiguous" || status === "undelivered";
+  const reason = REASONS.find((value) => value === notice.outcome);
+  const method = METHODS.find((value) => value === notice.outcome);
+
+  return (
+    <div
+      className={`flex flex-col gap-2 rounded-md border p-3 text-sm ${owed ? "bg-warning-subtle" : "bg-card"}`}
+      data-testid="candidate-notice"
+    >
+      <p
+        data-testid="candidate-notice-status"
+        className={notice.overdue ? "text-destructive font-medium" : "font-medium"}
+      >
+        {status ? t(`candidates.notice.statuses.${status}`) : t("candidates.notice.title")}
+      </p>
+      {status === "undelivered" && reason ? (
+        <p data-testid="candidate-notice-reason">{t(`candidates.notice.reasons.${reason}`)}</p>
+      ) : null}
+      {owed && notice.due_at ? (
+        <p data-testid="candidate-notice-due" className={notice.overdue ? "text-destructive" : "text-muted-foreground"}>
+          {notice.overdue ? t("candidates.notice.overdue") : t("candidates.notice.due")}{" "}
+          <time className={MONO_CLASSES} dateTime={notice.due_at} {...USER_CONTENT}>
+            {formatDate(notice.due_at)}
+          </time>
+        </p>
+      ) : null}
+      {status === "recorded" && method ? (
+        <p data-testid="candidate-notice-method">{t(`candidates.notice.methods.${method}`)}</p>
+      ) : null}
+      {notice.at && (status === "recorded" || status === "sent") ? (
+        <time data-testid="candidate-notice-date" className={MONO_CLASSES} dateTime={notice.at} {...USER_CONTENT}>
+          {status === "recorded"
+            ? new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeZone: "UTC" }).format(
+                new Date(notice.at),
+              )
+            : formatDate(notice.at)}
+        </time>
+      ) : null}
+      {owed && canManage ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-start"
+          data-testid="candidate-notice-record"
+          onClick={() => setOpen(true)}
+        >
+          {t("candidates.notice.record")}
+        </Button>
+      ) : null}
+      <Dialog open={open} onOpenChange={setOpen}>
+        {open ? <RecordNoticeForm candidate={candidate} onClose={() => setOpen(false)} /> : null}
+      </Dialog>
+    </div>
+  );
+}
+
+function RecordNoticeForm({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
+  const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const today = new Date().toISOString().slice(0, 10);
+  const createdOn = candidate.created_at.slice(0, 10);
+  const [date, setDate] = useState(today);
+  const [method, setMethod] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const mutation = useMutation({
+    mutationFn: () => recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date }),
+    onSuccess: onClose,
+    onError: (error) => {
+      if (isApiError(error) && error.status === 409) {
+        void queryClient.invalidateQueries({
+          queryKey: candidateQueryOptions(candidate.business_unit_id, candidate.id).queryKey,
+        });
+      }
+    },
+  });
+  const fieldErrors = isApiError(mutation.error) ? serverFieldErrors(mutation.error, RECORD_FIELDS) : [];
+  const dateInvalid = !date || date < createdOn || date > today;
+  const fieldError = (name: (typeof RECORD_FIELDS)[number]) => {
+    const error = fieldErrors.find(({ field }) => field === name);
+    return error ? t(fieldErrorKey(i18n, error.code)) : undefined;
+  };
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitted(true);
+    if (method && !dateInvalid && !mutation.isPending) mutation.mutate();
+  }
+
+  return (
+    <DialogContent
+      data-testid="candidate-notice-dialog"
+      className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 overflow-y-auto"
+    >
+      <form noValidate onSubmit={submit} className="flex flex-col gap-4 p-6">
+        <div className="flex flex-col gap-1">
+          <DialogTitle>{t("candidates.notice.record")}</DialogTitle>
+          <DialogDescription>{t("candidates.notice.recordDescription")}</DialogDescription>
+        </div>
+        <FieldShell
+          testId="candidate-notice-method"
+          label={t("candidates.notice.method")}
+          error={submitted && !method ? t("errors.fields.received_via.invalid") : fieldError("received_via")}
+        >
+          {(control) => (
+            <Select value={method} onValueChange={setMethod}>
+              <SelectTrigger {...control} className="w-full" data-testid="field-candidate-notice-method">
+                <SelectValue placeholder={t("candidates.notice.selectMethod")} />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {METHODS.map((value) => (
+                  <SelectItem key={value} value={value} data-testid={`candidate-notice-method-${value}`}>
+                    {t(`candidates.notice.methods.${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </FieldShell>
+        <FieldShell
+          testId="candidate-notice-date"
+          label={t("candidates.notice.date")}
+          error={submitted && dateInvalid ? t("errors.fields.given_on.out_of_range") : fieldError("given_on")}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="date"
+              value={date}
+              min={createdOn}
+              max={today}
+              onChange={(event) => setDate(event.target.value)}
+              data-testid="field-candidate-notice-date"
+            />
+          )}
+        </FieldShell>
+        {mutation.isError && !fieldErrors.length ? (
+          <p role="alert" className="text-destructive text-sm" data-testid="candidate-notice-error">
+            {t("candidates.notice.failed")}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t("candidates.create.cancel")}
+          </Button>
+          <Button type="submit" disabled={mutation.isPending} data-testid="candidate-notice-submit">
+            {mutation.isPending ? t("candidates.edit.saving") : t("candidates.notice.save")}
+          </Button>
+        </div>
+      </form>
+    </DialogContent>
+  );
+}

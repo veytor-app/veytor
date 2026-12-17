@@ -715,32 +715,41 @@
     "anonymized": "Erased",
     "columns": {
       "name": "Name",
-      "email": "Email",
       "consent": "Consent",
       "retentionUntil": "Kept until",
-      "added": "Added"
+      "added": "Added",
+      "identity": "Identity keys"
     },
     "create": {
       "title": "Add candidate",
-      "description": "The candidate gets an email with the privacy notice and a link to the privacy portal, where only they can give or withdraw consent.",
+      "description": "Add a name and at least one identity key. Check the candidate record for the privacy notice status.",
       "fields": {
         "fullName": "Full name",
         "email": "Email",
-        "phone": "Phone (optional)",
-        "phoneHint": "International format, such as +5511912345678.",
+        "phone": "Phone",
         "locale": "Language of emails and notices",
-        "localeHint": "The candidate reads the privacy notice in this language."
+        "localeHint": "The candidate reads the privacy notice in this language.",
+        "phoneCountry": "Phone country code",
+        "phoneCountryHint": "For local numbers, enter a two-letter country code. Defaults to {{country}}.",
+        "cpf": "Personal tax ID (CPF)",
+        "ssn": "Social Security number (SSN)"
       },
       "submit": "Add candidate",
-      "creating": "Adding…",
       "cancel": "Cancel",
       "failed": "The candidate could not be added. Try again.",
-      "emailTaken": "A candidate of this business unit already has this email.",
       "validation": {
         "fullNameRequired": "Enter the candidate's name.",
         "fullNameTooLong": "Use at most 200 characters.",
-        "emailInvalid": "Enter a valid email address.",
-        "phoneInvalid": "Enter the number in international format, such as +5511912345678."
+        "emailInvalid": "Enter a valid email address."
+      },
+      "identityKeys": "Identity keys",
+      "saving": "Adding…",
+      "viewHolder": "Open candidate record",
+      "conflicts": {
+        "email": "This email belongs to another candidate.",
+        "phone": "This phone belongs to another candidate.",
+        "linkedin_url": "This LinkedIn profile belongs to another candidate.",
+        "tax_id": "This tax ID belongs to another candidate."
       }
     },
     "detail": {
@@ -759,7 +768,9 @@
         "added": "Added",
         "lastActivity": "Last activity",
         "retentionUntil": "Kept until",
-        "id": "Candidate ID"
+        "id": "Candidate ID",
+        "linkedin_url": "LinkedIn profile",
+        "tax_id": "Personal tax ID"
       },
       "consentTitle": "Consent",
       "consentDescription": "Only the candidate gives or withdraws consent, in the privacy portal.",
@@ -785,7 +796,8 @@
         "evaluation": "Evaluation"
       },
       "aiPayloadKept": "Kept",
-      "aiPayloadErased": "Erased"
+      "aiPayloadErased": "Erased",
+      "noConsentChannel": "No consent: this candidate has no email or phone to sign in with."
     },
     "requests": {
       "kinds": {
@@ -836,6 +848,45 @@
         "responseRequired": "Write an answer to the candidate.",
         "responseTooLong": "Use at most 4,000 characters."
       }
+    },
+    "onFile": "On file",
+    "edit": {
+      "title": "Edit candidate",
+      "description": "Update the candidate’s details. Keep at least one identity key.",
+      "taxIdHint": "An ID is on file. Enter a new value to replace it.",
+      "removeTaxId": "Remove the tax ID on file",
+      "submit": "Save changes",
+      "saving": "Saving…",
+      "failed": "The changes could not be saved. Try again."
+    },
+    "notice": {
+      "title": "Privacy notice",
+      "statuses": {
+        "pending": "Privacy notice pending",
+        "sent": "Privacy notice sent",
+        "ambiguous": "Privacy notice may not have been delivered. Give it another way.",
+        "undelivered": "Privacy notice undelivered",
+        "recorded": "Privacy notice recorded"
+      },
+      "reasons": {
+        "no_address": "No email or phone is on file.",
+        "channel_unavailable": "Delivery by phone is unavailable."
+      },
+      "methods": {
+        "in_person": "In person",
+        "phone_call": "Phone call",
+        "letter": "Letter",
+        "other": "Other"
+      },
+      "due": "Due",
+      "overdue": "Privacy notice overdue",
+      "record": "Record notice given",
+      "recordDescription": "Record how and when you gave the privacy notice.",
+      "method": "Delivery method",
+      "selectMethod": "Choose a method",
+      "date": "Date given",
+      "save": "Save record",
+      "failed": "The delivery could not be recorded. Check the current notice status before trying again."
     }
   },
   "pipeline": {
@@ -1536,7 +1587,8 @@
         "control_characters": "Remove the special characters from the name."
       },
       "phone": {
-        "invalid_format": "Enter the number in international format, such as +5511912345678."
+        "invalid_format": "Enter the number in international format, such as +5511912345678.",
+        "country_required": "Enter the country code for this local phone number."
       },
       "locale": {
         "unsupported": "Choose one of the listed languages."
@@ -1559,6 +1611,27 @@
       "expires_at": {
         "invalid": "Enter a valid date and time.",
         "in_past": "The expiry must be in the future."
+      },
+      "candidate": {
+        "identity_required": "Enter at least one identity key: email, phone, personal tax ID, or LinkedIn profile."
+      },
+      "phone_country_code": {
+        "unknown": "Enter a valid two-letter country code."
+      },
+      "linkedin_url": {
+        "invalid": "Enter a LinkedIn profile URL."
+      },
+      "tax_id": {
+        "unsupported_kind": "This type of tax ID is unavailable for the candidate’s country.",
+        "invalid_format": "Enter the tax ID in its usual format.",
+        "invalid_checksum": "Check the digits of the tax ID.",
+        "invalid_value": "Enter a valid tax ID."
+      },
+      "received_via": {
+        "invalid": "Choose how the notice was given."
+      },
+      "given_on": {
+        "out_of_range": "Choose a date from candidate creation through today."
       }
     }
   },

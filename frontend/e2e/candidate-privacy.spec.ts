@@ -170,7 +170,7 @@ test.describe("Staff candidate and privacy pages", () => {
         await expect(root).toHaveAttribute("data-candidate-id", candidateId);
         await expect(page.getByTestId("candidate-heading")).toHaveText(fullName);
         await expect(page.getByTestId("candidate-email")).toHaveText(email);
-        await expect(page.getByTestId("candidate-phone")).toHaveText(app.t("candidates.notGiven"));
+        await expect(page.getByTestId("candidate-phone")).toHaveCount(0);
         await expect(page.getByTestId("candidate-locale")).toHaveText(app.t(`jobs.languages.${app.locale}`));
         await expect(page.getByTestId("candidate-retention")).not.toBeEmpty();
         for (const purpose of ["ai_scoring", "interview_recording", "talent_pool"]) {
@@ -195,7 +195,13 @@ test.describe("Staff candidate and privacy pages", () => {
         expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
           409,
         );
-        await expect(page.getByTestId("field-candidate-email-error")).toHaveText(app.t("candidates.create.emailTaken"));
+        await expect(page.getByTestId("field-candidate-email-error")).toHaveText(
+          app.t("candidates.create.conflicts.email"),
+        );
+        await expect(page.getByTestId("candidate-conflict-email")).toHaveAttribute(
+          "href",
+          `/candidates/${candidateId}`,
+        );
         await expect(emailField).toBeFocused();
         await expect(page.getByTestId("candidate-create-error")).toHaveCount(0);
         await page.getByTestId("candidate-create-cancel").click();
@@ -224,6 +230,7 @@ test.describe("Staff candidate and privacy pages", () => {
         );
         await expect(page.getByTestId("candidate-create-error")).toHaveText(app.t("candidates.create.failed"));
         await expect(page.getByTestId("field-candidate-email-error")).toHaveCount(0);
+        await expect(page.getByTestId("candidate-conflict-email")).toHaveCount(0);
         await page.getByTestId("candidate-create-cancel").click();
         await app.open(`/candidates/${candidateId}`);
       });

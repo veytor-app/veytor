@@ -14,11 +14,11 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
-import { type Candidate, candidatesQueryOptions } from "@/lib/candidates";
+import { CANDIDATE_KEYS, type Candidate, candidatesQueryOptions } from "@/lib/candidates";
 
-import { CandidateContact, CandidateName } from "./candidate-name";
+import { CandidateContact, CandidateName, visibleCandidateKey } from "./candidate-name";
 import { ConsentSummary } from "./consent-summary";
-import { CreateCandidateDialog } from "./create-candidate-dialog";
+import { CandidateDialog } from "./create-candidate-dialog";
 
 /**
  * `/candidates` (consent, privacy, and AI audit spec §9 S9 AC 1): the active unit's candidates,
@@ -49,7 +49,7 @@ export function CandidatesPage() {
       {/* One list per unit: switching units never shows the previous unit's candidates. */}
       {unit ? <CandidatesList key={unit.id} businessUnitId={unit.id} /> : null}
       {unit && canManage ? (
-        <CreateCandidateDialog businessUnitId={unit.id} open={creating} onOpenChange={setCreating} />
+        <CandidateDialog key={unit.id} unit={unit} open={creating} onOpenChange={setCreating} />
       ) : null}
     </div>
   );
@@ -84,7 +84,7 @@ function CandidatesList({ businessUnitId }: { businessUnitId: string }) {
         <TableHeader>
           <TableRow>
             <TableHead scope="col">{t("candidates.columns.name")}</TableHead>
-            <TableHead scope="col">{t("candidates.columns.email")}</TableHead>
+            <TableHead scope="col">{t("candidates.columns.identity")}</TableHead>
             <TableHead scope="col">{t("candidates.columns.consent")}</TableHead>
             <TableHead scope="col">{t("candidates.columns.retentionUntil")}</TableHead>
             <TableHead scope="col">{t("candidates.columns.added")}</TableHead>
@@ -102,6 +102,8 @@ function CandidatesList({ businessUnitId }: { businessUnitId: string }) {
 
 function CandidateRow({ candidate }: { candidate: Candidate }) {
   const formatDate = useFormatDate();
+  const { t } = useTranslation();
+  const keys = CANDIDATE_KEYS.filter((field) => visibleCandidateKey(candidate, field));
   return (
     <TableRow data-testid={`candidate-row-${candidate.id}`}>
       <TableCell className="max-w-64 align-top whitespace-normal">
@@ -118,7 +120,21 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
         </Link>
       </TableCell>
       <TableCell className="max-w-64 align-top text-sm break-all whitespace-normal">
-        <CandidateContact candidate={candidate} field="email" testId="candidate-row-email" />
+        <dl className="grid gap-1">
+          {keys.map((field) => (
+            <div key={field}>
+              <dt className="text-muted-foreground text-xs">{t(`candidates.detail.fields.${field}`)}</dt>
+              <dd>
+                <CandidateContact candidate={candidate} field={field} testId={`candidate-row-${field}`} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {candidate.privacy_notice?.overdue ? (
+          <p className="text-destructive mt-1 text-xs font-medium" data-testid="candidate-row-notice-overdue">
+            {t("candidates.notice.overdue")}
+          </p>
+        ) : null}
       </TableCell>
       <TableCell className="align-top">
         <ConsentSummary consents={candidate.consents} testIdPrefix="candidate-row-consent" />
