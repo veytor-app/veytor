@@ -2288,3 +2288,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "retention_days": null,
 <   "tax_id": null
 < }
+
+## 69. GET /v1/edition without a session
+
+> GET /v1/edition
+< 200 application/json
+< {
+<   "edition": "<edition>"
+< }

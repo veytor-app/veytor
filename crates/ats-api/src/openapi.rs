@@ -72,6 +72,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
+        .routes(routes!(auth::get_edition))
         .routes(routes!(password_reset::change_password))
         .routes(routes!(password_reset::request_password_reset))
         .routes(routes!(password_reset::confirm_password_reset))

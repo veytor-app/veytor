@@ -1696,6 +1696,18 @@
         ],
         "type": "string"
       },
+      "EditionInfo": {
+        "description": "The edition shown before sign-in.",
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/EditionName"
+          }
+        },
+        "required": [
+          "edition"
+        ],
+        "type": "object"
+      },
       "EditionName": {
         "description": "The build's edition.",
         "enum": [
@@ -7762,6 +7774,37 @@
         "summary": "Get a country's privacy profile.",
         "tags": [
           "countries"
+        ]
+      }
+    },
+    "/v1/edition": {
+      "get": {
+        "operationId": "getEdition",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditionInfo"
+                }
+              }
+            },
+            "description": "The build's edition."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Report the build's edition without requiring credentials.",
+        "tags": [
+          "meta"
         ]
       }
     },

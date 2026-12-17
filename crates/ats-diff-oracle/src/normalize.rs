@@ -10,7 +10,7 @@
 //! - **Cookies**: the value of the session cookie and of the portal session cookie in
 //!   `Set-Cookie` becomes `<cookie>`; its attributes stay.
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
-//! - **The edition**: the `edition` field of a `Me` body becomes `<edition>`. The `edition` of
+//! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
 
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ const SESSION_COOKIE: &str = "__Host-talvoro_session";
 /// The name of the privacy portal's session cookie.
 const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
-/// Replaces IDs, timestamps, cookies, API keys, and the `Me` edition. One normalizer is used
+/// Replaces IDs, timestamps, cookies, API keys, and the reported edition. One normalizer is used
 /// for a whole transcript, so ID numbers are consistent across it.
 #[derive(Debug, Default)]
 pub struct Normalizer {
@@ -50,12 +50,12 @@ impl Normalizer {
         out
     }
 
-    /// A response or request body. `edition` at the top level of a `Me` body (an object with
-    /// `user` and `edition`) is replaced.
+    /// A response or request body. The edition reported by `Me` or the public edition
+    /// endpoint is replaced.
     pub fn body(&mut self, body: &Value) -> Value {
         let mut normalized = self.value(body);
         if let Value::Object(object) = &mut normalized {
-            if object.contains_key("user") {
+            if object.contains_key("user") || object.len() == 1 {
                 if let Some(edition) = object.get_mut("edition") {
                     *edition = Value::String("<edition>".to_owned());
                 }
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn bodies_replace_ids_timestamps_api_keys_and_only_the_me_edition() {
+    fn bodies_replace_ids_timestamps_api_keys_and_reported_editions() {
         let mut n = Normalizer::new();
         let me = json!({
             "user": { "id": A, "email": "ana@example.com" },
@@ -185,7 +185,11 @@ mod tests {
             n.body(&json!({ "units": { B: ["jobs.read"] } })),
             json!({ "units": { "<id-1>": ["jobs.read"] } })
         );
-        // An `edition` outside `Me` (a role) is part of the contract and stays.
+        assert_eq!(
+            n.body(&json!({ "edition": "enterprise" })),
+            json!({ "edition": "<edition>" })
+        );
+        // The edition of a role is part of the contract and stays.
         let role = json!({ "id": "client_reviewer", "edition": "enterprise" });
         assert_eq!(n.body(&role), role);
         // Dates and other strings stay.
