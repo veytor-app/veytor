@@ -318,7 +318,11 @@ pub async fn submit_job(
         ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
         ("job_id" = String, Path, format = "uuid", description = "The job's ID."),
     ),
-    request_body = Option<WithdrawRequest>,
+    request_body(
+        content = ref("#/components/schemas/WithdrawRequest"),
+        content_type = "application/json",
+        description = "Optional. Omit the body to withdraw the current pending submission."
+    ),
     responses(
         (status = 200, description = "The job after the change.", body = JobBody),
         (status = 400, description = "Malformed JSON.", body = ProblemDetails, content_type = "application/problem+json"),
