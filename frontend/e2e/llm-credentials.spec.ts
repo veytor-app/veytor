@@ -10,10 +10,17 @@
  */
 import { type APIRequestContext, type Page, request } from "@playwright/test";
 
-import { otherAccountFor } from "./support/accounts";
-import { type AppDriver, expect, test } from "./support/app-test";
+import { llmCredentialsAccountFor, otherAccountFor } from "./support/accounts";
+import { type AppDriver, test as appTest, expect } from "./support/app-test";
 import { signInThroughApi } from "./support/session";
 import { randomUUID } from "node:crypto";
+
+const test = appTest.extend({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture parameter.
+  account: async ({}, use, testInfo) => {
+    await use(llmCredentialsAccountFor(testInfo.project.name));
+  },
+});
 
 const BASE_URL = "https://llm.example.com/v1";
 const OTHER_BASE_URL = "https://other.example.com/v1";
