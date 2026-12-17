@@ -95,3 +95,12 @@ does not change the API's CSRF origin.
 A notice with a missing, invalid, or untrusted binding stays owed. Staff can
 record delivery through another channel. A contact correction that creates a
 new attempt binds the public origin configured on the API that handles the write.
+
+Before upgrading a deployment with existing candidates, set
+`PRIVACY_NOTICE_RECOVERY_ORIGIN` to the same canonical public origin on each
+API instance sharing the job queue. Each instance must serve that origin or
+include it in `PRIVACY_NOTICE_TRUSTED_ORIGINS`. The daily sweep uses this setting
+to create a fresh attempt for notices marked for redelivery by the migration.
+It uses the candidate's current email and preserves the original deadline. If
+recovery is unconfigured or the origin is invalid or untrusted, the notices
+stay pending and the sweep logs a configuration warning.

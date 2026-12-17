@@ -237,7 +237,7 @@ impl Erasure {
                     reference,
                     &request,
                     &Requester::Retention,
-                    false,
+                    candidate.phone.as_deref(),
                     trace_id,
                 )
                 .await?;
@@ -295,23 +295,32 @@ impl Erasure {
             return Ok(ErasureReceipt::of(&request)?);
         }
         let completed = self
-            .execute(tx, reference, &request, &requester, true, trace_id)
+            .execute(
+                tx,
+                reference,
+                &request,
+                &requester,
+                candidate.phone.as_deref(),
+                trace_id,
+            )
             .await?;
         Ok(ErasureReceipt::of(&completed)?)
     }
 
     /// Steps 2 to 5 of ADR 0004 §7 for a request that exists: the providers' erase, the
-    /// withdrawals, the outbox and its job, and the completion with its audit row. `completed`
-    /// says whether the request row is already `completed` (a new one) or still `scheduled`.
+    /// withdrawals, the outbox and its job, and the completion with its audit row.
     async fn execute(
         &self,
         tx: &mut TenantTx,
         reference: &CandidateRef,
         request: &PrivacyRequest,
         requester: &Requester,
-        completed: bool,
+        phone: Option<&str>,
         trace_id: Option<TraceId>,
     ) -> Result<PrivacyRequest, PrivacyError> {
+        // The candidate is already locked. Retention batches pre-acquire all their number
+        // locks in ascending order, so this acquisition is reentrant in those transactions.
+        repo::number_locks::lock(tx, &self.keys, phone).await?;
         let organization = tx.organization_id().as_uuid();
         let mut keys = BTreeSet::<ObjectKey>::new();
         for provider in self.providers {
@@ -332,7 +341,7 @@ impl Erasure {
         if !keys.is_empty() {
             self.enqueue_deletion(tx, request.id).await?;
         }
-        let request = if completed {
+        let request = if request.status == RequestStatus::Completed {
             request.clone()
         } else {
             repo::privacy_requests::complete_erasure(

@@ -2551,7 +2551,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "tax_id": null
 < }
 
-## 69. create a job draft
+## 73. create a job draft
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -2595,7 +2595,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-43>",
+<   "id": "<id-47>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2608,7 +2608,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-44>",
+<       "id": "<id-48>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -2618,7 +2618,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-45>",
+<         "id": "<id-49>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2635,9 +2635,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 70. read the job draft
+## 74. read the job draft
 
-> GET /v1/business-units/<id-9>/jobs/<id-43>
+> GET /v1/business-units/<id-9>/jobs/<id-47>
 > cookie: session
 < 200 application/json
 < {
@@ -2663,7 +2663,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-43>",
+<   "id": "<id-47>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2676,7 +2676,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-44>",
+<       "id": "<id-48>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -2686,7 +2686,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-45>",
+<         "id": "<id-49>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2703,9 +2703,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 71. submit the job for approval
+## 75. submit the job for approval
 
-> POST /v1/business-units/<id-9>/jobs/<id-43>/submit
+> POST /v1/business-units/<id-9>/jobs/<id-47>/submit
 > cookie: session
 < 200 application/json
 < {
@@ -2731,7 +2731,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-43>",
+<   "id": "<id-47>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2744,13 +2744,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-44>",
+<       "id": "<id-48>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
 <   ],
 <   "pending_approval": {
-<     "id": "<id-46>",
+<     "id": "<id-50>",
 <     "submitted_at": "<timestamp>",
 <     "submitted_by": {
 <       "id": "<id-7>",
@@ -2761,7 +2761,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-45>",
+<         "id": "<id-49>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2778,12 +2778,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 72. the owner approves the job
+## 76. the owner approves the job
 
-> POST /v1/business-units/<id-9>/jobs/<id-43>/approve
+> POST /v1/business-units/<id-9>/jobs/<id-47>/approve
 > cookie: session
 > {
->   "approval_id": "<id-46>"
+>   "approval_id": "<id-50>"
 > }
 < 200 application/json
 < {
@@ -2809,7 +2809,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-43>",
+<   "id": "<id-47>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2822,7 +2822,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-44>",
+<       "id": "<id-48>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -2832,7 +2832,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-45>",
+<         "id": "<id-49>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2849,7 +2849,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 73. the owner asks for the fcra pack
+## 77. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -2871,6 +2871,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/compliance-exports",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-47>",
+<   "trace_id": "<id-51>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }

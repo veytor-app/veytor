@@ -787,6 +787,8 @@ async fn phone_writes_see_a_release_with_a_repeatable_read_default() {
         .unwrap();
     assert_eq!(default, "repeatable read");
 
+    common::assert_candidate_write_isolation(&org.app.pool).await;
+
     let target = org
         .created(
             org.us_unit,
@@ -850,6 +852,16 @@ async fn phone_writes_see_a_release_with_a_repeatable_read_default() {
         );
         assert_eq!(response.json()["phone"], phone);
     }
+    let cleared = org
+        .call(
+            &org.owner,
+            "PATCH",
+            &uri(org.us_unit, &target),
+            Some(json!({ "phone": null })),
+        )
+        .await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text);
+    assert!(cleared.json()["phone"].is_null());
 }
 
 /// An open transaction that has done what the unit `PATCH` does when the unit's country
@@ -1405,7 +1417,9 @@ impl ats_core::extensions::pii::PiiMasker for MaskEveryKey {
 }
 
 /// A caller who may not see a key learns nothing from a `409`: `conflicts` is empty, on the
-/// read-then-write path and on the unique-index backstop alike.
+/// read-then-write path and on the unique-index backstop alike. Use an authorized writer
+/// with a masking policy here. The Enterprise masking suite separately checks the client
+/// reviewer's write rejection.
 #[tokio::test]
 async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
     let org = Org::new().await;
@@ -1738,6 +1752,7 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
         clock: org.app.clock.clone(),
         public_origin: common::ORIGIN.to_owned(),
         trusted_origins: Vec::new(),
+        recovery_origin: None,
     };
     let sweep = ats_core::privacy::notice::sweep(&dispatcher, org.id)
         .await

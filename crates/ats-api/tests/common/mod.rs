@@ -374,6 +374,30 @@ impl AuthApp {
     }
 }
 
+/// Asserts isolation in the same transaction as the corresponding API or sweep write.
+pub async fn assert_candidate_write_isolation(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION assert_candidate_write_isolation() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE actual text;
+         BEGIN
+             SHOW transaction_isolation INTO actual;
+             IF actual <> 'read committed' THEN
+                 RAISE EXCEPTION 'expected read committed for %, got %', NEW.action, actual;
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER candidate_write_isolation BEFORE INSERT ON audit_logs
+             FOR EACH ROW WHEN (NEW.action IN (
+                 'candidate.contact_key_changed', 'erasure.completed', 'retention.anonymized'
+             ))
+             EXECUTE FUNCTION assert_candidate_write_isolation();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 pub fn auth_router(
     pool: &PgPool,
     clock: Arc<ManualClock>,

@@ -120,12 +120,14 @@ async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit
     ];
 
     for round in 0..25 {
+        let both_locked = tokio::sync::Barrier::new(2);
         // Each batch takes its candidate locks, in its own order, and then the number locks of
         // its candidates' phones in the order of those candidates: one and two take them as
         // p, q and q, p.
         let run = |batch: [(BusinessUnitId, CandidateId, &'static str); 2], reversed: bool| {
             let pool = pool.clone();
             let keys = keys.clone();
+            let both_locked = &both_locked;
             async move {
                 let mut tx = testing::tenant_tx(&pool, org).await;
                 let mut phones = Vec::new();
@@ -140,6 +142,7 @@ async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit
                     phones.reverse();
                 }
                 // Both batches have locked their candidates before either asks for a number.
+                both_locked.wait().await;
                 repo::number_locks::lock(&mut tx, &keys, phones.iter().copied())
                     .await
                     .map_err(|err| format!("round {round}: {err:?}"))?;

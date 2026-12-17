@@ -92,6 +92,7 @@ pub struct ApiConfig {
     pub retention_sweep_schedule: String,
     /// `PRIVACY_NOTICE_TRUSTED_ORIGINS`: additional public origins trusted by the notice queue.
     pub privacy_notice_trusted_origins: Vec<String>,
+    pub privacy_notice_recovery_origin: Option<String>,
     /// `IDENTITY_DIGEST_KEY`: 32 random bytes, base64 (ADR 0010 section 2). Required: the API
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
@@ -241,6 +242,8 @@ impl ApiConfig {
                     .map(|origin| parse_origin(origin, "PRIVACY_NOTICE_TRUSTED_ORIGINS"))
                     .collect()
             })?,
+            privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
+                .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
         })
     }
@@ -284,6 +287,7 @@ pub struct AppState {
     /// it.
     pub background: BackgroundTasks,
     privacy_notice_trusted_origins: Vec<String>,
+    privacy_notice_recovery_origin: Option<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
@@ -349,6 +353,7 @@ impl AppState {
             email: None,
             background: BackgroundTasks::new(),
             privacy_notice_trusted_origins: Vec::new(),
+            privacy_notice_recovery_origin: None,
             deliver_notice: None,
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
@@ -367,6 +372,7 @@ impl AppState {
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone()?,
             trusted_origins: self.privacy_notice_trusted_origins.clone(),
+            recovery_origin: self.privacy_notice_recovery_origin.clone(),
         })
     }
 
@@ -681,6 +687,7 @@ impl PreparedApi {
             .with_lock_timeout(config.database.lock_timeout)
             .with_email_send_deadline(config.email_send_deadline);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
+        state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();

@@ -24,6 +24,7 @@ macro_rules! columns {
        privacy_notice_address_kind, privacy_notice_address_digest,
        (extract(epoch FROM privacy_notice_reopened_at) * 1000000)::bigint AS privacy_notice_reopened_at,
        privacy_notice_attempt_id, privacy_notice_attempt_digest, privacy_notice_attempt_origin,
+       privacy_notice_legacy_redelivery,
        privacy_notice_claim_id,
        (extract(epoch FROM privacy_notice_claimed_at) * 1000000)::bigint AS privacy_notice_claimed_at"
     };
@@ -48,7 +49,7 @@ SET privacy_notice_status = $4, privacy_notice_outcome = $5,
     privacy_notice_attempt_id = $11, privacy_notice_attempt_digest = $12,
     privacy_notice_claim_id = $13,
     privacy_notice_claimed_at = to_timestamp($14::float8 / 1000000),
-    privacy_notice_attempt_origin = $15
+    privacy_notice_attempt_origin = $15, privacy_notice_legacy_redelivery = $16
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND anonymized_at IS NULL";
 
@@ -59,9 +60,17 @@ SELECT business_unit_id, id, privacy_notice_attempt_id
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND anonymized_at IS NULL
   AND privacy_notice_status = 'pending' AND privacy_notice_claim_id IS NULL
-  AND privacy_notice_attempt_origin = ANY($3)
+  AND (privacy_notice_attempt_origin = ANY($3) OR ($4 AND privacy_notice_legacy_redelivery))
 ORDER BY privacy_notice_due_at, id
 LIMIT $2";
+
+/// Whether the migration left a notice owed without a bound attempt.
+const LEGACY_RECOVERY_NEEDED: &str = "\
+SELECT EXISTS (
+    SELECT 1 FROM candidates
+    WHERE /*tenant*/organization_id = $1 AND anonymized_at IS NULL
+      AND privacy_notice_status = 'pending' AND privacy_notice_legacy_redelivery
+)";
 
 /// Pending notices whose claim is older than `$2`: a dispatcher that died between its claim and
 /// its outcome. Whether the provider was called is unknown.
@@ -75,7 +84,7 @@ ORDER BY id
 LIMIT $3";
 
 /// The queries of this module, for the REL-01 test.
-pub const UNIT_QUERIES: [&str; 4] = [GET, PUT, PENDING, STALE_CLAIMS];
+pub const UNIT_QUERIES: [&str; 5] = [GET, PUT, PENDING, STALE_CLAIMS, LEGACY_RECOVERY_NEEDED];
 
 fn read(row: &PgRow) -> Result<NoticeState, DbError> {
     let status: Option<String> = row.try_get("privacy_notice_status")?;
@@ -115,6 +124,7 @@ fn read(row: &PgRow) -> Result<NoticeState, DbError> {
             }),
             _ => None,
         },
+        legacy_redelivery: row.try_get("privacy_notice_legacy_redelivery")?,
         claim: match (claim_id, claimed_at) {
             (Some(id), Some(at)) => Some(Claim {
                 id,
@@ -177,6 +187,7 @@ pub async fn put(
                 .as_ref()
                 .and_then(|attempt| attempt.origin.as_deref()),
         )
+        .bind(state.legacy_redelivery)
         .execute(tx.conn())
         .await?
         .rows_affected();
@@ -192,17 +203,19 @@ pub struct PendingNotice {
 }
 
 /// Up to `limit` pending, unclaimed notices of the transaction's organization whose origin
-/// is in the deployment policy.
+/// is in the deployment policy, including migration-only rows when recovery is configured.
 pub async fn pending(
     tx: &mut TenantTx,
     limit: i64,
     origins: &[&str],
+    recover_legacy: bool,
 ) -> Result<Vec<PendingNotice>, DbError> {
     record_query(PENDING);
     let rows = sqlx::query(&tenant_sql(PENDING))
         .bind(tx.organization_id().as_uuid())
         .bind(limit)
         .bind(origins)
+        .bind(recover_legacy)
         .fetch_all(tx.conn())
         .await?;
     rows.iter()
@@ -214,6 +227,15 @@ pub async fn pending(
             })
         })
         .collect()
+}
+
+/// Whether any pending notice requires an origin for its first recovery attempt.
+pub async fn legacy_recovery_needed(tx: &mut TenantTx) -> Result<bool, DbError> {
+    record_query(LEGACY_RECOVERY_NEEDED);
+    Ok(sqlx::query_scalar(&tenant_sql(LEGACY_RECOVERY_NEEDED))
+        .bind(tx.organization_id().as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
 }
 
 /// Up to `limit` pending notices whose claim began at or before `before`.

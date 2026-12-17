@@ -160,7 +160,7 @@ impl NoticeOutcome {
 pub struct Attempt {
     pub id: Uuid,
     pub digest: Digest,
-    /// Canonical public origin of the API that created this attempt. Older attempts may lack it.
+    /// Canonical origin of the creating API or the deployment-wide migration recovery origin.
     pub origin: Option<String>,
 }
 
@@ -182,8 +182,8 @@ pub enum Effect {
     Dispatch(Uuid),
 }
 
-/// The notice columns of one candidate. All `None` for a candidate that was never owed a notice
-/// (one whose data was collected from them).
+/// The notice columns of one candidate. Default state for a candidate whose data was collected
+/// from them and who was never owed a notice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoticeState {
     pub status: Option<NoticeStatus>,
@@ -196,6 +196,8 @@ pub struct NoticeState {
     pub reopened_at: Option<Timestamp>,
     pub attempt: Option<Attempt>,
     pub claim: Option<Claim>,
+    /// Set only by the upgrade for a legacy send with no verifiable address.
+    pub legacy_redelivery: bool,
 }
 
 impl NoticeState {
@@ -266,7 +268,11 @@ impl NoticeState {
                         .deliver(new_email.copied(), has_phone, attempt_id)
                 }
                 Some(_) => unchanged,
-                None if new_email.is_some() => {
+                None if self.legacy_redelivery && old_email != new_email => {
+                    self.clone()
+                        .deliver(new_email.copied(), has_phone, attempt_id)
+                }
+                None if !self.legacy_redelivery && new_email.is_some() => {
                     self.clone()
                         .deliver(new_email.copied(), has_phone, attempt_id)
                 }
@@ -298,6 +304,7 @@ impl NoticeState {
         attempt_id: Uuid,
     ) -> (Self, Vec<Effect>) {
         self.claim = None;
+        self.legacy_redelivery = false;
         match email {
             Some(digest) => {
                 self.status = Some(NoticeStatus::Pending);
@@ -575,6 +582,7 @@ pub async fn record(
         reopened_at: None,
         attempt: None,
         claim: None,
+        legacy_redelivery: false,
         ..current
     };
     repo::privacy_notice::put(tx, unit, candidate, &recorded).await?;
@@ -620,6 +628,8 @@ pub struct Dispatcher {
     pub public_origin: String,
     /// Additional canonical origins explicitly permitted for this shared queue.
     pub trusted_origins: Vec<String>,
+    /// The deployment-wide canonical origin assigned to migration-only redelivery attempts.
+    pub recovery_origin: Option<String>,
 }
 
 /// The data of one email, read under the candidate's lock when the attempt is claimed.
@@ -641,6 +651,14 @@ impl Dispatcher {
     fn allowed_origins(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.public_origin.as_str())
             .chain(self.trusted_origins.iter().map(String::as_str))
+    }
+
+    fn validated_recovery_origin(&self) -> Option<&str> {
+        self.recovery_origin.as_deref().filter(|origin| {
+            self.allowed_origins().any(|allowed| allowed == *origin)
+                && parse_origin(origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
+                    .is_ok_and(|canonical| canonical == *origin)
+        })
     }
 
     /// Sends the current attempt of a candidate's notice, or the attempt `expected` names.
@@ -698,7 +716,8 @@ impl Dispatcher {
         expected: Option<Uuid>,
     ) -> Result<Option<Prepared>, DbError> {
         let now = self.clock.now();
-        let mut tx = TenantTx::begin(&self.pool, &TenantScope::new(organization)).await?;
+        let mut tx =
+            TenantTx::begin_read_committed(&self.pool, &TenantScope::new(organization)).await?;
         let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
             return Ok(None);
         };
@@ -712,6 +731,17 @@ impl Dispatcher {
             return Ok(None);
         }
         let current = email_digest(&self.keys, organization, fields.email.as_deref());
+        if state.legacy_redelivery && expected.is_none() {
+            let (Some(digest), Some(origin)) = (current, self.validated_recovery_origin()) else {
+                return Ok(None);
+            };
+            state.attempt = Some(Attempt {
+                id: Uuid::new_v4(),
+                digest,
+                origin: Some(origin.to_owned()),
+            });
+            state.legacy_redelivery = false;
+        }
         let Some(attempt) = state.attempt.as_ref() else {
             return Ok(None);
         };
@@ -797,7 +827,8 @@ impl Dispatcher {
         trace_id: Option<TraceId>,
     ) -> Result<Dispatched, DbError> {
         let now = self.clock.now();
-        let mut tx = TenantTx::begin(&self.pool, &TenantScope::new(organization)).await?;
+        let mut tx =
+            TenantTx::begin_read_committed(&self.pool, &TenantScope::new(organization)).await?;
         // Anonymized, or gone: nothing to write, and the erased candidate's notice columns are
         // already null.
         let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
@@ -922,10 +953,17 @@ pub async fn sweep(
     let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
     let stale = repo::privacy_notice::stale_claims(&mut tx, abandoned_before, SWEEP_BATCH).await?;
     let origins: Vec<_> = dispatcher.allowed_origins().collect();
-    let pending = repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins).await?;
+    let recover_legacy = dispatcher.validated_recovery_origin().is_some();
+    if !recover_legacy && repo::privacy_notice::legacy_recovery_needed(&mut tx).await? {
+        tracing::warn!(
+            "legacy notice redelivery requires a valid, trusted PRIVACY_NOTICE_RECOVERY_ORIGIN"
+        );
+    }
+    let pending =
+        repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins, recover_legacy).await?;
     tx.commit().await?;
     for (unit, candidate) in stale {
-        let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
+        let mut tx = TenantTx::begin_read_committed(&dispatcher.pool, &scope).await?;
         let Some(stored) = repo::candidates::get_for_update(&mut tx, unit, candidate).await? else {
             continue;
         };

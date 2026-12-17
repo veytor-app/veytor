@@ -29,6 +29,8 @@ ALTER TABLE candidates
     ADD COLUMN privacy_notice_address_digest bytea
         CHECK (octet_length(privacy_notice_address_digest) = 32),
     ADD COLUMN privacy_notice_reopened_at timestamptz,
+    -- Only the upgrade marks legacy candidates whose previous delivery cannot be verified.
+    ADD COLUMN privacy_notice_legacy_redelivery boolean NOT NULL DEFAULT false,
     -- The email delivery attempt and the email it is for.
     ADD COLUMN privacy_notice_attempt_id uuid,
     ADD COLUMN privacy_notice_attempt_digest bytea
@@ -57,6 +59,9 @@ ALTER TABLE candidates
              OR privacy_notice_status IN ('pending', 'ambiguous'))
         AND ((privacy_notice_claim_id IS NULL) = (privacy_notice_claimed_at IS NULL))
         AND (privacy_notice_claim_id IS NULL OR privacy_notice_attempt_id IS NOT NULL)
+        AND (NOT privacy_notice_legacy_redelivery
+             OR (privacy_notice_status IS NOT DISTINCT FROM 'pending'
+                 AND privacy_notice_attempt_id IS NULL))
     );
 
 -- Erasure nulls every column in the statement that sets `anonymized_at`; the check makes that
@@ -72,10 +77,12 @@ ALTER TABLE candidates
 -- Candidates that exist at the upgrade got their notice by email when they were created, but
 -- nothing recorded to which address: a corrected email could have left it with a mailbox the
 -- person no longer holds. They read `pending` with no covered address and no attempt, the same
--- as a notice that was never given: the daily notice sweep gives it again to the current keys,
+-- as a notice that was never given: the daily sweep gives it to the current email when the
+-- deployment configures a recovery origin,
 -- and `privacy_notice_due_at` stays the original one (creation plus 30 days).
 UPDATE candidates
 SET privacy_notice_status = 'pending',
+    privacy_notice_legacy_redelivery = true,
     privacy_notice_due_at = created_at + interval '30 days'
 WHERE anonymized_at IS NULL;
 

@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 const ORIGIN: &str = "https://ats.veytor.test";
 const PEER_ORIGIN: &str = "https://peer.veytor.test";
+const RECOVERY_ORIGIN: &str = "https://recovery.veytor.test";
 
 fn start() -> Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
@@ -208,6 +209,7 @@ fn dispatcher(w: &World, sender: Arc<dyn EmailSender>) -> Dispatcher {
         clock: w.clock.clone(),
         public_origin: ORIGIN.to_owned(),
         trusted_origins: Vec::new(),
+        recovery_origin: None,
     }
 }
 
@@ -257,6 +259,52 @@ async fn the_first_attempt_is_pending_until_the_provider_accepts_and_then_binds_
     let trail = testing::snapshot(&w.pool, "audit_logs").await.join("\n");
     assert!(trail.contains("privacy_notice.sent"), "{trail}");
     assert!(!trail.contains("ana@example.com"), "{trail}");
+}
+
+#[tokio::test]
+async fn notice_claim_and_settlement_override_a_repeatable_read_role_default() {
+    let mut w = world().await;
+    let (id, attempt) = create(&w, Some("repeatable@example.com"), None).await;
+    let database = w._db.name();
+    sqlx::query(&format!(
+        r#"ALTER ROLE CURRENT_USER IN DATABASE "{database}" SET default_transaction_isolation TO 'repeatable read'"#
+    ))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION assert_notice_write_isolation() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE actual text;
+         BEGIN
+             SHOW transaction_isolation INTO actual;
+             IF actual <> 'read committed' THEN
+                 RAISE EXCEPTION 'expected read committed, got %', actual;
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER notice_write_isolation BEFORE UPDATE OF privacy_notice_claim_id ON candidates
+             FOR EACH ROW EXECUTE FUNCTION assert_notice_write_isolation();",
+    )
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    w.pool.close().await;
+    w.pool = db::connect(&w._db.settings()).await.unwrap();
+    let default: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "repeatable read");
+
+    let sender = Arc::new(RecordingEmailSender::new());
+    let outcome = dispatcher(&w, sender.clone())
+        .dispatch(w.org, w.unit, id, attempt, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome, Dispatched::Sent);
+    assert_eq!(recipients(&sender), ["repeatable@example.com"]);
+    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
 }
 
 #[tokio::test]
@@ -492,7 +540,9 @@ async fn an_attempt_needs_a_valid_origin_allowed_by_the_dispatcher() {
     let w = world().await;
     let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
     let sender = Arc::new(RecordingEmailSender::new());
-    let d = dispatcher(&w, sender.clone());
+    let mut d = dispatcher(&w, sender.clone());
+    d.recovery_origin = Some(RECOVERY_ORIGIN.to_owned());
+    d.trusted_origins.push(RECOVERY_ORIGIN.to_owned());
 
     let mut notice = state(&w, id).await;
     for origin in [
@@ -827,11 +877,10 @@ async fn a_notice_sent_on_day_one_and_corrected_on_day_forty_reads_overdue_until
     assert!(trail.contains("privacy_notice.reopened"), "{trail}");
 }
 
-/// An existing candidate's notice remains pending on upgrade because the migration cannot
-/// verify the old recipient or bind a public origin. A later API correction supplies the
-/// binding, so the sweep can send once to the current email without moving the deadline.
+/// A legacy send stays owed until the sweep gives it to the corrected address through the
+/// configured recovery origin, preserving the original deadline.
 #[tokio::test]
-async fn the_upgrade_backfill_leaves_the_notice_owed_until_an_api_write_binds_a_new_attempt() {
+async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_origin() {
     use sqlx::migrate::Migrator;
     use std::borrow::Cow;
 
@@ -902,25 +951,51 @@ async fn the_upgrade_backfill_leaves_the_notice_owed_until_an_api_write_binds_a_
         Some(start() + Duration::from_secs(30 * 86400)),
         "the original deadline"
     );
+    assert!(migrated.legacy_redelivery);
     let sender = Arc::new(RecordingEmailSender::new());
-    let d = dispatcher(&w, sender.clone());
-    assert_eq!(
-        notice::sweep(&d, org).await.unwrap(),
-        notice::SweepReport::default()
-    );
-    assert!(sender.sent().is_empty());
-    assert_eq!(state(&w, id).await, migrated);
+    let mut first = dispatcher(&w, sender.clone());
+    for recovery_origin in [None, Some("invalid"), Some(RECOVERY_ORIGIN)] {
+        first.recovery_origin = recovery_origin.map(str::to_owned);
+        assert_eq!(
+            notice::sweep(&first, org).await.unwrap(),
+            notice::SweepReport::default()
+        );
+        assert!(sender.sent().is_empty());
+        assert_eq!(state(&w, id).await, migrated);
+    }
 
-    change_email(&w, id, Some("current@example.com"))
-        .await
-        .unwrap();
-    let report = notice::sweep(&d, org).await.unwrap();
+    first.trusted_origins.push(RECOVERY_ORIGIN.to_owned());
+    sender.fail_next(EmailError::Rejected { permanent: false });
+    let report = notice::sweep(&first, org).await.unwrap();
+    assert_eq!(report.retry, 1, "{report:?}");
+    let pending = state(&w, id).await;
+    assert!(!pending.legacy_redelivery);
+    assert!(pending.address.is_none());
+    let attempt = pending.attempt.unwrap();
+    assert_eq!(attempt.digest, digest_of(&w, "corrected@example.com"));
+    assert_eq!(attempt.origin.as_deref(), Some(RECOVERY_ORIGIN));
+
+    let mut peer = first.clone();
+    peer.public_origin = PEER_ORIGIN.to_owned();
+    let report = notice::sweep(&peer, org).await.unwrap();
     assert_eq!(report.sent, 1, "{report:?}");
-    assert_eq!(recipients(&sender), ["current@example.com"]);
+    assert_eq!(recipients(&sender), ["corrected@example.com"]);
+    let messages = sender.sent();
+    assert!(
+        messages[0]
+            .email
+            .text_body()
+            .contains(&format!("{RECOVERY_ORIGIN}/privacy/legacy/open#token="))
+    );
     assert_eq!(
-        notice::sweep(&d, org).await.unwrap(),
+        notice::sweep(&first, org).await.unwrap(),
         notice::SweepReport::default()
     );
     assert_eq!(sender.sent().len(), 1, "once");
-    assert_eq!(state(&w, id).await.due_at, migrated.due_at);
+    let delivered = state(&w, id).await;
+    assert_eq!(delivered.due_at, migrated.due_at);
+    assert_eq!(
+        delivered.address,
+        Some(("email".to_owned(), digest_of(&w, "corrected@example.com")))
+    );
 }
