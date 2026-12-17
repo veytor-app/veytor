@@ -15,6 +15,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
+use crate::ai::Clock;
+
 use crate::auth::link_token::LinkToken;
 use crate::auth::password::PasswordHasher;
 use crate::auth::permissions::BusinessUnitRole;
@@ -186,15 +188,15 @@ async fn grantable_memberships(
     edition: Edition,
 ) -> Result<BTreeMap<BusinessUnitId, BusinessUnitRole>, DbError> {
     let mut granted = BTreeMap::new();
-    if org_role != OrgRole::Member {
+    if org_role != OrgRole::Member || intended.is_empty() {
         return Ok(granted);
     }
-    for (&unit_id, &role) in intended {
-        let Some(unit) = repo::business_units::get(tx, unit_id).await? else {
-            continue;
-        };
+    // One statement for the whole list, however long it is (spec §7.5, bounded work).
+    let ids: Vec<BusinessUnitId> = intended.keys().copied().collect();
+    for unit in repo::business_units::get_many(tx, &ids).await? {
+        let role = intended[&unit.id];
         if !unit.is_archived() && role.grantable_in(edition, unit.is_external_client).is_ok() {
-            granted.insert(unit_id, role);
+            granted.insert(unit.id, role);
         }
     }
     Ok(granted)
@@ -204,15 +206,21 @@ async fn grantable_memberships(
 /// intended role and memberships, signs them in, and marks the invitation accepted, in one
 /// transaction of the invitation's organization. On any error nothing changes and a valid
 /// invitation keeps working.
+///
+/// The transaction is guarded (spec §7.5, ADR 0007 §1): `READ COMMITTED`, every lock wait bounded
+/// by `lock_timeout` ([`DbError::LockTimeout`]), and expiry judged on a clock reading taken after
+/// the organization lock, never on the reading taken before the password was hashed and the lock
+/// was waited for. That reading is the one the conditional consume, the user, and the session use.
 pub async fn accept(
     pool: &PgPool,
     passwords: Arc<dyn PasswordHasher>,
     sessions: &SessionSettings,
     edition: Edition,
     acceptance: Acceptance,
-    now: Timestamp,
+    clock: &dyn Clock,
+    lock_timeout: std::time::Duration,
 ) -> Result<Accepted, AcceptError> {
-    let found = find(pool, &acceptance.token, now)
+    let found = find(pool, &acceptance.token, clock.now())
         .await?
         .ok_or(AcceptError::InvalidToken)?;
     let mut invalid = Vec::new();
@@ -232,9 +240,10 @@ pub async fn accept(
         .map_err(|_| AcceptError::Hashing)?;
 
     let scope = TenantScope::new(found.organization_id);
-    let mut tx = TenantTx::begin(pool, &scope).await?;
+    let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
     // Serializes with the team changes of the same organization.
     repo::organizations::lock(&mut tx).await?;
+    let now = clock.now();
     if repo::users::email_taken(&mut tx, &found.email).await? {
         return Err(AcceptError::EmailTaken {
             organization_id: found.organization_id,
