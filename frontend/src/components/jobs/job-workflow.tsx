@@ -31,6 +31,7 @@ import { USER_CONTENT } from "./user-content";
 export type WorkflowActions = {
   busy: boolean;
   error: unknown;
+  lastTransition: JobTransition | undefined;
   run: (action: JobTransition) => void;
 };
 
@@ -57,6 +58,9 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
   const hasActions = editable || job.status === "pending_approval" || job.status === "open";
   const [rejecting, setRejecting] = useState(false);
   const locked = actions.busy || draftLocked;
+  const lastTransition = actions.lastTransition;
+  const rejectionError =
+    lastTransition?.action === "reject" && lastTransition.approvalId === pending?.id ? actions.error : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -128,7 +132,7 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
                   <RejectDialog
                     key={pending.id}
                     busy={actions.busy}
-                    error={actions.error}
+                    error={rejectionError}
                     onClose={() => setRejecting(false)}
                     onReject={(comment) => actions.run({ action: "reject", approvalId: pending.id, comment })}
                   />

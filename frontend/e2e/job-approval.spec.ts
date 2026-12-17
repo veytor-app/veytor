@@ -74,13 +74,13 @@ test("a compliant Colorado job goes live only after approval and disappears when
       });
     }
 
-    async function captureLayouts(surface: Page, name: string) {
+    async function captureLayouts(surface: Page, name: string, fullPage = true) {
       const original = surface.viewportSize();
       await surface.evaluate(() => document.fonts.ready.then(() => undefined));
       for (const width of [1440, 1024, 768, 390]) {
         await surface.setViewportSize({ width, height: 1000 });
         await surface.evaluate(() => window.scrollTo(0, 0));
-        await surface.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage: true });
+        await surface.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage });
       }
       if (original) await surface.setViewportSize(original);
     }
@@ -205,6 +205,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       const rejection = "Clarify which customers the team supports.";
       await page.getByTestId("job-reject").click();
       await expect(page.getByTestId("job-reject-confirm")).toBeDisabled();
+      await expect(page.getByTestId("job-reject-dialog").getByRole("alert")).toHaveCount(0);
       await page.getByTestId("job-reject-comment").fill(rejection);
       const reject = page.getByTestId("job-reject-confirm");
       const dialog = '[data-testid="job-reject-dialog"]';
@@ -213,7 +214,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await reject.hover();
       await animationsFinished(page);
       expect(await findContrastFailures(page, dialog)).toEqual([]);
-      await captureLayouts(page, "reject-dialog");
+      await captureLayouts(page, "reject-dialog", false);
       await reject.click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
       await expect(page.getByTestId("job-approval-history")).toContainText(rejection);
@@ -283,7 +284,14 @@ test("a compliant Colorado job goes live only after approval and disappears when
         app.t("jobs.salaryPerPeriod.year", { amount: pay }),
       );
       await captureLayouts(publicPage, "careers-list");
+      const detailUrl = new URL(`v1/public/organizations/${account.organizationSlug}${jobPath}`, app.monitor.apiBase);
+      const detailResponse = publicPage.waitForResponse(
+        (response) => response.url() === detailUrl.href && response.request().method() === "GET" && response.ok(),
+        { timeout: 10_000 },
+      );
       await publicPage.getByRole("link", { name: title }).click();
+      const detail = await detailResponse;
+      expect((await detail.json()).description).toBe(description);
       await expect(publicPage).toHaveURL(new URL(publicJob, origin).toString());
       await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(
         app.t("jobs.salaryPerPeriod.year", { amount: pay }),
