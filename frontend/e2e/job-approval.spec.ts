@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import type { Job } from "../src/lib/jobs/api";
+import type { ComplianceFinding, Job } from "../src/lib/jobs/api";
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
@@ -148,12 +148,12 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await captureLayouts(page, "approval");
       const approveUrl = `${jobUrl}/approve`;
       const missingRule = { pointer: "/description", code: "compliance.new_description_rule" };
-      const refreshedRule = {
+      const refreshedRule: ComplianceFinding = {
         code: "compliance.generic.sex.preference",
         rule_id: "generic.sex.preference",
         pointer: "/title",
         severity: "block",
-        category: "sex",
+        category: "sex_or_gender",
         legal_reference: "Updated rules citation",
       };
       await expect(page.getByTestId("job-findings-block")).toHaveCount(0);
@@ -235,6 +235,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
           const resubmitted = await page.request.post(`${jobUrl}/submit`, { headers });
           expect(resubmitted.status()).toBe(200);
           newApproval = (await resubmitted.json()).pending_approval.id;
+          expect(newApproval).toEqual(expect.any(String));
           expect(newApproval).not.toBe(oldApproval);
           await route.continue();
         },
