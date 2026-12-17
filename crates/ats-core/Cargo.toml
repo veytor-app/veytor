@@ -57,6 +57,8 @@ ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }
 # The loopback mock provider server in the contract tests.
 axum = { workspace = true }
 proptest = { workspace = true }
+# Parse the public authentication capability surface in the regression guard.
+syn = { version = "2", features = ["full", "visit"] }
 # Temporary directories for the local object store tests. Already in the tree through proptest.
 tempfile = "3"
 tokio = { workspace = true }
