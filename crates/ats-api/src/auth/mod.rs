@@ -281,7 +281,10 @@ impl AuthContext {
 
     /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
     /// every lock wait bounded by `lock_timeout`.
-    pub async fn guarded_tx(&self, lock_timeout: std::time::Duration) -> Result<TenantTx, ApiError> {
+    pub async fn guarded_tx(
+        &self,
+        lock_timeout: std::time::Duration,
+    ) -> Result<TenantTx, ApiError> {
         Ok(TenantTx::begin_guarded(&self.pool, self.credential.scope(), lock_timeout).await?)
     }
 
