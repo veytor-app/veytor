@@ -279,7 +279,8 @@ function StageEditor({
             </Button>
             <Button
               type="submit"
-              variant={editor.mode === "archive" ? "destructive" : "default"}
+              variant={editor.mode === "archive" ? "outline" : "default"}
+              className={editor.mode === "archive" ? "text-destructive hover:text-destructive" : undefined}
               disabled={
                 busy || ((editor.mode === "add" || (editor.mode === "rename" && !stage?.default_key)) && !name.trim())
               }

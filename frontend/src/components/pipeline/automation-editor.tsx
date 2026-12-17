@@ -64,7 +64,10 @@ export function AutomationEditor({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto" data-testid="pipeline-automation-dialog">
+      <DialogContent
+        className="top-[50%] max-h-[calc(100dvh-2rem)] -translate-y-1/2 overflow-y-auto"
+        data-testid="pipeline-automation-dialog"
+      >
         <form
           className="grid min-w-0 gap-4 p-6"
           onSubmit={(event) => {

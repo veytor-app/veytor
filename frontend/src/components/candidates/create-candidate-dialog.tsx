@@ -23,6 +23,7 @@ import {
   createCandidate,
 } from "@/lib/candidates";
 import { fieldErrorKey } from "@/lib/server-errors";
+import { bindToIdentity } from "@/lib/session";
 
 /** E.164: a plus sign and 8 to 15 digits, the first not zero (spec §5.1). */
 const E164 = /^\+[1-9]\d{7,14}$/;
@@ -99,16 +100,26 @@ function CreateCandidateForm({
     },
   });
   const mutation = useMutation({
-    mutationFn: (values: CreateCandidateValues) =>
-      createCandidate(queryClient, businessUnitId, {
+    mutationFn: async ({
+      values,
+      identity,
+    }: {
+      values: CreateCandidateValues;
+      identity: ReturnType<typeof bindToIdentity>;
+    }) => ({
+      identity,
+      candidate: await createCandidate(queryClient, businessUnitId, {
         full_name: values.full_name.trim(),
         email: values.email,
         phone: values.phone === "" ? null : values.phone,
         locale: values.locale,
       }),
-    onSuccess: (candidate) => {
-      if (onCreated) onCreated(candidate);
-      else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });
+    }),
+    onSuccess: ({ candidate, identity }) => {
+      identity(() => {
+        if (onCreated) onCreated(candidate);
+        else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });
+      });
     },
     onError: (error) => {
       if (!isApiError(error)) {
@@ -147,7 +158,7 @@ function CreateCandidateForm({
     <DialogContent data-testid="candidate-create-dialog">
       <form
         noValidate
-        onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
+        onSubmit={form.handleSubmit((values) => mutation.mutate({ values, identity: bindToIdentity() }))}
         data-testid="candidate-create-form"
         className="flex flex-col gap-4 p-6"
       >
