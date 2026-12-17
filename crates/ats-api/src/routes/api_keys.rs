@@ -354,7 +354,7 @@ pub async fn create_api_key(
         return Err(ApiError::Validation(errors));
     };
     // `api_keys.manage` is users-only, so only a session reaches the write.
-    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
+    let session = ctx.session().ok_or(ApiError::Forbidden)?.clone();
     let result = api_keys::issue(
         &state.pool,
         &session,
@@ -374,7 +374,7 @@ pub async fn create_api_key(
             event = "api_key.created",
             outcome = "success",
             organization_id = %ctx.organization_id,
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             api_key_id = %issued.key.id,
             grant = issued.key.grant.role.as_str(),
             business_unit_id = ?issued.key.grant.business_unit_id,
@@ -462,7 +462,7 @@ pub async fn revoke_api_key(
     tx.commit().await?;
     ctx.require(OrgPermission::ApiKeysManage)?;
     // `api_keys.manage` is users-only, so only a session reaches the write.
-    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
+    let session = ctx.session().ok_or(ApiError::Forbidden)?.clone();
     let result = api_keys::revoke(
         &state.pool,
         &session,
@@ -478,7 +478,7 @@ pub async fn revoke_api_key(
             event = "api_key.revoked",
             outcome = "success",
             organization_id = %ctx.organization_id,
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             api_key_id = %id,
             trace_id = trace_id(&request_id),
             "security event"

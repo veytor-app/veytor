@@ -180,7 +180,7 @@ pub async fn create_compliance_export(
 
     let caller = ctx.caller();
     let scope = match &caller {
-        Caller::Session(session) => &session.scope,
+        Caller::Session(session) => session.scope(),
         Caller::ApiKey(key) => &key.scope,
     };
     let mut tx = TenantTx::begin_repeatable_read(&state.pool, scope).await?;

@@ -281,7 +281,7 @@ async fn run_case(app: &AuthApp, hashes: &[String], scenario: Scenario) {
             )
             .await
             .expect("sign in");
-        let mut tx = TenantTx::begin(&app.pool, &signed_in.principal.scope)
+        let mut tx = TenantTx::begin(&app.pool, signed_in.principal.scope())
             .await
             .unwrap();
         let organization = repo::organizations::current(&mut tx)

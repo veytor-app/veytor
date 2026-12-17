@@ -17,7 +17,7 @@ use ats_core::auth::permissions::{
     ApiKeyGrant, AuthError, BusinessUnitFilter, BusinessUnitRole, OrgPermission, Permissions,
     UnitPermission,
 };
-use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken};
+use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken, StaffPrincipal};
 use ats_core::auth::team::Caller;
 use ats_core::extensions::pii::Viewer;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
@@ -226,7 +226,7 @@ pub enum Principal {
 }
 
 /// The credential a request authenticated with.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Credential {
     Session(SessionPrincipal),
     ApiKey(ApiKeyPrincipal),
@@ -235,7 +235,7 @@ enum Credential {
 impl Credential {
     fn scope(&self) -> &TenantScope {
         match self {
-            Self::Session(session) => &session.scope,
+            Self::Session(session) => session.scope(),
             Self::ApiKey(key) => &key.scope,
         }
     }
@@ -260,6 +260,7 @@ pub struct AuthContext {
     pub session_id: Option<SessionId>,
     permissions: Permissions,
     credential: Credential,
+    staff: Option<StaffPrincipal>,
     pool: PgPool,
 }
 
@@ -292,7 +293,7 @@ impl AuthContext {
     /// lock (spec §7.5).
     pub fn caller(&self) -> Caller {
         match &self.credential {
-            Credential::Session(session) => Caller::Session(*session),
+            Credential::Session(session) => Caller::Session(session.clone()),
             Credential::ApiKey(key) => Caller::ApiKey(*key),
         }
     }
@@ -303,6 +304,11 @@ impl AuthContext {
             Credential::Session(session) => Some(session),
             Credential::ApiKey(_) => None,
         }
+    }
+
+    /// The staff principal minted by the cookie credential check.
+    pub fn staff_principal(&self) -> Option<&StaffPrincipal> {
+        self.staff.as_ref()
     }
 
     /// The signed-in user, or `None` for an API key.
@@ -331,7 +337,7 @@ impl AuthContext {
     /// it never gives the key the creator's permissions.
     pub fn responsible_user(&self) -> UserId {
         match &self.credential {
-            Credential::Session(session) => session.user_id,
+            Credential::Session(session) => session.user_id(),
             Credential::ApiKey(key) => key.created_by,
         }
     }
@@ -412,14 +418,22 @@ impl AuthContext {
     /// transaction and applies the role matrix.
     pub(crate) async fn for_session(
         session: SessionPrincipal,
+        staff: Option<StaffPrincipal>,
         pool: PgPool,
     ) -> Result<Self, ApiError> {
-        let memberships = match session.org_role {
+        if staff.as_ref().is_some_and(|principal| {
+            principal.organization_id() != session.organization_id()
+                || principal.session_id() != session.session_id()
+                || principal.user_id() != session.user_id()
+        }) {
+            return Err(ApiError::Unauthenticated);
+        }
+        let memberships = match session.org_role() {
             // Owners and admins act in every unit; any stored membership is ignored.
             OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
             OrgRole::Member => {
-                let mut tx = TenantTx::begin(&pool, &session.scope).await?;
-                let memberships = repo::memberships::for_user(&mut tx, session.user_id).await?;
+                let mut tx = TenantTx::begin(&pool, session.scope()).await?;
+                let memberships = repo::memberships::for_user(&mut tx, session.user_id()).await?;
                 tx.commit().await?;
                 memberships
             }
@@ -427,13 +441,14 @@ impl AuthContext {
         Ok(Self {
             organization_id: session.organization_id(),
             principal: Principal::User {
-                user_id: session.user_id,
-                org_role: session.org_role,
+                user_id: session.user_id(),
+                org_role: session.org_role(),
             },
-            permissions: Permissions::for_user(session.org_role, &memberships),
+            permissions: Permissions::for_user(session.org_role(), &memberships),
             memberships,
-            session_id: Some(session.session_id),
+            session_id: Some(session.session_id()),
             credential: Credential::Session(session),
+            staff,
             pool,
         })
     }
@@ -457,6 +472,7 @@ impl AuthContext {
             memberships,
             session_id: None,
             credential: Credential::ApiKey(key),
+            staff: None,
             pool,
         }
     }
@@ -531,13 +547,12 @@ impl FromRequestParts<AppState> for AuthContext {
         };
         // Resolution writes nothing (§7.1 steps 1 and 4): the session is accepted here,
         // and only then does the guarded extension run, in its own transaction.
-        let session = sessions::resolve(&state.pool, &token, state.clock.now())
+        let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
-        let ctx = Self::for_session(session, state.pool.clone()).await?;
+        let ctx = Self::for_session(session, staff, state.pool.clone()).await?;
         if let Some(session) = ctx.session() {
-            let session = *session;
-            extend_accepted_session(state, &session).await;
+            extend_accepted_session(state, session).await;
         }
         Ok(ctx)
     }
@@ -572,11 +587,11 @@ impl FromRequestParts<AppState> for DeferredSession {
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
         };
-        let session = sessions::resolve(&state.pool, &token, state.clock.now())
+        let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
         Ok(Self(
-            AuthContext::for_session(session, state.pool.clone()).await?,
+            AuthContext::for_session(session, staff, state.pool.clone()).await?,
         ))
     }
 }
@@ -589,8 +604,7 @@ impl DeferredSession {
     pub async fn record_accepted(&self, state: &AppState) {
         match &self.0.credential {
             Credential::Session(session) => {
-                let session = *session;
-                extend_accepted_session(state, &session).await;
+                extend_accepted_session(state, session).await;
             }
             Credential::ApiKey(key) => {
                 if let Err(err) = api_keys::record_use(&state.pool, key, state.clock.now()).await {
@@ -610,8 +624,7 @@ impl DeferredSession {
     /// the response.
     pub async fn extend(&self, state: &AppState) {
         if let Some(session) = self.0.session() {
-            let session = *session;
-            extend_accepted_session(state, &session).await;
+            extend_accepted_session(state, session).await;
         }
     }
 }
@@ -629,8 +642,8 @@ pub async fn optional_session(
     // Resolution only: sign-out ends the session, so extending its activity first would
     // be a pointless write (and a lock wait) on a row about to be deleted.
     match sessions::resolve(&state.pool, &token, now).await? {
-        Some(session) => Ok(Some(
-            AuthContext::for_session(session, state.pool.clone()).await?,
+        Some((session, staff)) => Ok(Some(
+            AuthContext::for_session(session, staff, state.pool.clone()).await?,
         )),
         None => Ok(None),
     }
@@ -639,6 +652,126 @@ pub async fn optional_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_authenticated_staff_session_has_a_staff_principal() {
+        use ats_core::testing::{self, TestDatabase};
+
+        let database = TestDatabase::create().await;
+        let pool = ats_core::db::connect(&database.settings()).await.unwrap();
+        ats_core::db::migrate(&pool).await.unwrap();
+        let (organization, _) = testing::create_organization(&pool, "staff-principal").await;
+        let user = testing::insert_user(
+            &pool,
+            organization,
+            "staff@example.test",
+            OrgRole::Admin,
+            None,
+        )
+        .await;
+        let now = "2026-01-01T00:00:00Z".parse().unwrap();
+        let token = testing::insert_session(&pool, organization, user, now).await;
+        let (session, staff) = sessions::resolve(&pool, &token, now)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let key = ApiKeyPrincipal {
+            scope: *session.scope(),
+            api_key_id: ApiKeyId::new(),
+            grant: ApiKeyGrant::OrganizationAdmin,
+            created_by: user,
+        };
+        let key_context = AuthContext::for_api_key(key, pool.clone());
+        assert!(key_context.staff_principal().is_none());
+        assert!(key_context.session().is_none());
+
+        let session_context = AuthContext::for_session(session, staff, pool)
+            .await
+            .unwrap();
+        let principal = session_context.staff_principal().unwrap();
+        assert_eq!(principal.user_id(), user);
+        assert_eq!(principal.organization_id(), organization);
+    }
+
+    #[tokio::test]
+    async fn invitation_acceptance_and_sign_in_pass_the_authenticated_user_to_staff_context() {
+        use ats_core::ai::ManualClock;
+        use ats_core::auth::SessionSettings;
+        use ats_core::auth::invitations::{self, Acceptance};
+        use ats_core::auth::password::Argon2Passwords;
+        use ats_core::auth::sign_in::{SignInAttempt, SignInService};
+        use ats_core::extensions::Edition;
+        use ats_core::secret::Secret;
+        use ats_core::testing::{self, TestDatabase};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let database = TestDatabase::create().await;
+        let pool = ats_core::db::connect(&database.settings()).await.unwrap();
+        ats_core::db::migrate(&pool).await.unwrap();
+        let (organization, _) = testing::create_organization(&pool, "staff-credentials").await;
+        let owner = testing::insert_user(
+            &pool,
+            organization,
+            "owner@example.test",
+            OrgRole::Owner,
+            None,
+        )
+        .await;
+        let at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let email = "invited@example.test";
+        let (_, token) =
+            testing::insert_invitation(&pool, organization, owner, email, OrgRole::Admin, &[], at)
+                .await;
+        let password = "a valid test password 123";
+        let passwords = Arc::new(Argon2Passwords::new());
+        let sessions = SessionSettings::default();
+        let accepted = invitations::accept(
+            &pool,
+            passwords.clone(),
+            &sessions,
+            Edition::Community,
+            Acceptance {
+                token,
+                display_name: "Invited Admin".into(),
+                password: Secret::new(password.into()),
+            },
+            &ManualClock::new(at),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let invited = accepted.principal.user_id();
+        assert_ne!(invited, owner);
+        let context =
+            AuthContext::for_session(accepted.principal, accepted.staff_principal, pool.clone())
+                .await
+                .unwrap();
+        assert_eq!(context.staff_principal().unwrap().user_id(), invited);
+
+        let signed_in = SignInService::new(pool.clone(), passwords, sessions)
+            .sign_in(
+                SignInAttempt {
+                    organization_slug: "staff-credentials".into(),
+                    email: email.into(),
+                    password: Secret::new(password.into()),
+                    client_ip: "192.0.2.1".parse().unwrap(),
+                },
+                at,
+            )
+            .await
+            .unwrap();
+        let context =
+            AuthContext::for_session(signed_in.principal, signed_in.staff_principal, pool)
+                .await
+                .unwrap();
+        assert_eq!(context.staff_principal().unwrap().user_id(), invited);
+        assert_eq!(
+            context.staff_principal().unwrap().organization_id(),
+            organization
+        );
+    }
 
     fn xff(values: &[&'static str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
