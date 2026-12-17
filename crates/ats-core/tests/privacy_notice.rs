@@ -324,11 +324,11 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     assert!(state(&w, id).await.claim.is_some());
     gate.release.notify_one();
     worker.shutdown().await.unwrap();
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
     let body = gate.body.lock().unwrap();
     assert!(body.contains("https://ats.veytor.test/privacy/acme/open#token="));
     assert!(!body.contains(PEER_ORIGIN));
-    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
 }
 
 #[tokio::test]
