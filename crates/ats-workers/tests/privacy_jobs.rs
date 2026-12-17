@@ -80,7 +80,10 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
     )
     .await
     .unwrap();
-    let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), clock)
+    let recovery = jobs::recover_key_notices_job(pool.clone(), clock.clone())
+        .await
+        .unwrap();
+    let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), recovery.clone(), clock)
         .await
         .unwrap();
     daily.enqueue(&RetentionSweep {}).await.unwrap();
@@ -117,6 +120,169 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
             .await
             .unwrap();
     assert_eq!(states, ["succeeded", "succeeded"]);
+}
+
+#[tokio::test]
+async fn a_failed_key_notice_audit_does_not_stop_privacy_notice_delivery() {
+    use ats_core::email::RecordingEmailSender;
+    use ats_core::privacy::audit::{Actor, ContactKey};
+    use ats_core::privacy::key_notices;
+    use ats_core::privacy::notice::{self, AuditContext, Dispatcher};
+
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let now: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+    let clock = Arc::new(ManualClock::new(now));
+    let (org, unit) = testing::create_organization(&pool, "audit-recovery").await;
+    let owner = testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        owner,
+        "Due Notice",
+        "candidate@example.test",
+        now,
+    )
+    .await;
+    let keys = testing::digest_keys();
+    let origin = "https://ats.veytor.test";
+    let audit = AuditContext {
+        actor: Actor::User(owner),
+        trace_id: None,
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    notice::on_created(
+        &mut tx,
+        &keys,
+        unit,
+        candidate,
+        Some("candidate@example.test"),
+        false,
+        Some(origin),
+        &audit,
+        now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // One more outcome than the worker's batch limit to exercise its continuation.
+    for _ in 0..101 {
+        key_notices::prepare(
+            &mut tx,
+            unit,
+            candidate,
+            ContactKey::Email,
+            &audit,
+            now - SignedDuration::from_hours(1),
+        )
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_key_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'test audit failure'; END $$;
+         CREATE TRIGGER refuse_key_audit BEFORE INSERT ON audit_logs FOR EACH ROW
+           WHEN (NEW.action = 'key_notice.undelivered') EXECUTE FUNCTION refuse_key_audit();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let sender = Arc::new(RecordingEmailSender::new());
+    let sweep = jobs::sweep_organization_job(
+        Erasure::new(pool.clone(), keys.clone()),
+        clock.clone(),
+        Some(Dispatcher {
+            pool: pool.clone(),
+            keys,
+            sender: sender.clone(),
+            clock: clock.clone(),
+            public_origin: origin.to_owned(),
+            trusted_origins: Vec::new(),
+            recovery_origin: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let recovery = jobs::recover_key_notices_job(pool.clone(), clock.clone())
+        .await
+        .unwrap();
+    let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), recovery.clone(), clock)
+        .await
+        .unwrap();
+    daily.enqueue(&RetentionSweep {}).await.unwrap();
+    assert!(daily.worker().process_next_task().await.unwrap().is_some());
+    let recovery_worker = recovery.worker();
+    let recovery_task = recovery_worker.process_next_task().await.unwrap().unwrap();
+    assert_eq!(
+        testing::snapshot(&pool, "key_notice_outcomes").await.len(),
+        101
+    );
+    let failed_attempts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task_attempt
+         WHERE task_queue_name = $1 AND task_id = $2 AND state = 'failed'",
+    )
+    .bind(jobs::RECOVER_KEY_NOTICES_JOB)
+    .bind(*recovery_task)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed_attempts, 1);
+
+    assert!(sweep.worker().process_next_task().await.unwrap().is_some());
+    assert_eq!(
+        sender.sent().len(),
+        1,
+        "privacy notice must reach the provider"
+    );
+    assert_eq!(
+        sender.sent()[0].email.to()[0].address(),
+        "candidate@example.test"
+    );
+
+    sqlx::query("DROP TRIGGER refuse_key_audit ON audit_logs")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Make the queue's scheduled retry eligible without waiting for wall-clock time.
+    sqlx::query(
+        "UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1 AND id = $2",
+    )
+    .bind(jobs::RECOVER_KEY_NOTICES_JOB)
+    .bind(*recovery_task)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let retried = recovery_worker.process_next_task().await.unwrap().unwrap();
+    assert_eq!(retried, recovery_task);
+    assert_eq!(
+        testing::snapshot(&pool, "key_notice_outcomes").await.len(),
+        1
+    );
+    assert!(recovery_worker.process_next_task().await.unwrap().is_some());
+    assert!(recovery_worker.process_next_task().await.unwrap().is_none());
+    assert!(
+        testing::snapshot(&pool, "key_notice_outcomes")
+            .await
+            .is_empty()
+    );
+    let audit = testing::snapshot(&pool, "audit_logs").await;
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|row| row.contains("key_notice.undelivered"))
+            .count(),
+        101
+    );
+    assert_eq!(
+        sender.sent().len(),
+        1,
+        "audit recovery must make no provider calls"
+    );
 }
 
 #[tokio::test]

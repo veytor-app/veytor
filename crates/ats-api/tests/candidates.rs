@@ -1773,7 +1773,7 @@ async fn a_change_of_a_contact_key_writes_one_audit_row_without_the_value() {
 #[tokio::test]
 async fn key_change_delivery_outcomes_survive_an_audit_write_failure() {
     use ats_core::email::{EmailError, EmailSender, OutboundEmail, SentEmail};
-    use ats_core::privacy::{erasure::Erasure, sweep};
+    use ats_core::privacy::jobs::{self, RecoverKeyNotices};
     use axum::{body::Body, http::Request};
     use std::future::Future;
     use std::pin::Pin;
@@ -1890,22 +1890,26 @@ async fn key_change_delivery_outcomes_survive_an_audit_write_failure() {
         assert!(!row.contains("old@example.com"));
         assert!(!row.contains("new@example.com"));
     }
-    assert!(
-        sweep::organizations_due(&org.app.pool, common::start_time())
-            .await
-            .unwrap()
-            .contains(&org.id)
-    );
-
     sqlx::query("DROP TRIGGER refuse_key_notice_audit ON audit_logs")
         .execute(&org.app.pool)
         .await
         .unwrap();
-    let erasure = Erasure::new(org.app.pool.clone(), testing::digest_keys());
+    let recovery = jobs::recover_key_notices_job(org.app.pool.clone(), org.app.clock.clone())
+        .await
+        .unwrap();
+    let input = RecoverKeyNotices {
+        organization_id: org.id.as_uuid(),
+    };
     for _ in 0..2 {
-        sweep::sweep_organization(&erasure, org.id, common::start_time())
-            .await
-            .unwrap();
+        recovery.enqueue(&input).await.unwrap();
+        assert!(
+            recovery
+                .worker()
+                .process_next_task()
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
     let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
     let sent: Vec<_> = rows
@@ -1938,11 +1942,19 @@ async fn key_change_delivery_outcomes_survive_an_audit_write_failure() {
     let uncertain = key_patch(path, "+14155550127").await;
     assert_eq!(uncertain.status, 200, "{}", uncertain.text);
     org.app.background.idle().await;
-    let stale = common::start_time() + jiff::SignedDuration::from_hours(1);
+    org.app
+        .clock
+        .set(common::start_time() + jiff::SignedDuration::from_hours(1));
     for _ in 0..2 {
-        sweep::sweep_organization(&erasure, org.id, stale)
-            .await
-            .unwrap();
+        recovery.enqueue(&input).await.unwrap();
+        assert!(
+            recovery
+                .worker()
+                .process_next_task()
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
     let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
     let ambiguous: Vec<_> = rows
@@ -1955,6 +1967,98 @@ async fn key_change_delivery_outcomes_survive_an_audit_write_failure() {
         key_recipients(),
         ["new@example.com", "new@example.com", "old@example.com"]
     );
+    assert!(
+        testing::snapshot(&org.app.pool, "key_notice_outcomes")
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn erasure_prevents_a_background_key_notice_that_has_not_been_authorized() {
+    use ats_core::email::{EmailError, EmailSender, OutboundEmail, SentEmail};
+    use ats_core::storage::BoxFuture;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Sender {
+        entered: Notify,
+        erased: Notify,
+        recipients: Mutex<Vec<String>>,
+    }
+
+    impl EmailSender for Sender {
+        fn send(&self, message: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                let recipient = message.to()[0].address();
+                if message.subject().contains("contact") {
+                    self.recipients.lock().unwrap().push(recipient.to_owned());
+                    if recipient == "old@example.com" {
+                        self.entered.notify_one();
+                        self.erased.notified().await;
+                    }
+                }
+                Ok(SentEmail {
+                    message_id: "accepted@example.com".to_owned(),
+                })
+            })
+        }
+    }
+
+    let sender = Arc::new(Sender::default());
+    let org = Org::with_app(AuthApp::with_email(sender.clone()).await).await;
+    let candidate = org
+        .created(
+            org.de_unit,
+            json!({ "full_name": "Ana", "email": "old@example.com", "phone": "+14155550123" }),
+        )
+        .await;
+    org.app.background.idle().await;
+    let path = uri(org.de_unit, &candidate);
+    let updated = org
+        .call(
+            &org.owner,
+            "PATCH",
+            &path,
+            Some(json!({ "email": "new@example.com", "phone": "+14155550124" })),
+        )
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text);
+
+    // The same background task handles the email key first. Holding its provider reply
+    // keeps the phone key's send from reaching authorization before the erasure commits.
+    tokio::time::timeout(Duration::from_secs(5), sender.entered.notified())
+        .await
+        .expect("email-key call reached the provider");
+    let erased = org
+        .call(
+            &org.owner,
+            "POST",
+            &format!("{path}/erasure"),
+            Some(json!({ "confirm": true })),
+        )
+        .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json()["status"], "completed");
+    assert!(org.call(&org.owner, "GET", &path, None).await.json()["email"].is_null());
+    sender.erased.notify_one();
+    org.app.background.idle().await;
+
+    assert_eq!(*sender.recipients.lock().unwrap(), ["old@example.com"]);
+    let audit = testing::snapshot(&org.app.pool, "audit_logs").await;
+    for (action, key) in [
+        ("key_notice.sent", "email"),
+        ("key_notice.undelivered", "phone"),
+    ] {
+        assert_eq!(
+            audit
+                .iter()
+                .filter(|row| row.contains(action) && row.contains(&format!(r#""key": "{key}""#)))
+                .count(),
+            1,
+        );
+    }
     assert!(
         testing::snapshot(&org.app.pool, "key_notice_outcomes")
             .await

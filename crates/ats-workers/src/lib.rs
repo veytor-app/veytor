@@ -230,6 +230,7 @@ impl std::fmt::Debug for Workers {
                     DELETE_OBJECTS_JOB,
                     SWEEP_ORGANIZATION_JOB,
                     RETENTION_SWEEP_JOB,
+                    privacy_jobs::RECOVER_KEY_NOTICES_JOB,
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
                 ],
@@ -318,9 +319,15 @@ impl Workers {
             dispatcher,
         )
         .await?;
-        let retention_sweep =
-            privacy_jobs::retention_sweep_job(pool, sweep_organization.clone(), settings.clock)
-                .await?;
+        let recover_key_notices =
+            privacy_jobs::recover_key_notices_job(pool.clone(), settings.clock.clone()).await?;
+        let retention_sweep = privacy_jobs::retention_sweep_job(
+            pool,
+            sweep_organization.clone(),
+            recover_key_notices.clone(),
+            settings.clock,
+        )
+        .await?;
         retention_sweep
             .schedule(&settings.retention_sweep, &RetentionSweep {})
             .await?;
@@ -329,6 +336,7 @@ impl Workers {
             purge_rate_windows.start(),
             delete_objects.start(),
             sweep_organization.start(),
+            recover_key_notices.start(),
             retention_sweep.start(),
             delete_due_objects.start(),
             enqueue_due_deletions.start(),

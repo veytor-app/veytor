@@ -7,13 +7,14 @@ use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::config::DatabaseSettings;
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, OutboundEmail};
 use crate::ids::{ApiKeyId, BusinessUnitId, CandidateId, OrganizationId, UserId};
 use crate::privacy::audit::{Actor, AuditEvent, ContactKey, TraceId, Undelivered};
 use crate::privacy::notice::{self, AuditContext};
-use crate::repo::{from_micros, micros, tenant_sql};
-use crate::tenancy::{TenantScope, TenantTx};
+use crate::repo::{candidates, from_micros, micros, tenant_sql};
+use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 const OUTCOME_GRACE: SignedDuration = SignedDuration::from_mins(10);
 const SEND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -58,10 +59,13 @@ pub async fn prepare(
     Ok(id)
 }
 
+const CANDIDATE_REFERENCE: &str = "SELECT business_unit_id, candidate_id FROM key_notice_outcomes
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND state = 'pending'";
+
 const CLAIM: &str = "UPDATE key_notice_outcomes
-SET state = 'sending', at = to_timestamp($4::float8 / 1000000)
+SET state = $4, at = to_timestamp($5::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND state = 'pending'
-  AND at > to_timestamp($3::float8 / 1000000)";
+  AND ($4 = 'failed' OR at > to_timestamp($3::float8 / 1000000))";
 
 const SETTLE: &str = "UPDATE key_notice_outcomes
 SET state = $3, at = to_timestamp($4::float8 / 1000000)
@@ -76,21 +80,50 @@ pub async fn send(
     sender: &dyn EmailSender,
     id: Uuid,
     message: OutboundEmail,
+    lock_timeout: Duration,
 ) -> Result<(), DbError> {
     let scope = &TenantScope::new(organization);
+    let mut tx = TenantTx::begin_guarded(pool, scope, lock_timeout).await?;
+    let reference: Option<(Uuid, Uuid)> = sqlx::query_as(&tenant_sql(CANDIDATE_REFERENCE))
+        .bind(organization.as_uuid())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+    let Some((unit, candidate)) = reference else {
+        return Ok(());
+    };
+    // Serialize authorization with erasure, taking the candidate lock before the outcome lock.
+    let live = candidates::get_for_update(
+        &mut tx,
+        BusinessUnitId::from_uuid(unit),
+        CandidateId::from_uuid(candidate),
+    )
+    .await?
+    .is_some_and(|candidate| !candidate.is_anonymized());
+
     let now = clock.now();
-    let mut tx = TenantTx::begin_read_committed(pool, scope).await?;
+    let (state, at) = if live {
+        (
+            "sending",
+            now.checked_add(OUTCOME_GRACE).unwrap_or(Timestamp::MAX),
+        )
+    } else {
+        ("failed", now)
+    };
     let claim = sqlx::query(&tenant_sql(CLAIM))
-        .bind(scope.organization_id().as_uuid())
+        .bind(organization.as_uuid())
         .bind(id)
         .bind(micros(now))
-        .bind(micros(
-            now.checked_add(OUTCOME_GRACE).unwrap_or(Timestamp::MAX),
-        ))
+        .bind(state)
+        .bind(micros(at))
         .execute(tx.conn())
         .await?;
     tx.commit().await?;
     if claim.rows_affected() == 0 {
+        return Ok(());
+    }
+    if !live {
+        write_one_audit(pool, scope, Some(id), now).await?;
         return Ok(());
     }
 
@@ -100,7 +133,7 @@ pub async fn send(
         Ok(Err(_)) => "failed",
     };
     let now = clock.now();
-    let mut tx = TenantTx::begin_read_committed(pool, scope).await?;
+    let mut tx = TenantTx::begin_guarded(pool, scope, lock_timeout).await?;
     sqlx::query(&tenant_sql(SETTLE))
         .bind(scope.organization_id().as_uuid())
         .bind(id)
@@ -131,7 +164,8 @@ async fn write_one_audit(
     id: Option<Uuid>,
     now: Timestamp,
 ) -> Result<bool, DbError> {
-    let mut tx = TenantTx::begin_read_committed(pool, scope).await?;
+    let mut tx =
+        TenantTx::begin_guarded(pool, scope, DatabaseSettings::DEFAULT_LOCK_TIMEOUT).await?;
     let row = sqlx::query(&tenant_sql(TAKE))
         .bind(scope.organization_id().as_uuid())
         .bind(id)
@@ -182,12 +216,31 @@ async fn write_one_audit(
     Ok(true)
 }
 
-/// Finishes audit writes after an audit failure or an interrupted send.
-pub(crate) async fn sweep(
+/// Lists organization IDs with completed or expired outcomes. No recipient data is stored.
+pub(crate) async fn organizations_due(pool: &PgPool, now: Timestamp) -> Result<Vec<Uuid>, DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let ids = sqlx::query_scalar(
+        "SELECT DISTINCT organization_id FROM key_notice_outcomes
+         WHERE state IN ('sent', 'failed', 'unknown') OR at <= to_timestamp($1::float8 / 1000000)
+         ORDER BY organization_id",
+    )
+    .bind(micros(now))
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+
+/// Finishes one batch of audit writes. A full batch may leave work for a continuation.
+pub(crate) async fn recover_batch(
     pool: &PgPool,
     scope: &TenantScope,
     now: Timestamp,
-) -> Result<(), DbError> {
-    while write_one_audit(pool, scope, None, now).await? {}
-    Ok(())
+) -> Result<bool, DbError> {
+    for _ in 0..100 {
+        if !write_one_audit(pool, scope, None, now).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

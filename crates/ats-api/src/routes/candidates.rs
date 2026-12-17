@@ -613,6 +613,7 @@ fn send_key_notices(
     };
     let clock = state.clock.clone();
     let pool = state.pool.clone();
+    let lock_timeout = state.lock_timeout;
     state.background.spawn(async move {
         for (id, message) in messages {
             if key_notices::send(
@@ -622,6 +623,7 @@ fn send_key_notices(
                 sender.as_ref(),
                 id,
                 message,
+                lock_timeout,
             )
             .await
             .is_err()

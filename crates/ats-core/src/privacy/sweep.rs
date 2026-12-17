@@ -89,10 +89,6 @@ WHERE EXISTS (
     WHERE c.organization_id = o.id AND c.anonymized_at IS NULL
       AND c.privacy_notice_status = 'pending')
   OR EXISTS (
-    SELECT 1 FROM key_notice_outcomes k
-    WHERE k.organization_id = o.id
-      AND (k.state IN ('sent', 'failed', 'unknown') OR k.at <= to_timestamp($1::float8 / 1000000)))
-  OR EXISTS (
     SELECT 1 FROM object_deletions d
     WHERE d.organization_id = o.id AND d.erasure_request_id IS NOT NULL
       AND GREATEST(d.created_at, d.due_at) <= to_timestamp($2::float8 / 1000000))
@@ -151,7 +147,6 @@ pub async fn sweep_organization(
     report.retention_anonymized = retention.erased;
     report.skipped_candidates += retention.skipped;
     report.deletions_enqueued = reenqueue_stale_deletions(erasure, &scope, now).await?;
-    super::key_notices::sweep(erasure.pool(), &scope, now).await?;
     Ok(report)
 }
 
