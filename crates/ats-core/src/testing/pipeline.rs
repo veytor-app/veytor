@@ -28,6 +28,7 @@ pub async fn insert_job(pool: &PgPool, org: OrganizationId, unit: BusinessUnitId
 }
 
 /// A staff application with its initial transition and two stages for move or scorecard tests.
+#[derive(Debug, Clone)]
 pub struct PipelineApplicationFixture {
     pub job_id: Uuid,
     pub candidate_id: CandidateId,

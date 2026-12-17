@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 37] = [
+const KEY_ROUTES: [(&str, &str); 43] = [
     ("POST", "/v1/ai-audit-logs/verify"),
     ("POST", "/v1/compliance-exports"),
     ("POST", "/v1/api-keys"),
@@ -67,6 +67,30 @@ const KEY_ROUTES: [(&str, &str); 37] = [
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
     ),
     ("POST", "/v1/business-units/{business_unit_id}/jobs"),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages",
+    ),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage",
+    ),
     (
         "PATCH",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}",

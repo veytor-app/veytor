@@ -60,6 +60,8 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::JobsRead => &[Recruiter, HiringManager, Interviewer, ClientReviewer],
         UnitPermission::JobsManage => &[Recruiter],
         UnitPermission::JobsApprove => &[HiringManager],
+        UnitPermission::ApplicationsRead => &[Recruiter, HiringManager, ClientReviewer],
+        UnitPermission::ApplicationsManage => &[Recruiter, HiringManager],
         UnitPermission::CandidatesRead => &[Recruiter, HiringManager, ClientReviewer],
         UnitPermission::CandidatesManage => &[Recruiter],
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],

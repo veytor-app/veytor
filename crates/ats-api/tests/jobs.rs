@@ -228,6 +228,55 @@ async fn a_draft_is_created_with_the_units_defaults_and_one_opening() {
 }
 
 #[tokio::test]
+async fn creating_a_job_provisions_the_default_pipeline_from_the_migration() {
+    let org = Org::new().await;
+    let job = org
+        .created(org.us_unit, json!({ "title": "Platform Engineer" }))
+        .await;
+
+    let mut tx = org.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.id.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let stages: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT default_key, category, position, name
+         FROM pipeline_stages
+         WHERE organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+         ORDER BY position",
+    )
+    .bind(org.id.as_uuid())
+    .bind(org.us_unit.as_uuid())
+    .bind(job_id(&job).as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        stages
+            .iter()
+            .map(|(key, category, position, name)| {
+                (
+                    key.as_str(),
+                    category.as_str(),
+                    position.as_str(),
+                    name.as_deref(),
+                )
+            })
+            .collect::<Vec<_>>(),
+        [
+            ("applied", "active", "C", None),
+            ("screening", "active", "O", None),
+            ("interview", "active", "b", None),
+            ("offer", "active", "n", None),
+            ("hired", "hired", "x", None),
+            ("rejected", "rejected", "y", None),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn every_field_is_stored_and_returned() {
     let org = Org::new().await;
     let criterion = uuid::Uuid::new_v4();
