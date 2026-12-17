@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { ArrowLeft } from "lucide-react";
@@ -12,10 +12,12 @@ import { hasUnitPermission, useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import { jobQueryOptions } from "@/lib/jobs/api";
+import { type JobTransition, transitionJob } from "@/lib/jobs/workflow";
 
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
 import { JobStatusBadge } from "./job-status-badge";
+import { JobWorkflow, type WorkflowActions } from "./job-workflow";
 import { USER_CONTENT } from "./user-content";
 
 /**
@@ -33,6 +35,10 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
   const { t } = useTranslation();
   const me = useMe();
   const job = useQuery(jobQueryOptions(unit.id, jobId));
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: (transition: JobTransition) => transitionJob(queryClient, unit.id, jobId, transition),
+  });
 
   if (job.isPending) {
     return (
@@ -62,6 +68,21 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
 
   const canManage = hasUnitPermission(me, unit.id, "jobs.manage");
   const editable = job.data.status === "draft" && canManage;
+  const actions: WorkflowActions = {
+    busy: mutation.isPending,
+    error: mutation.error,
+    run: mutation.mutate,
+  };
+  const workflow = (draftLocked = false) => (
+    <JobWorkflow
+      job={job.data}
+      me={me}
+      businessUnitId={unit.id}
+      editable={editable}
+      draftLocked={draftLocked}
+      actions={actions}
+    />
+  );
 
   return (
     <div data-testid="page-job" data-job-id={job.data.id} data-editable={editable} className="flex flex-col">
@@ -84,9 +105,18 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
         }
       />
       {editable ? (
-        <JobEditor businessUnitId={unit.id} job={job.data} unitCurrency={unit.currency_code} />
+        <JobEditor
+          businessUnitId={unit.id}
+          job={job.data}
+          unitCurrency={unit.currency_code}
+          transitioning={actions.busy}
+          workflow={workflow}
+        />
       ) : (
-        <JobDetails job={job.data} />
+        <div className="flex flex-col gap-6">
+          {workflow()}
+          <JobDetails job={job.data} {...(canManage ? { openingActions: actions } : {})} />
+        </div>
       )}
     </div>
   );

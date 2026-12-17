@@ -320,6 +320,77 @@
     }
   },
   "jobs": {
+    "workflow": {
+      "title": "Fluxo de publicação",
+      "compliance": "Constatações de conformidade",
+      "noFindings": "Nenhuma constatação na vaga salva.",
+      "findingGroups": {
+        "block": "Impedem o envio",
+        "warn": "Avisos para revisar"
+      },
+      "categories": {
+        "age": "Idade",
+        "sex_or_gender": "Sexo ou gênero",
+        "pregnancy_or_family": "Gravidez ou família",
+        "marital_status": "Estado civil",
+        "race_or_color": "Raça ou cor",
+        "national_origin_or_citizenship": "Origem nacional ou cidadania",
+        "religion": "Religião",
+        "disability": "Deficiência",
+        "sexual_orientation": "Orientação sexual",
+        "appearance": "Aparência",
+        "pay": "Transparência salarial",
+        "location": "Local de trabalho"
+      },
+      "viewField": "Ir para o campo",
+      "history": "Histórico de aprovações",
+      "loadingHistory": "Carregando histórico de aprovações",
+      "historyFailed": "Não foi possível carregar o histórico de aprovações.",
+      "emptyHistory": "Esta vaga ainda não foi enviada para aprovação.",
+      "decisions": {
+        "pending": "Pendente",
+        "approved": "Aprovado",
+        "rejected": "Rejeitado",
+        "withdrawn": "Retirado"
+      },
+      "selfApproved": "Autoaprovação pelo proprietário",
+      "submittedHeadcount": "Número de posições enviado",
+      "submittedPay": "Remuneração enviada",
+      "saveFirst": "Salve as alterações antes de enviar ou encerrar esta vaga.",
+      "publicLink": "Ver vaga pública",
+      "notReady": "Complete estes itens antes de publicar a vaga.",
+      "selfApprovalForbidden": "Somente um proprietário da organização pode aprovar o próprio envio.",
+      "failed": "Não foi possível atualizar a vaga. Tente novamente.",
+      "rejectTitle": "Rejeitar este envio?",
+      "rejectHint": "Explique o que precisa mudar. Seu comentário aparece no histórico de aprovações.",
+      "comment": "Comentário da rejeição",
+      "cancel": "Cancelar",
+      "openingStatuses": {
+        "open": "Aberta",
+        "filled": "Preenchida",
+        "cancelled": "Cancelada"
+      },
+      "actions": {
+        "submit": "Enviar para aprovação",
+        "withdraw": "Retirar envio",
+        "approve": "Aprovar",
+        "reject": "Rejeitar",
+        "unpublish": "Retirar publicação",
+        "close": "Encerrar vaga",
+        "fill": "Preencher posição",
+        "cancel": "Cancelar posição",
+        "reopen": "Reabrir posição"
+      }
+    },
+    "careers": {
+      "openRoles": "Vagas abertas",
+      "back": "Todas as vagas abertas",
+      "requirements": "Requisitos",
+      "loading": "Carregando página de carreiras",
+      "loadFailed": "Não foi possível carregar a página de carreiras.",
+      "notFoundTitle": "Página não encontrada",
+      "notFoundDescription": "Esta página de carreiras está indisponível."
+    },
     "empty": {
       "title": "Nenhuma vaga ainda",
       "description": "As vagas que você abrir para contratação vão aparecer aqui."
@@ -1312,6 +1383,18 @@
       "backHome": "Ir para a Visão geral"
     },
     "fields": {
+      "job": {
+        "title_required": "Informe o título da vaga.",
+        "description_required": "Informe a descrição da vaga.",
+        "contract_type_required": "Escolha um tipo de contrato.",
+        "criteria_required": "Adicione pelo menos um critério.",
+        "opening_required": "Adicione pelo menos uma posição aberta."
+      },
+      "comment": {
+        "required": "Informe o motivo da rejeição.",
+        "too_long": "Use no máximo 1.000 caracteres.",
+        "control_characters": "Remova os caracteres de controle do comentário."
+      },
       "invalid": "Verifique este campo.",
       "email": {
         "invalid": "Informe um endereço de e-mail válido."

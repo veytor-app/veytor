@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -65,6 +65,8 @@ export type JobEditorProps = {
   job: Job;
   /** The active unit's currency: the job's currency while it has no salary. */
   unitCurrency: string;
+  transitioning: boolean;
+  workflow: (draftLocked: boolean) => ReactNode;
 };
 
 /**
@@ -72,7 +74,7 @@ export type JobEditorProps = {
  * `PATCH` and, when they changed, the openings with `PUT …/openings`. Server validation errors show
  * on their fields, translated from their code.
  */
-export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps) {
+export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, workflow }: JobEditorProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const form = useForm<JobFormValues>({
@@ -124,8 +126,10 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
 
   const onSubmit = form.handleSubmit(
     (values) => {
-      setSavedAt(null);
-      mutation.mutate(values);
+      if (!transitioning && !mutation.isPending) {
+        setSavedAt(null);
+        mutation.mutate(values);
+      }
     },
     () => setSavedAt(null),
   );
@@ -150,6 +154,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
         >
           {aiApplied ? t("jobs.architect.applied") : ""}
         </p>
+        {workflow(mutation.isPending || form.formState.isDirty)}
         <BasicsSection />
         <LocationSection />
         <SalarySection />
@@ -175,7 +180,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
               {t("jobs.editor.saved")}
             </p>
           ) : null}
-          <Button type="submit" disabled={mutation.isPending} data-testid="job-save">
+          <Button type="submit" disabled={mutation.isPending || transitioning} data-testid="job-save">
             {mutation.isPending ? t("jobs.editor.saving") : t("jobs.editor.save")}
           </Button>
         </div>

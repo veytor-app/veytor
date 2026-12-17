@@ -320,6 +320,77 @@
     }
   },
   "jobs": {
+    "workflow": {
+      "title": "Publication workflow",
+      "compliance": "Compliance findings",
+      "noFindings": "No findings in the saved job.",
+      "findingGroups": {
+        "block": "Blocks submission",
+        "warn": "Warnings to review"
+      },
+      "categories": {
+        "age": "Age",
+        "sex_or_gender": "Sex or gender",
+        "pregnancy_or_family": "Pregnancy or family",
+        "marital_status": "Marital status",
+        "race_or_color": "Race or color",
+        "national_origin_or_citizenship": "National origin or citizenship",
+        "religion": "Religion",
+        "disability": "Disability",
+        "sexual_orientation": "Sexual orientation",
+        "appearance": "Appearance",
+        "pay": "Pay transparency",
+        "location": "Work location"
+      },
+      "viewField": "Go to field",
+      "history": "Approval history",
+      "loadingHistory": "Loading approval history",
+      "historyFailed": "Approval history could not be loaded.",
+      "emptyHistory": "This job has no submissions yet.",
+      "decisions": {
+        "pending": "Pending",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "withdrawn": "Withdrawn"
+      },
+      "selfApproved": "Owner self-approval",
+      "submittedHeadcount": "Submitted headcount",
+      "submittedPay": "Submitted pay",
+      "saveFirst": "Save your changes before submitting or closing this job.",
+      "publicLink": "View public job",
+      "notReady": "Complete these items before this job can be published.",
+      "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
+      "failed": "The job could not be updated. Try again.",
+      "rejectTitle": "Reject this submission?",
+      "rejectHint": "Explain what needs to change. Your comment appears in the approval history.",
+      "comment": "Rejection comment",
+      "cancel": "Cancel",
+      "openingStatuses": {
+        "open": "Open",
+        "filled": "Filled",
+        "cancelled": "Cancelled"
+      },
+      "actions": {
+        "submit": "Submit for approval",
+        "withdraw": "Withdraw",
+        "approve": "Approve",
+        "reject": "Reject",
+        "unpublish": "Unpublish",
+        "close": "Close job",
+        "fill": "Fill opening",
+        "cancel": "Cancel opening",
+        "reopen": "Reopen opening"
+      }
+    },
+    "careers": {
+      "openRoles": "Open roles",
+      "back": "All open roles",
+      "requirements": "Requirements",
+      "loading": "Loading careers page",
+      "loadFailed": "The careers page could not be loaded.",
+      "notFoundTitle": "Page not found",
+      "notFoundDescription": "This careers page is unavailable."
+    },
     "empty": {
       "title": "No jobs yet",
       "description": "Jobs you open for hiring will be listed here."
@@ -1312,6 +1383,18 @@
       "backHome": "Go to Overview"
     },
     "fields": {
+      "job": {
+        "title_required": "Enter a job title.",
+        "description_required": "Enter a job description.",
+        "contract_type_required": "Choose a contract type.",
+        "criteria_required": "Add at least one criterion.",
+        "opening_required": "Add at least one open position."
+      },
+      "comment": {
+        "required": "Enter a reason for rejection.",
+        "too_long": "Use at most 1,000 characters.",
+        "control_characters": "Remove control characters from the comment."
+      },
       "invalid": "Check this field.",
       "email": {
         "invalid": "Enter a valid email address."
