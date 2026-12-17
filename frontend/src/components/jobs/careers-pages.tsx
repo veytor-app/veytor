@@ -36,7 +36,7 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
               <Link
                 to="/careers/$organizationSlug/jobs/$jobId"
                 params={{ organizationSlug, jobId: job.id }}
-                className="text-signal-foreground break-words hover:underline focus-visible:outline-2"
+                className="text-foreground break-words hover:underline focus-visible:outline-2"
                 data-testid={`careers-job-link-${job.id}`}
                 lang={job.language}
                 {...USER_CONTENT}

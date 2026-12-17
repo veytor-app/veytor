@@ -69,9 +69,6 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await page.getByTestId("field-job-city").fill("Denver");
       const text = page.getByTestId("field-job-description");
       await text.fill("Support our customers, men only.");
-      await page.getByTestId("job-criterion-add").click();
-      await page.getByTestId("field-job-criterion-0-name").fill("Customer support");
-      await page.getByTestId("field-job-criterion-0-weight").fill("100");
       await page.getByTestId("job-save").click();
       await expect(page.getByTestId("job-save-status")).toBeVisible();
       const blocks = page.getByTestId("job-findings-block");
@@ -91,8 +88,18 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await page.getByTestId("field-job-salary-max").fill("100000");
       await choose(page, "field-job-salary-period", "job-salary-period-option-year");
       await page.getByTestId("job-save").click();
-      await expect(page.getByTestId("job-submit")).toBeEnabled();
-      await page.getByTestId("job-submit").click();
+      const submit = page.getByTestId("job-submit");
+      await expect(submit).toBeEnabled();
+      const submitUrl = new URL(`v1/business-units/${unitId}${jobPath}/submit`, app.monitor.apiBase).toString();
+      app.monitor.expectErrorResponse({ url: submitUrl, status: 422 });
+      await submit.click();
+      await expect(page.getByTestId("job-not-ready")).toContainText(app.t("errors.fields.job.criteria_required"));
+      await page.getByTestId("job-criterion-add").click();
+      await page.getByTestId("field-job-criterion-0-name").fill("Customer support");
+      await page.getByTestId("field-job-criterion-0-weight").fill("100");
+      await page.getByTestId("job-save").click();
+      await expect(submit).toBeEnabled();
+      await submit.click();
     });
 
     const expectUnavailable = async () => {
@@ -111,6 +118,24 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-withdraw")).toHaveCount(0);
       await expect(page.getByTestId("job-approval-headcount")).toHaveText("1");
       await captureLayouts(page, "approval");
+      const rejection = "Clarify which customers the team supports.";
+      await page.getByTestId("job-reject").click();
+      await expect(page.getByTestId("job-reject-confirm")).toBeDisabled();
+      await page.getByTestId("job-reject-comment").fill(rejection);
+      await page.getByTestId("job-reject-confirm").click();
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
+      await expect(page.getByTestId("job-approval-history")).toContainText(rejection);
+
+      await signInAs(page, origin, recruiter);
+      await app.open(jobPath);
+      await page.getByTestId("job-submit").click();
+      await page.getByTestId("job-withdraw").click();
+      await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.decisions.withdrawn"));
+      await page.getByTestId("job-submit").click();
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
+
+      await signInAs(page, origin, manager);
+      await app.open(jobPath);
       await page.getByTestId("job-approve").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
       await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.decisions.approved"));
@@ -145,6 +170,14 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-public-link")).toHaveAttribute("href", publicJob);
       await page.getByTestId("job-opening-fill-0").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.filled"));
+      await expectUnavailable();
+      await page.getByTestId("job-opening-reopen-0").click();
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
+      await publicPage.reload();
+      await expect(publicPage.getByRole("heading", { name: title })).toBeVisible();
+      await page.getByTestId("job-opening-cancel-0").click();
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.closed"));
+      await expect(page.getByTestId("job-opening-reopen-0")).toHaveCount(0);
       await expectUnavailable();
     });
   } finally {
