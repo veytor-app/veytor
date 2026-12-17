@@ -153,13 +153,14 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
 });
 
 scenario("rolls back a stale bulk move and names only the conflicting application", async ({ page, context }) => {
-  const responseGate = Promise.withResolvers<void>();
-  const bulkSent = Promise.withResolvers<void>();
+  let release: () => void = () => undefined;
+  const responseGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const fetch = pipelineFixture(2);
   const intercepted: typeof fetch = async (request) => {
     if (new URL(request.url).pathname.endsWith(`/jobs/${ids.job}/applications/move-stage`)) {
-      bulkSent.resolve();
-      await responseGate.promise;
+      await responseGate;
     }
     return fetch(request);
   };
@@ -179,11 +180,12 @@ scenario("rolls back a stale bulk move and names only the conflicting applicatio
     await selections.first().click();
     await selections.nth(1).click();
     await page.getByTestId("pipeline-bulk-move").click();
+    const sent = page.waitForRequest((request) => request.url().endsWith(`/jobs/${ids.job}/applications/move-stage`));
     await page.getByTestId(`pipeline-bulk-to-${ids.rejected}`).click();
-    await bulkSent.promise;
+    await sent;
     await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(2);
     await expect(applied.getByTestId(/^pipeline-card-/)).toHaveCount(0);
-    responseGate.resolve();
+    release();
     const warning = page.getByTestId("pipeline-move-error");
     await expect(warning).toContainText("Example Candidate");
     await expect(warning).not.toContainText("Candidate 2");
@@ -191,7 +193,7 @@ scenario("rolls back a stale bulk move and names only the conflicting applicatio
     await expect(screening.getByText("Example Candidate")).toBeVisible();
     await expect(applied.getByText("Candidate 2")).toBeVisible();
   } finally {
-    responseGate.resolve();
+    release();
     await peer.close();
   }
 });
