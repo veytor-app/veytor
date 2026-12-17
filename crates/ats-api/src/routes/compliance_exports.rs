@@ -9,7 +9,6 @@ pub mod document;
 mod download;
 
 use ats_core::auth::permissions::OrgPermission;
-use ats_core::auth::team::Caller;
 use ats_core::extensions::compliance::{ComplianceError, ComplianceExportRequest, Pack};
 use ats_core::ids::BusinessUnitId;
 use ats_core::privacy::ai_audit::VerifyThrottle;
@@ -178,12 +177,7 @@ pub async fn create_compliance_export(
         }
     }
 
-    let caller = ctx.caller();
-    let scope = match &caller {
-        Caller::Session(session) => &session.scope,
-        Caller::ApiKey(key) => &key.scope,
-    };
-    let mut tx = TenantTx::begin_repeatable_read(&state.pool, scope).await?;
+    let mut tx = ctx.tenant_write_snapshot().await?;
     if let Some(unit) = unit {
         require_unit(&mut tx, unit).await?;
     }

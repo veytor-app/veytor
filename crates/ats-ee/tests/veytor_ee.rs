@@ -67,7 +67,7 @@ async fn me_reports_the_enterprise_edition() {
     )
     .await
     .unwrap();
-    let state = AppState::new(pool.clone())
+    let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_extensions(ats_ee::extensions())
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),

@@ -85,6 +85,10 @@ WHERE EXISTS (
         WHERE later.organization_id = g.organization_id AND later.candidate_id = g.candidate_id
           AND later.purpose = g.purpose AND later.occurred_at > g.occurred_at))
   OR EXISTS (
+    SELECT 1 FROM candidates c
+    WHERE c.organization_id = o.id AND c.anonymized_at IS NULL
+      AND c.privacy_notice_status = 'pending')
+  OR EXISTS (
     SELECT 1 FROM object_deletions d
     WHERE d.organization_id = o.id AND d.erasure_request_id IS NOT NULL
       AND GREATEST(d.created_at, d.due_at) <= to_timestamp($2::float8 / 1000000))
@@ -240,13 +244,20 @@ async fn erase_batches(
     let mut outcome = BatchOutcome::default();
     let mut skipped: Vec<CandidateId> = Vec::new();
     loop {
-        let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
+        let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
         let batch =
             repo::candidate_data::lock_sweep_batch(&mut tx, step, now, BATCH_SIZE, &skipped)
                 .await?;
         if batch.is_empty() {
             return Ok(outcome);
         }
+        // The candidate locks are held; now the number locks of every phone in the batch, in
+        // ascending key order (ADR 0010 section 9). Two batches that share numbers across units
+        // then queue on the same lock first and cannot each hold one and wait for the other.
+        let candidates: Vec<CandidateId> = batch.iter().map(|(_, id)| *id).collect();
+        let phones = repo::candidate_data::phones(&mut tx, &candidates).await?;
+        repo::number_locks::lock(&mut tx, erasure.keys(), phones.iter().map(String::as_str))
+            .await?;
         let mut erased = 0;
         let mut failed = None;
         for (business_unit_id, candidate_id) in batch {

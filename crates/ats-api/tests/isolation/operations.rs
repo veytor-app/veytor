@@ -388,7 +388,7 @@ fn plans(
     // candidate, or the organization's ID in its place); under a unit the caller can read, every
     // foreign candidate and a foreign ID of each other kind (organization, unit) as the candidate;
     // and a candidate of another of the caller's own units under that unit.
-    let per_candidate = |method: &'static str, body: Option<Value>| {
+    let per_candidate = |method: &'static str, suffix: &str, body: Option<Value>| {
         let candidate = target
             .candidates
             .first()
@@ -399,7 +399,7 @@ fn plans(
             .map(|unit| {
                 Plan::foreign(
                     method,
-                    format!("/v1/business-units/{unit}/candidates/{candidate}"),
+                    format!("/v1/business-units/{unit}/candidates/{candidate}{suffix}"),
                     body.clone(),
                 )
             })
@@ -411,7 +411,7 @@ fn plans(
             plans.extend(ids.into_iter().map(|id| {
                 Plan::foreign(
                     method,
-                    format!("/v1/business-units/{readable}/candidates/{id}"),
+                    format!("/v1/business-units/{readable}/candidates/{id}{suffix}"),
                     body.clone(),
                 )
             }));
@@ -423,7 +423,7 @@ fn plans(
                     .map(|c| {
                         Plan::foreign(
                             method,
-                            format!("/v1/business-units/{readable}/candidates/{}", c.id),
+                            format!("/v1/business-units/{readable}/candidates/{}{suffix}", c.id),
                             body.clone(),
                         )
                     }),
@@ -580,14 +580,23 @@ fn plans(
             Some(json!({ "full_name": "Taken Over", "email": email, "country_code": "DE" })),
         ),
         ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}") => {
-            per_candidate("GET", None)
+            per_candidate("GET", "", None)
         }
         ("patch", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}") => {
             per_candidate(
                 "PATCH",
+                "",
                 Some(json!({ "full_name": "Taken Over", "country_code": "US" })),
             )
         }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => per_candidate(
+            "POST",
+            "/privacy-notice",
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+        ),
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.

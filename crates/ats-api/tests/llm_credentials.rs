@@ -285,7 +285,7 @@ async fn without_encryption_keys_a_key_is_refused_and_nothing_is_stored() {
 
 /// The same database and clock as `app`, without `SECRETS_ENCRYPTION_KEYS`.
 fn unkeyed_router(app: &AuthApp) -> Router {
-    let state = AppState::new(app.pool.clone())
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(Arc::new(ManualClock::new(common::start_time())))
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
@@ -298,6 +298,7 @@ fn unkeyed_router(app: &AuthApp) -> Router {
 
 fn config_for(test_db: &TestDatabase, keys: Option<String>) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "SECRETS_ENCRYPTION_KEYS" => keys.clone(),
         _ => None,
@@ -355,6 +356,7 @@ async fn startup_refuses_a_stored_key_whose_version_is_not_configured() {
 fn invalid_encryption_settings_fail_without_printing_them() {
     let lookup = |keys: &'static str, fallback: &'static str| {
         move |name: &str| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
             "SECRETS_ENCRYPTION_KEYS" => Some(keys.to_owned()),
             "LLM_CREDENTIALS_FALLBACK" => Some(fallback.to_owned()),
@@ -388,6 +390,7 @@ fn invalid_encryption_settings_fail_without_printing_them() {
 fn private_endpoints_default_to_deny_and_reject_other_values() {
     let lookup = |value: Option<&'static str>| {
         move |name: &str| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
             "LLM_PRIVATE_ENDPOINTS" => value.map(str::to_owned),
             _ => None,

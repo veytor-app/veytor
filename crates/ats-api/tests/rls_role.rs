@@ -56,6 +56,7 @@ fn the_override_starts_anyway_and_warns_on_every_start() {
 fn the_override_is_parsed_strictly() {
     let config = |value: Option<&str>| {
         ApiConfig::from_lookup(|name| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:9/db".to_owned()),
             "DATABASE_ALLOW_RLS_BYPASS" => value.map(str::to_owned),
             _ => None,
@@ -73,6 +74,7 @@ fn the_override_is_parsed_strictly() {
 async fn the_api_starts_as_a_role_without_superuser_or_bypassrls() {
     let test_db = TestDatabase::create().await;
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         _ => None,
     })

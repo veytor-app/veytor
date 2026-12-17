@@ -128,7 +128,8 @@ pub struct ProfileSummary {
 #[derive(Clone, PartialEq, Eq)]
 pub struct PortalCandidate {
     pub full_name: String,
-    pub email: String,
+    /// `None` for a candidate who holds no email (ADR 0010 section 1).
+    pub email: Option<String>,
     pub locale: NoticeLocale,
 }
 

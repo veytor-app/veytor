@@ -197,10 +197,18 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 dump.contains(&candidate.canary),
                 "a kept candidate keeps their data"
             );
+            assert!(
+                dump.contains(&candidate.tax_id_digest_hex),
+                "a kept candidate keeps their tax ID digest (the dump shows it as hex)"
+            );
             assert!(world.stored_bytes_contain(&candidate.canary));
             continue;
         }
-        for needle in [candidate.canary.as_str(), phone.as_str()] {
+        for needle in [
+            candidate.canary.as_str(),
+            phone.as_str(),
+            candidate.tax_id_digest_hex.as_str(),
+        ] {
             assert!(!dump.contains(needle), "a table holds an erased canary");
             assert!(!logs.contains(needle), "a log line holds an erased canary");
             assert!(

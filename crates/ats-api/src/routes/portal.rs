@@ -56,8 +56,11 @@ use crate::routes::team::invalid_field;
 pub struct PortalLinkRequest {
     /// The organization's slug, from the portal's address.
     pub organization_slug: String,
-    /// Compared case-insensitively after trimming.
-    pub email: String,
+    /// Compared case-insensitively after trimming. A magic link goes to an email address, so a
+    /// request without one is answered like an address no candidate holds: `202`, nothing sent.
+    /// A candidate without an email signs in with a one-time code to their phone instead.
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 impl fmt::Debug for PortalLinkRequest {
@@ -217,7 +220,8 @@ pub struct PortalNotices {
 #[derive(Clone, Serialize, ToSchema)]
 pub struct PortalCandidateBody {
     pub full_name: String,
-    pub email: String,
+    /// `null` for a candidate who holds no email.
+    pub email: Option<String>,
     pub locale: CandidateLocale,
 }
 
@@ -445,14 +449,20 @@ pub async fn request_portal_link(
     ApiJson(request): ApiJson<PortalLinkRequest>,
 ) -> Result<StatusCode, ApiError> {
     let trace = trace_id(&request_id).to_owned();
-    let email = validate::email(&request.email).map_err(|reason| {
-        ApiError::Validation(vec![invalid_field(
-            "/email",
-            "email",
-            reason,
-            "The email address",
-        )])
-    })?;
+    let email = request
+        .email
+        .as_deref()
+        .map(|email| {
+            validate::email(email).map_err(|reason| {
+                ApiError::Validation(vec![invalid_field(
+                    "/email",
+                    "email",
+                    reason,
+                    "The email address",
+                )])
+            })
+        })
+        .transpose()?;
     let now = state.clock.now();
     // Admission comes before the first pool connection, also for the detached work below, so a
     // burst of link requests cannot take the connections unrelated requests need. The answer to
@@ -472,6 +482,15 @@ pub async fn request_portal_link(
         );
         return Err(ApiError::RateLimited { retry_after });
     }
+    let Some(email) = email else {
+        tracing::info!(
+            event = "portal.link.requested",
+            outcome = "no_email",
+            trace_id = trace,
+            "security event"
+        );
+        return Ok(StatusCode::ACCEPTED);
+    };
     let (Some(sender), Some(origin)) = (state.email.clone(), state.auth.public_origin.clone())
     else {
         tracing::warn!(
@@ -483,13 +502,14 @@ pub async fn request_portal_link(
         return Ok(StatusCode::ACCEPTED);
     };
     let pool = state.pool.clone();
+    let keys = state.digest_keys.clone();
     let slug = request.organization_slug;
     let audit_trace = audit_trace_id(&request_id);
     let admission_gate = state.portal_admission.clone();
     // Everything that depends on the account happens after the response (decision B1).
     state.background.spawn(async move {
         let domain = message_domain(&origin);
-        let stored = links::request(&pool, &slug, &email, now, &domain).await;
+        let stored = links::request(&pool, &keys, &slug, &email, now, &domain).await;
         // Email delivery runs outside the candidate-lock transaction and holds no capacity.
         drop(admission);
         let prepared = match stored {
@@ -627,6 +647,7 @@ pub async fn create_portal_session(
     let _admission = admit_portal_request(&state)?;
     let redeemed = links::redeem(
         &state.pool,
+        &state.digest_keys,
         &token,
         state.clock.as_ref(),
         audit_trace_id(&request_id),
@@ -979,80 +1000,6 @@ pub async fn get_portal_consent_receipt(
     let receipt = consents::receipt(&mut tx, &ctx.principal, id, public_origin(&state)).await?;
     tx.commit().await?;
     Ok(Json(receipt_body(receipt.ok_or(ApiError::NotFound)?)))
-}
-
-/// Sends the privacy notice email of a candidate staff just created (spec §7.3), with the link
-/// stored in the creating transaction, after the response. Writes `portal.link_sent` once the
-/// email is accepted.
-pub(crate) struct PrivacyNoticeEmail {
-    pub organization_id: ats_core::ids::OrganizationId,
-    pub business_unit_id: ats_core::ids::BusinessUnitId,
-    pub candidate_id: ats_core::ids::CandidateId,
-    pub organization_slug: String,
-    pub organization_name: String,
-    pub business_unit_name: String,
-    /// Personal data: never log it.
-    pub to: String,
-    pub locale: ats_core::country_packs::NoticeLocale,
-    pub notice: String,
-    pub link: links::CandidateLink,
-    pub trace_id: String,
-}
-
-pub(crate) fn send_privacy_notice(state: &AppState, email: PrivacyNoticeEmail) {
-    let (Some(sender), Some(origin)) = (state.email.clone(), state.auth.public_origin.clone())
-    else {
-        return;
-    };
-    let pool = state.pool.clone();
-    let now = state.clock.now();
-    state.background.spawn(async move {
-        let url = email
-            .link
-            .token
-            .link(&origin, &open_path(&email.organization_slug));
-        let sent = match emails::build(&PortalEmail {
-            kind: PortalEmailKind::PrivacyNotice,
-            link_id: email.link.link_id,
-            to: &email.to,
-            locale: email.locale,
-            organization_name: &email.organization_name,
-            business_unit_name: &email.business_unit_name,
-            link: &url,
-            expires_at: email.link.expires_at,
-            notice: Some(&email.notice),
-            message_id: &email.link.message_id,
-        }) {
-            Ok(built) => sender.send(built).await.map(|_| ()),
-            Err(err) => Err(err),
-        };
-        let outcome = match sent {
-            Ok(()) => match links::record_sent(
-                &pool,
-                email.organization_id,
-                email.business_unit_id,
-                email.candidate_id,
-                email.link.link_id,
-                LinkReason::PrivacyNotice,
-                now,
-                TraceId::parse(&email.trace_id),
-            )
-            .await
-            {
-                Ok(()) => "sent",
-                Err(_) => "sent_not_recorded",
-            },
-            Err(err) => err.kind(),
-        };
-        tracing::info!(
-            event = "candidate.privacy_notice",
-            outcome,
-            organization_id = %email.organization_id,
-            candidate_id = %email.candidate_id,
-            trace_id = email.trace_id,
-            "privacy notice email"
-        );
-    });
 }
 
 #[cfg(test)]

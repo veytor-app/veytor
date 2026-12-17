@@ -21,6 +21,7 @@ use crate::ai::{Clock, clock};
 use crate::auth::link_token::LinkToken;
 use crate::auth::sessions::SessionToken;
 use crate::auth::validate::{normalize_email, normalize_slug};
+use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::country_packs::NoticeLocale;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalLinkId, PortalSessionId};
@@ -140,6 +141,7 @@ fn new_link(now: Timestamp, message_domain: &str) -> (LinkToken, NewLink) {
 /// per matching candidate. See [`LinkRequest`].
 pub async fn request(
     pool: &PgPool,
+    keys: &DigestKeys,
     slug: &str,
     email: &str,
     now: Timestamp,
@@ -166,12 +168,18 @@ pub async fn request(
     let mut prepared = Vec::with_capacity(candidates.len());
     for recipient in candidates {
         let (token, link) = new_link(now, message_domain);
+        let digest = keys.proof_key_digest(
+            recipient.organization_id,
+            ProofKind::Email,
+            &recipient.email,
+        );
         let inserted = repo::portal::insert_link(
             &mut tx,
             recipient.business_unit_id,
             recipient.candidate_id,
             &link,
-            Some(&recipient.email),
+            &recipient.email,
+            &digest,
         )
         .await?;
         if !inserted {
@@ -200,18 +208,61 @@ pub struct CandidateLink {
 
 /// Stores a link for one candidate of `unit` in the caller's transaction, such as the one that
 /// creates the candidate, so the privacy notice email sent after the commit carries a link that
-/// works.
+/// works. `email` is the address the link is sent to, which the candidate must still hold. A
+/// candidate with no email gets no link: `Ok(None)`, because a magic link goes by email only and
+/// the privacy path of a candidate without one is the phone code (ADR 0010 section 5).
 pub async fn create_for_candidate(
     tx: &mut TenantTx,
+    keys: &DigestKeys,
     unit: BusinessUnitId,
     candidate: CandidateId,
+    email: Option<&str>,
     now: Timestamp,
     message_domain: &str,
-) -> Result<CandidateLink, DbError> {
+) -> Result<Option<CandidateLink>, DbError> {
+    let Some(email) = email else {
+        return Ok(None);
+    };
     let (token, link) = new_link(now, message_domain);
-    if !repo::portal::insert_link(tx, unit, candidate, &link, None).await? {
+    insert_candidate_link(tx, keys, unit, candidate, email, token, link)
+        .await
+        .map(Some)
+}
+
+/// Stores the link for a candidate notice with the attempt's stable Message-ID.
+pub(crate) async fn create_notice_link(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: &str,
+    now: Timestamp,
+    message_id: String,
+) -> Result<CandidateLink, DbError> {
+    let token = LinkToken::generate();
+    let link = NewLink {
+        id: PortalLinkId::new(),
+        token_sha256: token.hash(),
+        message_id,
+        created_at: now,
+        expires_at: clock::add(now, LINK_VALIDITY),
+    };
+    insert_candidate_link(tx, keys, unit, candidate, email, token, link).await
+}
+
+async fn insert_candidate_link(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: &str,
+    token: LinkToken,
+    link: NewLink,
+) -> Result<CandidateLink, DbError> {
+    let digest = keys.proof_key_digest(tx.organization_id(), ProofKind::Email, email);
+    if !repo::portal::insert_link(tx, unit, candidate, &link, email, &digest).await? {
         return Err(DbError::Query(
-            "the candidate has no portal email address".into(),
+            "the candidate does not hold the link's email address".into(),
         ));
     }
     Ok(CandidateLink {
@@ -255,7 +306,7 @@ pub struct Redeemed {
 
 const LOCK_CANDIDATE: &str = "\
 SELECT c.organization_id, c.business_unit_id, c.id AS candidate_id, c.anonymized_at IS NOT NULL AS anonymized,
-       sha256(convert_to(c.email, 'UTF8')) AS email_sha256
+       c.email, c.phone
 FROM portal_links l
 JOIN candidates c ON c.organization_id = l.organization_id
     AND c.business_unit_id = l.business_unit_id AND c.id = l.candidate_id
@@ -264,7 +315,7 @@ WHERE l.token_sha256 = $1
 FOR SHARE OF c";
 
 const LOCK_LINK: &str = "\
-SELECT id, message_id, email_sha256 FROM portal_links
+SELECT id, message_id, proof_kind, proof_key_digest FROM portal_links
 WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND token_sha256 = $4
   AND used_at IS NULL
 FOR UPDATE";
@@ -277,10 +328,27 @@ WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND i
 const OPEN_SESSION: &str = "\
 INSERT INTO portal_sessions (
     id, organization_id, business_unit_id, candidate_id, token_sha256, evidence_message_id,
-    created_at, last_seen_at, idle_expires_at, absolute_expires_at, email_sha256
+    created_at, last_seen_at, idle_expires_at, absolute_expires_at, proof_kind, proof_key_digest
 ) VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
     to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-    to_timestamp($9::float8 / 1000000), $10)";
+    to_timestamp($9::float8 / 1000000), $10, $11)";
+
+/// Whether the link still proves a key the candidate holds: the link's `proof_kind` and
+/// `proof_key_digest` against the candidate row's current key of that kind.
+fn binding_holds(
+    keys: &DigestKeys,
+    organization_id: OrganizationId,
+    candidate: &sqlx::postgres::PgRow,
+    link: &sqlx::postgres::PgRow,
+) -> Result<bool, DbError> {
+    let kind: String = link.try_get("proof_kind")?;
+    let stored: Vec<u8> = link.try_get("proof_key_digest")?;
+    let Some(kind) = ProofKind::parse(&kind) else {
+        return Ok(false);
+    };
+    let current: Option<String> = candidate.try_get(kind.as_str())?;
+    Ok(keys.proves_current_key(organization_id, kind, current.as_deref(), &stored))
+}
 
 /// The expiries of a portal session opened at `created_at` and last used at `now`.
 pub(crate) fn expiries(created_at: Timestamp, now: Timestamp) -> (Timestamp, Timestamp) {
@@ -292,6 +360,7 @@ pub(crate) fn expiries(created_at: Timestamp, now: Timestamp) -> (Timestamp, Tim
 /// System scope: redeems the link of `token` and opens a portal session for its candidate.
 pub async fn redeem(
     pool: &PgPool,
+    keys: &DigestKeys,
     token: &LinkToken,
     clock: &dyn Clock,
     trace_id: Option<TraceId>,
@@ -319,7 +388,6 @@ pub async fn redeem(
     let business_unit_id = BusinessUnitId::from_uuid(candidate.try_get("business_unit_id")?);
     let candidate_id = CandidateId::from_uuid(candidate.try_get("candidate_id")?);
     let anonymized: bool = candidate.try_get("anonymized")?;
-    let current_email_sha256: Option<Vec<u8>> = candidate.try_get("email_sha256")?;
 
     // Start a fresh statement after the candidate lock. A correction or erasure that held the
     // lock may have deleted the link while we waited.
@@ -336,8 +404,9 @@ pub async fn redeem(
     let now = clock.now();
     let link_id = PortalLinkId::from_uuid(link.try_get("id")?);
     let message_id: String = link.try_get("message_id")?;
-    let email_sha256: Vec<u8> = link.try_get("email_sha256")?;
-    if !anonymized && current_email_sha256.as_deref() != Some(&email_sha256[..]) {
+    let proof_kind: String = link.try_get("proof_kind")?;
+    let proof_key_digest: Vec<u8> = link.try_get("proof_key_digest")?;
+    if !anonymized && !binding_holds(keys, organization_id, &candidate, &link)? {
         return Err(RedeemError::InvalidToken);
     }
     let used = sqlx::query(USE)
@@ -369,7 +438,8 @@ pub async fn redeem(
         .bind(micros(now))
         .bind(micros(idle))
         .bind(micros(absolute))
-        .bind(&email_sha256)
+        .bind(&proof_kind)
+        .bind(&proof_key_digest)
         .execute(tx.conn())
         .await?;
     repo::audit_logs::insert(
@@ -392,6 +462,7 @@ pub async fn redeem(
     Ok(Redeemed {
         principal: PortalPrincipal {
             scope: TenantScope::new(organization_id),
+            keys: keys.clone(),
             session_id,
             business_unit_id,
             candidate_id,
