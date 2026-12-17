@@ -1,4 +1,5 @@
 import { expect, test } from "./support/app-test";
+import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -9,7 +10,7 @@ test("staff create candidates without email, resolve a key conflict, and record 
 }, testInfo) => {
   test.setTimeout(120_000);
   const suffix = randomUUID().slice(0, 8);
-  const phone = `+1202${Number.parseInt(suffix, 16).toString().padStart(10, "0").slice(-7)}`;
+  const phone = "+12025550123";
   const linkedin = `https://www.linkedin.com/in/candidate-${suffix}`;
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
   const unitId = await owner.createUnit(`Identity Candidates ${suffix}`);
@@ -33,7 +34,23 @@ test("staff create candidates without email, resolve a key conflict, and record 
     return new URL(page.url()).pathname.split("/").at(-1);
   };
 
+  const capture = async (name: string, target: string) => {
+    const desktop = page.viewportSize();
+    await animationsFinished(page);
+    await expectLocalizedStrings(page, app.locale);
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByTestId(target)).toBeVisible();
+      const noPageOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      expect(noPageOverflow, `${name} fits ${width}px`).toBe(true);
+      expect(await findContrastFailures(page), `${name} contrast at ${width}px`).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage: true });
+    }
+    if (desktop) await page.setViewportSize(desktop);
+  };
+
   await openCreate("Phone Candidate");
+  await capture("add-candidate", "candidate-create-dialog");
   const writes: string[] = [];
   page.on("request", (request) => {
     if (request.url() === createUrl && request.method() === "POST") writes.push(request.url());
@@ -68,21 +85,15 @@ test("staff create candidates without email, resolve a key conflict, and record 
   await expect(page.getByTestId("candidate-linkedin_url")).toHaveText(linkedin);
   await expect(page.getByTestId("candidate-notice-reason")).toHaveText(app.t("candidates.notice.reasons.no_address"));
   await expect(page.getByTestId("candidate-no-consent-channel")).toBeVisible();
-  const desktop = page.viewportSize();
-  for (const width of [1440, 1024, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(page.getByTestId("candidate-notice-record")).toBeVisible();
-    const noPageOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-    expect(noPageOverflow, `candidate detail fits ${width}px`).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`undelivered-notice-${width}.png`), fullPage: true });
-  }
-  if (desktop) await page.setViewportSize(desktop);
+  await capture("undelivered-notice", "candidate-notice-record");
   await page.getByTestId("candidate-notice-record").click();
+  await capture("record-notice", "candidate-notice-dialog");
   await page.getByTestId("field-candidate-notice-method").click();
   await page.getByTestId("candidate-notice-method-in_person").click();
   await page.getByTestId("candidate-notice-submit").click();
   await expect(page.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
   await expect(page.getByTestId("candidate-notice-method")).toHaveText(app.t("candidates.notice.methods.in_person"));
+  await expect(page.getByTestId("candidate-notice-date")).toBeVisible();
 
   await openCreate("Tax ID Candidate");
   await page.getByTestId("field-candidate-tax-id").fill("529.982.247-25");
@@ -110,5 +121,6 @@ test("staff create candidates without email, resolve a key conflict, and record 
   await expect(page.getByTestId("candidate-email")).toHaveCount(0);
   await expect(page.getByTestId("candidate-phone")).toHaveText(phone);
   expect(app.monitor.consoleErrors).toEqual([]);
+  expect(app.monitor.pageErrors).toEqual([]);
   app.monitor.expectNoErrorResponses();
 });
