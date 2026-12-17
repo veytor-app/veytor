@@ -106,10 +106,11 @@ function CandidateForm({
     locale: candidate?.locale ?? CANDIDATE_LOCALES.find((locale) => locale === i18n.language) ?? "en-US",
   }));
   const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
+  const removingTaxId = form.watch("remove_tax_id");
   const mutation = useMutation({
     mutationFn: async (values: CandidateValues) => {
       const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
-      const taxId = taxKind && values.tax_id ? { kind: taxKind, value: values.tax_id } : null;
+      const taxId = taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
       if (!candidate) {
         return createCandidate(queryClient, unit.id, {
           full_name: values.full_name,
@@ -121,7 +122,7 @@ function CandidateForm({
           locale: values.locale,
         });
       }
-      await updateCandidate(queryClient, candidate, {
+      const changes = {
         ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
         ...(values.email !== defaults.email ? { email: values.email || null } : {}),
         ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
@@ -129,7 +130,8 @@ function CandidateForm({
         ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
         ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
         ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
-      });
+      };
+      if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
     },
     onSuccess: (created) => {
       onClose();
@@ -159,7 +161,7 @@ function CandidateForm({
       !values.email &&
       !values.phone &&
       !values.linkedin_url &&
-      !values.tax_id &&
+      (!values.tax_id || values.remove_tax_id) &&
       !(candidate?.tax_id?.on_file && !values.remove_tax_id)
     ) {
       form.setError("root.identity", { message: IDENTITY_REQUIRED });
@@ -251,6 +253,7 @@ function CandidateForm({
                       {...control}
                       type={type}
                       autoComplete="off"
+                      disabled={name === "tax_id" && removingTaxId}
                       data-testid={`field-candidate-${testId}`}
                       {...form.register(name)}
                     />
