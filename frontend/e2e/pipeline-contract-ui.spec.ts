@@ -151,3 +151,47 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
   await mouseDrag(page, lastCard.getByTestId(/^drag-/), screening);
   await expect(screening.getByText("Candidate 2000", { exact: true })).toBeVisible();
 });
+
+scenario("rolls back a stale bulk move and names only the conflicting application", async ({ page, context }) => {
+  const responseGate = Promise.withResolvers<void>();
+  const bulkSent = Promise.withResolvers<void>();
+  const fetch = pipelineFixture(2);
+  const intercepted: typeof fetch = async (request) => {
+    if (new URL(request.url).pathname.endsWith(`/jobs/${ids.job}/applications/move-stage`)) {
+      bulkSent.resolve();
+      await responseGate.promise;
+    }
+    return fetch(request);
+  };
+  const peer = await context.newPage();
+  try {
+    await openFixture(page, intercepted);
+    await openFixture(peer, fetch);
+    const applied = page.getByTestId(`pipeline-column-${ids.applied}`);
+    const rejected = page.getByTestId(`pipeline-column-${ids.rejected}`);
+    const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
+    await peer.getByTestId(`pipeline-move-${ids.application}`).click();
+    await peer.getByTestId(`pipeline-move-${ids.application}-${ids.screening}`).click();
+    await expect(peer.getByTestId(`pipeline-column-${ids.screening}`).getByText("Example Candidate")).toBeVisible();
+    await expect(peer.getByTestId(`drag-${ids.application}`)).not.toHaveAttribute("aria-disabled", "true");
+
+    const selections = applied.getByTestId(/^pipeline-select-/);
+    await selections.first().click();
+    await selections.nth(1).click();
+    await page.getByTestId("pipeline-bulk-move").click();
+    await page.getByTestId(`pipeline-bulk-to-${ids.rejected}`).click();
+    await bulkSent.promise;
+    await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(2);
+    await expect(applied.getByTestId(/^pipeline-card-/)).toHaveCount(0);
+    responseGate.resolve();
+    const warning = page.getByTestId("pipeline-move-error");
+    await expect(warning).toContainText("Example Candidate");
+    await expect(warning).not.toContainText("Candidate 2");
+    await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(0);
+    await expect(screening.getByText("Example Candidate")).toBeVisible();
+    await expect(applied.getByText("Candidate 2")).toBeVisible();
+  } finally {
+    responseGate.resolve();
+    await peer.close();
+  }
+});
