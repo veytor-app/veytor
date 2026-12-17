@@ -49,24 +49,38 @@ SET privacy_notice_status = $4, privacy_notice_outcome = $5,
     privacy_notice_attempt_id = $11, privacy_notice_attempt_digest = $12,
     privacy_notice_claim_id = $13,
     privacy_notice_claimed_at = to_timestamp($14::float8 / 1000000),
-    privacy_notice_attempt_origin = $15, privacy_notice_legacy_redelivery = $16
+    privacy_notice_attempt_origin = $15, privacy_notice_legacy_redelivery = $16,
+    privacy_notice_last_rejected_at_micros = CASE
+        WHEN privacy_notice_attempt_id IS DISTINCT FROM $11 THEN NULL
+        ELSE privacy_notice_last_rejected_at_micros
+    END
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND anonymized_at IS NULL";
 
-/// The candidates of the organization whose notice is still `pending`, oldest due date first: the
-/// sweep's work. Read without a lock; the sweep locks each candidate before it acts.
+/// Unclaimed pending attempts, with never-rejected notices first. The cutoff freezes
+/// sweep eligibility against retries that finish during this run.
 const PENDING: &str = "\
 SELECT business_unit_id, id, privacy_notice_attempt_id,
+       COALESCE(privacy_notice_last_rejected_at_micros, 0) AS last_rejection,
        (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS due_at_micros
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND anonymized_at IS NULL
   AND privacy_notice_status = 'pending' AND privacy_notice_claim_id IS NULL
   AND (privacy_notice_attempt_origin = ANY($3) OR ($4 AND privacy_notice_legacy_redelivery))
-  AND ($6::uuid IS NULL
-       OR (COALESCE(privacy_notice_due_at, 'infinity'), id)
-          > (COALESCE(to_timestamp($5::float8 / 1000000), 'infinity'), $6))
-ORDER BY privacy_notice_due_at ASC NULLS LAST, id
+  AND COALESCE(privacy_notice_last_rejected_at_micros, 0) < $5
+  AND ($8::uuid IS NULL
+       OR (COALESCE(privacy_notice_last_rejected_at_micros, 0),
+           COALESCE(privacy_notice_due_at, 'infinity'), id)
+          > ($6, COALESCE(to_timestamp($7::float8 / 1000000), 'infinity'), $8))
+ORDER BY COALESCE(privacy_notice_last_rejected_at_micros, 0),
+         COALESCE(privacy_notice_due_at, 'infinity'), id
 LIMIT $2";
+
+const RELEASE_REJECTED: &str = "\
+UPDATE candidates
+SET privacy_notice_claim_id = NULL, privacy_notice_claimed_at = NULL,
+    privacy_notice_last_rejected_at_micros = (extract(epoch FROM clock_timestamp()) * 1000000)::bigint
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 /// Whether the migration left a notice owed without a bound attempt.
 const LEGACY_RECOVERY_NEEDED: &str = "\
@@ -88,7 +102,14 @@ ORDER BY id
 LIMIT $3";
 
 /// The queries of this module, for the REL-01 test.
-pub const UNIT_QUERIES: [&str; 5] = [GET, PUT, PENDING, STALE_CLAIMS, LEGACY_RECOVERY_NEEDED];
+pub const UNIT_QUERIES: [&str; 6] = [
+    GET,
+    PUT,
+    PENDING,
+    STALE_CLAIMS,
+    LEGACY_RECOVERY_NEEDED,
+    RELEASE_REJECTED,
+];
 
 fn read(row: &PgRow) -> Result<NoticeState, DbError> {
     let status: Option<String> = row.try_get("privacy_notice_status")?;
@@ -198,6 +219,31 @@ pub async fn put(
     Ok(done == 1)
 }
 
+/// Moves a definitively rejected attempt behind untried notices and releases its claim.
+pub(crate) async fn release_rejected(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    record_query(RELEASE_REJECTED);
+    sqlx::query(&tenant_sql(RELEASE_REJECTED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Uses the same clock as rejection settlement, independent of the dispatcher's clock.
+pub(crate) async fn sweep_cutoff(tx: &mut TenantTx) -> Result<i64, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+            .fetch_one(tx.conn())
+            .await?,
+    )
+}
+
 /// A candidate the sweep looks at: its unit and ID, and the attempt it holds, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingNotice {
@@ -205,6 +251,7 @@ pub struct PendingNotice {
     pub candidate: CandidateId,
     pub attempt: Option<Uuid>,
     due_at_micros: Option<i64>,
+    last_rejection: i64,
 }
 
 /// Up to `limit` pending, unclaimed notices of the transaction's organization whose origin
@@ -215,6 +262,7 @@ pub async fn pending(
     limit: i64,
     origins: &[&str],
     recover_legacy: bool,
+    cutoff: i64,
     after: Option<PendingNotice>,
 ) -> Result<Vec<PendingNotice>, DbError> {
     record_query(PENDING);
@@ -223,6 +271,8 @@ pub async fn pending(
         .bind(limit)
         .bind(origins)
         .bind(recover_legacy)
+        .bind(cutoff)
+        .bind(after.map(|row| row.last_rejection))
         .bind(after.and_then(|row| row.due_at_micros))
         .bind(after.map(|row| row.candidate.as_uuid()))
         .fetch_all(tx.conn())
@@ -234,6 +284,7 @@ pub async fn pending(
                 candidate: CandidateId::from_uuid(row.try_get("id")?),
                 attempt: row.try_get("privacy_notice_attempt_id")?,
                 due_at_micros: row.try_get("due_at_micros")?,
+                last_rejection: row.try_get("last_rejection")?,
             })
         })
         .collect()

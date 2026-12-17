@@ -64,6 +64,7 @@ SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL, tax_id_dig
     privacy_notice_attempt_id = NULL, privacy_notice_attempt_digest = NULL,
     privacy_notice_attempt_origin = NULL, privacy_notice_legacy_redelivery = false,
     privacy_notice_claim_id = NULL, privacy_notice_claimed_at = NULL,
+    privacy_notice_last_rejected_at_micros = NULL,
     anonymized_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
     sqlx::query(&tenant_sql(ANONYMIZE))

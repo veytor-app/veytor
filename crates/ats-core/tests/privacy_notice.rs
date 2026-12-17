@@ -112,6 +112,15 @@ async fn create(
     email: Option<&str>,
     phone: Option<&str>,
 ) -> (CandidateId, Option<Uuid>) {
+    create_at(w, email, phone, start()).await
+}
+
+async fn create_at(
+    w: &World,
+    email: Option<&str>,
+    phone: Option<&str>,
+    now: Timestamp,
+) -> (CandidateId, Option<Uuid>) {
     let valid = candidate(w, email, phone);
     let mut tx = testing::tenant_tx(&w.pool, w.org).await;
     let created = repo::candidates::create(
@@ -120,8 +129,8 @@ async fn create(
         CandidateId::new(),
         &valid,
         CreatedBy::User(w.user),
-        start(),
-        start(),
+        now,
+        now,
     )
     .await
     .unwrap();
@@ -134,7 +143,7 @@ async fn create(
         valid.phone.is_some(),
         Some(ORIGIN),
         &audit_context(),
-        start(),
+        now,
     )
     .await
     .unwrap();
@@ -382,50 +391,208 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
 }
 
 #[tokio::test]
-async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+async fn a_sweep_interrupted_by_a_worker_deadline_does_not_restart_at_rejected_notices() {
+    struct InterruptedSender(Notify);
+    impl EmailSender for InterruptedSender {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                if email.to()[0].address() == "first@example.com" {
+                    return Err(EmailError::Rejected { permanent: false });
+                }
+                self.0.notify_one();
+                std::future::pending().await
+            })
+        }
+    }
+
+    let w = world().await;
+    let (first, _) = create_at(&w, Some("first@example.com"), None, w.clock.now_for_tests()).await;
+    w.clock.advance(Duration::from_secs(1));
+    let (interrupted, _) = create_at(
+        &w,
+        Some("interrupted@example.com"),
+        None,
+        w.clock.now_for_tests(),
+    )
+    .await;
+    w.clock.advance(Duration::from_secs(1));
+    let (later, _) = create_at(&w, Some("later@example.com"), None, w.clock.now_for_tests()).await;
+    let sender = Arc::new(InterruptedSender(Notify::new()));
+    let dispatcher = dispatcher(&w, sender.clone());
+    let run = tokio::spawn({
+        let dispatcher = dispatcher.clone();
+        let org = w.org;
+        async move { notice::sweep(&dispatcher, org).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), sender.0.notified())
+        .await
+        .unwrap();
+    run.abort(); // Underway cancels the in-flight future at its deadline.
+    assert!(run.await.unwrap_err().is_cancelled());
+    let rejected = state(&w, first).await;
+    assert!(rejected.claim.is_none());
+    assert!(state(&w, interrupted).await.claim.is_some());
+
+    let recording = Arc::new(RecordingEmailSender::default());
+    let mut resumed = dispatcher;
+    resumed.sender = recording.clone();
+    let report = notice::sweep(&resumed, w.org).await.unwrap();
+    assert_eq!(report.sent, 2);
+    assert_eq!(
+        recipients(&recording),
+        ["later@example.com", "first@example.com"]
+    );
+    let delivered = state(&w, first).await;
+    assert_eq!(delivered.due_at, rejected.due_at);
+    assert_eq!(
+        recording.sent()[1].email.idempotency_key().as_str(),
+        format!("privacy_notice.{}", rejected.attempt.unwrap().id),
+    );
+    assert_eq!(state(&w, later).await.status, Some(NoticeStatus::Sent));
+}
+
+#[tokio::test]
+async fn an_smtp_failure_before_the_body_retries_the_same_attempt() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        let mut socket = BufReader::new(socket);
+        let socket = smtp_to_data(socket).await;
+        drop(socket); // The relay did not approve DATA or receive any body.
+
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut stalled = smtp_to_data(socket).await;
+        let mut line = String::new();
+        assert_eq!(stalled.read_line(&mut line).await.unwrap(), 0);
+
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = smtp_to_data(socket).await;
         socket
             .get_mut()
-            .write_all(b"220 local ESMTP\r\n")
+            .write_all(b"354 Enter mail\r\n")
             .await
             .unwrap();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-            if line == "DATA\r\n" {
-                socket
-                    .get_mut()
-                    .write_all(b"354 Enter mail\r\n")
-                    .await
-                    .unwrap();
-                break;
-            }
-            assert!(
-                line.starts_with("EHLO ")
-                    || line.starts_with("MAIL FROM:")
-                    || line.starts_with("RCPT TO:")
-            );
-            socket.get_mut().write_all(b"250 OK\r\n").await.unwrap();
-        }
-        // Accept the full message, then close before sending its final SMTP reply.
-        let mut accepted = String::new();
-        loop {
-            line.clear();
-            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-            if line == ".\r\n" {
-                break;
-            }
-            accepted.push_str(&line);
+        let accepted = smtp_body(&mut socket).await;
+        socket
+            .get_mut()
+            .write_all(b"250 Accepted\r\n")
+            .await
+            .unwrap();
+        // Withhold the QUIT reply. Acceptance must settle before the connection closes.
+        let mut rest = String::new();
+        while socket.read_line(&mut rest).await.unwrap() != 0 {
+            rest.clear();
         }
         accepted
+    });
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let sender = SmtpSender::new(
+        &SmtpSettings {
+            host: "127.0.0.1".to_owned(),
+            port,
+            tls: SmtpTls::None,
+            credentials: None,
+            timeout: Duration::from_secs(2),
+        },
+        Mailbox::new("notices@example.com").unwrap(),
+    )
+    .unwrap();
+    let d = dispatcher(&w, Arc::new(sender));
+    let before = state(&w, id).await;
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Retry
+    );
+    let pending = state(&w, id).await;
+    assert_eq!(pending.status, Some(NoticeStatus::Pending));
+    assert_eq!(pending.attempt, before.attempt);
+    assert_eq!(pending.due_at, before.due_at);
+    assert!(pending.claim.is_none());
+
+    assert_eq!(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            d.dispatch(w.org, w.unit, id, attempt, None)
+        )
+        .await
+        .expect("the SMTP exchange is bounded after connecting")
+        .unwrap(),
+        Dispatched::Retry,
+    );
+    assert_eq!(state(&w, id).await, pending);
+    let report = tokio::time::timeout(Duration::from_secs(5), notice::sweep(&d, w.org))
+        .await
+        .expect("the sweep did not wait for QUIT")
+        .unwrap();
+    assert_eq!(report.sent, 1);
+    let accepted = server.await.unwrap();
+    let attempt_id = attempt.unwrap();
+    assert!(accepted.contains(&format!("Message-ID: <{}@", attempt_id.simple())));
+    assert!(accepted.contains(&format!("privacy_notice.{attempt_id}")));
+    assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
+}
+
+async fn smtp_to_data(
+    socket: tokio::net::TcpStream,
+) -> tokio::io::BufReader<tokio::net::TcpStream> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut socket = BufReader::new(socket);
+    socket
+        .get_mut()
+        .write_all(b"220 local ESMTP\r\n")
+        .await
+        .unwrap();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+        if line == "DATA\r\n" {
+            return socket;
+        }
+        assert!(
+            line.starts_with("EHLO ")
+                || line.starts_with("MAIL FROM:")
+                || line.starts_with("RCPT TO:")
+        );
+        socket.get_mut().write_all(b"250 OK\r\n").await.unwrap();
+    }
+}
+
+async fn smtp_body(socket: &mut tokio::io::BufReader<tokio::net::TcpStream>) -> String {
+    use tokio::io::AsyncBufReadExt;
+    let mut message = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+        if line == ".\r\n" {
+            return message;
+        }
+        message.push_str(&line);
+    }
+}
+
+#[tokio::test]
+async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = smtp_to_data(socket).await;
+        socket
+            .get_mut()
+            .write_all(b"354 Enter mail\r\n")
+            .await
+            .unwrap();
+        // Accept the full message, then close before sending its final SMTP reply.
+        smtp_body(&mut socket).await
     });
     let w = world().await;
     let (id, attempt) = create(&w, Some("ana@example.com"), None).await;

@@ -31,6 +31,7 @@ use ats_core::privacy::audit::{
     Subject, TraceId, Undelivered,
 };
 use ats_core::privacy::consents::{self, ConsentState};
+use ats_core::privacy::key_notices;
 use ats_core::privacy::notice::{self, AuditContext as NoticeAudit, NoticeStatus, PublicNotice};
 use ats_core::repo;
 use ats_core::repo::candidates::{Candidate, CreatedBy, KeyHolder, WriteError};
@@ -335,9 +336,10 @@ pub struct ListCandidatesQuery {
 fn validate(
     state: &AppState,
     scope: &BusinessUnitScope,
+    controller_country: &str,
     draft: CandidateDraft,
 ) -> Result<ValidCandidate, ApiError> {
-    let unit_country = CountryCode::parse(&scope.business_unit.country_code)
+    let unit_country = CountryCode::parse(controller_country)
         .ok_or_else(|| ApiError::internal("a business unit holds an unknown country code"))?;
     candidates::validate(
         draft,
@@ -534,7 +536,7 @@ async fn prepare_key_notices(
     before: &ValidCandidate,
     after: &ValidCandidate,
     request_id: &Option<Extension<RequestId>>,
-) -> Result<Vec<(ContactKey, OutboundEmail)>, ApiError> {
+) -> Result<Vec<(Uuid, OutboundEmail)>, ApiError> {
     let targets = [
         (
             ContactKey::Email,
@@ -568,11 +570,20 @@ async fn prepare_key_notices(
             let message =
                 notice::key_change_email(key, to, after.locale, origin, &org.slug, &org.name);
             if let Ok(message) = message {
-                messages.push((key, message));
+                let id = key_notices::prepare(
+                    tx,
+                    scope.business_unit.id,
+                    candidate,
+                    key,
+                    &notice_audit(scope, request_id),
+                    state.clock.now(),
+                )
+                .await?;
+                messages.push((id, message));
                 continue;
             }
         }
-        let reason = if address.is_some() || (key == ContactKey::Email && after.phone.is_some()) {
+        let reason = if address.is_some() || after.phone.is_some() {
             Undelivered::ChannelUnavailable
         } else {
             Undelivered::NoAddress
@@ -594,38 +605,28 @@ async fn prepare_key_notices(
 /// in memory for this send and never stored in the job queue or the audit log.
 fn send_key_notices(
     state: &AppState,
-    scope: &BusinessUnitScope,
-    candidate: CandidateId,
-    messages: Vec<(ContactKey, OutboundEmail)>,
-    request_id: &Option<Extension<RequestId>>,
+    organization: ats_core::ids::OrganizationId,
+    messages: Vec<(Uuid, OutboundEmail)>,
 ) {
     let Some(sender) = state.email.clone().filter(|_| !messages.is_empty()) else {
         return;
     };
     let clock = state.clock.clone();
-    let auth = scope.ctx.clone();
-    let unit = scope.business_unit.id;
-    let context = notice_audit(scope, request_id);
+    let pool = state.pool.clone();
     state.background.spawn(async move {
-        for (key, message) in messages {
-            let event = match sender.send(message).await {
-                Ok(_) => AuditEvent::KeyNoticeSent {
-                    key,
-                    channel: "email",
-                },
-                Err(_) => AuditEvent::KeyNoticeUndelivered {
-                    key,
-                    reason: Undelivered::ChannelUnavailable,
-                },
-            };
-            let result = async {
-                let mut tx = auth.tenant_tx().await?;
-                notice::audit(&mut tx, unit, candidate, &context, event, clock.now()).await?;
-                tx.commit().await.map_err(ApiError::from)
-            }
-            .await;
-            if result.is_err() {
-                tracing::warn!(%candidate, "could not record the key change notice outcome");
+        for (id, message) in messages {
+            if key_notices::send(
+                &pool,
+                organization,
+                clock.as_ref(),
+                sender.as_ref(),
+                id,
+                message,
+            )
+            .await
+            .is_err()
+            {
+                tracing::warn!("key change notice outcome awaits audit recovery");
             }
         }
     });
@@ -822,7 +823,7 @@ fn body(
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_candidate(
@@ -834,22 +835,6 @@ pub async fn create_candidate(
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::CandidatesManage)?;
-    let valid = validate(
-        &state,
-        &scope,
-        CandidateDraft {
-            full_name: request.full_name,
-            email: request.email,
-            phone: request.phone,
-            phone_country_code: request.phone_country_code,
-            tax_id: request.tax_id.map(TaxIdInput::from),
-            linkedin_url: request.linkedin_url,
-            country_code: request.country_code,
-            locale: request
-                .locale
-                .map(|locale| NoticeLocale::from(locale).as_str().to_owned()),
-        },
-    )?;
     let now = state.clock.now();
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
@@ -863,6 +848,23 @@ pub async fn create_candidate(
             .await
             .map_err(write_error)?
             .ok_or(ApiError::NotFound)?;
+    let valid = validate(
+        &state,
+        &scope,
+        &unit_country,
+        CandidateDraft {
+            full_name: request.full_name,
+            email: request.email,
+            phone: request.phone,
+            phone_country_code: request.phone_country_code,
+            tax_id: request.tax_id.map(TaxIdInput::from),
+            linkedin_url: request.linkedin_url,
+            country_code: request.country_code,
+            locale: request
+                .locale
+                .map(|locale| NoticeLocale::from(locale).as_str().to_owned()),
+        },
+    )?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     // The number lock is the last lock of the transaction (ADR 0010 section 5).
     repo::number_locks::lock(
@@ -946,7 +948,7 @@ pub async fn create_candidate(
         .ok_or(ApiError::NotFound)?;
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::info!(
         candidate_id = %candidate.id,
         business_unit_id = %scope.business_unit.id,
@@ -1100,6 +1102,7 @@ pub struct RecordPrivacyNotice {
         (status = 409, description = "The candidate already received the notice or is not owed one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "The candidate was anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid date or delivery method.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn record_privacy_notice(
@@ -1111,13 +1114,20 @@ pub async fn record_privacy_notice(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.tenant_write_committed().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let write_error = |error| database_error(error, state.lock_timeout);
+    if let Err(denied) = scope.ctx.require_in(unit, UnitPermission::CandidatesManage) {
+        // Keep the unit-scoped 404 for a missing candidate. This read takes no row lock.
+        repo::candidates::get(&mut tx, unit, id)
+            .await
+            .map_err(write_error)?
+            .ok_or(ApiError::NotFound)?;
+        return Err(denied.into());
+    }
     let mut candidate = repo::candidates::get_for_update(&mut tx, unit, id)
-        .await?
+        .await
+        .map_err(write_error)?
         .ok_or(ApiError::NotFound)?;
-    scope
-        .ctx
-        .require_in(unit, UnitPermission::CandidatesManage)?;
     if candidate.is_anonymized() {
         return Err(ApiError::CandidateAnonymized);
     }
@@ -1160,7 +1170,7 @@ pub async fn record_privacy_notice(
         notice::RecordError::NotOwed => ApiError::Conflict {
             detail: "The candidate is not owed a privacy notice.",
         },
-        notice::RecordError::Database(error) => error.into(),
+        notice::RecordError::Database(error) => write_error(error),
     })?;
     candidate.privacy_notice = Some(PublicNotice {
         status: NoticeStatus::Recorded,
@@ -1170,7 +1180,7 @@ pub async fn record_privacy_notice(
     });
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body(
         &scope,
         &state,
@@ -1203,7 +1213,7 @@ pub async fn record_privacy_notice(
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed, with the codes of `createCandidate`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_candidate(
@@ -1228,9 +1238,18 @@ pub async fn update_candidate(
     let Some(stored) = current.fields() else {
         return Err(ApiError::CandidateAnonymized);
     };
+    // The unit's country and retention setting as of now, read without a lock: a change of either that
+    // locked this candidate first has committed by the time `get_for_update` returns, so this
+    // reads the new country; one that comes later waits for this row and recomputes it after
+    // this commit. Locking the unit here would deadlock with that change, which holds the unit
+    // row and then waits for candidate rows.
+    let controller = repo::business_units::get(&mut tx, unit)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let valid = validate(
         &state,
         &scope,
+        &controller.country_code,
         CandidateDraft {
             full_name: request.full_name.unwrap_or(stored.full_name.clone()),
             email: request.email.unwrap_or(stored.email.clone()),
@@ -1263,14 +1282,6 @@ pub async fn update_candidate(
         let consents = summary_of(&summaries, current.id);
         return Ok(Json(body(&scope, &state, current, consents)));
     }
-    // The unit's country and retention setting as of now, read without a lock: a change of either that
-    // locked this candidate first has committed by the time `get_for_update` returns, so this
-    // reads the new country; one that comes later waits for this row and recomputes it after
-    // this commit. Locking the unit here would deadlock with that change, which holds the unit
-    // row and then waits for candidate rows.
-    let controller = repo::business_units::get(&mut tx, unit)
-        .await?
-        .ok_or(ApiError::NotFound)?;
     let retention_until = retention_until(
         &controller.country_code,
         controller.retention_days,
@@ -1350,9 +1361,9 @@ pub async fn update_candidate(
     };
     let summaries =
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     send_notice(&state, &scope, id, attempt, &request_id);
-    send_key_notices(&state, &scope, id, key_notices, &request_id);
+    send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
     Ok(Json(body(&scope, &state, candidate, consents)))

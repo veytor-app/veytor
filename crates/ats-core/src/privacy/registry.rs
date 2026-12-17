@@ -133,7 +133,9 @@ struct Candidates;
 
 impl CandidateDataProvider for Candidates {
     fn tables(&self) -> &'static [&'static str] {
-        &["candidates"]
+        // The notice outcome outbox holds only compliance audit metadata. It survives
+        // anonymization so an already attempted notice can still be audited.
+        &["candidates", "key_notice_outcomes"]
     }
 
     fn export<'a>(

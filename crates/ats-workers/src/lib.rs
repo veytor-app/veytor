@@ -271,6 +271,9 @@ impl Workers {
             .acquire_timeout(pool.options().get_acquire_timeout())
             .connect_lazy_with((*pool.connect_options()).clone());
         settings.digest_keys.check_database(&pool).await?;
+        if let Some(dispatcher) = &settings.notice_dispatcher {
+            dispatcher.keys.check_database(&pool).await?;
+        }
         let workers_pool = pool.clone();
         let noop = noop_job(pool.clone()).await?;
         let purge_rate_windows =

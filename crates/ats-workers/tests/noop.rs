@@ -78,13 +78,13 @@ async fn workers_refuse_a_key_checked_against_a_different_database() {
         .await
         .expect("connect target");
     db::migrate(&pool).await.expect("migrate target");
-    DigestKeys::load_with(&pool, |name| {
+    let target_keys = DigestKeys::load_with(&pool, |name| {
         (name == KEY_VARIABLE).then(|| "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned())
     })
     .await
     .expect("check target key");
 
-    let error = match Workers::start(pool.clone(), keys).await {
+    let error = match Workers::start(pool.clone(), keys.clone()).await {
         Ok(workers) => {
             workers.shutdown().await.expect("stop workers");
             panic!("workers started with a different database's key");
@@ -98,6 +98,27 @@ async fn workers_refuse_a_key_checked_against_a_different_database() {
         ),
         "{error:?}"
     );
+    let mut settings = ats_workers::WorkerSettings::new(target_keys);
+    settings.notice_dispatcher = Some(ats_core::privacy::notice::Dispatcher {
+        pool: source_pool,
+        keys,
+        sender: std::sync::Arc::new(ats_core::email::RecordingEmailSender::default()),
+        clock: settings.clock.clone(),
+        public_origin: "https://ats.veytor.test".to_owned(),
+        trusted_origins: Vec::new(),
+        recovery_origin: None,
+    });
+    let error = match Workers::start_with(pool.clone(), settings).await {
+        Ok(workers) => {
+            workers.shutdown().await.expect("stop workers");
+            panic!("the notice dispatcher started with a different database's key");
+        }
+        Err(error) => error,
+    };
+    assert!(matches!(
+        error,
+        ats_workers::WorkerError::IdentityKey(KeyError::Mismatch)
+    ));
     let queues: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task_queue")
         .fetch_one(&pool)
         .await

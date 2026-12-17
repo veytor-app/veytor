@@ -911,7 +911,7 @@ async fn a_candidate_created_during_a_unit_country_change_gets_the_new_date() {
         held,
         org.create(
             org.de_unit,
-            json!({ "full_name": "Dirk", "email": "dirk@example.com" }),
+            json!({ "full_name": "Dirk", "email": "dirk@example.com", "phone": "4155550123" }),
         ),
     )
     .await;
@@ -921,6 +921,7 @@ async fn a_candidate_created_during_a_unit_country_change_gets_the_new_date() {
         .await
         .json();
     assert_eq!(stored["retention_until"], "2027-11-30T10:00:00Z");
+    assert_eq!(stored["phone"], "+14155550123");
     assert_eq!(created.json(), stored);
     assert!(waited, "the insert waits for the unit's change");
 }
@@ -946,18 +947,135 @@ async fn a_candidate_update_after_a_unit_country_change_gets_the_new_date() {
             &org.owner,
             "PATCH",
             &uri(org.de_unit, &dirk),
-            Some(json!({ "full_name": "Dirk Meyer" })),
+            Some(json!({ "full_name": "Dirk Meyer", "phone": "4155550123" })),
         ),
     )
     .await;
     assert_eq!(updated.status, 200, "{}", updated.text);
     assert_eq!(updated.json()["retention_until"], "2027-11-30T11:00:00Z");
+    assert_eq!(updated.json()["phone"], "+14155550123");
     let stored = org
         .call(&org.owner, "GET", &uri(org.de_unit, &dirk), None)
         .await
         .json();
     assert_eq!(updated.json(), stored);
     assert!(waited, "the update waits for the unit's change");
+}
+
+#[tokio::test]
+async fn fallback_tax_ids_follow_the_controller_country_on_create_and_patch() {
+    let org = Org::new().await;
+    let target = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Target", "email": "target@example.com" }),
+        )
+        .await;
+    let held = unit_country_change(&org, org.de_unit, "BR").await;
+    let (created, waited) = commit_during(
+        &org.app.pool,
+        held,
+        org.create(
+            org.de_unit,
+            json!({
+                "full_name": "Ana", "tax_id": { "kind": "cpf", "value": CPF },
+            }),
+        ),
+    )
+    .await;
+    assert!(waited);
+    assert_eq!(created.status, 201, "{}", created.text);
+
+    let held = unit_country_change(&org, org.us_unit, "BR").await;
+    let (updated, waited) = commit_during(
+        &org.app.pool,
+        held,
+        org.call(
+            &org.owner,
+            "PATCH",
+            &uri(org.us_unit, &target),
+            Some(json!({
+                "tax_id": { "kind": "cpf", "value": CPF },
+            })),
+        ),
+    )
+    .await;
+    assert!(waited);
+    assert_eq!(updated.status, 200, "{}", updated.text);
+}
+
+#[tokio::test]
+async fn lost_commit_replies_report_an_unknown_outcome_on_create_patch_and_staff_erasure() {
+    let org = Org::new().await;
+    let fault = common::team::CommitFault::start(&org.app).await;
+    let phone = "+14155550123";
+    let mut number = testing::tenant_tx(&org.app.pool, org.id).await;
+    repo::number_locks::lock(&mut number, &testing::digest_keys(), [phone])
+        .await
+        .unwrap();
+    let collection = format!("/v1/business-units/{}/candidates", org.us_unit);
+
+    let create = call(
+        &fault.router,
+        "POST",
+        &collection,
+        &org.owner,
+        Some(json!({ "full_name": "Ana", "phone": phone })),
+    );
+    let response = lose_commit_reply(&org, &fault, number, create).await;
+    assert_problem(&response, 503, "outcome-unknown");
+    assert!(!response.headers.contains_key("retry-after"));
+    let listed = org.call(&org.owner, "GET", &collection, None).await.json();
+    let matches = listed["items"].as_array().unwrap();
+    assert_eq!(matches.len(), 1);
+    let created = &matches[0];
+    assert_eq!(created["phone"], phone);
+    let id = CandidateId::from_uuid(created["id"].as_str().unwrap().parse().unwrap());
+    let path = uri(org.us_unit, created);
+    let erasure_path = format!("{path}/erasure");
+
+    for (method, target, body) in [
+        ("PATCH", path.as_str(), json!({ "full_name": "Ana Silva" })),
+        ("POST", erasure_path.as_str(), json!({ "confirm": true })),
+    ] {
+        let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+        repo::candidates::get_for_update(&mut held, org.us_unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = call(&fault.router, method, target, &org.owner, Some(body));
+        let response = lose_commit_reply(&org, &fault, held, request).await;
+        assert_problem(&response, 503, "outcome-unknown");
+        assert!(!response.headers.contains_key("retry-after"));
+        let stored = org.call(&org.owner, "GET", &path, None).await.json();
+        if method == "PATCH" {
+            assert_eq!(stored["full_name"], "Ana Silva");
+        } else {
+            let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
+            assert!(rows.iter().any(|row| row.contains(&id.to_string())
+                && (row.contains("erasure.scheduled") || row.contains("erasure.completed"))));
+        }
+    }
+}
+
+/// Arm after extraction has finished, while the write waits on its own lock.
+async fn lose_commit_reply(
+    org: &Org,
+    fault: &common::team::CommitFault,
+    mut held: TenantTx,
+    request: impl Future<Output = TestResponse>,
+) -> TestResponse {
+    let pid = testing::backend_pid(&mut held).await;
+    let mut request = std::pin::pin!(request);
+    tokio::select! {
+        response = &mut request => panic!("write answered before the lock was released: {}", response.text),
+        () = testing::until_waiters_on(&org.app.pool, pid, 1) => {}
+    }
+    fault.arm();
+    held.commit().await.unwrap();
+    let response = request.await;
+    assert!(fault.spent());
+    response
 }
 
 /// A unit country change that waits on a candidate update which moves the candidate to another
@@ -1650,6 +1768,200 @@ async fn a_change_of_a_contact_key_writes_one_audit_row_without_the_value() {
     }
 }
 
+/// Both authenticated writers preserve the outcome of an informational email even when the
+/// audit trail refuses it. The sweep writes the outcome without another delivery attempt.
+#[tokio::test]
+async fn key_change_delivery_outcomes_survive_an_audit_write_failure() {
+    use ats_core::email::{EmailError, EmailSender, OutboundEmail, SentEmail};
+    use ats_core::privacy::{erasure::Erasure, sweep};
+    use axum::{body::Body, http::Request};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct RecordingSender(Mutex<Vec<(String, String)>>);
+
+    impl EmailSender for RecordingSender {
+        fn send(
+            &self,
+            message: OutboundEmail,
+        ) -> Pin<Box<dyn Future<Output = Result<SentEmail, EmailError>> + Send + '_>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push((
+                    message.subject().to_owned(),
+                    message.to()[0].address().to_owned(),
+                ));
+                Ok(SentEmail {
+                    message_id: "accepted@example.com".to_owned(),
+                })
+            })
+        }
+    }
+
+    let sender = Arc::new(RecordingSender::default());
+    let org = Org::with_app(AuthApp::with_email(sender.clone()).await).await;
+    let candidate = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Ana", "email": "old@example.com", "phone": "+14155550123" }),
+        )
+        .await;
+    let phone_only = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Bo", "phone": "+14155550124" }),
+        )
+        .await;
+    org.app.background.idle().await;
+    sender.0.lock().unwrap().clear();
+
+    let key = org
+        .call(
+            &org.owner,
+            "POST",
+            "/v1/api-keys",
+            Some(json!({ "name": "Candidate updates", "grant": { "role": "admin" } })),
+        )
+        .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json();
+    let key_id = key["api_key"]["id"].as_str().unwrap();
+    let bearer = format!("Bearer {}", key["key"].as_str().unwrap());
+    let key_patch = |candidate_path: String, phone: &'static str| {
+        let request = Request::builder()
+            .method("PATCH")
+            .uri(candidate_path)
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "phone": phone }).to_string()))
+            .unwrap();
+        common::send(&org.app.router, common::from_peer(request, common::PEER))
+    };
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_key_notice_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'test audit failure'; END $$;
+         CREATE TRIGGER refuse_key_notice_audit BEFORE INSERT ON audit_logs FOR EACH ROW
+           WHEN (NEW.action = 'key_notice.sent') EXECUTE FUNCTION refuse_key_notice_audit();",
+    )
+    .execute(&org.app.pool)
+    .await
+    .unwrap();
+
+    let path = uri(org.us_unit, &candidate);
+    let staff = org
+        .call(
+            &org.owner,
+            "PATCH",
+            &path,
+            Some(json!({ "email": "new@example.com" })),
+        )
+        .await;
+    assert_eq!(staff.status, 200, "{}", staff.text);
+    let machine = key_patch(path.clone(), "+14155550125").await;
+    assert_eq!(machine.status, 200, "{}", machine.text);
+    let no_channel = key_patch(uri(org.us_unit, &phone_only), "+14155550126").await;
+    assert_eq!(no_channel.status, 200, "{}", no_channel.text);
+    org.app.background.idle().await;
+
+    let key_recipients = || {
+        let mut recipients: Vec<_> = sender
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(subject, _)| subject.contains("contact"))
+            .map(|(_, address)| address.clone())
+            .collect();
+        recipients.sort();
+        recipients
+    };
+    assert_eq!(key_recipients(), ["new@example.com", "old@example.com"]);
+    let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
+    assert!(!rows.iter().any(|row| row.contains("key_notice.sent")));
+    assert!(rows.iter().any(|row| row.contains("key_notice.undelivered")
+        && row.contains("channel_unavailable")
+        && row.contains(key_id)));
+
+    let waiting = testing::snapshot(&org.app.pool, "key_notice_outcomes").await;
+    assert_eq!(waiting.len(), 2);
+    for row in waiting {
+        assert!(!row.contains("old@example.com"));
+        assert!(!row.contains("new@example.com"));
+    }
+    assert!(
+        sweep::organizations_due(&org.app.pool, common::start_time())
+            .await
+            .unwrap()
+            .contains(&org.id)
+    );
+
+    sqlx::query("DROP TRIGGER refuse_key_notice_audit ON audit_logs")
+        .execute(&org.app.pool)
+        .await
+        .unwrap();
+    let erasure = Erasure::new(org.app.pool.clone(), testing::digest_keys());
+    for _ in 0..2 {
+        sweep::sweep_organization(&erasure, org.id, common::start_time())
+            .await
+            .unwrap();
+    }
+    let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
+    let sent: Vec<_> = rows
+        .iter()
+        .filter(|row| row.contains("key_notice.sent"))
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .any(|row| row.contains(key_id) && row.contains(r#""key": "phone""#))
+    );
+    assert!(
+        sent.iter()
+            .any(|row| row.contains(r#""kind": "user""#) && row.contains(r#""key": "email""#))
+    );
+    for row in sent {
+        assert!(!row.contains("old@example.com"));
+        assert!(!row.contains("new@example.com"));
+    }
+    assert_eq!(key_recipients(), ["new@example.com", "old@example.com"]);
+    // If the process can't save the sender's result, its durable claim still tells the
+    // sweep that it may have sent. The sweep records the uncertainty exactly once.
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse_key_notice_settlement BEFORE UPDATE ON key_notice_outcomes
+           FOR EACH ROW WHEN (NEW.state = 'sent') EXECUTE FUNCTION refuse_key_notice_audit();",
+    )
+    .execute(&org.app.pool)
+    .await
+    .unwrap();
+    let uncertain = key_patch(path, "+14155550127").await;
+    assert_eq!(uncertain.status, 200, "{}", uncertain.text);
+    org.app.background.idle().await;
+    let stale = common::start_time() + jiff::SignedDuration::from_hours(1);
+    for _ in 0..2 {
+        sweep::sweep_organization(&erasure, org.id, stale)
+            .await
+            .unwrap();
+    }
+    let rows = testing::snapshot(&org.app.pool, "audit_logs").await;
+    let ambiguous: Vec<_> = rows
+        .iter()
+        .filter(|row| row.contains("key_notice.ambiguous"))
+        .collect();
+    assert_eq!(ambiguous.len(), 1);
+    assert!(ambiguous[0].contains(key_id));
+    assert_eq!(
+        key_recipients(),
+        ["new@example.com", "new@example.com", "old@example.com"]
+    );
+    assert!(
+        testing::snapshot(&org.app.pool, "key_notice_outcomes")
+            .await
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn staff_can_record_an_outstanding_notice_once() {
     let org = Org::new().await;
@@ -1706,6 +2018,52 @@ async fn staff_can_record_an_outstanding_notice_once() {
     assert_eq!(response.json()["privacy_notice"]["outcome"], "letter");
     let duplicate = org.call(&org.owner, "POST", &path, Some(record)).await;
     assert_problem(&duplicate, 409, "conflict");
+}
+
+#[tokio::test]
+async fn recording_a_notice_checks_permission_before_waiting_for_the_candidate() {
+    let org = Org::new().await;
+    let candidate = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Ana", "phone": "+14155550123" }),
+        )
+        .await;
+    let id = CandidateId::from_uuid(candidate["id"].as_str().unwrap().parse().unwrap());
+    let candidate_path = uri(org.us_unit, &candidate);
+    let path = format!("{candidate_path}/privacy-notice");
+    let before = org.call(&org.owner, "GET", &candidate_path, None).await;
+    let manager = org
+        .member(
+            "manager@example.com",
+            org.us_unit,
+            BusinessUnitRole::HiringManager,
+        )
+        .await;
+    let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+    repo::candidates::get_for_update(&mut held, org.us_unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let pid = testing::backend_pid(&mut held).await;
+    let record = json!({"received_via": "letter", "given_on": "2026-11-30"});
+    let forbidden = tokio::select! {
+        response = org.call(&manager, "POST", &path, Some(record.clone())) => response,
+        () = testing::until_someone_waits_on(&org.app.pool, pid) => {
+            panic!("a denied caller waited for the candidate");
+        }
+    };
+    assert_problem(&forbidden, 403, "forbidden");
+    let timeout = org.call(&org.owner, "POST", &path, Some(record)).await;
+    assert_problem(&timeout, 503, "service-unavailable");
+    assert!(timeout.headers.contains_key("retry-after"));
+    held.commit().await.unwrap();
+
+    let stored = org.call(&org.owner, "GET", &candidate_path, None).await;
+    assert_eq!(
+        stored.json()["privacy_notice"],
+        before.json()["privacy_notice"]
+    );
 }
 
 #[tokio::test]

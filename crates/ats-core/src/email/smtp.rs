@@ -10,7 +10,10 @@ use std::time::Duration;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, Tls, TlsParameters};
+use lettre::transport::smtp::commands::{Data, Mail, Rcpt};
 use lettre::transport::smtp::extension::ClientId;
+use lettre::transport::smtp::response::Severity;
+use tokio::time::{Instant, timeout_at};
 
 use crate::ai::{Clock, SystemClock};
 use crate::email::mime::{compose, new_boundary};
@@ -62,7 +65,7 @@ pub struct SmtpSettings {
     pub port: u16,
     pub tls: SmtpTls,
     pub credentials: Option<SmtpCredentials>,
-    /// The limit for connecting and for each SMTP command.
+    /// The maximum time for the SMTP exchange, including connection and TLS setup.
     pub timeout: Duration,
 }
 
@@ -160,15 +163,41 @@ impl SmtpSender {
             self.clock.now(),
             &new_boundary(),
         )?;
-        let mut connection = self
-            .connect()
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(EmailError::NotConfigured)?;
+        let not_submitted = EmailError::Rejected { permanent: false };
+        let envelope = async {
+            let mut connection = self.connect().await?;
+            // The validated envelope is ASCII and MIME composition encodes all non-ASCII
+            // content, so neither SMTPUTF8 nor 8BITMIME is needed.
+            connection
+                .command(Mail::new(message.envelope.from().cloned(), vec![]))
+                .await?;
+            for recipient in message.envelope.to() {
+                connection
+                    .command(Rcpt::new(recipient.clone(), vec![]))
+                    .await?;
+            }
+            let data = connection.command(Data).await?;
+            Ok::<_, SmtpError>((connection, data))
+        };
+        let (mut connection, data) = timeout_at(deadline, envelope)
             .await
-            .map_err(|err| map_smtp_error(&err, EmailError::Rejected { permanent: false }))?;
-        connection
-            .send(&message.envelope, &message.bytes)
+            .map_err(|_| not_submitted)?
+            .map_err(|error| map_smtp_error(&error, not_submitted))?;
+        if !data.has_code(354) {
+            return Err(not_submitted);
+        }
+
+        let response = timeout_at(deadline, connection.message(&message.bytes))
             .await
-            .map_err(|err| map_smtp_error(&err, EmailError::Unavailable))?;
-        connection.abort().await;
+            .map_err(|_| EmailError::Unavailable)?
+            .map_err(|error| map_smtp_error(&error, EmailError::Unavailable))?;
+        if response.code().severity != Severity::PositiveCompletion {
+            return Err(EmailError::Unavailable);
+        }
+        // The positive reply is the acceptance. Closing the connection needs no QUIT reply.
         Ok(())
     }
 }

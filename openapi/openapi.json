@@ -8621,7 +8621,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After."
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Create a candidate.",
@@ -8837,7 +8837,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After."
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Update a candidate.",
@@ -9043,7 +9043,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After."
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Erase a candidate's personal data.",
@@ -9268,6 +9268,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Record an outstanding privacy notice. Requires `candidates.manage` in the unit.",

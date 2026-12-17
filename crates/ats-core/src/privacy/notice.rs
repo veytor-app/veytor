@@ -915,8 +915,7 @@ impl Dispatcher {
             // The provider refused it, or it never left: nothing was sent, and the same attempt
             // goes again at the next sweep.
             Err(_) if still_ours => {
-                state.claim = None;
-                repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
+                repo::privacy_notice::release_rejected(&mut tx, unit, candidate).await?;
                 Dispatched::Retry
             }
             Err(_) => Dispatched::Late,
@@ -951,6 +950,7 @@ pub async fn sweep(
         .checked_sub(STALE_CLAIM)
         .unwrap_or(Timestamp::UNIX_EPOCH);
     let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
+    let cutoff = repo::privacy_notice::sweep_cutoff(&mut tx).await?;
     let stale = repo::privacy_notice::stale_claims(&mut tx, abandoned_before, SWEEP_BATCH).await?;
     let origins: Vec<_> = dispatcher.allowed_origins().collect();
     let recover_legacy = dispatcher.validated_recovery_origin().is_some();
@@ -998,14 +998,20 @@ pub async fn sweep(
         tx.commit().await?;
         report.abandoned += 1;
     }
-    // A definitive rejection releases the claim. Move past it for this sweep so a page of
-    // repeated rejections cannot starve later notices.
+    // Rejections persist their new position and move behind untried notices even if the
+    // current job is cancelled. Only rejections before this run's cutoff can be retried.
     let mut after = None;
     loop {
         let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
-        let pending =
-            repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins, recover_legacy, after)
-                .await?;
+        let pending = repo::privacy_notice::pending(
+            &mut tx,
+            SWEEP_BATCH,
+            &origins,
+            recover_legacy,
+            cutoff,
+            after,
+        )
+        .await?;
         tx.commit().await?;
         let Some(last) = pending.last().copied() else {
             break;

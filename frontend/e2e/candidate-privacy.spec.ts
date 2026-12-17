@@ -185,6 +185,49 @@ test.describe("Staff candidate and privacy pages", () => {
         await screenshot(page, `candidate-new-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
       });
 
+      await test.step("a visible duplicate email returns focus to the email field", async () => {
+        app.monitor.expectErrorResponse({ url: createUrl, status: 409 });
+        await app.open("/candidates");
+        await page.getByTestId("candidate-create").click();
+        await page.getByTestId("field-candidate-full-name").fill(fullName);
+        const emailField = page.getByTestId("field-candidate-email");
+        await emailField.fill(email);
+        expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
+          409,
+        );
+        await expect(page.getByTestId("field-candidate-email-error")).toHaveText(app.t("candidates.create.emailTaken"));
+        await expect(emailField).toBeFocused();
+        await expect(page.getByTestId("candidate-create-error")).toHaveCount(0);
+        await page.getByTestId("candidate-create-cancel").click();
+        // The API deliberately returns an empty list to a writer who cannot see the holder.
+        await page.route(
+          createUrl,
+          async (route) => {
+            await route.fulfill({
+              status: 409,
+              contentType: "application/problem+json",
+              json: {
+                type: "urn:talvoro:problem:candidate-key-held",
+                title: "Candidate Key Held",
+                status: 409,
+                conflicts: [],
+              },
+            });
+          },
+          { times: 1 },
+        );
+        await page.getByTestId("candidate-create").click();
+        await page.getByTestId("field-candidate-full-name").fill(fullName);
+        await emailField.fill(email);
+        expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
+          409,
+        );
+        await expect(page.getByTestId("candidate-create-error")).toHaveText(app.t("candidates.create.failed"));
+        await expect(page.getByTestId("field-candidate-email-error")).toHaveCount(0);
+        await page.getByTestId("candidate-create-cancel").click();
+        await app.open(`/candidates/${candidateId}`);
+      });
+
       await test.step("the candidate grants AI evaluation in the portal through the emailed link", async () => {
         // Creating the candidate emailed them the privacy notice with a portal link.
         const link = await emailedPortalLink(email, slug, 1);

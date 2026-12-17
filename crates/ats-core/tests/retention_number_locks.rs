@@ -1,4 +1,4 @@
-//! ATS-002 I1 criterion 10 (ADR 0010 section 9): retention erases up to 100 candidates per
+//! ATS-002 I1 criterion 14 (ADR 0010 section 9): retention erases up to 100 candidates per
 //! transaction, so two batches can hold disjoint candidates (`SKIP LOCKED`) and still share phone
 //! numbers across units. A batch takes its candidate locks first and then the number locks of all
 //! its phones in ascending key order, so neither waits for the other in a cycle and neither rolls
@@ -7,7 +7,8 @@
 use ats_core::candidates::{CandidateDraft, ValidCandidate, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
 use ats_core::db;
-use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use ats_core::ids::{CandidateId, OrganizationId};
+use ats_core::privacy::{erasure::Erasure, sweep::sweep_organization};
 use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing::{self, TestDatabase};
@@ -68,8 +69,7 @@ fn number_locks_are_taken_in_one_ascending_order_whatever_the_candidate_order() 
     );
 }
 
-/// Two batches that hold disjoint candidates and need the same two numbers, in opposite orders.
-/// Run many times: without one lock order a cycle forms and the database rolls one back.
+/// Two production sweeps lock disjoint candidates with the same numbers in opposing ID order.
 #[tokio::test]
 async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit() {
     let test_db = TestDatabase::create().await;
@@ -86,73 +86,68 @@ async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit
     )
     .await;
     let keys = testing::digest_keys();
-    let (p, q) = ("+14155550101", "+14155550102");
+    let mut phones = ["+14155550101", "+14155550102"];
+    phones.sort_by_key(|number| repo::number_locks::lock_keys(&keys, org, [*number])[0]);
+    let [low, high] = phones;
+    let make_id = |id| CandidateId::from_uuid(uuid::Uuid::from_u128(id));
+    let batch_a = [(unit_a, make_id(1), low), (unit_a, make_id(2), high)];
+    let batch_b = [(unit_b, make_id(3), high), (unit_b, make_id(4), low)];
+    let past_any_hold = now() - jiff::SignedDuration::from_hours(400 * 24);
+    let mut seed = testing::tenant_tx(&pool, org).await;
+    for (unit, id, phone) in batch_a.into_iter().chain(batch_b) {
+        repo::candidates::create(
+            &mut seed,
+            unit,
+            id,
+            &with_phone(org, "Candidate", phone),
+            CreatedBy::User(user),
+            past_any_hold,
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    seed.commit().await.unwrap();
 
-    let create = |unit: BusinessUnitId, name: &'static str, phone: &'static str| {
-        let pool = pool.clone();
-        async move {
-            let mut tx = testing::tenant_tx(&pool, org).await;
-            let id = repo::candidates::create(
-                &mut tx,
-                unit,
-                CandidateId::new(),
-                &with_phone(org, name, phone),
-                CreatedBy::User(user),
-                now(),
-                now(),
-            )
+    let mut blocked_batch = testing::tenant_tx(&pool, org).await;
+    for (unit, id, _) in batch_b {
+        repo::candidates::get_for_update(&mut blocked_batch, unit, id)
             .await
             .unwrap()
-            .id;
-            tx.commit().await.unwrap();
-            id
-        }
-    };
-    // Batch one holds the candidates of unit A, batch two those of unit B: disjoint rows that
-    // share the two numbers across units.
-    let batch_one = [
-        (unit_a, create(unit_a, "A one", p).await, p),
-        (unit_a, create(unit_a, "A two", q).await, q),
-    ];
-    let batch_two = [
-        (unit_b, create(unit_b, "B one", p).await, p),
-        (unit_b, create(unit_b, "B two", q).await, q),
-    ];
-
-    for round in 0..25 {
-        let both_locked = tokio::sync::Barrier::new(2);
-        // Each batch takes its candidate locks, in its own order, and then the number locks of
-        // its candidates' phones in the order of those candidates: one and two take them as
-        // p, q and q, p.
-        let run = |batch: [(BusinessUnitId, CandidateId, &'static str); 2], reversed: bool| {
-            let pool = pool.clone();
-            let keys = keys.clone();
-            let both_locked = &both_locked;
-            async move {
-                let mut tx = testing::tenant_tx(&pool, org).await;
-                let mut phones = Vec::new();
-                for (unit, id, phone) in batch {
-                    repo::candidates::get_for_update(&mut tx, unit, id)
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    phones.push(phone);
-                }
-                if reversed {
-                    phones.reverse();
-                }
-                // Both batches have locked their candidates before either asks for a number.
-                both_locked.wait().await;
-                repo::number_locks::lock(&mut tx, &keys, phones.iter().copied())
-                    .await
-                    .map_err(|err| format!("round {round}: {err:?}"))?;
-                tx.commit().await.map_err(|err| format!("{err:?}"))?;
-                Ok::<_, String>(())
-            }
-        };
-        let (one, two) = tokio::join!(run(batch_one, false), run(batch_two, true));
-        one.unwrap();
-        two.unwrap();
+            .unwrap();
     }
+    let mut number = testing::tenant_tx(&pool, org).await;
+    repo::number_locks::lock(&mut number, &keys, [low])
+        .await
+        .unwrap();
+    let number_pid = testing::backend_pid(&mut number).await;
+    let erasure = Erasure::new(pool.clone(), keys);
+    let cutoff = now() + jiff::SignedDuration::from_hours(1);
+    let run = || {
+        let erasure = erasure.clone();
+        tokio::spawn(async move { sweep_organization(&erasure, org, cutoff).await })
+    };
+
+    let mut first = run();
+    testing::until_waiters_on_or_done(&pool, number_pid, 1, &mut first).await;
+    blocked_batch.commit().await.unwrap();
+    let mut second = run();
+    testing::until_waiters_on_or_done(&pool, number_pid, 2, &mut second).await;
+    number.commit().await.unwrap();
+
+    for handle in [first, second] {
+        let report = handle.await.unwrap().unwrap();
+        assert_eq!(report.skipped_candidates, 0);
+        assert_eq!(report.retention_anonymized, 2);
+    }
+    let mut check = testing::tenant_tx(&pool, org).await;
+    for (unit, id, _) in batch_a.into_iter().chain(batch_b) {
+        let row = repo::candidates::get(&mut check, unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.is_anonymized(), "{id}");
+    }
+    check.commit().await.unwrap();
     pool.close().await;
 }

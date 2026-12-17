@@ -44,6 +44,8 @@ pub enum AuditAction {
     KeyNoticeSent,
     /// A change of a contact key had no reachable contact key to announce it to.
     KeyNoticeUndelivered,
+    /// The send may have been accepted, but its outcome could not be confirmed.
+    KeyNoticeAmbiguous,
     ConsentGranted,
     ConsentWithdrawn,
     ConsentExpired,
@@ -87,7 +89,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -98,6 +100,7 @@ impl AuditAction {
         Self::PrivacyNoticeRecorded,
         Self::KeyNoticeSent,
         Self::KeyNoticeUndelivered,
+        Self::KeyNoticeAmbiguous,
         Self::ConsentGranted,
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
@@ -141,6 +144,7 @@ impl AuditAction {
             Self::PrivacyNoticeRecorded => "privacy_notice.recorded",
             Self::KeyNoticeSent => "key_notice.sent",
             Self::KeyNoticeUndelivered => "key_notice.undelivered",
+            Self::KeyNoticeAmbiguous => "key_notice.ambiguous",
             Self::ConsentGranted => "consent.granted",
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
@@ -505,6 +509,9 @@ pub enum AuditEvent {
         key: ContactKey,
         reason: Undelivered,
     },
+    KeyNoticeAmbiguous {
+        key: ContactKey,
+    },
     ConsentGranted {
         purpose: Purpose,
         consent_id: ConsentId,
@@ -625,6 +632,7 @@ impl AuditEvent {
             Self::PrivacyNoticeRecorded { .. } => AuditAction::PrivacyNoticeRecorded,
             Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
             Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
+            Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
@@ -719,6 +727,7 @@ impl AuditEvent {
             Self::KeyNoticeSent { key, channel } => {
                 json!({ "key": key.as_str(), "channel": channel })
             }
+            Self::KeyNoticeAmbiguous { key } => json!({ "key": key.as_str() }),
             Self::KeyNoticeUndelivered { key, reason } => {
                 json!({ "key": key.as_str(), "reason": reason.as_str() })
             }
@@ -976,6 +985,7 @@ mod tests {
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
+                AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
                 AuditEvent::ConsentGranted { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: PortalSessionId::new() },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: Some(PortalSessionId::new()) },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: None },
