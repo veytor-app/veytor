@@ -2,6 +2,7 @@
 
 import type { Page } from "@playwright/test";
 
+import portugueseCopy from "../../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json";
 import type { components } from "../../src/lib/api-types.gen";
 
 type Schema = components["schemas"];
@@ -30,70 +31,89 @@ const surfaces: Schema["CareerSiteSurfaces"] = {
   dark: { surface: "#151B24", body_text: "#FFFFFF" },
 };
 
-export const careerSiteDocument = {
-  version: 1,
-  theme: {
-    theme_mode: "light",
-    brand_primary_color: "#244A92",
-    font_pair: "veytor",
-    logo_url: null,
+const englishCopy: typeof portugueseCopy = {
+  hero: { headline: "Build with us", subheadline: "Make work better", cta_label: "See open roles" },
+  stats: ["Teams", "Countries"],
+  culture: {
+    title: "How we work",
+    learn_title: "Learn together",
+    learn_description: "Share what you learn",
+    open_title: "Work openly",
+    open_description: "Write down decisions",
   },
-  blocks: [
-    {
-      type: "hero",
-      id: id(10),
-      headline: "Build with us",
-      subheadline: "Make work better",
-      cta_label: "See open roles",
+  benefits: {
+    title: "Benefits",
+    flexible_title: "Flexible time",
+    flexible_description: "Set your working hours",
+    budget_title: "Learning budget",
+    budget_description: "Make time to learn",
+  },
+  team: {
+    title: "Meet the team",
+    quote: "We share what we learn.\nWe help each other grow.",
+    author_role: "Designer",
+  },
+  faq: {
+    title: "Questions",
+    question: "Where can I work?",
+    answer: "Check the location on each job.",
+  },
+  cta: { headline: "Find your next role", button_label: "See roles" },
+  roles: "Open roles",
+};
+
+const copyByLanguage = { "en-US": englishCopy, "pt-BR": portugueseCopy } satisfies Record<Language, typeof englishCopy>;
+
+function localizedDocument(language: Language): Document {
+  const copy = copyByLanguage[language];
+  return {
+    version: 1,
+    theme: {
+      theme_mode: "light",
+      brand_primary_color: "#244A92",
+      font_pair: "veytor",
+      logo_url: null,
     },
-    {
-      type: "stats_strip",
-      id: id(11),
-      items: [
-        { value: "2", label: "Teams" },
-        { value: "2", label: "Countries" },
-      ],
-    },
-    {
-      type: "culture_values",
-      id: id(12),
-      title: "How we work",
-      items: [
-        { title: "Learn together", description: "Share what you learn", icon: "book_open" },
-        { title: "Work openly", description: "Write down decisions", icon: "users" },
-      ],
-    },
-    {
-      type: "benefits_grid",
-      id: id(13),
-      title: "Benefits",
-      items: [
-        { title: "Flexible time", description: "Set your working hours", icon: "clock" },
-        { title: "Learning budget", description: "Make time to learn", icon: "graduation_cap" },
-      ],
-    },
-    {
-      type: "team_testimonials",
-      id: id(14),
-      title: "Meet the team",
-      items: [
-        {
-          quote: "We share what we learn.\nWe help each other grow.",
-          author_name: "Jordan Lee",
-          author_role: "Designer",
-        },
-      ],
-    },
-    {
-      type: "faq_accordion",
-      id: id(15),
-      title: "Questions",
-      items: [{ question: "Where can I work?", answer: "Check the location on each job." }],
-    },
-    { type: "cta_banner", id: id(16), headline: "Find your next role", button_label: "See roles" },
-    { type: "open_roles_board", id: id(17), title: "Open roles", filters: { country: true, department: true } },
-  ],
-} satisfies Document;
+    blocks: [
+      { type: "hero", id: id(10), ...copy.hero },
+      { type: "stats_strip", id: id(11), items: copy.stats.map((label) => ({ value: "2", label })) },
+      {
+        type: "culture_values",
+        id: id(12),
+        title: copy.culture.title,
+        items: [
+          { title: copy.culture.learn_title, description: copy.culture.learn_description, icon: "book_open" },
+          { title: copy.culture.open_title, description: copy.culture.open_description, icon: "users" },
+        ],
+      },
+      {
+        type: "benefits_grid",
+        id: id(13),
+        title: copy.benefits.title,
+        items: [
+          { title: copy.benefits.flexible_title, description: copy.benefits.flexible_description, icon: "clock" },
+          { title: copy.benefits.budget_title, description: copy.benefits.budget_description, icon: "graduation_cap" },
+        ],
+      },
+      {
+        type: "team_testimonials",
+        id: id(14),
+        title: copy.team.title,
+        items: [{ quote: copy.team.quote, author_name: "Jordan Lee", author_role: copy.team.author_role }],
+      },
+      {
+        type: "faq_accordion",
+        id: id(15),
+        title: copy.faq.title,
+        items: [{ question: copy.faq.question, answer: copy.faq.answer }],
+      },
+      { type: "cta_banner", id: id(16), ...copy.cta },
+      { type: "open_roles_board", id: id(17), title: copy.roles, filters: { country: true, department: true } },
+    ],
+  };
+}
+
+export const careerSiteDocument = localizedDocument("en-US");
 
 const jobs: Schema["PublicJobBody"][] = [
   {
@@ -129,23 +149,46 @@ function problem(status: number, code: string, fields?: Record<string, unknown>)
   );
 }
 
-function generatedDocument(parent: Revision | undefined): Document {
-  const document: Document = structuredClone(parent?.document ?? careerSiteDocument);
-  if (parent) {
-    const roles = document.blocks.find((block) => block.type === "open_roles_board");
-    if (roles) {
-      document.blocks = document.blocks.filter((block) => block.type !== "open_roles_board");
-      const heroPosition = document.blocks.findIndex((block) => block.type === "hero");
-      document.blocks.splice(heroPosition + 1, 0, roles);
-    }
+function generatedDocument(language: Language, parent?: Revision): Document {
+  const document = localizedDocument(language);
+  if (!parent) return document;
+
+  if (parent.language === language) {
+    document.blocks = structuredClone(parent.document.blocks);
+  } else {
+    document.blocks = document.blocks.map((block) => ({
+      ...block,
+      id: parent.document.blocks.find(({ type }) => type === block.type)?.id,
+    }));
+  }
+  document.theme = structuredClone(parent.document.theme);
+  const roles = document.blocks.find(({ type }) => type === "open_roles_board");
+  if (roles) {
+    document.blocks.splice(document.blocks.indexOf(roles), 1);
+    const heroPosition = document.blocks.findIndex(({ type }) => type === "hero");
+    document.blocks.splice(heroPosition + 1, 0, roles);
   }
   return document;
 }
 
+function luminance(hex: string): number {
+  const linearChannel = (offset: number) => {
+    const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linearChannel(1) + 0.7152 * linearChannel(3) + 0.0722 * linearChannel(5);
+}
+
 function fixturePalette(theme: Document["theme"]): Schema["CareerSitePalette"] {
   const { theme_mode: mode, brand_primary_color: brand } = theme;
-  const primary = mode === "dark" && brand === careerSiteDocument.theme.brand_primary_color ? "#9AB7FF" : brand;
-  return { primary, on_primary: surfaces[mode].surface, adjusted: primary !== brand };
+  const surface = surfaces[mode].surface;
+  const brandLuminance = luminance(brand);
+  const surfaceLuminance = luminance(surface);
+  const ratio =
+    (Math.max(brandLuminance, surfaceLuminance) + 0.05) / (Math.min(brandLuminance, surfaceLuminance) + 0.05);
+  // Fixtures use known accessible fallbacks to exercise the adjustment feedback.
+  const primary = ratio >= 4.5 ? brand : mode === "light" ? "#244A92" : "#9AB7FF";
+  return { primary, on_primary: surface, adjusted: primary !== brand };
 }
 
 function pageOf<T>(items: T[], url: URL, key: (item: T) => string) {
@@ -212,7 +255,7 @@ export function careerSiteFixture({ published = false }: { published?: boolean }
 
   if (published) {
     slug = ids.careerSiteSlug;
-    publish(create(generatedDocument(undefined), "en-US", undefined));
+    publish(create(generatedDocument("en-US"), "en-US", undefined));
   }
 
   const settings = (): Schema["CareerSiteSettings"] => ({
@@ -228,8 +271,8 @@ export function careerSiteFixture({ published = false }: { published?: boolean }
     const method = request.method;
     if (route === "" && method === "GET") return Response.json(settings());
     if (route === "" && method === "PATCH") {
-      if (publication) return problem(409, "career-site-conflict");
       const { career_site_slug }: Schema["UpdateCareerSiteSettings"] = await request.json();
+      if (publication) return problem(409, "career-site-conflict");
       if (
         typeof career_site_slug !== "string" ||
         !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(career_site_slug) ||
@@ -254,7 +297,9 @@ export function careerSiteFixture({ published = false }: { published?: boolean }
       const input: Schema["GenerateCareerSiteRevision"] = await request.json();
       const parent = find(input.parent_revision_id);
       if (input.parent_revision_id && !parent) return problem(404, "not-found");
-      return Response.json(create(generatedDocument(parent), input.language, parent, input.prompt), { status: 201 });
+      return Response.json(create(generatedDocument(input.language, parent), input.language, parent, input.prompt), {
+        status: 201,
+      });
     }
     if (route === "/revisions" && method === "POST") {
       const input: Schema["SaveCareerSiteRevision"] = await request.json();

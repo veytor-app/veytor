@@ -2710,6 +2710,157 @@
               "null"
             ]
           },
+          "description": {
+            "description": "Plain text, at most 20,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knockout_questions": {
+            "description": "At most 10.",
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionRequest"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobLanguageName",
+                "description": "Default `en-US`."
+              }
+            ]
+          },
+          "location_city": {
+            "description": "1 to 120 characters after trimming.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_country_code": {
+            "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_subdivision_code": {
+            "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "openings": {
+            "description": "1 to 100 openings. Default: one opening without a target start date.",
+            "items": {
+              "$ref": "#/components/schemas/OpeningRequest"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requirements_json": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequirementsRequest"
+              }
+            ]
+          },
+          "salary_max_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_min_cents": {
+            "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_period": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryPeriodName",
+                "description": "Required with a salary, and only with one."
+              }
+            ]
+          },
+          "scorecard_template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardTemplateRequest"
+              }
+            ]
+          },
+          "title": {
+            "description": "1 to 200 characters after trimming.",
+            "type": "string"
+          },
+          "workplace_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkplaceTypeName",
+                "description": "Default `onsite`."
+              }
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "CreateJobCareerSitePreview": {
+        "additionalProperties": false,
+        "description": "Career site contract preview. S1 will accept this job request.",
+        "properties": {
+          "autopilot_mode": {
+            "description": "Only `off` exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contract_type": {
+            "description": "A contract type ID of the pack of `location_country_code`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "description": "ISO 4217. Default: the business unit's currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "department": {
             "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
             "maxLength": 80,
@@ -2843,7 +2994,8 @@
         "required": [
           "title"
         ],
-        "type": "object"
+        "type": "object",
+        "x-contract-only": true
       },
       "CreatePipelineApplication": {
         "additionalProperties": false,
@@ -7297,6 +7449,94 @@
           "currency": {
             "type": "string"
           },
+          "description": {
+            "type": "string"
+          },
+          "knockout_questions": {
+            "description": "Replaces every question.",
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionRequest"
+            },
+            "type": "array"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "location_city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_country_code": {
+            "description": "A change keeps the contract type and the subdivision only if they belong to the new\ncountry, unless the same request changes them too.",
+            "type": "string"
+          },
+          "location_subdivision_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requirements_json": {
+            "$ref": "#/components/schemas/RequirementsRequest",
+            "description": "Replaces every criterion."
+          },
+          "salary_max_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_min_cents": {
+            "description": "`null` on both bounds (and the period) removes the salary.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_period": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryPeriodName"
+              }
+            ]
+          },
+          "scorecard_template": {
+            "$ref": "#/components/schemas/ScorecardTemplateRequest",
+            "description": "Replaces every attribute."
+          },
+          "title": {
+            "type": "string"
+          },
+          "workplace_type": {
+            "$ref": "#/components/schemas/WorkplaceTypeName"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateJobCareerSitePreview": {
+        "additionalProperties": false,
+        "description": "Career site contract preview. S1 will accept this job request.",
+        "properties": {
+          "autopilot_mode": {
+            "type": "string"
+          },
+          "contract_type": {
+            "description": "`null` removes the contract type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
           "department": {
             "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
             "maxLength": 80,
@@ -7375,7 +7615,8 @@
             "$ref": "#/components/schemas/WorkplaceTypeName"
           }
         },
-        "type": "object"
+        "type": "object",
+        "x-contract-only": true
       },
       "UpdateOrganization": {
         "additionalProperties": false,
@@ -10700,7 +10941,7 @@
         ]
       },
       "post": {
-        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.",
+        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.\n\nThe live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.",
         "operationId": "createJob",
         "parameters": [
           {
@@ -10876,7 +11117,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.",
+        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.\n\nThe live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.",
         "operationId": "updateJob",
         "parameters": [
           {

@@ -109,6 +109,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "business_unit_memberships",
             "business_units",
             "candidates",
+            "career_site_revisions",
             "invitation_memberships",
             "invitations",
             "job_approvals",

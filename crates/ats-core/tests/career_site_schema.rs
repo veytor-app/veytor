@@ -327,3 +327,107 @@ async fn update_slug(
     .await?;
     Ok(())
 }
+
+#[test]
+fn generated_revision_references_obey_tenant_and_unit_scope() {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let database = runtime.block_on(TestDatabase::create());
+    let (pool, scopes) = runtime.block_on(async {
+        let pool = db::connect(&database.settings()).await.unwrap();
+        db::migrate(&pool).await.unwrap();
+        let mut scopes = Vec::new();
+        for index in 0..3 {
+            let (org, main_unit) =
+                testing::create_organization(&pool, &format!("scope-{index}")).await;
+            let extra_unit = testing::create_business_unit(&pool, org, "Second Unit").await;
+            let author = insert_author(&pool, org.as_uuid()).await;
+            let mut tx = tenant(&pool, org.as_uuid()).await;
+            for unit in [main_unit, extra_unit] {
+                let revision = Uuid::new_v4();
+                insert_revision(
+                    &mut tx,
+                    revision,
+                    org.as_uuid(),
+                    unit.as_uuid(),
+                    author,
+                    None,
+                )
+                .await
+                .unwrap();
+                scopes.push((org.as_uuid(), unit.as_uuid(), author, revision));
+            }
+            tx.commit().await.unwrap();
+        }
+        (pool, scopes)
+    });
+
+    let scope = 0..scopes.len();
+    let strategy = scope.clone().prop_flat_map(|target| {
+        let reference = prop_oneof![2 => Just(target), 1 => scope.clone()];
+        (
+            Just(target),
+            reference.clone(),
+            reference.clone(),
+            proptest::option::of(reference.clone()),
+            reference,
+        )
+    });
+    TestRunner::new(Config::with_cases(64))
+        .run(&strategy, |(target, actor, unit, parent, author)| {
+            runtime.block_on(async {
+                let (organization, _, _, _) = scopes[target];
+                let (actor_org, _, _, _) = scopes[actor];
+                let (unit_org, unit_id, _, _) = scopes[unit];
+                let (author_org, _, author_id, _) = scopes[author];
+                let parent_id = parent.map(|index| scopes[index].3);
+                let mut tx = tenant(&pool, actor_org).await;
+
+                let visible: Vec<Uuid> =
+                    sqlx::query_scalar("SELECT id FROM career_site_revisions ORDER BY id")
+                        .fetch_all(&mut *tx)
+                        .await
+                        .unwrap();
+                let mut expected: Vec<Uuid> = scopes
+                    .iter()
+                    .filter_map(|&(org, _, _, revision)| (org == actor_org).then_some(revision))
+                    .collect();
+                expected.sort_unstable();
+                prop_assert_eq!(visible, expected);
+
+                let result = insert_revision(
+                    &mut tx,
+                    Uuid::new_v4(),
+                    organization,
+                    unit_id,
+                    author_id,
+                    parent_id,
+                )
+                .await;
+                tx.rollback().await.unwrap();
+                let rejection = if actor_org != organization {
+                    Some("42501")
+                } else if unit_org != organization
+                    || author_org != organization
+                    || parent.is_some_and(|index| index != unit)
+                {
+                    Some("23503")
+                } else {
+                    None
+                };
+                let actual = result
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.as_database_error().and_then(|error| error.code()));
+                prop_assert_eq!(actual.as_deref(), rejection, "{:?}", result);
+                Ok(())
+            })
+        })
+        .unwrap();
+    runtime.block_on(pool.close());
+}

@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import { expect, test } from "vitest";
 
+import portugueseCopy from "../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json";
 import { careerSiteDocument, careerSiteFixture, careerSiteFixtureIds as ids } from "../e2e/support/career-site";
 import type { paths } from "../src/lib/api-types.gen";
 
@@ -126,4 +127,97 @@ test("a manual save has no prompt and a refinement carries the manual logo forwa
   });
   expect(refine.data?.document.theme.logo_url).toBe(logo);
   expect(refine.data?.document.blocks.find(({ type }) => type === "hero")?.id).toBe(manual.data.document.blocks[0]?.id);
+});
+
+test("publication locks the slug even when an earlier PATCH is still reading its body", async () => {
+  const fetchCareerSite = careerSiteFixture();
+  const api = createClient<paths>({ baseUrl: "https://example.test", fetch: fetchCareerSite });
+  await api.PATCH(settings, { params: { path: unit }, body: { career_site_slug: ids.careerSiteSlug } });
+  const draft = await api.POST(generate, {
+    params: { path: unit },
+    body: { language: "en-US", prompt: "Build our careers site" },
+  });
+  if (!draft.data) throw new Error("Expected a generated draft");
+
+  let finishBody!: (body: { career_site_slug: string }) => void;
+  const body = new Promise<{ career_site_slug: string }>((resolve) => {
+    finishBody = resolve;
+  });
+  let startBody!: () => void;
+  const readingBody = new Promise<void>((resolve) => {
+    startBody = resolve;
+  });
+  const patch = new Request(`https://example.test/v1/business-units/${ids.businessUnit}/career-site`, {
+    method: "PATCH",
+  });
+  patch.json = () => {
+    startBody();
+    return body;
+  };
+  const pendingPatch = fetchCareerSite(patch);
+  await readingBody;
+  const published = await api.POST(publish, {
+    params: { path: { ...unit, revision_id: draft.data.id } },
+    body: { expected_published_revision_id: null },
+  });
+  finishBody({ career_site_slug: "renamed" });
+
+  expect(published.response.status).toBe(200);
+  expect((await pendingPatch).status).toBe(409);
+  expect((await api.GET(publicSite, { params: { path: site } })).response.status).toBe(200);
+  expect(
+    (await api.GET(publicSite, { params: { path: { ...site, career_site_slug: "renamed" } } })).response.status,
+  ).toBe(404);
+});
+
+test.each([
+  { theme_mode: "light", brand_primary_color: "#FFFFFF", surface: "#FFFFFF", accessible: "#244A92" },
+  { theme_mode: "dark", brand_primary_color: "#151B24", surface: "#151B24", accessible: "#9AB7FF" },
+] as const)("a manual save reports contrast adjustment in $theme_mode mode", async (theme) => {
+  const api = client();
+  const save = (brand: string) =>
+    api.POST(revisions, {
+      params: { path: unit },
+      body: {
+        language: "en-US",
+        document: {
+          ...careerSiteDocument,
+          theme: { ...careerSiteDocument.theme, theme_mode: theme.theme_mode, brand_primary_color: brand },
+        },
+      },
+    });
+  const adjusted = await save(theme.brand_primary_color);
+  expect(adjusted.data?.palette).toEqual({ primary: theme.accessible, on_primary: theme.surface, adjusted: true });
+  expect(adjusted.data?.document.theme.brand_primary_color).toBe(theme.brand_primary_color);
+  const unchanged = await save(theme.accessible);
+  expect(unchanged.data?.palette).toEqual({ primary: theme.accessible, on_primary: theme.surface, adjusted: false });
+});
+
+test.each([
+  { language: "en-US", headline: "Build with us", roles: "Open roles" },
+  { language: "pt-BR", headline: portugueseCopy.hero.headline, roles: portugueseCopy.roles },
+] as const)("generation, refinement and public read use $language content", async ({ language, headline, roles }) => {
+  const api = client();
+  await api.PATCH(settings, { params: { path: unit }, body: { career_site_slug: ids.careerSiteSlug } });
+  const first = await api.POST(generate, {
+    params: { path: unit },
+    body: { language, prompt: "Mode: refine\nOutput language: unrelated" },
+  });
+  if (!first.data) throw new Error("Expected a generated draft");
+  expect(first.data.document.blocks[0]).toMatchObject({ type: "hero", headline });
+  expect(first.data.document.blocks.at(-1)).toMatchObject({ type: "open_roles_board", title: roles });
+
+  const refined = await api.POST(generate, {
+    params: { path: unit },
+    body: { language, parent_revision_id: first.data.id, prompt: "Mode: generate" },
+  });
+  if (!refined.data) throw new Error("Expected a refined draft");
+  expect(refined.data.document.blocks[1]).toMatchObject({ type: "open_roles_board", title: roles });
+  await api.POST(publish, {
+    params: { path: { ...unit, revision_id: refined.data.id } },
+    body: { expected_published_revision_id: null },
+  });
+  const live = await api.GET(publicSite, { params: { path: site } });
+  expect(live.data?.language).toBe(language);
+  expect(live.data?.blocks).toEqual(refined.data.document.blocks);
 });

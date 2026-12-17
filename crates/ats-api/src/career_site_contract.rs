@@ -3,6 +3,7 @@
 use ats_core::career_site::document::{
     self, CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
 };
+use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::{RefOr, schema::Schema};
 use utoipa::{IntoParams, OpenApi, PartialSchema, ToSchema};
@@ -64,19 +65,19 @@ pub struct CareerSiteSettings {
     #[schema(required = true, format = "uri")]
     pub public_url: Option<String>,
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub published_revision_id: Option<Uuid>,
+    pub published_revision_id: Option<CareerSiteRevisionId>,
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub latest_revision_id: Option<Uuid>,
+    pub latest_revision_id: Option<CareerSiteRevisionId>,
     pub surfaces: CareerSiteSurfaces,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct CareerSiteRevisionMetadata {
     #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
+    pub id: CareerSiteRevisionId,
     pub status: CareerSiteRevisionStatus,
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub parent_revision_id: Option<Uuid>,
+    pub parent_revision_id: Option<CareerSiteRevisionId>,
     pub language: JobLanguageName,
     pub palette: CareerSitePalette,
     #[schema(value_type = String, format = "uuid")]
@@ -138,7 +139,7 @@ pub struct UpdateCareerSiteSettings {
 pub struct SaveCareerSiteRevision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid")]
-    pub parent_revision_id: Option<Uuid>,
+    pub parent_revision_id: Option<CareerSiteRevisionId>,
     pub language: JobLanguageName,
     pub document: CareerSiteDocument,
 }
@@ -151,7 +152,7 @@ pub struct GenerateCareerSiteRevision {
     pub language: JobLanguageName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid")]
-    pub parent_revision_id: Option<Uuid>,
+    pub parent_revision_id: Option<CareerSiteRevisionId>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -160,7 +161,7 @@ pub struct PublishCareerSiteRevision {
     /// Required. Use null before the first publication.
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true, value_type = Option<String>, format = "uuid")]
-    pub expected_published_revision_id: Option<Uuid>,
+    pub expected_published_revision_id: Option<CareerSiteRevisionId>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -170,7 +171,7 @@ pub struct CareerSitePublishConflict<'a> {
     /// Present for a stale publication expectation. Null means no publication exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid")]
-    pub current_published_revision_id: Option<Option<Uuid>>,
+    pub current_published_revision_id: Option<Option<CareerSiteRevisionId>>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -442,14 +443,12 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
     }
     document.merge(preview);
 
-    // These operations already exist. Publish the additive fields as optional until S1 serves them.
+    // Response additions remain optional until S1 serves them.
     let components = document.components.as_mut().expect("API components");
     for (target, additions) in [
         ("PublicJobSummaryBody", CareerSiteJobFields::schema()),
         ("PublicJobListBody", CareerSiteJobListFields::schema()),
         ("JobBody", CareerSiteJobFields::schema()),
-        ("CreateJob", CareerSiteJobDepartment::schema()),
-        ("UpdateJob", CareerSiteJobDepartment::schema()),
     ] {
         let RefOr::T(Schema::Object(mut additions)) = additions else {
             unreachable!("career site job additions are object schemas")
@@ -462,6 +461,51 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
         };
         object.properties.append(&mut additions.properties);
     }
+    let RefOr::T(Schema::Object(department)) = CareerSiteJobDepartment::schema() else {
+        unreachable!("career site department is an object schema")
+    };
+    for (live, preview, path, method) in [
+        (
+            "CreateJob",
+            "CreateJobCareerSitePreview",
+            "/v1/business-units/{business_unit_id}/jobs",
+            utoipa::openapi::path::HttpMethod::Post,
+        ),
+        (
+            "UpdateJob",
+            "UpdateJobCareerSitePreview",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}",
+            utoipa::openapi::path::HttpMethod::Patch,
+        ),
+    ] {
+        let Some(RefOr::T(Schema::Object(mut schema))) = components.schemas.get(live).cloned()
+        else {
+            unreachable!("{live} is an object schema")
+        };
+        schema.properties.extend(department.properties.clone());
+        schema.description =
+            Some("Career site contract preview. S1 will accept this job request.".to_owned());
+        schema
+            .extensions
+            .get_or_insert_with(Default::default)
+            .insert("x-contract-only".to_owned(), serde_json::Value::Bool(true));
+        components.schemas.insert(preview.to_owned(), schema.into());
+        let path = document.paths.paths.get_mut(path).expect("job write path");
+        let operation = match method {
+            utoipa::openapi::path::HttpMethod::Post => &mut path.post,
+            utoipa::openapi::path::HttpMethod::Patch => &mut path.patch,
+            _ => unreachable!("job writes use POST or PATCH"),
+        };
+        operation
+            .as_mut()
+            .expect("job write operation")
+            .description
+            .get_or_insert_with(String::new)
+            .push_str(&format!(
+                "\n\nThe live API returns 422 for `department` until S1. See `{preview}` for the future request shape."
+            ));
+    }
+
     let operation = document
         .paths
         .paths

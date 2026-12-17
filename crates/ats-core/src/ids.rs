@@ -73,6 +73,8 @@ typed_ids! {
     JobOpeningId;
     /// One submission of a job for approval, and its decision.
     JobApprovalId;
+    /// One immutable block-document revision of a business unit's career site.
+    CareerSiteRevisionId;
 }
 
 #[cfg(test)]

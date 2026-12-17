@@ -591,6 +591,8 @@ export interface paths {
          * @description Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the
          *     unit's country and the currency to the unit's; the job gets one opening unless `openings`
          *     says otherwise. Records `job.created` in the audit trail, with the job's ID only.
+         *
+         *     The live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.
          */
         post: operations["createJob"];
         delete?: never;
@@ -620,6 +622,8 @@ export interface paths {
          * Update a draft job.
          * @description Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
+         *
+         *     The live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.
          */
         patch: operations["updateJob"];
         trace?: never;
@@ -2798,6 +2802,41 @@ export interface components {
             contract_type?: string | null;
             /** @description ISO 4217. Default: the business unit's currency. */
             currency?: string | null;
+            /** @description Plain text, at most 20,000 characters. */
+            description?: string | null;
+            /** @description At most 10. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][] | null;
+            language?: null | components["schemas"]["JobLanguageName"];
+            /** @description 1 to 120 characters after trimming. */
+            location_city?: string | null;
+            /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
+            location_country_code?: string | null;
+            /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
+            location_subdivision_code?: string | null;
+            /** @description 1 to 100 openings. Default: one opening without a target start date. */
+            openings?: components["schemas"]["OpeningRequest"][] | null;
+            requirements_json?: null | components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
+            /** @description 1 to 200 characters after trimming. */
+            title: string;
+            workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        CreateJobCareerSitePreview: {
+            /** @description Only `off` exists. */
+            autopilot_mode?: string | null;
+            /** @description A contract type ID of the pack of `location_country_code`. */
+            contract_type?: string | null;
+            /** @description ISO 4217. Default: the business unit's currency. */
+            currency?: string | null;
             /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
             department?: string | null;
             /** @description Plain text, at most 20,000 characters. */
@@ -4382,6 +4421,38 @@ export interface components {
          *     The fields are those of `createJob`, without `openings`.
          */
         UpdateJob: {
+            autopilot_mode?: string;
+            /** @description `null` removes the contract type. */
+            contract_type?: string | null;
+            currency?: string;
+            description?: string;
+            /** @description Replaces every question. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
+            language?: components["schemas"]["JobLanguageName"];
+            location_city?: string | null;
+            /**
+             * @description A change keeps the contract type and the subdivision only if they belong to the new
+             *     country, unless the same request changes them too.
+             */
+            location_country_code?: string;
+            location_subdivision_code?: string | null;
+            /** @description Replaces every criterion. */
+            requirements_json?: components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description `null` on both bounds (and the period) removes the salary.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            /** @description Replaces every attribute. */
+            scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
+            title?: string;
+            workplace_type?: components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        UpdateJobCareerSitePreview: {
             autopilot_mode?: string;
             /** @description `null` removes the contract type. */
             contract_type?: string | null;

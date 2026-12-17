@@ -4,6 +4,7 @@ use ats_api::career_site_contract::{CareerSiteJobDepartment, PublishCareerSiteRe
 use ats_api::openapi;
 use ats_core::ai::JsonSchema;
 use ats_core::career_site::document::{CareerSiteDocument, generation_schema};
+use ats_core::ids::CareerSiteRevisionId;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -171,6 +172,11 @@ fn publish_requires_an_explicit_expectation_and_department_patch_preserves_null(
     let publish: PublishCareerSiteRevision =
         serde_json::from_value(json!({"expected_published_revision_id": null})).unwrap();
     assert_eq!(publish.expected_published_revision_id, None);
+    let id = CareerSiteRevisionId::new();
+    let wire = json!({ "expected_published_revision_id": id.to_string() });
+    let publish: PublishCareerSiteRevision = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(publish.expected_published_revision_id, Some(id));
+    assert_eq!(serde_json::to_value(publish).unwrap(), wire);
 
     for (wire, value) in [
         (json!({}), None),
@@ -192,5 +198,49 @@ proptest! {
         let wire = wire_document(&headline);
         let document: CareerSiteDocument = serde_json::from_value(wire.clone()).unwrap();
         prop_assert_eq!(serde_json::to_value(document).unwrap(), wire);
+    }
+}
+
+#[test]
+fn job_writes_keep_the_live_schema_and_expose_department_only_in_the_preview() {
+    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    for (path, method, name, preview) in [
+        (
+            "/v1/business-units/{business_unit_id}/jobs",
+            "post",
+            "CreateJob",
+            "CreateJobCareerSitePreview",
+        ),
+        (
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}",
+            "patch",
+            "UpdateJob",
+            "UpdateJobCareerSitePreview",
+        ),
+    ] {
+        let operation = &doc["paths"][path][method];
+        assert_eq!(
+            operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            format!("#/components/schemas/{name}")
+        );
+        assert!(schemas[name]["properties"]["department"].is_null());
+        assert!(
+            operation["description"]
+                .as_str()
+                .unwrap()
+                .contains(&format!(
+                    "The live API returns 422 for `department` until S1. See `{preview}`"
+                ))
+        );
+        assert_eq!(schemas[preview]["x-contract-only"], true);
+        assert_eq!(
+            schemas[preview]["properties"]["department"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(
+            schemas[preview]["properties"]["title"],
+            schemas[name]["properties"]["title"]
+        );
     }
 }
