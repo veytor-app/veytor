@@ -110,14 +110,17 @@ function CreateCandidateForm({
       identity: ReturnType<typeof bindToIdentity>;
     }) => ({
       identity,
-      candidate: await createCandidate(queryClient, businessUnitId, {
-        full_name: values.full_name.trim(),
-        email: values.email,
-        phone: values.phone === "" ? null : values.phone,
-        locale: values.locale,
-      }),
+      candidate: await identity(() =>
+        createCandidate(queryClient, businessUnitId, {
+          full_name: values.full_name.trim(),
+          email: values.email,
+          phone: values.phone === "" ? null : values.phone,
+          locale: values.locale,
+        }),
+      ),
     }),
     onSuccess: ({ candidate, identity }) => {
+      if (!candidate) return;
       identity(() => {
         if (onCreated) onCreated(candidate, identity);
         else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });

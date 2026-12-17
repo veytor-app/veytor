@@ -864,7 +864,7 @@
     "clearSelection": "Limpar seleção",
     "selected_one": "{{count}} candidatura selecionada",
     "selected_other": "{{count}} candidaturas selecionadas",
-    "dragInstructions": "Pressione Espaço ou Enter para pegar a candidatura. Use as setas esquerda e direita para escolher a etapa. Pressione Espaço ou Enter para soltar, ou Escape para cancelar.",
+    "dragInstructions": "Pressione Espaço ou Enter para pegar a candidatura. Use as setas esquerda e direita para escolher a etapa. Pressione Espaço ou Enter para soltar, ou Escape ou Tab para cancelar.",
     "pickedUp": "Candidatura selecionada para mover.",
     "targetStage": "Etapa de destino: {{stage}}.",
     "dropped": "Candidatura solta em {{stage}}.",

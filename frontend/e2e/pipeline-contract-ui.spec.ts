@@ -267,7 +267,7 @@ scenario("keeps a pending move when an older board read completes", async ({ pag
     const boardRead = page.waitForRequest((request) => request.url().includes("/pipeline?"));
     delayRead = true;
     await page.clock.fastForward(31_000);
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await boardRead;
     const posted = page.waitForRequest((request) => request.url().endsWith("/move-stage"));
     await page.getByTestId(`pipeline-move-${ids.application}`).click();
@@ -391,7 +391,7 @@ scenario("drops the create-and-add continuation after the initiating session end
     await sent;
 
     me.user = { id: ids.applied, org_role: "owner", display_name: "New Recruiter", email: "new@example.test" };
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await expect(page.getByTestId("candidate-create-submit")).toBeHidden();
     await expect(page.getByTestId("user-menu")).toHaveAccessibleName(/New Recruiter/);
     const returned = page.waitForResponse(

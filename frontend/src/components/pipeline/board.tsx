@@ -336,6 +336,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
         sensors={sensors}
         collisionDetection={detect}
         accessibility={{
+          restoreFocus: false,
           screenReaderInstructions: { draggable: t("pipeline.dragInstructions") },
           announcements: {
             onDragStart: () => t("pipeline.pickedUp"),
@@ -352,7 +353,10 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           dragCard.current = card;
           setActive(card);
         }}
-        onDragCancel={() => {
+        onDragCancel={({ activatorEvent }) => {
+          if (activatorEvent instanceof KeyboardEvent && dragCard.current && document.activeElement === document.body) {
+            focusStage(dragCard.current.stage_id);
+          }
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);

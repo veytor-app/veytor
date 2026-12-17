@@ -864,7 +864,7 @@
     "clearSelection": "Clear selection",
     "selected_one": "{{count}} application selected",
     "selected_other": "{{count}} applications selected",
-    "dragInstructions": "Press Space or Enter to pick up the application. Use Left and Right to choose a stage, then press Space or Enter to drop. Press Escape to cancel.",
+    "dragInstructions": "Press Space or Enter to pick up the application. Use Left and Right to choose a stage, then press Space or Enter to drop. Press Escape or Tab to cancel.",
     "pickedUp": "Application picked up.",
     "targetStage": "Target stage is {{stage}}.",
     "dropped": "Application dropped in {{stage}}.",

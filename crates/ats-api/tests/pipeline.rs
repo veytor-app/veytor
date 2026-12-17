@@ -407,3 +407,44 @@ async fn concurrent_automation_updates_cannot_restore_an_action_from_a_stale_dra
         winner.json()["entry_automations"]
     );
 }
+
+#[tokio::test]
+async fn distinguishes_active_stage_limit_and_last_stage_refusals() {
+    let pipeline = Pipeline::new().await;
+    for stage in 4..20 {
+        let response = pipeline
+            .call("POST", "", Some(json!({"name": format!("Stage {stage}")})))
+            .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+    }
+    let refused = pipeline
+        .call("POST", "", Some(json!({"name": "One stage too many"})))
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(
+        refused.json()["detail"],
+        "The pipeline already has 20 active stages."
+    );
+
+    let stages = pipeline.call("GET", "", None).await.json();
+    let active: Vec<_> = stages["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|stage| stage["category"] == "active")
+        .collect();
+    assert_eq!(active.len(), 20);
+    for (index, stage) in active.into_iter().enumerate() {
+        let path = format!("/{}/archive", stage["id"].as_str().unwrap());
+        let response = pipeline.call("POST", &path, None).await;
+        if index == 19 {
+            assert_eq!(response.status, 409, "{}", response.text);
+            assert_eq!(
+                response.json()["detail"],
+                "The pipeline must have at least one active stage."
+            );
+        } else {
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+    }
+}

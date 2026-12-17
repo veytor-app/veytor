@@ -68,7 +68,13 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
       });
     },
     onError: (error, write, identity) => {
-      if ("requestKey" in write && isApiError(error) && error.status >= 400 && error.status < 500) {
+      if (
+        "requestKey" in write &&
+        isApiError(error) &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408
+      ) {
         identity?.(() => setCreateAttempt(undefined));
       }
     },
