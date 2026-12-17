@@ -32,7 +32,28 @@ pub fn explicit_tenant_filter_removed() -> bool {
 
 static RECORDED_QUERIES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
+#[cfg(test)]
+tokio::task_local! {
+    static QUERY_TRACE: std::cell::RefCell<Vec<&'static str>>;
+}
+
+/// Counts repeated statements as well as distinct ones in the current test task.
+#[cfg(test)]
+pub(crate) async fn with_query_trace<T>(
+    operation: impl Future<Output = T>,
+) -> (T, Vec<&'static str>) {
+    QUERY_TRACE
+        .scope(std::cell::RefCell::default(), async {
+            let result = operation.await;
+            let queries = QUERY_TRACE.with(|trace| trace.take());
+            (result, queries)
+        })
+        .await
+}
+
 pub(crate) fn record_query(query: &'static str) {
+    #[cfg(test)]
+    let _ = QUERY_TRACE.try_with(|trace| trace.borrow_mut().push(query));
     RECORDED_QUERIES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

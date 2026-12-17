@@ -178,6 +178,7 @@ pub struct Tenant {
     /// A `pending_approval` job of the first unit, and its pending approval.
     pub pending_job: Job,
     pub pending_approval: ats_core::ids::JobApprovalId,
+    pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
 }
 
@@ -196,6 +197,14 @@ impl Tenant {
             ids.insert(job.opening.to_string());
         }
         ids.insert(self.pending_approval.to_string());
+        ids.extend([
+            self.pipeline.job_id.to_string(),
+            self.pipeline.candidate_id.to_string(),
+            self.pipeline.application_id.to_string(),
+            self.pipeline.applied_stage_id.to_string(),
+            self.pipeline.interview_stage_id.to_string(),
+            self.pipeline.transition_id.to_string(),
+        ]);
         ids
     }
 }
@@ -315,6 +324,32 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
             .await;
     let pending_approval =
         ats_core::jobs::testing::insert_pending_approval(pool, pending, users[0].id, now).await;
+    let pipeline_candidate = testing::insert_candidate(
+        pool,
+        id,
+        first_unit,
+        users[0].id,
+        "Pipeline candidate",
+        "pipeline@example.com",
+        now,
+    )
+    .await;
+    let pipeline = testing::pipeline::insert_application(
+        pool,
+        id,
+        first_unit,
+        pipeline_candidate,
+        users[0].id,
+        now,
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        pool,
+        JobId::from_uuid(pipeline.job_id),
+        ats_core::jobs::JobStatus::Open,
+        now,
+    )
+    .await;
     let mut tx = testing::tenant_tx(pool, id).await;
     let api_key = ats_core::ids::ApiKeyId::new();
     ats_core::repo::api_keys::create(
@@ -351,6 +386,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
             opening: pending_opening,
         },
         pending_approval,
+        pipeline,
         api_key,
     }
 }

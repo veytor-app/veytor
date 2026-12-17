@@ -1,5 +1,4 @@
 //! Wire types and OpenAPI operations for the pipeline contract (ATS-004 §§7.2–7.4 and 7.11).
-//! These operations are published for API consumers before their handlers are deployed.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::openapi::RefOr;
@@ -392,7 +391,7 @@ pub struct PipelineMoveConflict<'a> {
     pub current_stage_id: Option<Uuid>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct StalePipelineApplication {
     #[schema(value_type = String, format = "uuid")]
     pub application_id: Uuid,
@@ -411,225 +410,18 @@ pub struct BulkPipelineMoveConflict<'a> {
     pub items: Option<Vec<StalePipelineApplication>>,
 }
 
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", tag = "pipeline",
-    operation_id = "listPipelineStages",
-    description = "Pipeline contract preview. Requires jobs.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ListPipelineStages),
-    responses(
-        (status = 200, description = "Success.", body = PipelineStages),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn list_pipeline_stages() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", tag = "pipeline",
-    operation_id = "createPipelineStage",
-    description = "Pipeline contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = CreatePipelineStage,
-    responses(
-        (status = 201, description = "Created.", body = PipelineStage),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid name or placement.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn create_pipeline_stage() {}
-
-#[utoipa::path(
-    patch, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}", tag = "pipeline",
-    operation_id = "updatePipelineStage",
-    description = "Pipeline contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("stage_id" = String, Path, format = "uuid")),
-    request_body = UpdatePipelineStage,
-    responses(
-        (status = 200, description = "Success.", body = PipelineStage),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid name, placement, or automation.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn update_pipeline_stage() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive", tag = "pipeline",
-    operation_id = "archivePipelineStage",
-    description = "Pipeline contract preview. Requires jobs.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("stage_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = PipelineStage),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn archive_pipeline_stage() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", tag = "pipeline",
-    operation_id = "getPipelineBoard",
-    description = "Pipeline contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), GetPipelineBoard, PipelineFilters),
-    responses(
-        (status = 200, description = "Success.", body = PipelineBoard),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid limit or filters, search.too_short, or search.unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn get_pipeline_board() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", tag = "pipeline",
-    operation_id = "listPipelineApplications",
-    description = "Pipeline contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ListPipelineApplications, PipelineFilters),
-    responses(
-        (status = 200, description = "Success.", body = PipelineApplicationPage),
-        (status = 400, description = "Malformed cursor.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid limit or filters, search.too_short, or search.unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn list_pipeline_applications() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", tag = "pipeline",
-    operation_id = "createPipelineApplication",
-    description = "Pipeline contract preview. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = CreatePipelineApplication,
-    responses(
-        (status = 201, description = "Created.", body = PipelineApplication),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready.", body = PipelineIntakeConflict, content_type = "application/problem+json"),
-        (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn create_pipeline_application() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}", tag = "pipeline",
-    operation_id = "getPipelineApplication",
-    description = "Pipeline contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = PipelineApplication),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn get_pipeline_application() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications", tag = "pipeline",
-    operation_id = "listCandidateApplications",
-    description = "Pipeline contract preview. Requires applications.read.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = CandidateApplications),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn list_candidate_applications() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", tag = "pipeline",
-    operation_id = "movePipelineApplication",
-    description = "Pipeline contract preview. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
-    request_body = MovePipelineApplication,
-    responses(
-        (status = 200, description = "Success.", body = PipelineApplication),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "stage-conflict with current_stage_id, or pipeline-conflict.", body = PipelineMoveConflict, content_type = "application/problem+json"),
-        (status = 422, description = "The target belongs to a different job or equals the source stage.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn move_pipeline_application() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage", tag = "pipeline",
-    operation_id = "movePipelineApplications",
-    description = "Pipeline contract preview. Requires applications.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
-    request_body = MovePipelineApplications,
-    responses(
-        (status = 200, description = "Success.", body = BulkStageMove),
-        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict.", body = BulkPipelineMoveConflict, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid or duplicate items, or a target or application from another job.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration; production handlers are registered separately.
-fn move_pipeline_applications() {}
-
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        list_pipeline_stages,
-        create_pipeline_stage,
-        update_pipeline_stage,
-        archive_pipeline_stage,
-        get_pipeline_board,
-        list_pipeline_applications,
-        create_pipeline_application,
-        get_pipeline_application,
-        list_candidate_applications,
-        move_pipeline_application,
-        move_pipeline_applications,
-    ),
     components(schemas(PipelineScorecardFilter)),
-    tags((name = "pipeline", description = "Pipeline contract preview.")),
+    tags((name = "pipeline", description = "Pipeline stages, applications, and stage moves.")),
 )]
 struct PipelineContract;
 
 pub(crate) fn document() -> utoipa::openapi::OpenApi {
-    let mut document = PipelineContract::openapi();
+    PipelineContract::openapi()
+}
+
+pub(crate) fn enforce_automation_input_schema(document: &mut utoipa::openapi::OpenApi) {
     // Utoipa does not carry deny_unknown_fields over to internally tagged enum branches.
     let schemas = &mut document
         .components
@@ -648,18 +440,4 @@ pub(crate) fn document() -> utoipa::openapi::OpenApi {
         };
         object.additional_properties = Some(Box::new(AdditionalProperties::FreeForm(false)));
     }
-
-    for path in document.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post, &mut path.patch]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document
 }

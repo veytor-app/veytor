@@ -275,6 +275,84 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/reopen",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            Some(json!({"name":"Phone review"})),
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => (
+            Unit(UnitPermission::JobsManage),
+            "PATCH",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{ps}",
+            Some(json!({"name":"Review"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pterminal}/archive",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/applications?stage_id={pt}",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/applications",
+            Some(json!({"candidate_id":"{c}"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
+            (
+                Unit(UnitPermission::ApplicationsRead),
+                "GET",
+                "/v1/business-units/{u}/candidates/{c}/applications",
+                None,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/move-stage",
+            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}"})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
+            (
+                UnitTransition(UnitPermission::ApplicationsManage),
+                "POST",
+                "/v1/business-units/{u}/jobs/{pj}/applications/move-stage",
+                Some(
+                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}"}]}),
+                ),
+            )
+        }
         // Job requisitions spec §7.6: public, no credential.
         ("get", "/v1/public/organizations/{organization_slug}/jobs") => {
             (Nothing, "GET", "/v1/public/organizations/nobody/jobs", None)
@@ -600,6 +678,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    let pipeline = ats_core::testing::pipeline::insert_application(
+        &app.pool,
+        tenant.id,
+        unit.id,
+        candidate,
+        tenant.users[0].id,
+        common::start_time(),
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        &app.pool,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::jobs::JobStatus::Open,
+        common::start_time(),
+    )
+    .await;
     let mut invitations = Vec::new();
     for kind in ["resent", "revoked"] {
         let (invitation, _) = ats_core::testing::insert_invitation(
@@ -653,6 +747,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("store LLM credentials");
     tx.commit().await.expect("commit");
 
+    let pipeline_placeholders = |text: &str| {
+        text.replace("{pj}", &pipeline.job_id.to_string())
+            .replace("{pa}", &pipeline.application_id.to_string())
+            .replace("{ps}", &pipeline.applied_stage_id.to_string())
+            .replace("{pt}", &pipeline.interview_stage_id.to_string())
+            .replace("{pterminal}", &pipeline.applied_stage_id.to_string())
+            .replace("{c}", &candidate.to_string())
+    };
+
     for (i, (method, path)) in documented_operations().into_iter().enumerate() {
         let (needs, verb, uri, body) = requirement(method, &path).expect("a requirement");
         // An operation that changes a job's status gets a fresh draft job of its own.
@@ -670,20 +773,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         } else {
             (String::new(), String::new())
         };
-        let uri = uri
+        let uri = pipeline_placeholders(uri)
             .replace("{jx}", &fresh_job)
             .replace("{ox}", &fresh_opening)
             .replace("{u}", &unit.id.to_string())
             .replace("{j}", &job.to_string())
-            .replace("{c}", &candidate.to_string())
             .replace("{target}", &target.to_string())
             .replace("{inv}", &invitations[0])
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string());
         let body = body.map(|body| {
-            let text = body
-                .to_string()
+            let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
                 .replace("{k}", &format!("k{n}x{i}"));
             serde_json::from_str(&text).unwrap()

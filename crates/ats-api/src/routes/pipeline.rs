@@ -1,0 +1,945 @@
+//! Authenticated pipeline routes.
+
+use std::collections::BTreeSet;
+
+use ats_core::auth::UserStatus;
+use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::extensions::pii::PiiField;
+use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
+use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
+use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
+use ats_core::repo;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use uuid::Uuid;
+
+use ats_core::tenancy::TenantTx;
+
+use crate::app::AppState;
+use crate::auth::BusinessUnitScope;
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::pipeline_contract::{
+    BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
+    CreatePipelineStage, GetPipelineBoard, ListPipelineApplications, ListPipelineStages,
+    MovePipelineApplication, MovePipelineApplications, PipelineApplication,
+    PipelineApplicationCard, PipelineApplicationPage, PipelineBoard, PipelineBoardColumn,
+    PipelineBoardJob, PipelineCandidate, PipelineFilters, PipelineIntakeConflict,
+    PipelineMoveConflict, PipelineScorecardCounts, PipelineStage, PipelineStages,
+    PipelineTransition, StageEntryAutomation, StageEntryAutomationInput, StalePipelineApplication,
+    UpdatePipelineStage,
+};
+use crate::request_id::RequestId;
+use crate::routes::auth::trace_id;
+use crate::routes::jobs::{created_by, job_id};
+use crate::routes::team::database_error;
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
+    serde_json::from_value(value).map_err(|_| ApiError::internal("invalid stored pipeline value"))
+}
+
+fn timestamp(micros: i64) -> Result<String, ApiError> {
+    jiff::Timestamp::from_microsecond(micros)
+        .map(|timestamp| timestamp.to_string())
+        .map_err(|_| ApiError::internal("invalid stored pipeline timestamp"))
+}
+
+impl From<Automation> for StageEntryAutomation {
+    fn from(automation: Automation) -> Self {
+        match automation {
+            Automation::SendCandidateEmail { id, subject, body } => {
+                Self::SendCandidateEmail { id, subject, body }
+            }
+            Automation::NotifyUsers {
+                id,
+                user_ids,
+                message,
+            } => Self::NotifyUsers {
+                id,
+                user_ids,
+                message,
+            },
+        }
+    }
+}
+
+fn stage_body(stage: repo::pipeline::Stage) -> Result<PipelineStage, ApiError> {
+    Ok(PipelineStage {
+        id: stage.id,
+        job_id: stage.job_id,
+        category: decode(Value::String(stage.category))?,
+        default_key: decode(stage.default_key.map_or(Value::Null, Value::String))?,
+        name: stage.name,
+        position: stage.position,
+        entry_automations: stage
+            .entry_automations_json
+            .0
+            .into_iter()
+            .map(StageEntryAutomation::from)
+            .collect(),
+        has_scorecard_template: false,
+        archived_at: stage.archived_at.map(timestamp).transpose()?,
+        created_at: timestamp(stage.created_at)?,
+        updated_at: timestamp(stage.updated_at)?,
+    })
+}
+
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", tag = "pipeline",
+    operation_id = "listPipelineStages",
+    description = "List a job's pipeline stages in board order. Requires jobs.read.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ListPipelineStages),
+    responses(
+        (status = 200, description = "The pipeline stages.", body = PipelineStages),
+        (status = 400, description = "Malformed query.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The job is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_pipeline_stages(
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    Query(query): Query<ListPipelineStages>,
+) -> Result<Json<PipelineStages>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::JobsRead)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    repo::jobs::get(&mut tx, unit, job)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let stages =
+        repo::pipeline::list_stages(&mut tx, unit, job, query.include_archived == Some(true))
+            .await?;
+    tx.commit().await?;
+    Ok(Json(PipelineStages {
+        items: stages
+            .into_iter()
+            .map(stage_body)
+            .collect::<Result<_, _>>()?,
+    }))
+}
+
+fn stage_error(error: StageError, lock_timeout: std::time::Duration) -> ApiError {
+    match error {
+        StageError::Database(error) => database_error(error, lock_timeout),
+        StageError::Position(error) => ApiError::internal(error),
+        StageError::NotFound => ApiError::NotFound,
+        StageError::JobState(status) => ApiError::JobTransitionConflict { status },
+        StageError::Conflict(detail) => ApiError::PipelineConflict { detail },
+        StageError::Name => invalid("/name", "Enter a stage name of one to 60 characters."),
+        StageError::Placement => invalid(
+            "/after_stage_id",
+            "Choose a different active stage of this job.",
+        ),
+    }
+}
+
+fn invalid(pointer: &str, message: &str) -> ApiError {
+    ApiError::Validation(vec![FieldError::new(pointer, message)])
+}
+
+async fn record_stage_change(
+    tx: &mut TenantTx,
+    scope: &BusinessUnitScope,
+    job: JobId,
+    event: AuditEvent,
+    request_id: &Option<Extension<RequestId>>,
+    now: jiff::Timestamp,
+) -> Result<(), ApiError> {
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(scope.business_unit.id),
+            actor: scope.ctx.actor(),
+            subject: Subject::Job(job),
+            trace_id: TraceId::parse(trace_id(request_id)),
+            occurred_at: now,
+            event,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn validate_automations(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    inputs: Vec<StageEntryAutomationInput>,
+) -> Result<Vec<Automation>, ApiError> {
+    if inputs.len() > 5 {
+        return Err(invalid(
+            "/entry_automations",
+            "Use at most five stage-entry automations.",
+        ));
+    }
+    // Membership and user status changes take the same organization lock.
+    if inputs
+        .iter()
+        .any(|input| matches!(input, StageEntryAutomationInput::NotifyUsers { .. }))
+    {
+        repo::organizations::lock(tx).await?;
+    }
+    let mut ids = BTreeSet::new();
+    let mut automations = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.into_iter().enumerate() {
+        let pointer = format!("/entry_automations/{index}");
+        let automation = match input {
+            StageEntryAutomationInput::SendCandidateEmail { id, subject, body } => {
+                let subject_len = subject.chars().count();
+                if !(1..=200).contains(&subject_len) || subject.chars().any(char::is_control) {
+                    return Err(invalid(
+                        &format!("{pointer}/subject"),
+                        "Enter an email subject of one to 200 characters.",
+                    ));
+                }
+                if !(1..=5000).contains(&body.chars().count()) {
+                    return Err(invalid(
+                        &format!("{pointer}/body"),
+                        "Enter an email body of one to 5,000 characters.",
+                    ));
+                }
+                validate_placeholders(&subject, &format!("{pointer}/subject"))?;
+                validate_placeholders(&body, &format!("{pointer}/body"))?;
+                Automation::SendCandidateEmail {
+                    id: id.unwrap_or_else(Uuid::new_v4),
+                    subject,
+                    body,
+                }
+            }
+            StageEntryAutomationInput::NotifyUsers {
+                id,
+                user_ids,
+                message,
+            } => {
+                let recipients: BTreeSet<_> = user_ids.iter().copied().collect();
+                if !(1..=20).contains(&user_ids.len()) || recipients.len() != user_ids.len() {
+                    return Err(invalid(
+                        &format!("{pointer}/user_ids"),
+                        "Choose one to 20 distinct recipients.",
+                    ));
+                }
+                if message
+                    .as_ref()
+                    .is_some_and(|message| message.chars().count() > 1000)
+                {
+                    return Err(invalid(
+                        &format!("{pointer}/message"),
+                        "Use at most 1,000 characters.",
+                    ));
+                }
+                for (recipient, id) in user_ids.iter().copied().enumerate() {
+                    if !recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
+                        return Err(ApiError::Validation(vec![FieldError::with_code(
+                            format!("{pointer}/user_ids/{recipient}"),
+                            "automation.recipient_without_access",
+                            "Choose an active recipient with access to applications and candidate personal data in this unit.",
+                        )]));
+                    }
+                }
+                Automation::NotifyUsers {
+                    id: id.unwrap_or_else(Uuid::new_v4),
+                    user_ids,
+                    message,
+                }
+            }
+        };
+        let id = match &automation {
+            Automation::SendCandidateEmail { id, .. } | Automation::NotifyUsers { id, .. } => *id,
+        };
+        if !ids.insert(id) {
+            return Err(invalid(
+                &format!("{pointer}/id"),
+                "Use a distinct ID for each automation.",
+            ));
+        }
+        automations.push(automation);
+    }
+    Ok(automations)
+}
+
+async fn recipient_can_read(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: UserId,
+) -> Result<bool, ApiError> {
+    let Some(user) = repo::users::get(tx, id).await? else {
+        return Ok(false);
+    };
+    if user.status != UserStatus::Active {
+        return Ok(false);
+    }
+    let memberships = repo::memberships::for_user(tx, id).await?;
+    let permissions = Permissions::for_user(user.org_role, &memberships);
+    Ok(permissions.has_in(unit, UnitPermission::ApplicationsRead)
+        && permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
+}
+
+fn validate_placeholders(mut text: &str, pointer: &str) -> Result<(), ApiError> {
+    while let Some((_, placeholder)) = text.split_once("{{") {
+        match placeholder.split_once("}}") {
+            Some(("candidate_name" | "job_title" | "company_name", rest)) => text = rest,
+            _ => {
+                return Err(ApiError::Validation(vec![FieldError::with_code(
+                    pointer,
+                    "automation.unknown_placeholder",
+                    "Use only candidate_name, job_title or company_name placeholders.",
+                )]));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", tag = "pipeline",
+    operation_id = "createPipelineStage",
+    description = "Create a pipeline stage. Requires jobs.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
+    request_body = CreatePipelineStage,
+    responses(
+        (status = 201, description = "Created.", body = PipelineStage),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid name or placement.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn create_pipeline_stage(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    ApiJson(request): ApiJson<CreatePipelineStage>,
+) -> Result<(StatusCode, Json<PipelineStage>), ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::JobsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let now = state.clock.now();
+    let stage = stages::create(
+        &mut tx,
+        unit,
+        job,
+        &request.name,
+        request.after_stage_id.map(PipelineStageId::from_uuid),
+        now,
+    )
+    .await
+    .map_err(|error| stage_error(error, state.lock_timeout))?;
+    let event = AuditEvent::PipelineStageCreated { stage_id: stage.id };
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    let body = stage_body(stage)?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+#[utoipa::path(
+    patch, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}", tag = "pipeline",
+    operation_id = "updatePipelineStage",
+    description = "Update a pipeline stage. Requires jobs.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("stage_id" = String, Path, format = "uuid")),
+    request_body = UpdatePipelineStage,
+    responses(
+        (status = 200, description = "Success.", body = PipelineStage),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid name, placement, or automation.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn update_pipeline_stage(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job, raw_stage)): Path<(String, String, String)>,
+    ApiJson(request): ApiJson<UpdatePipelineStage>,
+) -> Result<Json<PipelineStage>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let stage = Uuid::parse_str(&raw_stage).map_err(|_| ApiError::NotFound)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::JobsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let now = state.clock.now();
+    let changed_fields = [
+        request.name.is_some().then_some(PipelineStageField::Name),
+        request
+            .after_stage_id
+            .is_some()
+            .then_some(PipelineStageField::Position),
+        request
+            .entry_automations
+            .is_some()
+            .then_some(PipelineStageField::EntryAutomations),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let entry_automations = match request.entry_automations {
+        Some(inputs) => Some(validate_automations(&mut tx, unit, inputs).await?),
+        None => None,
+    };
+    let patch = StagePatch {
+        name: request.name,
+        after_stage_id: request
+            .after_stage_id
+            .map(|after| after.map(PipelineStageId::from_uuid)),
+        entry_automations,
+    };
+    let stage = stages::update(
+        &mut tx,
+        unit,
+        job,
+        PipelineStageId::from_uuid(stage),
+        patch,
+        now,
+    )
+    .await
+    .map_err(|error| stage_error(error, state.lock_timeout))?;
+    let event = AuditEvent::PipelineStageUpdated {
+        stage_id: stage.id,
+        changed_fields,
+    };
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    let body = stage_body(stage)?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(body))
+}
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive", tag = "pipeline",
+    operation_id = "archivePipelineStage",
+    description = "Archive an empty pipeline stage. Requires jobs.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ("stage_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Success.", body = PipelineStage),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-conflict or job-state-conflict.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn archive_pipeline_stage(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job, raw_stage)): Path<(String, String, String)>,
+) -> Result<Json<PipelineStage>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let stage = Uuid::parse_str(&raw_stage).map_err(|_| ApiError::NotFound)?;
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::JobsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let now = state.clock.now();
+    let stage = stages::archive(&mut tx, unit, job, PipelineStageId::from_uuid(stage), now)
+        .await
+        .map_err(|error| stage_error(error, state.lock_timeout))?;
+    let event = AuditEvent::PipelineStageArchived { stage_id: stage.id };
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    let body = stage_body(stage)?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(body))
+}
+
+fn application_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+    match error {
+        ApplicationError::Database(error) => database_error(error, lock_timeout),
+        ApplicationError::NotFound => ApiError::NotFound,
+        ApplicationError::Anonymized => ApiError::CandidateAnonymized,
+        ApplicationError::JobState(status) => ApiError::JobTransitionConflict { status },
+        ApplicationError::PipelineNotReady => ApiError::PipelineNotReady,
+        ApplicationError::Exists(application_id) => ApiError::ApplicationExists {
+            application_id: application_id.as_uuid(),
+        },
+        ApplicationError::InvalidItems => {
+            invalid("/items", "Choose one to 100 distinct applications.")
+        }
+        ApplicationError::SameStage => invalid("/to_stage_id", "Choose a different target stage."),
+        ApplicationError::WrongTarget => invalid("/to_stage_id", "Choose a stage of this job."),
+        ApplicationError::WrongJob => invalid("/items", "Choose applications of this job."),
+        ApplicationError::ArchivedTarget => ApiError::PipelineConflict {
+            detail: "The target stage is archived.",
+        },
+        ApplicationError::Stale(items) => items.first().map_or_else(
+            || ApiError::internal("stage conflict has no application"),
+            |item| ApiError::StageConflict {
+                current_stage: item.current_stage.as_uuid(),
+            },
+        ),
+    }
+}
+
+fn card_body(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    card: repo::applications::Card,
+) -> Result<PipelineApplicationCard, ApiError> {
+    let masker = state.extensions.pii_masker.as_ref();
+    let viewer = scope.ctx.viewer();
+    let unit = scope.business_unit.id;
+    let mask = |field, text: Option<String>| {
+        if card.anonymized {
+            return None;
+        }
+        text.and_then(|text| masker.mask(viewer, unit, field, &text).into_option())
+    };
+    Ok(PipelineApplicationCard {
+        id: card.id,
+        job_id: card.job_id,
+        candidate: PipelineCandidate {
+            id: card.candidate_id,
+            full_name: mask(PiiField::FullName, card.full_name),
+            email: mask(PiiField::Email, card.email),
+            anonymized: card.anonymized,
+        },
+        stage_id: card.current_stage_id,
+        stage_entered_at: timestamp(card.stage_entered_at)?,
+        created_at: timestamp(card.created_at)?,
+        scorecards: PipelineScorecardCounts {
+            requested: u16::try_from(card.scorecards_requested)
+                .map_err(|_| ApiError::internal("invalid requested scorecard count"))?,
+            submitted: u16::try_from(card.scorecards_submitted)
+                .map_err(|_| ApiError::internal("invalid submitted scorecard count"))?,
+        },
+        unconfirmed: card.automations_held,
+        confirmed_after_move: false,
+    })
+}
+
+async fn application_body(
+    tx: &mut TenantTx,
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    application: ApplicationId,
+) -> Result<PipelineApplication, ApiError> {
+    let unit = scope.business_unit.id;
+    let card = repo::applications::get_card(tx, unit, application.as_uuid())
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let history = repo::applications::history(
+        tx,
+        unit,
+        JobId::from_uuid(card.job_id),
+        application.as_uuid(),
+    )
+    .await?
+    .into_iter()
+    .map(|transition| {
+        Ok(PipelineTransition {
+            id: transition.id,
+            from_stage_id: transition.from_stage_id,
+            to_stage_id: transition.to_stage_id,
+            moved_by: decode(transition.moved_by)?,
+            moved_at: timestamp(transition.moved_at)?,
+            bulk_move_id: transition.bulk_move_id,
+        })
+    })
+    .collect::<Result<_, ApiError>>()?;
+    Ok(PipelineApplication {
+        card: card_body(state, scope, card)?,
+        history,
+    })
+}
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", tag = "pipeline",
+    operation_id = "createPipelineApplication",
+    description = "Create a staff application. Requires applications.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
+    request_body = CreatePipelineApplication,
+    responses(
+        (status = 201, description = "Created.", body = PipelineApplication),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready.", body = PipelineIntakeConflict, content_type = "application/problem+json"),
+        (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn create_pipeline_application(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    ApiJson(request): ApiJson<CreatePipelineApplication>,
+) -> Result<(StatusCode, Json<PipelineApplication>), ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let input = Intake {
+        job,
+        candidate: CandidateId::from_uuid(request.candidate_id),
+        created_by: created_by(&scope.ctx),
+        dispatch: Dispatch::Enqueue,
+        trace_id: TraceId::parse(trace_id(&request_id)),
+        at: state.clock.now(),
+    };
+    let application = applications::create(&mut tx, unit, input)
+        .await
+        .map_err(|error| application_error(error, state.lock_timeout))?;
+    let body = application_body(&mut tx, &state, &scope, application).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+fn page_limit(limit: Option<u8>, field: &str) -> Result<u16, ApiError> {
+    let limit = limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(invalid(field, "Choose a page size from one to 100."));
+    }
+    Ok(u16::from(limit))
+}
+
+fn reject_preview_filters(filters: PipelineFilters) -> Result<(), ApiError> {
+    if filters.q.is_some()
+        || filters.entered_after.is_some()
+        || filters.entered_before.is_some()
+        || filters.scorecards.is_some()
+    {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            "/q",
+            "search.unavailable",
+            "Pipeline search and filters are unavailable.",
+        )]));
+    }
+    Ok(())
+}
+
+fn application_page(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    mut cards: Vec<repo::applications::Card>,
+    limit: u16,
+) -> Result<PipelineApplicationPage, ApiError> {
+    let limit = usize::from(limit);
+    let more = cards.len() > limit;
+    cards.truncate(limit);
+    let next_cursor = cards.last().filter(|_| more).map(|card| card.cursor());
+    let items = cards
+        .into_iter()
+        .map(|card| card_body(state, scope, card))
+        .collect::<Result<_, _>>()?;
+    Ok(PipelineApplicationPage { items, next_cursor })
+}
+
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", tag = "pipeline",
+    operation_id = "getPipelineBoard",
+    description = "Read the live board. Requires applications.read.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), GetPipelineBoard, PipelineFilters),
+    responses(
+        (status = 200, description = "Success.", body = PipelineBoard),
+        (status = 400, description = "Malformed query.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid limit or filters, search.too_short, or search.unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn get_pipeline_board(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    Query(query): Query<GetPipelineBoard>,
+) -> Result<Json<PipelineBoard>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsRead)?;
+    let limit = page_limit(query.limit_per_stage, "/limit_per_stage")?;
+    reject_preview_filters(query.filters)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let rows = repo::applications::board(&mut tx, unit, job, limit + 1).await?;
+    tx.commit().await?;
+    let header = rows.first().ok_or(ApiError::NotFound)?;
+    let job = PipelineBoardJob {
+        id: header.job_id,
+        title: header.title.clone(),
+        status: decode(Value::String(header.status.clone()))?,
+    };
+    if !rows.iter().any(|row| {
+        row.stage
+            .as_ref()
+            .is_some_and(|stage| stage.category == "active")
+    }) {
+        return Err(ApiError::PipelineNotReady);
+    }
+    let stages = rows
+        .into_iter()
+        .map(|row| {
+            Ok(PipelineBoardColumn {
+                stage: stage_body(row.stage.ok_or(ApiError::PipelineNotReady)?.0)?,
+                application_count: u64::try_from(row.application_count)
+                    .map_err(|_| ApiError::internal("invalid application count"))?,
+                matched_count: None,
+                page: application_page(&state, &scope, row.cards.0, limit)?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Json(PipelineBoard { job, stages }))
+}
+
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", tag = "pipeline",
+    operation_id = "listPipelineApplications",
+    description = "Read a stage's next page. Requires applications.read.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ListPipelineApplications, PipelineFilters),
+    responses(
+        (status = 200, description = "Success.", body = PipelineApplicationPage),
+        (status = 400, description = "Malformed cursor.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid limit or filters, search.too_short, or search.unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn list_pipeline_applications(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    Query(query): Query<ListPipelineApplications>,
+) -> Result<Json<PipelineApplicationPage>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsRead)?;
+    let limit = page_limit(query.limit, "/limit")?;
+    reject_preview_filters(query.filters)?;
+    let cursor = query
+        .cursor
+        .as_deref()
+        .map(|text| repo::applications::Cursor::decode(text).ok_or(ApiError::MalformedRequest))
+        .transpose()?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let cards =
+        repo::applications::column_page(&mut tx, unit, job, query.stage_id, cursor, limit + 1)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Ok(Json(application_page(&state, &scope, cards, limit)?))
+}
+
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}", tag = "pipeline",
+    operation_id = "getPipelineApplication",
+    description = "Read an application and its history. Requires applications.read.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Success.", body = PipelineApplication),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn get_pipeline_application(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw_application)): Path<(String, String)>,
+) -> Result<Json<PipelineApplication>, ApiError> {
+    let application = Uuid::parse_str(&raw_application)
+        .map(ApplicationId::from_uuid)
+        .map_err(|_| ApiError::NotFound)?;
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::ApplicationsRead)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let body = application_body(&mut tx, &state, &scope, application).await?;
+    tx.commit().await?;
+    Ok(Json(body))
+}
+
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications", tag = "pipeline",
+    operation_id = "listCandidateApplications",
+    description = "Read a candidate's applications. Requires applications.read.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Success.", body = CandidateApplications),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn list_candidate_applications(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, raw_candidate)): Path<(String, String)>,
+) -> Result<Json<CandidateApplications>, ApiError> {
+    let candidate =
+        CandidateId::from_uuid(Uuid::parse_str(&raw_candidate).map_err(|_| ApiError::NotFound)?);
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsRead)?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    repo::candidates::get(&mut tx, unit, candidate)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let cards = repo::applications::for_candidate(&mut tx, unit, candidate).await?;
+    tx.commit().await?;
+    let items = cards
+        .into_iter()
+        .map(|card| card_body(&state, &scope, card))
+        .collect::<Result<_, _>>()?;
+    Ok(Json(CandidateApplications { items }))
+}
+
+fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+    match error {
+        ApplicationError::Stale(stale) => ApiError::BulkStageConflict {
+            items: stale
+                .into_iter()
+                .map(|item| StalePipelineApplication {
+                    application_id: item.application.as_uuid(),
+                    current_stage_id: item.current_stage.as_uuid(),
+                })
+                .collect(),
+        },
+        error => application_error(error, lock_timeout),
+    }
+}
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage", tag = "pipeline",
+    operation_id = "movePipelineApplication",
+    description = "Move one application. Requires applications.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("application_id" = String, Path, format = "uuid")),
+    request_body = MovePipelineApplication,
+    responses(
+        (status = 200, description = "Success.", body = PipelineApplication),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "stage-conflict with current_stage_id, or pipeline-conflict.", body = PipelineMoveConflict, content_type = "application/problem+json"),
+        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The target belongs to a different job or equals the source stage.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn move_pipeline_application(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_application)): Path<(String, String)>,
+    ApiJson(request): ApiJson<MovePipelineApplication>,
+) -> Result<Json<PipelineApplication>, ApiError> {
+    let application = Uuid::parse_str(&raw_application)
+        .map(ApplicationId::from_uuid)
+        .map_err(|_| ApiError::NotFound)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let input = Move {
+        job: None,
+        to_stage: PipelineStageId::from_uuid(request.to_stage_id),
+        items: vec![MoveItem {
+            application,
+            from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+        }],
+        moved_by: created_by(&scope.ctx),
+        trace_id: TraceId::parse(trace_id(&request_id)),
+        at: state.clock.now(),
+    };
+    applications::move_stage(&mut tx, unit, input)
+        .await
+        .map_err(|error| application_error(error, state.lock_timeout))?;
+    let body = application_body(&mut tx, &state, &scope, application).await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(body))
+}
+
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage", tag = "pipeline",
+    operation_id = "movePipelineApplications",
+    description = "Move applications in one transaction. Requires applications.manage.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
+    request_body = MovePipelineApplications,
+    responses(
+        (status = 200, description = "Success.", body = BulkStageMove),
+        (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict.", body = BulkPipelineMoveConflict, content_type = "application/problem+json"),
+        (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid or duplicate items, or a target or application from another job.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+
+pub async fn move_pipeline_applications(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_job)): Path<(String, String)>,
+    ApiJson(request): ApiJson<MovePipelineApplications>,
+) -> Result<Json<BulkStageMove>, ApiError> {
+    let job = job_id(&raw_job)?;
+    let unit = scope.business_unit.id;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let input = Move {
+        job: Some(job),
+        to_stage: PipelineStageId::from_uuid(request.to_stage_id),
+        items: request
+            .items
+            .into_iter()
+            .map(|item| MoveItem {
+                application: ApplicationId::from_uuid(item.application_id),
+                from_stage: PipelineStageId::from_uuid(item.from_stage_id),
+            })
+            .collect(),
+        moved_by: created_by(&scope.ctx),
+        trace_id: TraceId::parse(trace_id(&request_id)),
+        at: state.clock.now(),
+    };
+    let moved = applications::move_stage(&mut tx, unit, input)
+        .await
+        .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
+    let mut items = Vec::with_capacity(moved.applications.len());
+    for application in moved.applications {
+        items.push(application_body(&mut tx, &state, &scope, application).await?);
+    }
+    let bulk_move_id = moved
+        .bulk_move
+        .ok_or_else(|| ApiError::internal("bulk move has no ID"))?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok(Json(BulkStageMove {
+        bulk_move_id,
+        items,
+    }))
+}
