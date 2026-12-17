@@ -11,7 +11,39 @@ type Application = Schema["PipelineApplication"];
 type ColumnPage = Schema["PipelineApplicationPage"];
 type Transition = Schema["PipelineTransition"];
 
-const now = "2026-01-01T00:00:00Z";
+const initialTime = "2026-01-01T00:00:00Z";
+const timestampStart = -210_866_803_200_000_000n; // PostgreSQL's minimum timestamp.
+const timestampEnd = 253_402_207_201_000_000n; // Exclusive upper bound of the backend timestamp type.
+
+type CardPosition = { micros: bigint; idHex: string };
+
+function position(card: Card): CardPosition {
+  return {
+    micros: BigInt(Date.parse(card.stage_entered_at)) * 1000n,
+    idHex: card.id.replaceAll("-", ""),
+  };
+}
+
+function comparePositions(left: CardPosition, right: CardPosition): number {
+  if (left.micros !== right.micros) return left.micros < right.micros ? -1 : 1;
+  if (left.idHex === right.idHex) return 0;
+  return left.idHex < right.idHex ? -1 : 1;
+}
+
+function encodeCursor({ micros, idHex }: CardPosition): string {
+  const bytes = Buffer.alloc(24);
+  bytes.writeBigInt64BE(micros);
+  bytes.write(idHex, 8, "hex");
+  return bytes.toString("base64url");
+}
+
+function decodeCursor(cursor: string): CardPosition | null {
+  if (cursor.length !== 32 || /[^A-Za-z0-9_-]/.test(cursor)) return null;
+  const bytes = Buffer.from(cursor, "base64url");
+  const micros = bytes.readBigInt64BE();
+  if (micros < timestampStart || micros >= timestampEnd) return null;
+  return { micros, idHex: bytes.subarray(8).toString("hex") };
+}
 
 function id(number: number): string {
   return `10000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
@@ -60,12 +92,12 @@ function stage(
     entry_automations: [],
     has_scorecard_template: defaultKey === "interview",
     archived_at: null,
-    created_at: now,
-    updated_at: now,
+    created_at: initialTime,
+    updated_at: initialTime,
   };
 }
 
-function card(applicationId: string, candidateId: string, stageId: string): Card {
+function card(applicationId: string, candidateId: string, stageId: string, enteredAt: string): Card {
   return {
     id: applicationId,
     job_id: ids.job,
@@ -76,8 +108,8 @@ function card(applicationId: string, candidateId: string, stageId: string): Card
       anonymized: false,
     },
     stage_id: stageId,
-    stage_entered_at: now,
-    created_at: now,
+    stage_entered_at: enteredAt,
+    created_at: enteredAt,
     scorecards: { requested: 0, submitted: 0 },
     unconfirmed: false,
     confirmed_after_move: false,
@@ -88,6 +120,8 @@ function card(applicationId: string, candidateId: string, stageId: string): Card
 export function pipelineFixture() {
   let sequence = 20;
   const nextId = () => id(sequence++);
+  let clock = Date.parse(initialTime);
+  const tick = () => new Date(++clock).toISOString();
   const stages = [
     stage(ids.applied, "active", "applied", "C"),
     stage(ids.screening, "active", "screening", "O"),
@@ -96,27 +130,28 @@ export function pipelineFixture() {
     stage(ids.hired, "hired", "hired", "x"),
     stage(ids.rejected, "rejected", "rejected", "y"),
   ];
-  const application = card(ids.application, ids.candidate, ids.applied);
+  const application = card(ids.application, ids.candidate, ids.applied, initialTime);
   const applications = new Map<string, Application>([
-    [application.id, { ...application, history: [transition(null, ids.applied, null)] }],
+    [application.id, { ...application, history: [transition(null, ids.applied, null, initialTime)] }],
   ]);
 
-  function transition(from: string | null, to: string, bulkMove: string | null): Transition {
+  function transition(from: string | null, to: string, bulkMove: string | null, movedAt: string): Transition {
     return {
       id: nextId(),
       from_stage_id: from,
       to_stage_id: to,
       moved_by: { kind: "user", id: id(11) },
-      moved_at: now,
+      moved_at: movedAt,
       bulk_move_id: bulkMove,
     };
   }
 
-  function move(app: Application, target: string, bulkMove: string | null): Application {
+  function move(app: Application, target: string, bulkMove: string | null, movedAt: string): Application {
     const moved = {
       ...app,
       stage_id: target,
-      history: [transition(app.stage_id, target, bulkMove), ...app.history],
+      stage_entered_at: movedAt,
+      history: [transition(app.stage_id, target, bulkMove, movedAt), ...app.history],
     };
     applications.set(app.id, moved);
     return moved;
@@ -139,20 +174,21 @@ export function pipelineFixture() {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, ...card }) => card);
+      .map(({ history: _, ...card }) => card)
+      .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
   function page(items: Card[], limit: number, cursor: null): ColumnPage;
   function page(items: Card[], limit: number, cursor: string | null): ColumnPage | null;
   function page(items: Card[], limit: number, cursor: string | null): ColumnPage | null {
-    const start =
-      cursor === null ? 0 : items.findIndex((item) => Buffer.from(item.id).toString("base64url") === cursor) + 1;
-    if (cursor !== null && start === 0) return null;
-    const visible = items.slice(start, start + limit);
+    const after = cursor === null ? null : decodeCursor(cursor);
+    if (cursor !== null && after === null) return null;
+    const remaining = after === null ? items : items.filter((item) => comparePositions(position(item), after) > 0);
+    const visible = remaining.slice(0, limit);
     const end = visible.at(-1);
     return {
       items: visible,
-      next_cursor: end && start + limit < items.length ? Buffer.from(end.id).toString("base64url") : null,
+      next_cursor: end && remaining.length > limit ? encodeCursor(position(end)) : null,
     };
   }
 
@@ -209,7 +245,7 @@ export function pipelineFixture() {
         ) {
           return problem(409, "pipeline-conflict");
         }
-        item.archived_at = now;
+        item.archived_at = initialTime;
         return Response.json(item);
       }
     }
@@ -244,13 +280,19 @@ export function pipelineFixture() {
       }
       if (method === "POST") {
         const body: Schema["CreatePipelineApplication"] = await request.json();
-        if ([...applications.values()].some((application) => application.candidate.id === body.candidate_id)) {
-          return problem(409, "application-exists");
+        const existing = [...applications.values()].find(
+          (application) => application.candidate.id === body.candidate_id,
+        );
+        if (existing) {
+          return problem(409, "application-exists", {
+            application_id: existing.id,
+          } satisfies Required<Pick<Schema["PipelineIntakeConflict"], "application_id">>);
         }
         const first = stages.find(activeStage);
         if (!first) return problem(409, "pipeline-not-ready");
-        const newCard = card(nextId(), body.candidate_id, first.id);
-        const created = { ...newCard, history: [transition(null, first.id, null)] };
+        const enteredAt = tick();
+        const newCard = card(nextId(), body.candidate_id, first.id, enteredAt);
+        const created = { ...newCard, history: [transition(null, first.id, null, enteredAt)] };
         applications.set(created.id, created);
         return Response.json(created satisfies Application, { status: 201 });
       }
@@ -277,9 +319,10 @@ export function pipelineFixture() {
       }
       if (stale.length > 0) return problem(409, "stage-conflict", { items: stale });
       const bulkMoveId = nextId();
+      const movedAt = tick();
       return Response.json({
         bulk_move_id: bulkMoveId,
-        items: moving.map((application) => move(application, target.id, bulkMoveId)),
+        items: moving.map((application) => move(application, target.id, bulkMoveId, movedAt)),
       } satisfies Schema["BulkStageMove"]);
     }
 
@@ -296,7 +339,7 @@ export function pipelineFixture() {
         if (app.stage_id !== body.from_stage_id) {
           return problem(409, "stage-conflict", { current_stage_id: app.stage_id });
         }
-        return Response.json(move(app, target.id, null));
+        return Response.json(move(app, target.id, null, tick()));
       }
     }
 

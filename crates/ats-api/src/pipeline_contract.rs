@@ -2,6 +2,8 @@
 //! These operations are published for API consumers before their handlers are deployed.
 
 use serde::{Deserialize, Deserializer, Serialize};
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -368,6 +370,17 @@ pub struct BulkStageMove {
     pub items: Vec<PipelineApplication>,
 }
 
+/// An application intake can return a duplicate application, job state, or pipeline conflict.
+#[derive(Serialize, ToSchema)]
+pub struct PipelineIntakeConflict<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    /// The existing application ID, present for application-exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub application_id: Option<Uuid>,
+}
+
 /// An application move can return a stage or pipeline conflict.
 #[derive(Serialize, ToSchema)]
 pub struct PipelineMoveConflict<'a> {
@@ -516,7 +529,7 @@ fn list_pipeline_applications() {}
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "application-exists, job-state-conflict, or pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready.", body = PipelineIntakeConflict, content_type = "application/problem+json"),
         (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -617,6 +630,25 @@ struct PipelineContract;
 
 pub(crate) fn document() -> utoipa::openapi::OpenApi {
     let mut document = PipelineContract::openapi();
+    // Utoipa does not carry deny_unknown_fields over to internally tagged enum branches.
+    let schemas = &mut document
+        .components
+        .as_mut()
+        .expect("pipeline schemas")
+        .schemas;
+    let input = schemas
+        .get_mut(StageEntryAutomationInput::name().as_ref())
+        .expect("stage entry automation input schema");
+    let RefOr::T(Schema::OneOf(variants)) = input else {
+        unreachable!("stage entry automation inputs have a oneOf schema");
+    };
+    for variant in &mut variants.items {
+        let RefOr::T(Schema::Object(object)) = variant else {
+            unreachable!("each stage entry automation input is an inline object");
+        };
+        object.additional_properties = Some(Box::new(AdditionalProperties::FreeForm(false)));
+    }
+
     for path in document.paths.paths.values_mut() {
         for operation in [&mut path.get, &mut path.post, &mut path.patch]
             .into_iter()

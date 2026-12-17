@@ -3755,6 +3755,24 @@
         ],
         "type": "object"
       },
+      "PipelineIntakeConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "application_id": {
+                "description": "The existing application ID, present for application-exists.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "An application intake can return a duplicate application, job state, or pipeline conflict."
+      },
       "PipelineMoveConflict": {
         "allOf": [
           {
@@ -5237,6 +5255,7 @@
         "description": "Omit the ID to let the server allocate it.",
         "oneOf": [
           {
+            "additionalProperties": false,
             "properties": {
               "body": {
                 "maxLength": 5000,
@@ -5267,6 +5286,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": false,
             "properties": {
               "id": {
                 "format": "uuid",
@@ -8632,11 +8652,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/PipelineIntakeConflict"
                 }
               }
             },
-            "description": "application-exists, job-state-conflict, or pipeline-not-ready."
+            "description": "application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready."
           },
           "410": {
             "content": {

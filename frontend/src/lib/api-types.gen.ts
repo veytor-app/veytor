@@ -3154,6 +3154,14 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /** @description An application intake can return a duplicate application, job state, or pipeline conflict. */
+        PipelineIntakeConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description The existing application ID, present for application-exists.
+             */
+            application_id?: string;
+        };
         /** @description An application move can return a stage or pipeline conflict. */
         PipelineMoveConflict: components["schemas"]["ProblemDetails"] & {
             /**
@@ -6033,13 +6041,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description application-exists, job-state-conflict, or pipeline-not-ready. */
+            /** @description application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["PipelineIntakeConflict"];
                 };
             };
             /** @description candidate-anonymized. */

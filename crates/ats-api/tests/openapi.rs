@@ -91,6 +91,14 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
             );
             let schema = &content["application/problem+json"]["schema"]["$ref"];
             let problem_details = match (operation["operationId"].as_str(), status.as_str()) {
+                (Some("createPipelineApplication"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/PipelineIntakeConflict");
+                    let conflict = &doc["components"]["schemas"]["PipelineIntakeConflict"];
+                    let application_id = &conflict["allOf"][1]["properties"]["application_id"];
+                    assert_eq!(application_id["type"], "string");
+                    assert_eq!(application_id["format"], "uuid");
+                    &conflict["allOf"][0]["$ref"]
+                }
                 (Some("movePipelineApplication"), "409") => {
                     assert_eq!(schema, "#/components/schemas/PipelineMoveConflict");
                     &doc["components"]["schemas"]["PipelineMoveConflict"]["allOf"][0]["$ref"]

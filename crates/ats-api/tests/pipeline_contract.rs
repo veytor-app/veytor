@@ -4,6 +4,7 @@ use ats_api::openapi;
 use ats_api::pipeline_contract::{
     PipelineApplication, StageEntryAutomationInput, UpdatePipelineStage,
 };
+use ats_core::ai::JsonSchema;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -41,6 +42,35 @@ fn entry_automation_input_names_and_ids_match_the_wire_contract() {
         json!({"type": "send_email", "subject": "Hello", "body": "Example"}),
     ] {
         assert!(serde_json::from_value::<StageEntryAutomationInput>(rejected).is_err());
+    }
+}
+
+#[test]
+fn automation_patch_schema_and_serde_reject_unknown_members() {
+    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let schema =
+        JsonSchema::new(doc["components"]["schemas"]["StageEntryAutomationInput"].clone()).unwrap();
+
+    for mut automation in [
+        json!({"type": "notify_users", "user_ids": [Uuid::nil()]}),
+        json!({"type": "send_candidate_email", "subject": "Hello", "body": "Example"}),
+    ] {
+        assert!(schema.is_valid(&automation));
+        assert!(
+            serde_json::from_value::<UpdatePipelineStage>(json!({
+                "entry_automations": [automation.clone()]
+            }))
+            .is_ok()
+        );
+
+        automation["unknown"] = json!(true);
+        assert!(!schema.is_valid(&automation));
+        assert!(
+            serde_json::from_value::<UpdatePipelineStage>(json!({
+                "entry_automations": [automation]
+            }))
+            .is_err()
+        );
     }
 }
 
