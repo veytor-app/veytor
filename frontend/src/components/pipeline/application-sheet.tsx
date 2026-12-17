@@ -33,6 +33,7 @@ export function ApplicationSheet({
     >
       <SheetContent
         closeLabel={t("pipeline.close")}
+        closeTestId="pipeline-application-close"
         className="w-full overflow-y-auto sm:max-w-md"
         data-testid="pipeline-application-sheet"
         onCloseAutoFocus={(event) => {

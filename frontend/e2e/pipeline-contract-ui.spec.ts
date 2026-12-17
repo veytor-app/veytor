@@ -82,7 +82,7 @@ scenario(
     await expect(screening.getByTestId(second)).toBeVisible();
     await page.getByTestId(`application-open-${secondId}`).click();
     await expect(page.getByTestId("pipeline-history-entry")).toHaveCount(2);
-    await page.keyboard.press("Escape");
+    await page.getByTestId("pipeline-application-close").click();
     await expect(page.getByTestId("pipeline-application-sheet")).toBeHidden();
 
     for (const width of [1440, 1024, 768, 390]) {
