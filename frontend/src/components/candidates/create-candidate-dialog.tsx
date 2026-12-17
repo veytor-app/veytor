@@ -262,7 +262,7 @@ function CandidateForm({
                     params={{ candidateId: holder.candidateId }}
                     onClick={onClose}
                     data-testid={`candidate-conflict-${name}`}
-                    className="text-signal text-xs underline underline-offset-4"
+                    className="text-foreground text-xs underline underline-offset-4"
                   >
                     {t("candidates.create.viewHolder")}
                   </Link>
