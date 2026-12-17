@@ -37,6 +37,8 @@ enum Requirement {
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
     /// caller who may erase.
     StaffErasure,
+    /// The Community fixture authenticates the caller before rejecting an Enterprise route.
+    EnterpriseFeature,
 }
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
@@ -53,6 +55,27 @@ fn requirement(
         ("get", "/readyz") => (Nothing, "GET", "/readyz", None),
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
+        ("get", "/v1/edition") => (Nothing, "GET", "/v1/edition", None),
+        ("get", "/v1/sso/oidc") => (EnterpriseFeature, "GET", "/v1/sso/oidc", None),
+        ("post", "/v1/auth/sso/start") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": "nobody", "email": "x@example.com" })),
+        ),
+        ("put", "/v1/sso/oidc") => (
+            EnterpriseFeature,
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": "https://identity.example.com/",
+                "client_id": "test-client",
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        ),
+        ("delete", "/v1/sso/oidc") => (EnterpriseFeature, "DELETE", "/v1/sso/oidc", None),
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             (Nothing, "GET", "/v1/countries/BR/privacy-profile", None)
         }
@@ -581,6 +604,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         );
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
+            Requirement::EnterpriseFeature => assert_eq!(response.status, 403, "{what}"),
             // Every check passed: the operation itself succeeds.
             Requirement::Organization(permission) if holds(permission) => {
                 assert!(response.status.is_success(), "{what}");
@@ -638,7 +662,10 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         if response.status == 403 {
             assert_eq!(
                 response.json()["type"],
-                "urn:talvoro:problem:forbidden",
+                match needs {
+                    Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
+                    _ => "urn:talvoro:problem:forbidden",
+                },
                 "{what}"
             );
         }

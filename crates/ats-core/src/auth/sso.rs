@@ -57,6 +57,10 @@ impl FlowCookie {
         self.derive(b"pkce")
     }
 
+    pub fn pkce_challenge(&self) -> String {
+        URL_SAFE_NO_PAD.encode(Sha256::digest(self.pkce_verifier().as_bytes()))
+    }
+
     pub fn matches_state(&self, value: &str) -> bool {
         let expected = self.state();
         bool::from(expected.as_bytes().ct_eq(value.as_bytes()))

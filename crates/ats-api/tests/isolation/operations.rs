@@ -327,6 +327,25 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
+        ("get", "/v1/sso/oidc") => vec![Plan::own("GET", "/v1/sso/oidc", None)],
+        ("post", "/v1/auth/sso/start") => vec![Plan::own(
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": &own.slug, "email": &caller.email })),
+        )],
+        ("put", "/v1/sso/oidc") => vec![Plan::own(
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": format!("https://{}.example.com/", own.slug),
+                "client_id": own.id.to_string(),
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        )],
+        ("delete", "/v1/sso/oidc") => vec![Plan::own("DELETE", "/v1/sso/oidc", None)],
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             vec![Plan::own("GET", "/v1/countries/DE/privacy-profile", None)]
         }
@@ -1056,9 +1075,13 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
+            | ("get", "/v1/edition")
+            // The owner-only Enterprise configuration cannot be exercised by a key.
+            | ("get" | "put" | "delete", "/v1/sso/oidc")
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("post", "/v1/auth/sessions")
+            | ("post", "/v1/auth/sso/start")
             | ("delete", "/v1/auth/sessions/current")
             | ("post", "/v1/auth/password-reset")
             | ("post", "/v1/auth/password-reset/confirm")

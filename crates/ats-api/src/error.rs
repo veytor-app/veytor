@@ -100,6 +100,10 @@ pub enum ApiError {
     /// Sign-in failed. One body for every cause (spec §7.3).
     #[error("invalid credentials")]
     InvalidCredentials,
+    #[error("SSO not available")]
+    SsoNotAvailable,
+    #[error("SSO provider unavailable")]
+    SsoProviderUnavailable,
     /// An unsafe request without a Bearer key whose `Origin` is missing or not `PUBLIC_ORIGIN`.
     #[error("csrf rejected")]
     CsrfRejected,
@@ -219,6 +223,8 @@ impl ApiError {
             Self::Validation(_) => &VALIDATION_FAILED,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
+            Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
+            Self::SsoProviderUnavailable => &SSO_PROVIDER_UNAVAILABLE,
             Self::CsrfRejected => &CSRF_REJECTED,
             Self::Forbidden => &FORBIDDEN,
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
@@ -401,6 +407,10 @@ kinds! {
         "Sign in to continue. The session is missing, expired, or no longer valid.";
     INVALID_CREDENTIALS: "invalid-credentials", UNAUTHORIZED, "Invalid Credentials",
         "The organization, email, or password is incorrect.";
+    SSO_NOT_AVAILABLE: "sso-not-available", BAD_REQUEST, "SSO Not Available",
+        "Single sign-on is unavailable for this organization and email domain.";
+    SSO_PROVIDER_UNAVAILABLE: "sso-provider-unavailable", BAD_GATEWAY, "SSO Provider Unavailable",
+        "The organization's identity provider is unavailable. Try again later.";
     CSRF_REJECTED: "csrf-rejected", FORBIDDEN, "CSRF Rejected",
         "The request did not come from this application's origin.";
     FORBIDDEN: "forbidden", FORBIDDEN, "Forbidden",

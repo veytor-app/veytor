@@ -66,6 +66,9 @@ async fn storage_requires_encryption_and_keeps_the_secret_only_for_the_same_iden
     assert!(sso::delete(&mut tx).await.unwrap());
     assert!(!sso::delete(&mut tx).await.unwrap());
     tx.commit().await.unwrap();
+
+    let executed = testing::recorded_queries();
+    assert!(sso::QUERIES.iter().all(|query| executed.contains(query)));
     pool.close().await;
 }
 

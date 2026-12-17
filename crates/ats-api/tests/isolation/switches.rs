@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 42] = [
+pub const SWITCH_STEPS: [(&str, &str); 45] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -104,6 +104,9 @@ pub const SWITCH_STEPS: [(&str, &str); 42] = [
     ("delete", "/v1/api-keys/{api_key_id}"),
     ("put", "/v1/llm-credentials"),
     ("delete", "/v1/llm-credentials"),
+    ("put", "/v1/sso/oidc"),
+    ("delete", "/v1/sso/oidc"),
+    ("post", "/v1/auth/sso/start"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
@@ -894,6 +897,23 @@ async fn switch(
             })),
             200,
         ),
+        ("put", "/v1/sso/oidc") => (
+            Auth::Staff,
+            Some(json!({
+                "issuer": format!("https://{slug}.example.com/"),
+                "client_id": own_id,
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+            403,
+        ),
+        ("delete", "/v1/sso/oidc") => (Auth::Staff, None, 403),
+        ("post", "/v1/auth/sso/start") => (
+            Auth::Public,
+            Some(json!({ "organization_slug": slug, "email": caller.owner_email })),
+            403,
+        ),
         ("post", "/v1/portal/links") => (
             Auth::Public,
             Some(json!({ "organization_slug": slug, "email": caller.candidate_email })),
@@ -1253,6 +1273,12 @@ async fn switch(
         ("delete", "/v1/llm-credentials") => {
             may_be_gone = true;
             stored = Some(("llm_credentials", "model", caller.model.clone()));
+        }
+        ("put" | "delete", "/v1/sso/oidc") | ("post", "/v1/auth/sso/start") => {
+            assert_eq!(
+                json["type"], "urn:talvoro:problem:enterprise-feature",
+                "{what}"
+            );
         }
         ("post", "/v1/ai-audit-logs/verify") => {}
         ("post", "/v1/portal/links") => {

@@ -4,9 +4,10 @@
 //! Community binary passes [`Extensions::community`], and the Enterprise binary builds its own
 //! value. Every route is defined once and behaves according to this value, so both builds serve
 //! one API contract. The extension traits join this value in their slices: PII masking
-//! ([`pii::PiiMasker`]) now, SSO later.
+//! ([`pii::PiiMasker`]) and OIDC sign-in ([`sso::SsoProvider`]).
 
 pub mod pii;
+pub mod sso;
 
 use std::fmt;
 use std::sync::Arc;
@@ -44,6 +45,8 @@ pub struct Extensions {
     pub edition: Edition,
     /// Masks the PII of people shown in a business unit (spec §9.1).
     pub pii_masker: Arc<dyn PiiMasker>,
+    /// Absent in the Community edition.
+    pub sso_provider: Option<Arc<dyn sso::SsoProvider>>,
 }
 
 impl Extensions {
@@ -52,6 +55,7 @@ impl Extensions {
         Self {
             edition: Edition::Community,
             pii_masker: Arc::new(CommunityMasker),
+            sso_provider: None,
         }
     }
 }

@@ -20,5 +20,6 @@ pub(crate) mod patch;
 pub mod portal;
 pub mod privacy_requests;
 pub mod roles;
+pub mod sso;
 pub mod team;
 pub mod users;

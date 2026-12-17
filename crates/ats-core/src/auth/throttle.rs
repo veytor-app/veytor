@@ -10,6 +10,7 @@
 //! can never pass a full counter, and the password is not verified when either is full.
 //! A failed attempt keeps both reservations. A successful one deletes the (slug, email) counter
 //! and gives the IP reservation back, so successful sign-ins never count toward the per-IP limit.
+//! OIDC uses the same per-IP counter without a reservation for a slug and email pair.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -116,6 +117,15 @@ pub struct Reservation {
     window_start: Timestamp,
 }
 
+/// One reservation on the shared per-IP counter, released when the OIDC start does not fail
+/// because SSO is unavailable for that organization or domain.
+#[derive(Debug)]
+#[must_use]
+pub struct IpReservation {
+    key: [u8; 32],
+    window_start: Timestamp,
+}
+
 const RESERVE: &str = "\
 INSERT INTO login_throttle_windows AS w (key_hash, window_start, failures)
 VALUES ($1, to_timestamp($2), 1)
@@ -151,16 +161,12 @@ impl LoginThrottle {
         now: Timestamp,
     ) -> Result<Result<Reservation, Throttled>, DbError> {
         let start = window_start(now);
-        let throttled = |limit| Throttled {
-            limit,
-            retry_after: clock::until(now, clock::add(start, WINDOW)),
-        };
         if !self.take(&keys.account, start, ACCOUNT_LIMIT).await? {
-            return Ok(Err(throttled(ThrottleLimit::Account)));
+            return Ok(Err(limit_reached(ThrottleLimit::Account, start, now)));
         }
         if !self.take(&keys.ip, start, IP_LIMIT).await? {
             self.release(&keys.account, start).await?;
-            return Ok(Err(throttled(ThrottleLimit::Ip)));
+            return Ok(Err(limit_reached(ThrottleLimit::Ip, start, now)));
         }
         Ok(Ok(Reservation {
             keys,
@@ -176,6 +182,29 @@ impl LoginThrottle {
             .execute(&self.pool)
             .await?;
         self.release(&reservation.keys.ip, reservation.window_start)
+            .await
+    }
+
+    /// Reserves one failure against the shared per-IP limit, leaving account counters untouched.
+    pub async fn reserve_ip(
+        &self,
+        ip: IpAddr,
+        now: Timestamp,
+    ) -> Result<Result<IpReservation, Throttled>, DbError> {
+        let start = window_start(now);
+        let key = ip_key(ip);
+        if !self.take(&key, start, IP_LIMIT).await? {
+            return Ok(Err(limit_reached(ThrottleLimit::Ip, start, now)));
+        }
+        Ok(Ok(IpReservation {
+            key,
+            window_start: start,
+        }))
+    }
+
+    /// Gives back an OIDC request's reservation in the window where it was made.
+    pub async fn release_ip(&self, reservation: IpReservation) -> Result<(), DbError> {
+        self.release(&reservation.key, reservation.window_start)
             .await
     }
 
@@ -206,6 +235,13 @@ impl LoginThrottle {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+}
+
+fn limit_reached(limit: ThrottleLimit, start: Timestamp, now: Timestamp) -> Throttled {
+    Throttled {
+        limit,
+        retry_after: clock::until(now, clock::add(start, WINDOW)),
     }
 }
 

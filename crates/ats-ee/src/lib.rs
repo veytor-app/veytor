@@ -15,6 +15,7 @@ pub fn extensions() -> Extensions {
     Extensions {
         edition: Edition::Enterprise,
         pii_masker: Arc::new(pii::ExternalClientMasker),
+        sso_provider: None,
     }
 }
 
