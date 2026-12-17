@@ -37,7 +37,7 @@ import {
   type ProposalPart,
   unassignedFindings,
 } from "./job-architect";
-import { characterCount, type JobFormValues } from "./job-form";
+import { characterCount, type JobFormValues, type KnockoutValues } from "./job-form";
 import { USER_CONTENT } from "./user-content";
 
 export type JobArchitectPanelProps = {
@@ -462,6 +462,12 @@ function ProposalPartCard({
   const { cleared } = appliedScorecard(current, proposal, selected);
   const findings = findingsOf(compliance.findings, part);
   const id = `job-architect-part-${part}`;
+  const knockoutItems = (questions: readonly Pick<KnockoutValues, "question" | "disqualifying_answer">[]) =>
+    questions.map(({ question, disqualifying_answer }) => ({
+      text: question,
+      detail: t(`jobs.disqualifyingAnswers.${disqualifying_answer}`),
+      detailIsUserContent: false,
+    }));
 
   const currentView = (() => {
     switch (part) {
@@ -481,7 +487,7 @@ function ProposalPartCard({
           />
         );
       case "knockout":
-        return <ItemList items={current.knockout_questions.map(({ question }) => ({ text: question }))} />;
+        return <ItemList items={knockoutItems(current.knockout_questions)} />;
       case "scorecard":
         return (
           <ItemList
@@ -512,15 +518,7 @@ function ProposalPartCard({
           />
         );
       case "knockout":
-        return (
-          <ItemList
-            items={proposal.knockout_questions.map((question) => ({
-              text: question.question,
-              detail: t(`jobs.disqualifyingAnswers.${question.disqualifying_answer}`),
-              detailIsUserContent: false,
-            }))}
-          />
-        );
+        return <ItemList items={knockoutItems(proposal.knockout_questions)} />;
       case "scorecard":
         return (
           <ItemList

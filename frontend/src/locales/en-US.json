@@ -600,8 +600,8 @@
       "link": "Rates: {{name}}",
       "noLink": "Rates no criterion",
       "clearedLinks": "This apply clears the criterion link of: {{names}}.",
-      "unsavedContext": "Language, country, location or pay have unsaved changes. The proposal is drafted against the saved job: save first, then generate.",
-      "stale": "Language, country, location or pay differ from the job this proposal was drafted and checked against. Save the job if needed, then generate again before you apply."
+      "unsavedContext": "Some job details have unsaved changes. The proposal uses the saved job. Save your changes before generating.",
+      "stale": "Some job details differ from those used to generate and check this proposal. Save the job if needed, then generate again before you apply."
     }
   },
   "candidates": {
