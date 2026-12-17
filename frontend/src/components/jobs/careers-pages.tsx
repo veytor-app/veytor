@@ -16,7 +16,7 @@ import {
 
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
-import { USER_CONTENT } from "./user-content";
+import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 
 export function CareersList({ organizationSlug }: { organizationSlug: string }) {
   const { t } = useTranslation();
@@ -190,7 +190,7 @@ type DescriptionBlock = {
 function descriptionBlocks(description: string): DescriptionBlock[] {
   const blocks: DescriptionBlock[] = [];
   let current: DescriptionBlock | undefined;
-  for (const [line, text] of description.split(/\r\n|[\r\n]/).entries()) {
+  for (const [line, text] of normalizeLineEndings(description).split("\n").entries()) {
     if (text.trim() === "") {
       current = undefined;
       continue;

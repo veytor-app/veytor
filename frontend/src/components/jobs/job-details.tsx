@@ -11,7 +11,7 @@ import { EditorSection, EmptyList } from "./form-controls";
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
 import { OpeningActions, type WorkflowActions } from "./job-workflow";
-import { USER_CONTENT } from "./user-content";
+import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 
 /** One value of the read-only view: a term and its value. */
 function Detail({ testId, term, children }: { testId: string; term: string; children: ReactNode }) {
@@ -90,7 +90,7 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
             lang={job.language}
             {...USER_CONTENT}
           >
-            {job.description}
+            {normalizeLineEndings(job.description)}
           </p>
         )}
       </EditorSection>

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { type ComplianceFinding, type Job, jobFieldPath } from "@/lib/jobs/api";
 
 import { EditorSection } from "./form-controls";
-import { USER_CONTENT } from "./user-content";
+import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 
 type EditorKey = Extract<ParseKeys, `jobs.editor.${string}`>;
 
@@ -105,13 +105,13 @@ export function revealJobField(
   if (finding?.start === undefined || finding.end === undefined || !finding.excerpt) return;
   let { start, end, excerpt } = finding;
   const value = input ? target.value : target.textContent;
-  // The API and DOM both use UTF-16 offsets, but textareas collapse CRLF and CR to LF.
-  if (target instanceof HTMLTextAreaElement && savedText !== undefined) {
-    const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
-    if (normalize(savedText) !== value) return;
-    start = normalize(savedText.slice(0, start)).length;
-    end = normalize(savedText.slice(0, end)).length;
-    excerpt = normalize(excerpt);
+  // The API and DOM use UTF-16 offsets. Compare against the saved text before converting offsets
+  // for a textarea or a read-only field that displays normalized newlines.
+  if (savedText !== undefined && (target instanceof HTMLTextAreaElement || savedText !== value)) {
+    if (normalizeLineEndings(savedText) !== value) return;
+    start = normalizeLineEndings(savedText.slice(0, start)).length;
+    end = normalizeLineEndings(savedText.slice(0, end)).length;
+    excerpt = normalizeLineEndings(excerpt);
   }
   if (value.slice(start, end) !== excerpt) return;
   if (input) {
