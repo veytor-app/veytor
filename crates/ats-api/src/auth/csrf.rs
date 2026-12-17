@@ -202,11 +202,11 @@ fn matched_path(request: &Request) -> Option<&str> {
         .map(|path| path.as_str())
 }
 
-/// Whether the matched route serves the request's method, according to the OpenAPI document.
+/// Whether the matched route serves the request's method, according to the router's OpenAPI metadata.
 fn serves(request: &Request) -> bool {
     static SERVED: OnceLock<HashSet<(String, String)>> = OnceLock::new();
     let served = SERVED.get_or_init(|| {
-        crate::openapi::document()
+        crate::openapi::served_document()
             .paths
             .paths
             .iter()
@@ -341,12 +341,11 @@ mod tests {
         assert!(!cross_site_read(&headers(&[]), None));
     }
 
-    /// Every unsafe operation of the document is classified exactly once: a route added
-    /// to the document without a classification here fails this test instead of silently
-    /// accepting (or refusing) API keys.
+    /// Every unsafe route is classified exactly once. Registering a route without a
+    /// classification fails this test instead of silently accepting or refusing API keys.
     #[test]
     fn every_unsafe_operation_accepts_a_key_or_does_not() {
-        let document = crate::openapi::document();
+        let document = crate::openapi::served_document();
         let mut classified: Vec<(&str, String)> = Vec::new();
         for (path, item) in &document.paths.paths {
             for (method, operation) in [

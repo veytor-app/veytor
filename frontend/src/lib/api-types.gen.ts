@@ -2107,6 +2107,7 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
             controller: components["schemas"]["PortalController"];
@@ -2523,6 +2524,10 @@ export interface components {
          * @enum {string}
          */
         ErasureStatusBody: "completed" | "scheduled";
+        ExportApplication: {
+            job_title: string;
+            stage_history: components["schemas"]["ExportStageTransition"][];
+        };
         ExportCandidate: {
             /** Format: uuid */
             business_unit_id: string;
@@ -2604,6 +2609,13 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        ExportStageTransition: {
+            /** @description Null on the initial transition, which has no source stage. */
+            from_stage: string | null;
+            /** Format: date-time */
+            moved_at: string;
+            to_stage: string;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {

@@ -3,7 +3,7 @@
 //!
 //! The expected answer comes from the spec's table as written in
 //! `ats_core::testing::spec_matrix`, independently of the matrix the API uses. Every operation of
-//! the OpenAPI document needs an entry in [`requirement`], so a new route cannot skip this.
+//! the router's OpenAPI metadata needs an entry in [`requirement`], so every new route is checked.
 //! Each generated organization stores an LLM configuration first (ATS-001 S9a), so reading it
 //! succeeds whenever the role may.
 
@@ -510,7 +510,7 @@ fn requirement(
 }
 
 fn documented_operations() -> Vec<(&'static str, String)> {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut operations = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {

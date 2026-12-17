@@ -40,6 +40,23 @@ pub struct CandidateExport {
     pub ai_evaluations: Vec<ExportEvaluation>,
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
+    pub applications: Vec<ExportApplication>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportApplication {
+    pub job_title: String,
+    pub stage_history: Vec<ExportStageTransition>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportStageTransition {
+    /// Null on the initial transition, which has no source stage.
+    #[schema(required = true)]
+    pub from_stage: Option<String>,
+    pub to_stage: String,
+    #[schema(format = "date-time")]
+    pub moved_at: String,
 }
 
 #[derive(ToSchema)]

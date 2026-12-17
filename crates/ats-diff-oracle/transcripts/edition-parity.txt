@@ -1821,6 +1821,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
@@ -1883,6 +1884,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,

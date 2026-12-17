@@ -955,6 +955,12 @@
             },
             "type": "array"
           },
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/ExportApplication"
+            },
+            "type": "array"
+          },
           "candidate": {
             "$ref": "#/components/schemas/ExportCandidate"
           },
@@ -1002,7 +1008,8 @@
           "consents",
           "ai_evaluations",
           "requests",
-          "files"
+          "files",
+          "applications"
         ],
         "type": "object"
       },
@@ -2035,6 +2042,24 @@
         ],
         "type": "string"
       },
+      "ExportApplication": {
+        "properties": {
+          "job_title": {
+            "type": "string"
+          },
+          "stage_history": {
+            "items": {
+              "$ref": "#/components/schemas/ExportStageTransition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_title",
+          "stage_history"
+        ],
+        "type": "object"
+      },
       "ExportCandidate": {
         "properties": {
           "business_unit_id": {
@@ -2306,6 +2331,30 @@
           "requested_by",
           "created_at",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "ExportStageTransition": {
+        "properties": {
+          "from_stage": {
+            "description": "Null on the initial transition, which has no source stage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "to_stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_stage",
+          "to_stage",
+          "moved_at"
         ],
         "type": "object"
       },
