@@ -65,6 +65,14 @@ pub enum CandidateCallError {
     /// usage IDs whose records committed.
     #[error("the usage of a dispatched candidate attempt could not be accounted for")]
     AccountingUnavailable { sent: Vec<Uuid> },
+    /// A gateway error after dispatch, with committed usage IDs in dispatch order. The caller
+    /// must finalize the original call using these IDs before considering another call.
+    #[error("{cause}")]
+    AfterDispatch {
+        #[source]
+        cause: LlmError,
+        sent: Vec<Uuid>,
+    },
     #[error(transparent)]
     Llm(#[from] LlmError),
 }

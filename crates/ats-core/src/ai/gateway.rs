@@ -13,18 +13,18 @@
 //!    provider reported, failed requests included (zero when it never answered). Reported usage
 //!    is capped at [`GatewaySettings::MAX_REPORTED_TOKENS`] per request and field first;
 //!    a reservation whose call is dropped before it settles is released (see [`Reservation`]);
-//! 5. validate the answer against the schema; on failure, make one repair attempt with the
-//!    violations added to the instructions (`SchemaViolation` when that fails too).
+//! 5. validate every answer as JSON, against the schema and as the expected Rust type; on
+//!    failure, make one repair attempt with the violations added to the instructions.
 //!
-//! Every call, successful or not, writes one usage record and one log line, with IDs, names,
-//! counts, and the duration only.
+//! A candidate call records each dispatched attempt, including its validation outcome, before
+//! proceeding. Other calls write one aggregate usage record. Records and logs contain IDs,
+//! names, counts, and the duration only.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -40,8 +40,8 @@ use crate::ai::provider::{
 use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
-    AiCallContext, EmbedRequest, Embeddings, LlmError, StructuredRequest, StructuredResponse,
-    TokenUsage, UntrustedInput,
+    AiCallContext, EmbedRequest, Embeddings, JsonSchema, LlmError, StructuredRequest,
+    StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
 use crate::db::DbError;
@@ -284,6 +284,17 @@ fn clamp(usage: TokenUsage) -> TokenUsage {
     }
 }
 
+fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Result<T, Vec<String>> {
+    let value = serde_json::from_str(output)
+        .map_err(|_| vec!["- the answer is not valid JSON".to_owned()])?;
+    let violations = schema.violations(&value);
+    if !violations.is_empty() {
+        return Err(violations);
+    }
+    serde_json::from_value(value)
+        .map_err(|_| vec!["- the answer satisfies the schema but not the expected type".to_owned()])
+}
+
 /// Why a run ended before it had an answer.
 enum Stop {
     Llm(LlmError),
@@ -395,9 +406,9 @@ impl LlmGateway {
     /// provider (consent and privacy spec §7.2). `ticket` is the consent that covered the read of
     /// every input. A ticket of another organization than `ctx`, or an input read for another
     /// candidate or organization than the ticket's, is refused before anything is sent
-    /// ([`CandidateCallError::TicketMismatch`]). Otherwise the call runs exactly as
-    /// [`Self::complete`], and the answer carries the ticket, the usage record's ID, and the
-    /// canonical inputs the commit needs.
+    /// ([`CandidateCallError::TicketMismatch`]). A successful answer carries the ticket, the
+    /// final attempt's usage ID, and the canonical inputs the commit needs. Success and
+    /// post-dispatch failures both carry the committed usage IDs in dispatch order.
     ///
     /// Before every outbound attempt (the first request, each transport retry, the schema repair
     /// attempt and each of its retries) the gateway authorizes the attempt again, from its own
@@ -453,7 +464,10 @@ impl LlmGateway {
         let sent = tally.sent;
         let response: StructuredResponse<T> = match result {
             Ok(response) => response,
-            Err(Stop::Llm(err)) => return Err(err.into()),
+            Err(Stop::Llm(err)) if sent.is_empty() => return Err(err.into()),
+            Err(Stop::Llm(cause)) => {
+                return Err(CandidateCallError::AfterDispatch { cause, sent });
+            }
             Err(Stop::Refused(reason)) => {
                 return Err(CandidateCallError::AttemptRefused { reason, sent });
             }
@@ -547,41 +561,36 @@ impl LlmGateway {
                     + provider_request.content.chars().count(),
             )
             .saturating_add(u64::from(request.max_output_tokens));
-            let answer = self
+            let (decoded, model) = self
                 .with_retries(
                     ctx,
                     tally,
                     gate,
                     estimate,
                     || provider.complete(&config, &provider_request),
-                    |answer| answer.usage,
+                    |answer| {
+                        let decoded = decode_answer::<T>(&answer.output, &request.schema);
+                        let outcome = if decoded.is_ok() {
+                            UsageOutcome::Success
+                        } else {
+                            UsageOutcome::SchemaViolation
+                        };
+                        ((decoded, answer.model), answer.usage, outcome)
+                    },
                 )
                 .await?;
 
-            let violations = match serde_json::from_str::<Value>(&answer.output) {
-                Err(_) => vec!["- the answer is not valid JSON".to_owned()],
+            let violations = match decoded {
                 Ok(value) => {
-                    let violations = request.schema.violations(&value);
-                    if violations.is_empty() {
-                        match serde_json::from_value::<T>(value) {
-                            Ok(value) => {
-                                return Ok(StructuredResponse {
-                                    value,
-                                    usage: tally.usage,
-                                    model: answer.model,
-                                    provider: config.provider,
-                                    usage_record_id: tally.record_id,
-                                });
-                            }
-                            Err(_) => vec![
-                                "- the answer satisfies the schema but not the expected type"
-                                    .to_owned(),
-                            ],
-                        }
-                    } else {
-                        violations
-                    }
+                    return Ok(StructuredResponse {
+                        value,
+                        usage: tally.usage,
+                        model,
+                        provider: config.provider,
+                        usage_record_id: tally.record_id,
+                    });
                 }
+                Err(violations) => violations,
             };
             if repaired {
                 return Err(LlmError::SchemaViolation.into());
@@ -650,7 +659,10 @@ impl LlmGateway {
                 None,
                 estimate,
                 || provider.embed(&config, &provider_request),
-                |answer| answer.usage,
+                |answer| {
+                    let usage = answer.usage;
+                    (answer, usage, UsageOutcome::Success)
+                },
             )
             .await
             .map_err(Stop::without_gate)?;
@@ -752,26 +764,24 @@ impl LlmGateway {
     /// reserves its own tokens, is authorized by `gate` when there is one, and only then is
     /// handed to the adapter, with nothing awaited in between. Its reservation is settled to the
     /// usage it reported, failed requests included; a refused or failed authorization releases
-    /// it. `tally.usage` grows by each request's (capped) reported usage as soon as it is known.
-    async fn with_retries<'a, R, F, U>(
+    /// it. `inspect` processes each provider answer so its validation outcome can be recorded
+    /// before returning it. `tally.usage` accumulates the capped reported usage.
+    async fn with_retries<'a, R, A>(
         &'a self,
         ctx: &AiCallContext,
         tally: &mut Tally,
         gate: Option<&Gate<'_>>,
         estimate: u64,
-        call: F,
-        usage: U,
-    ) -> Result<R, Stop>
-    where
-        F: Fn() -> crate::ai::BoxFuture<'a, Result<R, ProviderError>>,
-        U: Fn(&R) -> TokenUsage,
-    {
+        call: impl Fn() -> crate::ai::BoxFuture<'a, Result<R, ProviderError>>,
+        inspect: impl Fn(R) -> (A, TokenUsage, UsageOutcome),
+    ) -> Result<A, Stop> {
         let mut retry = 0;
         loop {
             let held = self.reserve(ctx, estimate).await?;
             if let Some(gate) = gate {
                 if let Err(stop) = self.authorize(gate).await {
-                    held.settle(0).await?;
+                    // Settlement reports its own failure. Preserve the authorization decision.
+                    let _ = held.settle(0).await;
                     return Err(stop);
                 }
             }
@@ -784,8 +794,9 @@ impl LlmGateway {
                     Err(ProviderError::from(LlmError::Timeout))
                 }
             };
+            let outcome = outcome.map(&inspect);
             let (billed, usage_outcome) = match &outcome {
-                Ok(answer) => (clamp(usage(answer)), UsageOutcome::Success),
+                Ok((_, usage, outcome)) => (clamp(*usage), *outcome),
                 Err(failure) => (clamp(failure.billed), failure.error.outcome()),
             };
             tally.usage.add(billed);
@@ -812,7 +823,7 @@ impl LlmGateway {
                 settled?;
             }
             let err = match outcome {
-                Ok(answer) => return Ok(answer),
+                Ok((answer, _, _)) => return Ok(answer),
                 Err(failure) => failure.error,
             };
             let waits_too_long = matches!(
