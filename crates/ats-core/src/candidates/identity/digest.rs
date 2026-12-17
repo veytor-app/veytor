@@ -106,7 +106,7 @@ impl DigestKeys {
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, KeyError> {
         let keys = Self::parse(&lookup)?;
-        keys.check(pool).await?;
+        keys.check_database(pool).await?;
         Ok(keys)
     }
 
@@ -140,9 +140,10 @@ impl DigestKeys {
         })
     }
 
-    /// The first start writes the key check; every start compares it in constant time. Two
-    /// processes that start together converge on the stored value.
-    async fn check(&self, pool: &PgPool) -> Result<(), KeyError> {
+    /// Verifies this key against the database the caller will use. The first start writes the
+    /// check, and every start compares it in constant time. Concurrent first starts converge
+    /// on the stored value.
+    pub async fn check_database(&self, pool: &PgPool) -> Result<(), KeyError> {
         let mut message = Vec::new();
         field(&mut message, DOMAIN.as_bytes());
         field(&mut message, b"check");

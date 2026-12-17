@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
-use ats_core::candidates::identity::DigestKeys;
+use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -118,6 +118,8 @@ pub async fn purge_rate_windows_job(
 /// `source()` for the server log.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
+    #[error("worker identity digest key check failed: {0}")]
+    IdentityKey(#[from] KeyError),
     #[error("the job queue failed")]
     Queue(#[from] underway::job::Error),
     /// A job schedule in this crate does not parse.
@@ -268,6 +270,7 @@ impl Workers {
             .max_connections(POOL_CONNECTIONS)
             .acquire_timeout(pool.options().get_acquire_timeout())
             .connect_lazy_with((*pool.connect_options()).clone());
+        settings.digest_keys.check_database(&pool).await?;
         let workers_pool = pool.clone();
         let noop = noop_job(pool.clone()).await?;
         let purge_rate_windows =

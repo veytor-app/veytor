@@ -3,6 +3,8 @@
 //! collected from them. Each attempt is claimed before the provider is called, bound to the
 //! address it went to only on acceptance, and settled under the candidate's lock.
 
+mod email_support;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -877,6 +879,37 @@ async fn a_notice_sent_on_day_one_and_corrected_on_day_forty_reads_overdue_until
     assert!(trail.contains("privacy_notice.reopened"), "{trail}");
 }
 
+#[tokio::test]
+async fn a_rate_limited_notice_retries_the_same_attempt_on_the_next_sweep() {
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let original = state(&w, id).await;
+
+    let limiting =
+        email_support::MockResend::start(email_support::Fixture::load("rate_limited")).await;
+    let mut d = dispatcher(&w, Arc::new(email_support::sender(&limiting)));
+    assert_eq!(
+        d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+        Dispatched::Retry
+    );
+    assert_eq!(state(&w, id).await, original);
+
+    let recovered = email_support::MockResend::start(email_support::Fixture::load("success")).await;
+    d.sender = Arc::new(email_support::sender(&recovered));
+    assert_eq!(notice::sweep(&d, w.org).await.unwrap().sent, 1);
+    let first = limiting.requests();
+    let second = recovered.requests();
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        first[0].header("idempotency-key"),
+        second[0].header("idempotency-key")
+    );
+    let delivered = state(&w, id).await;
+    assert_eq!(delivered.status, Some(NoticeStatus::Sent));
+    assert_eq!(delivered.due_at, original.due_at);
+}
+
 /// A legacy send stays owed until the sweep gives it to the corrected address through the
 /// configured recovery origin, preserving the original deadline.
 #[tokio::test]
@@ -914,7 +947,7 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
         user,
         "Old Ana",
         "old@example.com",
-        start(),
+        start() + Duration::from_secs(86400),
     )
     .await;
     let mut tx = pool.begin().await.unwrap();
@@ -948,7 +981,7 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
     assert!(migrated.address.is_none() && migrated.attempt.is_none());
     assert_eq!(
         migrated.due_at,
-        Some(start() + Duration::from_secs(30 * 86400)),
+        Some(start() + Duration::from_secs(31 * 86400)),
         "the original deadline"
     );
     assert!(migrated.legacy_redelivery);
@@ -964,10 +997,26 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
         assert_eq!(state(&w, id).await, migrated);
     }
 
+    struct SelectiveSender(Arc<RecordingEmailSender>);
+
+    impl EmailSender for SelectiveSender {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            if email.to()[0].address().starts_with("reject-") {
+                return Box::pin(async { Err(EmailError::Rejected { permanent: true }) });
+            }
+            self.0.send(email)
+        }
+    }
+
+    // Fill the first page with older notices that the provider definitively rejects.
+    for index in 0..100 {
+        create(&w, Some(&format!("reject-{index}@example.com")), None).await;
+    }
+    first.sender = Arc::new(SelectiveSender(sender.clone()));
     first.trusted_origins.push(RECOVERY_ORIGIN.to_owned());
     sender.fail_next(EmailError::Rejected { permanent: false });
     let report = notice::sweep(&first, org).await.unwrap();
-    assert_eq!(report.retry, 1, "{report:?}");
+    assert_eq!(report.retry, 101, "{report:?}");
     let pending = state(&w, id).await;
     assert!(!pending.legacy_redelivery);
     assert!(pending.address.is_none());
@@ -989,7 +1038,10 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
     );
     assert_eq!(
         notice::sweep(&first, org).await.unwrap(),
-        notice::SweepReport::default()
+        notice::SweepReport {
+            retry: 100,
+            ..notice::SweepReport::default()
+        }
     );
     assert_eq!(sender.sent().len(), 1, "once");
     let delivered = state(&w, id).await;

@@ -56,12 +56,16 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 /// The candidates of the organization whose notice is still `pending`, oldest due date first: the
 /// sweep's work. Read without a lock; the sweep locks each candidate before it acts.
 const PENDING: &str = "\
-SELECT business_unit_id, id, privacy_notice_attempt_id
+SELECT business_unit_id, id, privacy_notice_attempt_id,
+       (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS due_at_micros
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND anonymized_at IS NULL
   AND privacy_notice_status = 'pending' AND privacy_notice_claim_id IS NULL
   AND (privacy_notice_attempt_origin = ANY($3) OR ($4 AND privacy_notice_legacy_redelivery))
-ORDER BY privacy_notice_due_at, id
+  AND ($6::uuid IS NULL
+       OR (COALESCE(privacy_notice_due_at, 'infinity'), id)
+          > (COALESCE(to_timestamp($5::float8 / 1000000), 'infinity'), $6))
+ORDER BY privacy_notice_due_at ASC NULLS LAST, id
 LIMIT $2";
 
 /// Whether the migration left a notice owed without a bound attempt.
@@ -200,15 +204,18 @@ pub struct PendingNotice {
     pub unit: BusinessUnitId,
     pub candidate: CandidateId,
     pub attempt: Option<Uuid>,
+    due_at_micros: Option<i64>,
 }
 
 /// Up to `limit` pending, unclaimed notices of the transaction's organization whose origin
 /// is in the deployment policy, including migration-only rows when recovery is configured.
+/// The next page starts after the last notice from the preceding page.
 pub async fn pending(
     tx: &mut TenantTx,
     limit: i64,
     origins: &[&str],
     recover_legacy: bool,
+    after: Option<PendingNotice>,
 ) -> Result<Vec<PendingNotice>, DbError> {
     record_query(PENDING);
     let rows = sqlx::query(&tenant_sql(PENDING))
@@ -216,6 +223,8 @@ pub async fn pending(
         .bind(limit)
         .bind(origins)
         .bind(recover_legacy)
+        .bind(after.and_then(|row| row.due_at_micros))
+        .bind(after.map(|row| row.candidate.as_uuid()))
         .fetch_all(tx.conn())
         .await?;
     rows.iter()
@@ -224,6 +233,7 @@ pub async fn pending(
                 unit: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
                 candidate: CandidateId::from_uuid(row.try_get("id")?),
                 attempt: row.try_get("privacy_notice_attempt_id")?,
+                due_at_micros: row.try_get("due_at_micros")?,
             })
         })
         .collect()

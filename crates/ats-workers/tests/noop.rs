@@ -56,3 +56,52 @@ async fn noop_job_completes_on_a_worker_and_the_worker_stops_cleanly() {
         .expect("workers stop without error");
     pool.close().await;
 }
+
+#[tokio::test]
+async fn workers_refuse_a_key_checked_against_a_different_database() {
+    use ats_core::candidates::identity::{DigestKeys, KEY_VARIABLE, KeyError};
+
+    let source = TestDatabase::create().await;
+    let source_pool = db::connect(&source.settings())
+        .await
+        .expect("connect source");
+    db::migrate(&source_pool).await.expect("migrate source");
+    let keys = DigestKeys::load_with(&source_pool, |name| {
+        (name == KEY_VARIABLE).then(|| ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned())
+    })
+    .await
+    .expect("check source key");
+    source_pool.close().await;
+
+    let target = TestDatabase::create().await;
+    let pool = db::connect(&target.settings())
+        .await
+        .expect("connect target");
+    db::migrate(&pool).await.expect("migrate target");
+    DigestKeys::load_with(&pool, |name| {
+        (name == KEY_VARIABLE).then(|| "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned())
+    })
+    .await
+    .expect("check target key");
+
+    let error = match Workers::start(pool.clone(), keys).await {
+        Ok(workers) => {
+            workers.shutdown().await.expect("stop workers");
+            panic!("workers started with a different database's key");
+        }
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            ats_workers::WorkerError::IdentityKey(KeyError::Mismatch)
+        ),
+        "{error:?}"
+    );
+    let queues: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task_queue")
+        .fetch_one(&pool)
+        .await
+        .expect("count queues");
+    assert_eq!(queues, 0, "the key is checked before queue registration");
+    pool.close().await;
+}

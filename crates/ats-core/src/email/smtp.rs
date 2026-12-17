@@ -7,10 +7,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::transport::smtp::Error as SmtpError;
+use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
+use lettre::transport::smtp::client::{AsyncSmtpConnection, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
-use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
 use crate::ai::{Clock, SystemClock};
 use crate::email::mime::{compose, new_boundary};
@@ -78,7 +78,11 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
 
 /// Sends through an SMTP server, one connection per message.
 pub struct SmtpSender {
-    transport: AsyncSmtpTransport<Tokio1Executor>,
+    host: String,
+    port: u16,
+    tls: Tls,
+    credentials: Option<Credentials>,
+    timeout: Duration,
     from: Mailbox,
     clock: Arc<dyn Clock>,
 }
@@ -96,25 +100,24 @@ impl SmtpSender {
     /// [`SmtpSender::with_clock`].
     pub fn new(settings: &SmtpSettings, from: Mailbox) -> Result<Self, EmailError> {
         let host = settings.host.as_str();
-        let builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host);
-        let builder = match settings.tls {
+        let tls = match settings.tls {
             SmtpTls::None if !is_loopback_host(host) => return Err(EmailError::NotConfigured),
-            SmtpTls::None => builder.tls(Tls::None),
-            SmtpTls::StartTls => builder.tls(Tls::Required(tls_parameters(host)?)),
-            SmtpTls::Tls => builder.tls(Tls::Wrapper(tls_parameters(host)?)),
+            SmtpTls::None => Tls::None,
+            SmtpTls::StartTls => Tls::Required(tls_parameters(host)?),
+            SmtpTls::Tls => Tls::Wrapper(tls_parameters(host)?),
         };
-        let mut builder = builder
-            .port(settings.port)
-            .timeout(Some(settings.timeout))
-            .hello_name(ClientId::Domain(from.domain().to_owned()));
-        if let Some(credentials) = &settings.credentials {
-            builder = builder.credentials(Credentials::new(
+        let credentials = settings.credentials.as_ref().map(|credentials| {
+            Credentials::new(
                 credentials.username.clone(),
                 credentials.password.expose().clone(),
-            ));
-        }
+            )
+        });
         Ok(Self {
-            transport: builder.build(),
+            host: settings.host.clone(),
+            port: settings.port,
+            tls,
+            credentials,
+            timeout: settings.timeout,
             from,
             clock: Arc::new(SystemClock),
         })
@@ -126,6 +129,29 @@ impl SmtpSender {
         self
     }
 
+    async fn connect(&self) -> Result<AsyncSmtpConnection, SmtpError> {
+        let hello = ClientId::Domain(self.from.domain().to_owned());
+        let implicit_tls = match &self.tls {
+            Tls::Wrapper(parameters) => Some(parameters.clone()),
+            _ => None,
+        };
+        let mut connection = AsyncSmtpConnection::connect_tokio1(
+            (self.host.as_str(), self.port),
+            Some(self.timeout),
+            &hello,
+            implicit_tls,
+            None,
+        )
+        .await?;
+        if let Tls::Required(parameters) = &self.tls {
+            connection.starttls(parameters.clone(), &hello).await?;
+        }
+        if let Some(credentials) = &self.credentials {
+            connection.auth(DEFAULT_MECHANISMS, credentials).await?;
+        }
+        Ok(connection)
+    }
+
     async fn deliver(&self, email: &OutboundEmail, message_id: &str) -> Result<(), EmailError> {
         let message = compose(
             &self.from,
@@ -134,11 +160,16 @@ impl SmtpSender {
             self.clock.now(),
             &new_boundary(),
         )?;
-        self.transport
-            .send_raw(&message.envelope, &message.bytes)
+        let mut connection = self
+            .connect()
             .await
-            .map(|_| ())
-            .map_err(|err| map_smtp_error(&err))
+            .map_err(|err| map_smtp_error(&err, EmailError::Rejected { permanent: false }))?;
+        connection
+            .send(&message.envelope, &message.bytes)
+            .await
+            .map_err(|err| map_smtp_error(&err, EmailError::Unavailable))?;
+        connection.abort().await;
+        Ok(())
     }
 }
 
@@ -160,16 +191,15 @@ fn tls_parameters(host: &str) -> Result<TlsParameters, EmailError> {
     TlsParameters::new(host.to_owned()).map_err(|_| EmailError::NotConfigured)
 }
 
-/// The SMTP reply code decides: authentication failures mean the credentials are wrong,
-/// other 5xx replies are permanent, 4xx replies are transient. A failure without a reply
-/// (connection, TLS, timeout) is `Unavailable`. The server's reply text is never kept.
-fn map_smtp_error(err: &lettre::transport::smtp::Error) -> EmailError {
+/// Authentication failures indicate a configuration problem. A reply can confirm rejection.
+/// A failure without a reply is retryable during setup and uncertain during submission.
+fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
     let code = err.status().map(|code| code.to_string());
     match code.as_deref() {
         Some("530" | "534" | "535" | "538") => EmailError::NotConfigured,
         Some(_) if err.is_permanent() => EmailError::Rejected { permanent: true },
         Some(_) if err.is_transient() => EmailError::Rejected { permanent: false },
-        _ => EmailError::Unavailable,
+        _ => without_reply,
     }
 }
 

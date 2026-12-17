@@ -4,7 +4,7 @@
 //! Both are written in the candidate's locale. Their texts are candidate-facing legal texts, so
 //! they live with the Country Packs, in `country_packs/generic/emails/<kind>.<locale>.txt`: a
 //! subject line, a `---` line, and the body. Each email carries the Message-ID Veytor stored on
-//! its link, and an idempotency key made of IDs only, because senders log it.
+//! its link and an idempotency key. Send logs omit both identifiers for privacy notices.
 
 use jiff::Timestamp;
 
@@ -118,9 +118,14 @@ pub(crate) fn build_for_attempt(
     )?
     .with_message_id(email.message_id)
     .map(|built| {
-        built.with_tags(vec![
+        let built = built.with_tags(vec![
             EmailTag::new("kind", email.kind.tag()).expect("a valid tag"),
-        ])
+        ]);
+        if email.kind == PortalEmailKind::PrivacyNotice {
+            built.without_delivery_id_logs()
+        } else {
+            built
+        }
     })
 }
 

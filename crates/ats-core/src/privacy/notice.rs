@@ -959,8 +959,6 @@ pub async fn sweep(
             "legacy notice redelivery requires a valid, trusted PRIVACY_NOTICE_RECOVERY_ORIGIN"
         );
     }
-    let pending =
-        repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins, recover_legacy).await?;
     tx.commit().await?;
     for (unit, candidate) in stale {
         let mut tx = TenantTx::begin_read_committed(&dispatcher.pool, &scope).await?;
@@ -1000,15 +998,29 @@ pub async fn sweep(
         tx.commit().await?;
         report.abandoned += 1;
     }
-    for item in pending {
-        match dispatcher
-            .dispatch(organization, item.unit, item.candidate, item.attempt, None)
-            .await?
-        {
-            Dispatched::Sent => report.sent += 1,
-            Dispatched::Retry => report.retry += 1,
-            Dispatched::Uncertain => report.uncertain += 1,
-            Dispatched::Skipped | Dispatched::Late => report.skipped += 1,
+    // A definitive rejection releases the claim. Move past it for this sweep so a page of
+    // repeated rejections cannot starve later notices.
+    let mut after = None;
+    loop {
+        let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
+        let pending =
+            repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins, recover_legacy, after)
+                .await?;
+        tx.commit().await?;
+        let Some(last) = pending.last().copied() else {
+            break;
+        };
+        after = Some(last);
+        for item in pending {
+            match dispatcher
+                .dispatch(organization, item.unit, item.candidate, item.attempt, None)
+                .await?
+            {
+                Dispatched::Sent => report.sent += 1,
+                Dispatched::Retry => report.retry += 1,
+                Dispatched::Uncertain => report.uncertain += 1,
+                Dispatched::Skipped | Dispatched::Late => report.skipped += 1,
+            }
         }
     }
     Ok(report)

@@ -471,3 +471,45 @@ async fn the_migrate_command_applies_migrations_and_exits() {
     );
     pool.close().await;
 }
+
+#[tokio::test]
+async fn embedded_serve_refuses_a_key_mismatch_before_starting_jobs() {
+    use ats_core::candidates::identity::{DigestKeys, KEY_VARIABLE, KeyError};
+
+    let test_db = TestDatabase::create().await;
+    let api = PreparedApi::prepare(&config_for(&test_db, true))
+        .await
+        .expect("prepare with the initial key");
+    // Change the stored check after prepare to exercise the embedded worker startup itself.
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    sqlx::query("DELETE FROM identity_key_check")
+        .execute(&pool)
+        .await
+        .expect("replace the stored check in the test database");
+    DigestKeys::load_with(&pool, |name| {
+        (name == KEY_VARIABLE).then(|| "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned())
+    })
+    .await
+    .expect("check the replacement key");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let result = api.serve(listener, async {}).await;
+    let Err(StartupError::Workers(error)) = result else {
+        panic!("expected embedded worker startup to fail, got {result:?}");
+    };
+    assert!(
+        matches!(
+            error,
+            ats_workers::WorkerError::IdentityKey(KeyError::Mismatch)
+        ),
+        "{error:?}"
+    );
+    let queues: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task_queue")
+        .fetch_one(&pool)
+        .await
+        .expect("count queues");
+    assert_eq!(queues, 0);
+    pool.close().await;
+}
