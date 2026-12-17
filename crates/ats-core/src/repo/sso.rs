@@ -89,7 +89,7 @@ WHERE /*tenant*/organization_id = $1";
 /// Operations tracked by the tenant isolation tests.
 pub const QUERIES: [&str; 4] = [GET, SAVE_WITH_SECRET, SAVE_KEEPING_SECRET, DELETE];
 
-fn stored(row: &PgRow) -> Result<StoredConfiguration, DbError> {
+pub(crate) fn stored(row: &PgRow) -> Result<StoredConfiguration, DbError> {
     Ok(StoredConfiguration {
         issuer: row.try_get("issuer")?,
         client_id: row.try_get("client_id")?,

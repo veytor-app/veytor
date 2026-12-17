@@ -18,6 +18,8 @@ CREATE TABLE sso_sign_in_flows (
     organization_id uuid NOT NULL REFERENCES organizations (id),
     lookup_key bytea NOT NULL UNIQUE CHECK (octet_length(lookup_key) = 32),
     redirect text NOT NULL CHECK (char_length(redirect) BETWEEN 1 AND 2048),
+    -- Digest of the issuer and client ID used to start the flow.
+    provider_binding bytea NOT NULL CHECK (octet_length(provider_binding) = 32),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
     used_at timestamptz

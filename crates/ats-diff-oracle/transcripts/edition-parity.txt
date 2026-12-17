@@ -120,7 +120,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -178,7 +179,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -364,6 +366,15 @@ exit 0
 <       "organization_roles": [
 <         "owner",
 <         "admin"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [],
+<       "id": "sso.manage",
+<       "organization_roles": [
+<         "owner"
 <       ],
 <       "scope": "organization"
 <     },
@@ -1365,7 +1376,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {

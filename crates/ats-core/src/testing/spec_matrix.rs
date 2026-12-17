@@ -32,6 +32,7 @@ pub fn user_holds(
         // Consent and privacy spec §7.10.
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
+        OrgPermission::SsoManage => owner,
     }
 }
 

@@ -1,5 +1,9 @@
 //! OIDC sign-in flow values shared by the API and the Enterprise provider (ATS-001 §9.2).
 
+mod flow;
+
+pub use flow::{ConsumedFlow, FLOW_LIFETIME, SignInFlow, StartConfiguration, start_configuration};
+
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 

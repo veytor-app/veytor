@@ -561,9 +561,10 @@ async fn sign_in_cleanup_deletes_expired_and_used_sso_flows_but_keeps_live_flows
             .unwrap();
         sqlx::query(
             "INSERT INTO sso_sign_in_flows
-                (id, organization_id, lookup_key, redirect, created_at, expires_at, used_at)
+                (id, organization_id, lookup_key, redirect, created_at, expires_at, used_at, provider_binding)
              VALUES ($1, $2, $3, '/', '2026-11-30T09:55:00Z', $4::text::timestamptz,
-                     CASE WHEN $5 THEN '2026-11-30T09:56:00Z'::timestamptz END)",
+                     CASE WHEN $5 THEN '2026-11-30T09:56:00Z'::timestamptz END,
+                     decode(repeat('00', 32), 'hex'))",
         )
         .bind(id)
         .bind(organization_id.as_uuid())
