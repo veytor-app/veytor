@@ -400,11 +400,9 @@ pub async fn withdraw(
     tx: &mut TenantTx,
     ctx: &Context,
     id: JobId,
+    expected_approval: Option<JobApprovalId>,
 ) -> Result<Transition, WorkflowError> {
-    let job = lock_job(tx, ctx.unit, id).await?;
-    require_status(&job, &[JobStatus::PendingApproval])?;
-    repository::lock_openings(tx, ctx.unit, id).await?;
-    let approval = pending_approval(tx, ctx.unit, id).await?;
+    let (_, approval) = lock_current_submission(tx, ctx, id, expected_approval).await?;
     changed(
         repository::decide(
             tx,
@@ -443,19 +441,18 @@ pub async fn withdraw(
     finish(tx, ctx.unit, id).await
 }
 
-/// Locks the job, checks it is `pending_approval` and that `approval_id` is its pending
-/// approval, and returns both.
-async fn lock_pending_for_decision(
+/// Locks the job, openings, and pending approval. If supplied, the expected ID must match.
+async fn lock_current_submission(
     tx: &mut TenantTx,
     ctx: &Context,
     id: JobId,
-    approval_id: JobApprovalId,
+    expected_approval: Option<JobApprovalId>,
 ) -> Result<(Job, JobApproval), WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::PendingApproval])?;
     repository::lock_openings(tx, ctx.unit, id).await?;
     let approval = pending_approval(tx, ctx.unit, id).await?;
-    if approval.id != approval_id {
+    if expected_approval.is_some_and(|expected| expected != approval.id) {
         return Err(WorkflowError::JobState(job.status));
     }
     Ok((job, approval))
@@ -497,7 +494,7 @@ async fn approve_with_check(
     check: &(dyn Fn(&JobContent) -> ComplianceReport + Sync),
 ) -> Result<Transition, WorkflowError> {
     let comment = validate_comment(comment, false)?;
-    let (job, approval) = lock_pending_for_decision(tx, ctx, id, approval_id).await?;
+    let (job, approval) = lock_current_submission(tx, ctx, id, Some(approval_id)).await?;
     let self_approved = approval.submitted_by == CreatedBy::User(approver.user_id);
     if self_approved && !approver.owner {
         return Err(WorkflowError::SelfApproval);
@@ -560,7 +557,7 @@ pub async fn reject(
     comment: &str,
 ) -> Result<Transition, WorkflowError> {
     let comment = validate_comment(Some(comment), true)?;
-    let (_, approval) = lock_pending_for_decision(tx, ctx, id, approval_id).await?;
+    let (_, approval) = lock_current_submission(tx, ctx, id, Some(approval_id)).await?;
     changed(
         repository::decide(
             tx,

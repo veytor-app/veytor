@@ -62,10 +62,10 @@ export class OwnerApi {
   }
 
   /** Creates a business unit and returns its ID. */
-  async createUnit(name: string, { externalClient = false } = {}): Promise<string> {
+  async createUnit(name: string, { externalClient = false, countryCode = "BR" } = {}): Promise<string> {
     const unit = await ok<{ id: string }>(
       await this.context.post("/v1/business-units", {
-        data: { name, country_code: "BR", is_external_client: externalClient },
+        data: { name, country_code: countryCode, is_external_client: externalClient },
       }),
       "create a business unit",
       201,
