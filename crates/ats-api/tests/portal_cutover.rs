@@ -517,6 +517,23 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
     let refused = redeem(&router, &unused).await;
     assert_problem(&refused, 400, "invalid-token");
 
+    // The correction also sends the pending privacy notice with its own portal link. Wait
+    // for that delivery before taking the baseline for the separate sign-in request.
+    tokio::time::timeout(MAIL_WAIT, async {
+        let mut poll = tokio::time::interval(std::time::Duration::from_millis(25));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            poll.tick().await;
+            let detail = common::call(&router, "GET", &path, staff.cookie_value(), None).await;
+            assert_eq!(detail.status, 200, "{}", detail.text);
+            if detail.json()["privacy_notice"]["status"] == "sent" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the corrected address received its privacy notice");
+
     // A link for the corrected address works.
     let fresh = request_link_token(&router, &owner_pool, &mailpit, &slug, &corrected).await;
     let reopened = redeem(&router, &fresh).await;
