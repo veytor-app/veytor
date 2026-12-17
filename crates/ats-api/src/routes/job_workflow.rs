@@ -39,6 +39,38 @@ use crate::routes::jobs::{
     require_manage,
 };
 
+/// Withdraw the submission the caller saw.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct WithdrawRequest {
+    /// The pending approval, as `pending_approval.id` of the job names it.
+    #[schema(value_type = String, format = "uuid")]
+    pub approval_id: Uuid,
+}
+
+impl<'de> Deserialize<'de> for WithdrawRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = WithdrawRequest;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object with an approval ID")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                WithdrawRequest::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(Object)
+    }
+}
+
 /// The decision on a pending submission.
 // `Debug` leaves the comment out (spec §4).
 #[derive(Deserialize, ToSchema)]
@@ -298,7 +330,8 @@ pub async fn submit_job(
 /// Withdraw a submission.
 ///
 /// Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the
-/// pending approval `withdrawn`.
+/// pending approval `withdrawn`. A JSON body selects the expected pending approval. If the
+/// request has no body, the current approval is withdrawn.
 #[utoipa::path(
     post,
     path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw",
@@ -308,12 +341,21 @@ pub async fn submit_job(
         ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
         ("job_id" = String, Path, format = "uuid", description = "The job's ID."),
     ),
+    request_body(
+        content = ref("#/components/schemas/WithdrawRequest"),
+        content_type = "application/json",
+        description = "Optional. Omit the body to withdraw the current pending submission."
+    ),
     responses(
         (status = 200, description = "The job after the change.", body = JobBody),
+        (status = 400, description = "Malformed JSON.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Job State Conflict: the job is not pending approval, or the supplied approval ID does not match.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, description = "Unsupported Media Type: a nonempty body must be JSON.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: a supplied JSON body needs a valid approval ID.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn withdraw_job(
@@ -321,12 +363,14 @@ pub async fn withdraw_job(
     request_id: Option<Extension<RequestId>>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
+    request: Option<ApiJson<WithdrawRequest>>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
-    let done = workflow::withdraw(&mut tx, &ctx, id)
+    let expected = request.map(|ApiJson(body)| JobApprovalId::from_uuid(body.approval_id));
+    let done = workflow::withdraw(&mut tx, &ctx, id, expected)
         .await
         .map_err(conflict)?;
     respond(tx, &scope, done, "withdraw").await

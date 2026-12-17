@@ -42,7 +42,7 @@ use crate::routes::{
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
-    components(schemas(ProblemDetails)),
+    components(schemas(ProblemDetails, job_workflow::WithdrawRequest)),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
         (name = "meta", description = "The API's own description."),

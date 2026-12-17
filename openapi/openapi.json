@@ -5751,6 +5751,21 @@
         ],
         "type": "object"
       },
+      "WithdrawRequest": {
+        "additionalProperties": false,
+        "description": "Withdraw the submission the caller saw.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id"
+        ],
+        "type": "object"
+      },
       "WorkplaceTypeName": {
         "description": "Where the work happens.",
         "enum": [
@@ -9342,7 +9357,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
       "post": {
-        "description": "Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the\npending approval `withdrawn`.",
+        "description": "Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the\npending approval `withdrawn`. A JSON body selects the expected pending approval. If the\nrequest has no body, the current approval is withdrawn.",
         "operationId": "withdrawJob",
         "parameters": [
           {
@@ -9366,6 +9381,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawRequest"
+              }
+            }
+          },
+          "description": "Optional. Omit the body to withdraw the current pending submission."
+        },
         "responses": {
           "200": {
             "content": {
@@ -9376,6 +9401,16 @@
               }
             },
             "description": "The job after the change."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed JSON."
           },
           "401": {
             "content": {
@@ -9415,7 +9450,37 @@
                 }
               }
             },
-            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+            "description": "Job State Conflict: the job is not pending approval, or the supplied approval ID does not match."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: a nonempty body must be JSON."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: a supplied JSON body needs a valid approval ID."
           },
           "500": {
             "content": {

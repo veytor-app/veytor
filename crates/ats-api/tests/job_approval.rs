@@ -742,6 +742,105 @@ async fn jobs_approve_is_in_the_role_matrix_users_read() {
 }
 
 #[tokio::test]
+async fn withdrawal_can_target_an_approval_and_preserves_empty_requests() {
+    let org = Org::new().await;
+    let job = org.ready_job(&org.owner, "Platform Engineer", 1).await;
+    let first = org.op(&org.owner, &job, "submit", None).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let old_approval = pending_id(&first.json());
+    assert!(old_approval.is_string());
+
+    let legacy = org.op(&org.owner, &job, "withdraw", None).await;
+    assert_eq!(legacy.status, 200, "{}", legacy.text);
+    assert_eq!(legacy.json()["status"], "draft");
+
+    let second = org.op(&org.owner, &job, "submit", None).await;
+    assert_eq!(second.status, 200, "{}", second.text);
+    let current_approval = pending_id(&second.json());
+    assert!(current_approval.is_string());
+    assert_ne!(current_approval, old_approval);
+    let job_before = org.get(&job).await;
+    let history_before = org.approvals(&job).await;
+    let audit_before = org.audit(&job).await;
+
+    let stale = org
+        .op(
+            &org.owner,
+            &job,
+            "withdraw",
+            Some(json!({ "approval_id": old_approval })),
+        )
+        .await;
+    assert_problem(&stale, 409, "job-state-conflict");
+    for invalid in [
+        Value::Null,
+        json!({}),
+        json!({ "approval_id": null }),
+        json!({ "approval_id": "not-a-uuid" }),
+        json!([current_approval]),
+    ] {
+        let response = org.op(&org.owner, &job, "withdraw", Some(invalid)).await;
+        assert_problem(&response, 422, "validation-failed");
+    }
+
+    let uri = format!("{}/withdraw", job_uri(org.unit, &job));
+    let request = common::session_request("POST", &uri, Some(&org.owner), None);
+    let (mut parts, _) = request.into_parts();
+    let json_type = axum::http::HeaderValue::from_static("application/json");
+    parts
+        .headers
+        .insert(axum::http::header::CONTENT_TYPE, json_type.clone());
+    let malformed = axum::http::Request::from_parts(parts, axum::body::Body::from("{"));
+    assert_problem(
+        &common::send(&org.app.router, malformed).await,
+        400,
+        "malformed-request",
+    );
+
+    let request = common::session_request("POST", &uri, Some(&org.owner), None);
+    let (parts, _) = request.into_parts();
+    let without_type = axum::http::Request::from_parts(parts, axum::body::Body::from("{}"));
+    assert_problem(
+        &common::send(&org.app.router, without_type).await,
+        415,
+        "unsupported-media-type",
+    );
+
+    assert_eq!(org.get(&job).await, job_before);
+    assert_eq!(org.approvals(&job).await, history_before);
+    assert_eq!(org.audit(&job).await, audit_before);
+
+    let matching = org
+        .op(
+            &org.owner,
+            &job,
+            "withdraw",
+            Some(json!({ "approval_id": current_approval })),
+        )
+        .await;
+    assert_eq!(matching.status, 200, "{}", matching.text);
+    assert_eq!(matching.json()["status"], "draft");
+    let entry = org
+        .approvals(&job)
+        .await
+        .into_iter()
+        .find(|entry| entry["id"] == current_approval)
+        .expect("the targeted approval remains in history");
+    assert_eq!(entry["decision"], "withdrawn");
+
+    // A Content-Type header alone does not make a zero-length body a supplied request.
+    let third = org.op(&org.owner, &job, "submit", None).await;
+    assert_eq!(third.status, 200, "{}", third.text);
+    let mut empty = common::session_request("POST", &uri, Some(&org.owner), None);
+    empty
+        .headers_mut()
+        .insert(axum::http::header::CONTENT_TYPE, json_type);
+    let response = common::send(&org.app.router, empty).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json()["status"], "draft");
+}
+
+#[tokio::test]
 async fn staff_reads_keep_the_pending_approval_from_the_same_snapshot_as_the_job() {
     use ats_core::jobs::workflow::{self, Context};
     use ats_core::repo::candidates::CreatedBy;
@@ -780,6 +879,7 @@ async fn staff_reads_keep_the_pending_approval_from_the_same_snapshot_as_the_job
                 now: common::start_time(),
             },
             job_id(&job),
+            None,
         )
         .await
         .unwrap();

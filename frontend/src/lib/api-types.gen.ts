@@ -739,7 +739,8 @@ export interface paths {
         /**
          * Withdraw a submission.
          * @description Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the
-         *     pending approval `withdrawn`.
+         *     pending approval `withdrawn`. A JSON body selects the expected pending approval. If the
+         *     request has no body, the current approval is withdrawn.
          */
         post: operations["withdrawJob"];
         delete?: never;
@@ -3752,6 +3753,14 @@ export interface components {
         WeightsBody: {
             criteria: components["schemas"]["WeightedCriterionBody"][];
         };
+        /** @description Withdraw the submission the caller saw. */
+        WithdrawRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
+        };
         /**
          * @description Where the work happens.
          * @enum {string}
@@ -6452,7 +6461,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional. Omit the body to withdraw the current pending submission. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawRequest"];
+            };
+        };
         responses: {
             /** @description The job after the change. */
             200: {
@@ -6461,6 +6475,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Malformed JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated: no session or API key, or it expired or ended. */
@@ -6490,8 +6513,35 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            /** @description Job State Conflict: the job is not pending approval, or the supplied approval ID does not match. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type: a nonempty body must be JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: a supplied JSON body needs a valid approval ID. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -246,8 +246,10 @@ export type ContrastFailure = { text: string; ratio: number; required: number; c
  * Colors are resolved by painting them on a canvas, so any CSS color syntax and every
  * semi-transparent background layer are composited exactly as the browser does.
  */
-export async function findContrastFailures(page: Page): Promise<ContrastFailure[]> {
-  return page.evaluate(() => {
+export async function findContrastFailures(page: Page, scope = "body"): Promise<ContrastFailure[]> {
+  return page.evaluate((scope) => {
+    const root = document.querySelector(scope);
+    if (!root) throw new Error(`Contrast audit could not find ${scope}`);
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
@@ -308,7 +310,7 @@ export async function findContrastFailures(page: Page): Promise<ContrastFailure[
     const isVisible = (element: Element) =>
       element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 
-    const textFailures = [...document.body.querySelectorAll("*")].flatMap((element) => {
+    const textFailures = [...root.querySelectorAll("*")].flatMap((element) => {
       const text = [...element.childNodes]
         .filter((node) => node.nodeType === Node.TEXT_NODE)
         .map((node) => node.textContent?.trim() ?? "")
@@ -323,14 +325,14 @@ export async function findContrastFailures(page: Page): Promise<ContrastFailure[
       return measure(element, large ? 3 : 4.5, text);
     });
 
-    const iconFailures = [...document.body.querySelectorAll("svg")]
+    const iconFailures = [...root.querySelectorAll("svg")]
       .filter((icon) => isVisible(icon))
       .flatMap((icon) =>
         measure(icon, 3, `icon in ${icon.parentElement?.getAttribute("data-testid") ?? icon.parentElement?.tagName}`),
       );
 
     return [...textFailures, ...iconFailures];
-  });
+  }, scope);
 }
 
 /** True when the focused element shows a ring or outline painted in `--ring`. */

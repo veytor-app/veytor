@@ -125,6 +125,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         new URL("v1/countries/BR/job-profile", app.monitor.apiBase).toString(),
         new URL(`v1/business-units/${unitId}/jobs`, app.monitor.apiBase).toString(),
         jobUrl,
+        `${jobUrl}/approvals`,
         architectUrl,
         ...jobsListRequests(app.monitor),
       ];
