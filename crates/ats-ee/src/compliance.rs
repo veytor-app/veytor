@@ -17,6 +17,7 @@ use ats_api::routes::compliance_exports::document::{
 use ats_core::ai::BoxFuture;
 use ats_core::extensions::compliance::{
     ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter, Pack,
+    PreparedComplianceExport,
 };
 use ats_core::privacy::ai_audit::AiAuditEntry;
 use ats_core::privacy::reports::{self, Verification, Window};
@@ -67,37 +68,58 @@ impl ComplianceExporter for EnterpriseExporter {
         true
     }
 
-    fn export<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
+    fn prepare(
+        &self,
         request: ComplianceExportRequest,
-    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
+    ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>> {
         Box::pin(async move {
+            let volume = self.volume.clone().ok_or(ComplianceError::Capacity)?;
+            let mut spool = ExportWriter::open(volume).await?;
+            let meta = metadata(request.pack, request.window, request.now);
+            spool.write_all(b"{\"pack\":").await?;
+            write_json(&mut spool, &request.pack.as_str()).await?;
+            spool.write_all(b",\"format_version\":").await?;
+            write_json(&mut spool, &meta.format_version).await?;
+            spool.write_all(b",\"generated_at\":").await?;
+            write_json(&mut spool, &meta.generated_at).await?;
+            spool.write_all(b",\"period\":").await?;
+            write_json(&mut spool, &meta.period).await?;
+            spool.write_all(b",\"notes\":").await?;
+            write_json(&mut spool, &meta.notes).await?;
+            // Write the prefix now to detect an unavailable volume or exhausted budget
+            // before the route charges for chain verification.
+            spool.flush().await?;
+            Ok(Box::new(PreparedPack { spool, request }) as Box<dyn PreparedComplianceExport>)
+        })
+    }
+}
+
+struct PreparedPack {
+    spool: ExportWriter,
+    request: ComplianceExportRequest,
+}
+
+impl PreparedComplianceExport for PreparedPack {
+    fn export<'a>(
+        self: Box<Self>,
+        tx: &'a mut TenantTx,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            let Self { mut spool, request } = *self;
             let ComplianceExportRequest {
                 pack,
                 window,
                 now,
                 verification,
             } = request;
-            let volume = self.volume.clone().ok_or(ComplianceError::Capacity)?;
-            let mut spool = ExportWriter::open(volume).await?;
-            let output = &mut spool;
-            let meta = metadata(pack, window, now);
-            output.write_all(b"{\"pack\":").await?;
-            write_json(output, &pack.as_str()).await?;
-            output.write_all(b",\"format_version\":").await?;
-            write_json(output, &meta.format_version).await?;
-            output.write_all(b",\"generated_at\":").await?;
-            write_json(output, &meta.generated_at).await?;
-            output.write_all(b",\"period\":").await?;
-            write_json(output, &meta.period).await?;
-            output.write_all(b",\"notes\":").await?;
-            write_json(output, &meta.notes).await?;
             match pack {
-                Pack::Dpo => dpo(output, tx, window, now).await?,
-                Pack::EuAiAct => eu_ai_act(output, tx, window, now, verification).await?,
+                Pack::Dpo => dpo(&mut spool, tx, window, now).await?,
+                Pack::EuAiAct => eu_ai_act(&mut spool, tx, window, now, verification).await?,
             }
-            output.write_all(b"}").await?;
+            spool.write_all(b"}").await?;
             spool.finish().await
         })
     }

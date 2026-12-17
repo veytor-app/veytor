@@ -58,11 +58,13 @@ struct Spool {
 
 impl Spool {
     fn open(volume: Arc<Volume>) -> Result<Self, ComplianceError> {
-        let file = tempfile::tempfile_in(&volume.directory).map_err(storage_error)?;
+        let file =
+            tempfile::tempfile_in(&volume.directory).map_err(|_| ComplianceError::Capacity)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|_| ComplianceError::Capacity)?;
         }
         Ok(Self {
             file,
@@ -109,7 +111,7 @@ impl ExportWriter {
         Ok(())
     }
 
-    async fn flush(&mut self) -> Result<(), ComplianceError> {
+    pub(super) async fn flush(&mut self) -> Result<(), ComplianceError> {
         let mut buffer = std::mem::take(&mut self.buffer);
         let mut spool = self.spool.take().expect("export spool is open");
         // A cancelled write can still be running. It owns both the file and reservation.

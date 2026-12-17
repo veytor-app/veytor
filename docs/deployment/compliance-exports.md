@@ -12,7 +12,8 @@ the volume to each replica when setting its byte budget.
 | `VEYTOR_COMPLIANCE_EXPORT_TIMEOUT_SECS` | Positive time limit in seconds from the start of the response. Defaults to 300. |
 
 The Enterprise API returns a `503` problem before sending a pack when export
-storage is unconfigured or its numeric settings are invalid, the byte budget is
-exhausted, or the volume reports that it is full. A response that runs past the
-download deadline is interrupted. Retry from the beginning to obtain a complete
-JSON document.
+storage is unavailable, its settings are missing or invalid, or its byte budget
+is exhausted. An EU AI Act export charges the shared verification quota after
+opening the spool and writing the document prefix. A response that runs past
+the download deadline is interrupted. Retry from the beginning to obtain a
+complete JSON document.

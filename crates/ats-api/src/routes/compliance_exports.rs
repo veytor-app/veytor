@@ -152,13 +152,23 @@ pub async fn create_compliance_export(
         .map_err(ApiError::service_unavailable)?;
     let unit = body.business_unit_id.map(BusinessUnitId::from_uuid);
     let now = state.clock.now();
+    // Release the unit-validation connection before preparing storage or charging quota.
+    if let Some(unit) = unit {
+        let mut lookup = ctx.tenant_tx().await?;
+        require_unit(&mut lookup, unit).await?;
+        lookup.commit().await?;
+    }
+    let request = ComplianceExportRequest {
+        pack,
+        window: Window { from, to, unit },
+        now,
+        verification: Verification {
+            actor: ctx.actor(),
+            trace_id: TraceId::parse(trace_id(&request_id)),
+        },
+    };
+    let prepared = exporter.prepare(request).await.map_err(export_error)?;
     if pack == Pack::EuAiAct {
-        // Release any unit-validation connection before the shared counter checks out its own.
-        if let Some(unit) = unit {
-            let mut lookup = ctx.tenant_tx().await?;
-            require_unit(&mut lookup, unit).await?;
-            lookup.commit().await?;
-        }
         if let Err(retry_after) = VerifyThrottle::new(state.pool.clone())
             .take(ctx.organization_id, now)
             .await?
@@ -176,25 +186,7 @@ pub async fn create_compliance_export(
     if let Some(unit) = unit {
         require_unit(&mut tx, unit).await?;
     }
-    let request = ComplianceExportRequest {
-        pack,
-        window: Window { from, to, unit },
-        now,
-        verification: Verification {
-            actor: ctx.actor(),
-            trace_id: TraceId::parse(trace_id(&request_id)),
-        },
-    };
-    let document = exporter
-        .export(&mut tx, request)
-        .await
-        .map_err(|error| match error {
-            ComplianceError::EnterpriseFeature => ApiError::EnterpriseFeature,
-            ComplianceError::Database(error) => error.into(),
-            ComplianceError::Serialization(error) => ApiError::internal(error),
-            ComplianceError::Write(error) => ApiError::internal(error),
-            ComplianceError::Capacity => ApiError::service_unavailable(error),
-        })?;
+    let document = prepared.export(&mut tx).await.map_err(export_error)?;
     tx.commit().await?;
 
     Ok((
@@ -205,6 +197,16 @@ pub async fn create_compliance_export(
         ],
         download::body(document, permit),
     ))
+}
+
+fn export_error(error: ComplianceError) -> ApiError {
+    match error {
+        ComplianceError::EnterpriseFeature => ApiError::EnterpriseFeature,
+        ComplianceError::Database(error) => error.into(),
+        ComplianceError::Serialization(error) => ApiError::internal(error),
+        ComplianceError::Write(error) => ApiError::internal(error),
+        ComplianceError::Capacity => ApiError::service_unavailable(error),
+    }
 }
 
 async fn require_unit(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), ApiError> {

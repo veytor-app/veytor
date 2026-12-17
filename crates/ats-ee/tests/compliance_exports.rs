@@ -22,6 +22,7 @@ use ats_core::ai::BoxFuture;
 use ats_core::auth::OrgRole;
 use ats_core::extensions::compliance::{
     ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter,
+    PreparedComplianceExport,
 };
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::compliance::{ComplianceSeed, PII, at, seed, seed_in};
@@ -458,16 +459,38 @@ impl ComplianceExporter for ExportWithConcurrentWrite {
         true
     }
 
-    fn export<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
+    fn prepare(
+        &self,
         request: ComplianceExportRequest,
-    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
+    ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>> {
+        Box::pin(async move {
+            let prepared = self.1.prepare(request).await?;
+            Ok(Box::new(ConcurrentWrite {
+                pool: &self.0,
+                prepared,
+            }) as Box<dyn PreparedComplianceExport>)
+        })
+    }
+}
+
+struct ConcurrentWrite<'a> {
+    pool: &'a sqlx::PgPool,
+    prepared: Box<dyn PreparedComplianceExport + 'a>,
+}
+
+impl PreparedComplianceExport for ConcurrentWrite<'_> {
+    fn export<'a>(
+        self: Box<Self>,
+        tx: &'a mut TenantTx,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>>
+    where
+        Self: 'a,
+    {
         Box::pin(async move {
             // The route has started the export transaction. Commit from another connection
             // before the exporter reads its sections.
-            insert_erasure_events(&self.0, tx.organization_id(), 1).await;
-            self.1.export(tx, request).await
+            insert_erasure_events(self.pool, tx.organization_id(), 1).await;
+            self.prepared.export(tx).await
         })
     }
 }
@@ -526,6 +549,35 @@ async fn an_eu_ai_act_export_and_its_quota_check_share_a_one_connection_pool() {
         .send("POST", EXPORTS, Some(&app.owner_session), request)
         .await;
     assert_problem(&response, 429, "rate-limited");
+}
+
+#[tokio::test]
+async fn unavailable_export_storage_preserves_all_five_standalone_verifications() {
+    let mut w = world().await;
+    let directory = tempfile::tempdir().unwrap();
+    let deadline = std::time::Duration::from_secs(60);
+    for exporter in [
+        EnterpriseExporter::default(),
+        EnterpriseExporter::new(directory.path().join("missing"), 1024, deadline),
+        EnterpriseExporter::new(directory.path().to_path_buf(), 1, deadline),
+    ] {
+        let mut extensions = ats_ee::extensions();
+        extensions.compliance_exporter = std::sync::Arc::new(exporter);
+        w.app.set_extensions(extensions);
+
+        let unavailable = export(&w, &w.owner, body("eu_ai_act")).await;
+        assert_problem(&unavailable, 503, "service-unavailable");
+    }
+
+    for run in 1..=5 {
+        let response = verify(&w, &w.owner).await;
+        assert_eq!(
+            response.status, 200,
+            "verification {run}: {}",
+            response.text
+        );
+    }
+    assert_problem(&verify(&w, &w.owner).await, 429, "rate-limited");
 }
 
 #[tokio::test]
@@ -626,14 +678,36 @@ impl ComplianceExporter for PausingExport {
         true
     }
 
-    fn export<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
+    fn prepare(
+        &self,
         request: ComplianceExportRequest,
-    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
+    ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>> {
         Box::pin(async move {
-            let document = self.exporter.export(tx, request).await?;
-            if self.finish.load(Ordering::Relaxed) {
+            let prepared = self.exporter.prepare(request).await?;
+            Ok(Box::new(PausedPack {
+                controls: self,
+                prepared,
+            }) as Box<dyn PreparedComplianceExport>)
+        })
+    }
+}
+
+struct PausedPack<'a> {
+    controls: &'a PausingExport,
+    prepared: Box<dyn PreparedComplianceExport + 'a>,
+}
+
+impl PreparedComplianceExport for PausedPack<'_> {
+    fn export<'a>(
+        self: Box<Self>,
+        tx: &'a mut TenantTx,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            let document = self.prepared.export(tx).await?;
+            if self.controls.finish.load(Ordering::Relaxed) {
                 return Ok(document);
             }
             #[cfg(unix)]
@@ -647,8 +721,8 @@ impl ComplianceExporter for PausingExport {
                 );
                 assert_eq!(metadata.mode() & 0o077, 0, "the spool must be private");
             }
-            self.started.notify_one();
-            self.fail.notified().await;
+            self.controls.started.notify_one();
+            self.controls.fail.notified().await;
             Err(std::io::Error::other("simulated spool write failure").into())
         })
     }

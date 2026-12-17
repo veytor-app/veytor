@@ -1,8 +1,8 @@
 //! The compliance export seam (consent and privacy spec §7.9; ADR 0004 §8).
 //!
-//! `POST /v1/compliance-exports` is one route in both builds. It checks the permission, counts
-//! an `eu_ai_act` run toward the verification limit, opens the [`TenantTx`], and calls the
-//! build's [`ComplianceExporter`]. The Community implementation, [`CommunityExporter`], refuses
+//! `POST /v1/compliance-exports` is one route in both builds. It checks the permission and
+//! prepares the export before counting an `eu_ai_act` run toward the verification limit. It then
+//! opens the [`TenantTx`] to assemble the pack. [`CommunityExporter`] refuses
 //! with [`ComplianceError::EnterpriseFeature`]. The Enterprise implementation only assembles a
 //! [`ComplianceDocument`] from the data of [`crate::privacy::reports`] and runs no SQL of its own.
 
@@ -102,12 +102,22 @@ pub trait ComplianceExporter: Send + Sync + fmt::Debug {
     /// verification limit.
     fn available(&self) -> bool;
 
-    /// Assemble the pack `request` names through the caller's repeatable-read transaction.
-    fn export<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
+    /// Prepare the output before the caller charges quota or opens the report transaction.
+    fn prepare(
+        &self,
         request: ComplianceExportRequest,
-    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>>;
+    ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>>;
+}
+
+/// An export with its output ready for report assembly.
+pub trait PreparedComplianceExport: Send {
+    /// Assemble the pack through the caller's repeatable-read transaction.
+    fn export<'a>(
+        self: Box<Self>,
+        tx: &'a mut TenantTx,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>>
+    where
+        Self: 'a;
 }
 
 /// The Community exporter: no pack.
@@ -119,11 +129,10 @@ impl ComplianceExporter for CommunityExporter {
         false
     }
 
-    fn export<'a>(
-        &'a self,
-        _tx: &'a mut TenantTx,
+    fn prepare(
+        &self,
         _request: ComplianceExportRequest,
-    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
+    ) -> BoxFuture<'_, Result<Box<dyn PreparedComplianceExport + '_>, ComplianceError>> {
         Box::pin(async { Err(ComplianceError::EnterpriseFeature) })
     }
 }
