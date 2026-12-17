@@ -61,6 +61,8 @@ pub enum UnitPermission {
     CandidatesManage,
     CandidatesPiiRead,
     InterviewsFeedbackWrite,
+    /// Scorecard content is only available to staff and remains subject to blind review.
+    ScorecardsReadAll,
 }
 
 impl OrgPermission {
@@ -109,7 +111,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -120,6 +122,7 @@ impl UnitPermission {
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
         Self::InterviewsFeedbackWrite,
+        Self::ScorecardsReadAll,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -134,13 +137,15 @@ impl UnitPermission {
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
+            Self::ScorecardsReadAll => "scorecards.read_all",
         }
     }
 
     /// Whether an API key can ever hold this permission: `jobs.approve` never goes to a key, so
-    /// a person always opens the approval gate (job requisitions spec §7.2).
+    /// a person always opens the approval gate (job requisitions spec §7.2). Scorecard
+    /// content is also restricted to staff sessions (pipeline spec §7.6).
     pub fn available_to_api_keys(self) -> bool {
-        !matches!(self, Self::JobsApprove)
+        !matches!(self, Self::JobsApprove | Self::ScorecardsReadAll)
     }
 }
 
@@ -285,7 +290,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 21] = [
+pub const MATRIX: [MatrixRow; 22] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -339,6 +344,10 @@ pub const MATRIX: [MatrixRow; 21] = [
     unit(
         UnitPermission::InterviewsFeedbackWrite,
         &[Recruiter, HiringManager, Interviewer],
+    ),
+    unit(
+        UnitPermission::ScorecardsReadAll,
+        &[Recruiter, HiringManager],
     ),
 ];
 
