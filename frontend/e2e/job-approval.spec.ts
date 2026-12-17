@@ -18,6 +18,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
   app,
   browser,
   page,
+  request,
 }, testInfo) => {
   test.setTimeout(180_000);
   const origin = app.monitor.appOrigin;
@@ -91,13 +92,17 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await choose(page, "field-job-subdivision", "job-subdivision-option-US-CO");
       await page.getByTestId("field-job-city").fill("Denver");
       const text = page.getByTestId("field-job-description");
+      const blocks = page.getByTestId("job-findings-block");
+      const submit = page.getByTestId("job-submit");
+      await text.fill("Support our customers.\nHelp our team.\nmen only.");
       await page.getByTestId("job-save").click();
       await expect(page.getByTestId("job-save-status")).toBeVisible();
-      await saveDescriptionThroughApi("Support our customers.\r\nHelp our team.\rmen only.");
-      const blocks = page.getByTestId("job-findings-block");
       await expect(blocks.getByRole("listitem")).toHaveCount(2);
       await expect(blocks).toContainText(app.t("jobs.workflow.rules.us.pay.range_required"));
-      await expect(page.getByTestId("job-submit")).toBeDisabled();
+      await expect(blocks.getByRole("button", { name: /men only/ })).toBeVisible();
+      await expect(submit).toBeDisabled();
+
+      await saveDescriptionThroughApi("Support our customers.\r\nHelp our team.\rmen only.");
       await captureLayouts(page, "editor");
       await blocks.getByRole("button", { name: /men only/ }).click();
       await expect(text).toBeFocused();
@@ -107,13 +112,15 @@ test("a compliant Colorado job goes live only after approval and disappears when
         ),
       ).toBe("men only");
 
-      await saveDescriptionThroughApi(description);
+      await text.fill(description.replaceAll("\r", "\n"));
       await page.getByTestId("field-job-salary-min").fill("80000");
       await page.getByTestId("field-job-salary-max").fill("100000");
       await choose(page, "field-job-salary-period", "job-salary-period-option-year");
       await page.getByTestId("job-save").click();
-      const submit = page.getByTestId("job-submit");
+      await expect(page.getByTestId("job-save-status")).toBeVisible();
+      await expect(blocks).toHaveCount(0);
       await expect(submit).toBeEnabled();
+      await saveDescriptionThroughApi(description);
       const submitUrl = new URL(`v1/business-units/${unitId}${jobPath}/submit`, app.monitor.apiBase).toString();
       app.monitor.expectErrorResponse({ url: submitUrl, status: 422 });
       await submit.click();
@@ -203,11 +210,69 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-details-description-text")).toBeFocused();
 
       const rejection = "Clarify which customers the team supports.";
-      await page.getByTestId("job-reject").click();
-      await expect(page.getByTestId("job-reject-confirm")).toBeDisabled();
-      await expect(page.getByTestId("job-reject-dialog").getByRole("alert")).toHaveCount(0);
-      await page.getByTestId("job-reject-comment").fill(rejection);
+      const rejectButton = page.getByTestId("job-reject");
       const reject = page.getByTestId("job-reject-confirm");
+      const comment = page.getByTestId("job-reject-comment");
+      const rejectDialog = page.getByTestId("job-reject-dialog");
+      const rejectUrl = `${jobUrl}/reject`;
+
+      await rejectButton.click();
+      await expect(reject).toBeDisabled();
+      await expect(rejectDialog.getByRole("alert")).toHaveCount(0);
+      await comment.fill("Clarify\twhich customers the team supports.");
+      app.monitor.expectErrorResponse({ url: rejectUrl, status: 422 });
+      await reject.click();
+      await expect(comment).toHaveAttribute("aria-invalid", "true");
+      await expect(rejectDialog.getByRole("alert")).toBeVisible();
+      await page.getByTestId("job-reject-cancel").click();
+      await expect(rejectDialog).toBeHidden();
+      await rejectButton.click();
+      await expect(comment).toHaveValue("");
+      await expect(comment).toHaveAttribute("aria-invalid", "false");
+      await expect(rejectDialog.getByRole("alert")).toHaveCount(0);
+
+      const initialJob = await page.request.get(jobUrl);
+      expect(initialJob.status()).toBe(200);
+      const initialApproval: string = (await initialJob.json()).pending_approval.id;
+      const headers = { Origin: origin };
+      const recruiterSession = await request.post(new URL("/v1/auth/sessions", origin).href, {
+        headers,
+        data: { organization_slug: account.organizationSlug, email: recruiter.email, password: recruiter.password },
+      });
+      expect(recruiterSession.status()).toBe(200);
+      const withdrawn = await request.post(`${jobUrl}/withdraw`, { headers, data: { approval_id: initialApproval } });
+      expect(withdrawn.status()).toBe(200);
+      const changedPay = await request.patch(jobUrl, { headers, data: { salary_max_cents: 10500000 } });
+      expect(changedPay.status()).toBe(200);
+      const resubmitted = await request.post(`${jobUrl}/submit`, { headers });
+      expect(resubmitted.status()).toBe(200);
+      const replacementApproval: string = (await resubmitted.json()).pending_approval.id;
+      expect(replacementApproval).not.toBe(initialApproval);
+
+      await comment.fill(rejection);
+      app.monitor.expectErrorResponse({ url: rejectUrl, status: 409 });
+      const rejectionResponse = page.waitForResponse(
+        (response) => response.url() === rejectUrl && response.request().method() === "POST",
+      );
+      await reject.click();
+      const staleRejection = await rejectionResponse;
+      expect(staleRejection.status()).toBe(409);
+      expect(staleRejection.request().postDataJSON().approval_id).toBe(initialApproval);
+      await expect(rejectDialog).toBeHidden();
+      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.editor.errors.conflict"));
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
+      const revisedPay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(
+        80000,
+        105000,
+      );
+      await expect(page.getByTestId("job-approval-pay")).toHaveText(
+        app.t("jobs.salaryPerPeriod.year", { amount: revisedPay }),
+      );
+
+      await rejectButton.click();
+      await expect(comment).toHaveValue("");
+      await expect(rejectDialog.getByRole("alert")).toHaveCount(0);
+      await comment.fill(rejection);
       const dialog = '[data-testid="job-reject-dialog"]';
       await animationsFinished(page);
       expect(await findContrastFailures(page, dialog)).toEqual([]);
@@ -279,7 +344,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
     await test.step("the public list and detail show pay and plain text", async () => {
       await publicPage.goto(careers);
       await expect(publicPage.locator("html")).toHaveAttribute("lang", app.locale);
-      const pay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(80000, 100000);
+      const pay = new Intl.NumberFormat(app.locale, { style: "currency", currency: "USD" }).formatRange(80000, 105000);
       await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(
         app.t("jobs.salaryPerPeriod.year", { amount: pay }),
       );
