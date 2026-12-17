@@ -198,6 +198,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       const source = page.getByTestId("job-not-ready").getByRole("button", {
         name: app.t("jobs.editor.fields.description"),
       });
+      await expect(source).toBeVisible();
       await source.click();
       await expect(page.getByTestId("job-details-description-text")).toBeFocused();
 
@@ -206,9 +207,12 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-reject-confirm")).toBeDisabled();
       await page.getByTestId("job-reject-comment").fill(rejection);
       const reject = page.getByTestId("job-reject-confirm");
+      const dialog = '[data-testid="job-reject-dialog"]';
+      await animationsFinished(page);
+      expect(await findContrastFailures(page, dialog)).toEqual([]);
       await reject.hover();
       await animationsFinished(page);
-      expect(await findContrastFailures(page, '[data-testid="job-reject-dialog"]')).toEqual([]);
+      expect(await findContrastFailures(page, dialog)).toEqual([]);
       await captureLayouts(page, "reject-dialog");
       await reject.click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));

@@ -97,7 +97,7 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
                 type="button"
                 variant="outline"
                 data-testid="job-withdraw"
-                disabled={locked}
+                disabled={locked || !pending.id}
                 onClick={() => actions.run({ action: "withdraw", approvalId: pending.id })}
               >
                 {t("jobs.workflow.actions.withdraw")}

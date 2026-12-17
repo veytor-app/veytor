@@ -51,8 +51,9 @@ export function jobFieldSource(job: Job, pointer: string, editable: boolean) {
   if (criterion) {
     const [, index, field] = criterion;
     const value = job.requirements_json.criteria[Number(index)];
+    const id = `${editable ? "field-job" : "job-details"}-criterion-${index}`;
     return {
-      id: `${editable ? "field-job" : "job-details"}-criterion-${index}-${field}`,
+      id: !editable && field === "description" && !value?.description ? id : `${id}-${field}`,
       label:
         field === "description"
           ? ("jobs.editor.criteria.description" as const)
@@ -73,12 +74,15 @@ export function jobFieldSource(job: Job, pointer: string, editable: boolean) {
   }
   const field = fields[path];
   if (!field) return undefined;
+  let detail = field.detail;
+  if (path === "description" && !job.description.trim()) detail = "job-details-description";
+  if (
+    (path === "location_city" && !job.location.city) ||
+    (path === "location_subdivision_code" && !job.location.subdivision_code)
+  )
+    detail = "job-details-location";
   return {
-    id: editable
-      ? field.editor
-      : path === "description" && !job.description.trim()
-        ? "job-details-description"
-        : field.detail,
+    id: editable ? field.editor : detail,
     label: field.label,
     savedText: path === "description" ? job.description : undefined,
   };

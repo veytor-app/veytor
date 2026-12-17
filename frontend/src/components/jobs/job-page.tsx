@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
@@ -39,6 +41,12 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
   const mutation = useMutation({
     mutationFn: (transition: JobTransition) => transitionJob(queryClient, unit.id, jobId, transition),
   });
+
+  const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;
+  const refetchJob = job.refetch;
+  useEffect(() => {
+    if (pendingWithoutId) void refetchJob();
+  }, [pendingWithoutId, refetchJob]);
 
   if (job.isPending) {
     return (
