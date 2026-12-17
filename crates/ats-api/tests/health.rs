@@ -94,7 +94,7 @@ async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous
         db::latest_applied_version(&pool).await.unwrap(),
         Some(PREVIOUS_SCHEMA_VERSION)
     );
-    let router = app::router(AppState::new(pool.clone()), LayerConfig::default());
+    let router = app::router(common::state(pool.clone()), LayerConfig::default());
 
     let before = get(&router, "/readyz").await;
     before.assert_problem("urn:talvoro:problem:not-ready", "Not Ready", 503, "/readyz");
