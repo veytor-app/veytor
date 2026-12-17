@@ -140,8 +140,12 @@ test.describe("Staff candidate and privacy pages", () => {
         await page.getByTestId("candidate-create").click();
         const dialog = page.getByTestId("candidate-create-dialog");
         await expect(dialog.getByRole("heading")).toHaveText(app.t("candidates.create.title"));
-        // The form checks the email before it asks the API.
+        // A candidate needs one identity key. This journey uses email to sign in to the portal.
         await page.getByTestId("field-candidate-full-name").fill(fullName);
+        await page.getByTestId("candidate-create-submit").click();
+        await expect(page.getByTestId("candidate-create-error")).toHaveText(
+          app.t("errors.fields.candidate.identity_required"),
+        );
         await page.getByTestId("field-candidate-email").fill("not-an-email");
         await page.getByTestId("candidate-create-submit").click();
         await expect(page.getByTestId("field-candidate-email-error")).toHaveText(

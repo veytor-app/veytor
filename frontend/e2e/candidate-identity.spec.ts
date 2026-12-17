@@ -60,7 +60,8 @@ test("staff create candidates without email, resolve a key conflict, and record 
     app.t("errors.fields.candidate.identity_required"),
   );
   expect(writes).toHaveLength(0);
-  await page.getByTestId("field-candidate-phone").fill(phone);
+  await page.getByTestId("field-candidate-phone").fill("202-555-0123");
+  await page.getByTestId("field-candidate-phone-country").fill("US");
   await submit.click();
   const phoneId = await createdId();
   await expect(page.getByTestId("candidate-phone")).toHaveText(phone);
@@ -85,6 +86,7 @@ test("staff create candidates without email, resolve a key conflict, and record 
   await expect(page.getByTestId("candidate-linkedin_url")).toHaveText(linkedin);
   await expect(page.getByTestId("candidate-notice-reason")).toHaveText(app.t("candidates.notice.reasons.no_address"));
   await expect(page.getByTestId("candidate-no-consent-channel")).toBeVisible();
+  await expect(page.getByTestId("candidate-notice-due")).toBeVisible();
   await capture("undelivered-notice", "candidate-notice-record");
   await page.getByTestId("candidate-notice-record").click();
   await capture("record-notice", "candidate-notice-dialog");
