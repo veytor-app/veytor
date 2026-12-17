@@ -318,6 +318,40 @@ export interface paths {
         patch: operations["updateBusinessUnit"];
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pipeline contract preview. Requires applications.read. */
+        get: operations["getPipelineApplication"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pipeline contract preview. Requires applications.manage. */
+        post: operations["movePipelineApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/archive": {
         parameters: {
             query?: never;
@@ -391,6 +425,23 @@ export interface paths {
          *     (`410`).
          */
         patch: operations["updateCandidate"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pipeline contract preview. Requires applications.read. */
+        get: operations["listCandidateApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -484,6 +535,41 @@ export interface paths {
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
          */
         patch: operations["updateJob"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pipeline contract preview. Requires applications.read. */
+        get: operations["listPipelineApplications"];
+        put?: never;
+        /** @description Pipeline contract preview. Requires applications.manage. */
+        post: operations["createPipelineApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pipeline contract preview. Requires applications.manage. */
+        post: operations["movePipelineApplications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
@@ -663,6 +749,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pipeline contract preview. Requires applications.read. */
+        get: operations["getPipelineBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
         parameters: {
             query?: never;
@@ -678,6 +781,58 @@ export interface paths {
          *     job to `draft`. The comment is required, and it is visible in the approvals list.
          */
         post: operations["rejectJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pipeline contract preview. Requires jobs.read. */
+        get: operations["listPipelineStages"];
+        put?: never;
+        /** @description Pipeline contract preview. Requires jobs.manage. */
+        post: operations["createPipelineStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Pipeline contract preview. Requires jobs.manage. */
+        patch: operations["updatePipelineStage"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pipeline contract preview. Requires jobs.manage. */
+        post: operations["archivePipelineStage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1828,6 +1983,22 @@ export interface components {
          * @enum {string}
          */
         BrokenReasonBody: "sequence_gap" | "prev_hash_mismatch" | "row_hash_mismatch" | "payload_mismatch" | "payload_missing" | "head_mismatch";
+        /** @description A bulk move can return a stage or pipeline conflict. */
+        BulkPipelineMoveConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description Present for a stage conflict, with an entry for each stale application. */
+            items?: components["schemas"]["StalePipelineApplication"][];
+        };
+        BulkStageMove: {
+            /** Format: uuid */
+            bulk_move_id: string;
+            items: components["schemas"]["PipelineApplication"][];
+        };
+        BulkStageMoveItem: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            from_stage_id: string;
+        };
         /** @description A business unit. */
         BusinessUnitBody: {
             archived: boolean;
@@ -1879,6 +2050,9 @@ export interface components {
          * @enum {string}
          */
         BusinessUnitRoleName: "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        CandidateApplications: {
+            items: components["schemas"]["PipelineApplicationCard"][];
+        };
         /** @description A candidate. */
         CandidateBody: {
             /**
@@ -1934,6 +2108,7 @@ export interface components {
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
             controller: components["schemas"]["PortalController"];
@@ -2236,6 +2411,18 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        CreatePipelineApplication: {
+            /** Format: uuid */
+            candidate_id: string;
+        };
+        CreatePipelineStage: {
+            /**
+             * Format: uuid
+             * @description Place the stage first when omitted or null.
+             */
+            after_stage_id?: string | null;
+            name: string;
+        };
         CreateReviewRequest: {
             /**
              * Format: uuid
@@ -2338,6 +2525,10 @@ export interface components {
          * @enum {string}
          */
         ErasureStatusBody: "completed" | "scheduled";
+        ExportApplication: {
+            job_title: string;
+            stage_history: components["schemas"]["ExportStageTransition"][];
+        };
         ExportCandidate: {
             /** Format: uuid */
             business_unit_id: string;
@@ -2419,6 +2610,13 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        ExportStageTransition: {
+            /** @description Null on the initial transition, which has no source stage. */
+            from_stage: string | null;
+            /** Format: date-time */
+            moved_at: string;
+            to_stage: string;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -2749,6 +2947,17 @@ export interface components {
              */
             role: components["schemas"]["BusinessUnitRoleName"];
         };
+        MovePipelineApplication: {
+            /** Format: uuid */
+            from_stage_id: string;
+            /** Format: uuid */
+            to_stage_id: string;
+        };
+        MovePipelineApplications: {
+            items: components["schemas"]["BulkStageMoveItem"][];
+            /** Format: uuid */
+            to_stage_id: string;
+        };
         /** @description A notice in the candidate's locale. */
         NoticeBody: {
             /** @description SHA-256 of the notice template, 64 lowercase hex digits. A grant names it. */
@@ -2910,6 +3119,123 @@ export interface components {
          * @enum {string}
          */
         PermissionScope: "organization" | "business_unit";
+        PipelineApplication: components["schemas"]["PipelineApplicationCard"] & {
+            /** @description Most recent transition first. */
+            history: components["schemas"]["PipelineTransition"][];
+        };
+        PipelineApplicationCard: {
+            candidate: components["schemas"]["PipelineCandidate"];
+            confirmed_after_move: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            scorecards: components["schemas"]["PipelineScorecardCounts"];
+            /** Format: date-time */
+            stage_entered_at: string;
+            /** Format: uuid */
+            stage_id: string;
+            unconfirmed: boolean;
+        };
+        PipelineApplicationPage: {
+            items: components["schemas"]["PipelineApplicationCard"][];
+            next_cursor: string | null;
+        };
+        PipelineBoard: {
+            job: components["schemas"]["PipelineBoardJob"];
+            stages: components["schemas"]["PipelineBoardColumn"][];
+        };
+        PipelineBoardColumn: components["schemas"]["PipelineApplicationPage"] & {
+            /** Format: int64 */
+            application_count: number;
+            /** Format: int64 */
+            matched_count?: number;
+            stage: components["schemas"]["PipelineStage"];
+        };
+        PipelineBoardJob: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["JobStatusName"];
+            title: string;
+        };
+        PipelineCandidate: {
+            anonymized: boolean;
+            email: string | null;
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description An application intake can return a duplicate application, job state, or pipeline conflict. */
+        PipelineIntakeConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description The existing application ID, present for application-exists.
+             */
+            application_id?: string;
+        };
+        /** @description An application move can return a stage or pipeline conflict. */
+        PipelineMoveConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present for a stage conflict.
+             */
+            current_stage_id?: string;
+        };
+        PipelinePrincipal: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PipelinePrincipalKind"];
+        };
+        /** @enum {string} */
+        PipelinePrincipalKind: "user" | "api_key";
+        PipelineScorecardCounts: {
+            /** Format: int32 */
+            requested: number;
+            /** Format: int32 */
+            submitted: number;
+        };
+        /** @enum {string} */
+        PipelineScorecardFilter: "pending" | "complete" | "none";
+        PipelineStage: {
+            /** Format: date-time */
+            archived_at: string | null;
+            category: components["schemas"]["PipelineStageCategory"];
+            /** Format: date-time */
+            created_at: string;
+            default_key: null | components["schemas"]["PipelineStageDefaultKey"];
+            entry_automations: components["schemas"]["StageEntryAutomation"][];
+            has_scorecard_template: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            name: string | null;
+            position: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        PipelineStageCategory: "active" | "hired" | "rejected";
+        /** @enum {string} */
+        PipelineStageDefaultKey: "applied" | "screening" | "interview" | "offer" | "hired" | "rejected";
+        PipelineStages: {
+            items: components["schemas"]["PipelineStage"][];
+        };
+        PipelineTransition: {
+            /** Format: uuid */
+            bulk_move_id: string | null;
+            /** Format: uuid */
+            from_stage_id: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            moved_at: string;
+            moved_by: components["schemas"]["PipelinePrincipal"];
+            /** Format: uuid */
+            to_stage_id: string;
+        };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
         PortalAiEvaluation: {
             feature: string;
@@ -3351,6 +3677,43 @@ export interface components {
             /** @description Not trimmed. */
             password: string;
         };
+        StageEntryAutomation: {
+            body: string;
+            /** Format: uuid */
+            id: string;
+            subject: string;
+            /** @enum {string} */
+            type: "send_candidate_email";
+        } | {
+            /** Format: uuid */
+            id: string;
+            message?: string;
+            /** @enum {string} */
+            type: "notify_users";
+            user_ids: string[];
+        };
+        /** @description Omit the ID to let the server allocate it. */
+        StageEntryAutomationInput: {
+            body: string;
+            /** Format: uuid */
+            id?: string;
+            subject: string;
+            /** @enum {string} */
+            type: "send_candidate_email";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            message?: string;
+            /** @enum {string} */
+            type: "notify_users";
+            user_ids: string[];
+        };
+        StalePipelineApplication: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            current_stage_id: string;
+        };
         /** @description A kind of tax ID. */
         TaxIdKindInfo: {
             /** @description The stable ID: `ein`, `vat`, `cnpj`, or `tax_id`. */
@@ -3434,6 +3797,16 @@ export interface components {
         UpdateOrganization: {
             /** @description 1 to 120 characters after trimming. */
             name: string;
+        };
+        UpdatePipelineStage: {
+            /**
+             * Format: uuid
+             * @description Omit to keep the position. Null moves the stage first.
+             */
+            after_stage_id?: string | null;
+            entry_automations?: components["schemas"]["StageEntryAutomationInput"][];
+            /** @description Omit to keep the name. Null restores the translated name of a default stage. */
+            name?: string | null;
         };
         /** @description Changes to a user. A missing member keeps its value. */
         UpdateUser: {
@@ -4501,6 +4874,164 @@ export interface operations {
             };
         };
     };
+    getPipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    movePipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovePipelineApplication"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description stage-conflict with current_stage_id, or pipeline-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["PipelineMoveConflict"];
+                };
+            };
+            /** @description The target belongs to a different job or equals the source stage. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     archiveBusinessUnit: {
         parameters: {
             query?: never;
@@ -4860,6 +5391,65 @@ export interface operations {
             };
             /** @description Validation Failed, with the codes of `createCandidate`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCandidateApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateApplications"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5315,6 +5905,300 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPipelineApplications: {
+        parameters: {
+            query: {
+                stage_id: string;
+                /** @description Opaque keyset cursor from the preceding page. */
+                cursor?: string;
+                limit?: number;
+                /** @description Search support starts with the board search feature. */
+                q?: string;
+                entered_after?: string;
+                entered_before?: string;
+                scorecards?: components["schemas"]["PipelineScorecardFilter"];
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplicationPage"];
+                };
+            };
+            /** @description Malformed cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid limit or filters, search.too_short, or search.unavailable. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePipelineApplication"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["PipelineIntakeConflict"];
+                };
+            };
+            /** @description candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    movePipelineApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovePipelineApplications"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStageMove"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["BulkPipelineMoveConflict"];
+                };
+            };
+            /** @description Invalid or duplicate items, or a target or application from another job. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5947,6 +6831,90 @@ export interface operations {
             };
         };
     };
+    getPipelineBoard: {
+        parameters: {
+            query?: {
+                limit_per_stage?: number;
+                /** @description Search support starts with the board search feature. */
+                q?: string;
+                entered_after?: string;
+                entered_before?: string;
+                scorecards?: components["schemas"]["PipelineScorecardFilter"];
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineBoard"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid limit or filters, search.too_short, or search.unavailable. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     rejectJob: {
         parameters: {
             query?: never;
@@ -6021,6 +6989,344 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPipelineStages: {
+        parameters: {
+            query?: {
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStages"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePipelineStage"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid name or placement. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updatePipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePipelineStage"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid name, placement, or automation. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archivePipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

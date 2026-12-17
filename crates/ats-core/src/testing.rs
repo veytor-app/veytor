@@ -4,6 +4,7 @@
 pub mod ai_feature;
 pub mod erasure;
 pub mod mailpit;
+pub mod pipeline;
 pub mod s3;
 pub mod spec_matrix;
 mod tenancy;

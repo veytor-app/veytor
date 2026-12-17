@@ -164,9 +164,15 @@ pub fn routes() -> Router<AppState> {
     documented_routes().split_for_parts().0
 }
 
-/// The OpenAPI document of [`routes`].
+/// The OpenAPI metadata registered with [`routes`].
+pub fn served_document() -> utoipa::openapi::OpenApi {
+    documented_routes().split_for_parts().1
+}
+
+/// The OpenAPI document of [`routes`] and explicitly marked preview contracts.
 pub fn document() -> utoipa::openapi::OpenApi {
-    let (_, mut document) = documented_routes().split_for_parts();
+    let mut document = served_document();
+    document.merge(crate::pipeline_contract::document());
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

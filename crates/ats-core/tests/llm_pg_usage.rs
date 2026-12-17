@@ -564,6 +564,8 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let object_keys = ["object_deletions.object_key"];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";
+    // The pipeline migration restricts this localization key to the six default stages.
+    let default_stage_key = "pipeline_stages.default_key";
     let key_columns: Vec<&String> = key_columns
         .iter()
         .filter(|column| {
@@ -571,6 +573,7 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
                 && !encrypted.contains(&column.as_str())
                 && !object_keys.contains(&column.as_str())
                 && column.as_str() != public_key_id
+                && column.as_str() != default_stage_key
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");

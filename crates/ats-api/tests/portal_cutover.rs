@@ -6,7 +6,7 @@
 //! `LOGIN NOSUPERUSER NOBYPASSRLS`, and drops them at the end, also when it fails. It then does
 //! what the deployment guide says, in order:
 //!
-//! 1. the old release's schema is migrated as the owner role, with the documented grants, and the
+//! 1. the old release's schema is migrated as the owner role, with its original grants, and the
 //!    old release writes a portal link and a portal session as the API role;
 //! 2. the new release's `ats-api migrate` runs as the owner role, then the documented
 //!    post-upgrade grants run as the owner role;
@@ -48,6 +48,13 @@ const DOCUMENTED_OWNER: &str = "talvoro_owner";
 const DOCUMENTED_API: &str = "talvoro_api";
 
 const DEPLOYMENT_GUIDE: &str = include_str!("../../../docs/deployment/database.md");
+
+/// The post-migration grants for the schema before the credential cutover.
+const LEGACY_POST_MIGRATION: &str = r#"
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_api;
+REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs FROM talvoro_api;
+GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs TO talvoro_api;
+"#;
 
 /// Drops the roles the test created. Declared before the test database, so it runs after the
 /// database that uses the roles is dropped, also when the test panics.
@@ -153,8 +160,8 @@ fn documented_sql(marker: &str) -> String {
     matching.into_iter().next().unwrap()
 }
 
-/// Runs a documented block as `conn`'s role, with the documented role names replaced.
-async fn apply_documented(conn: &mut PgConnection, sql: &str, owner: &str, api: &str) {
+/// Applies the deployment grants as the owner, replacing the example role names.
+async fn apply_grants(conn: &mut PgConnection, sql: &str, owner: &str, api: &str) {
     let sql = sql
         .replace(DOCUMENTED_OWNER, &format!(r#""{owner}""#))
         .replace(DOCUMENTED_API, &format!(r#""{api}""#));
@@ -363,12 +370,18 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
     let mut owner_conn = PgConnection::connect_with(&owner.options(&test_db))
         .await
         .expect("connect as the owner role");
-    apply_documented(&mut owner_conn, &default_privileges, &owner.role, &api.role).await;
+    apply_grants(&mut owner_conn, &default_privileges, &owner.role, &api.role).await;
 
     // The old release: migrated as the owner, the grants applied, then it writes as the API role.
     let owner_pool = db::connect(&owner.settings(&test_db)).await.unwrap();
     previous_release().run(&owner_pool).await.unwrap();
-    apply_documented(&mut owner_conn, &post_migration, &owner.role, &api.role).await;
+    apply_grants(
+        &mut owner_conn,
+        LEGACY_POST_MIGRATION,
+        &owner.role,
+        &api.role,
+    )
+    .await;
     let slug = format!("cutover-{suffix}");
     let created = bootstrap(
         &owner_pool,
@@ -421,7 +434,7 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
         "ats-api migrate as the owner role: {}",
         String::from_utf8_lossy(&migrated.stderr)
     );
-    apply_documented(&mut owner_conn, &post_migration, &owner.role, &api.role).await;
+    apply_grants(&mut owner_conn, &post_migration, &owner.role, &api.role).await;
     assert_eq!(
         db::latest_applied_version(&owner_pool).await.unwrap(),
         Some(db::latest_embedded_version())
