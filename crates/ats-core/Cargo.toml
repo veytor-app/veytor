@@ -51,6 +51,7 @@ tracing = { workspace = true }
 underway = { workspace = true }
 unicode-normalization = "0.1"
 uuid = { workspace = true }
+utoipa = { workspace = true }
 
 [dev-dependencies]
 ats-core = { path = ".", version = "0.1.0", features = ["test-support"] }

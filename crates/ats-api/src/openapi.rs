@@ -175,6 +175,7 @@ pub fn served_document() -> utoipa::openapi::OpenApi {
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = served_document();
     document.merge(crate::pipeline_contract::document());
+    crate::career_site_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
