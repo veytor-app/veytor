@@ -33,8 +33,8 @@ records), and decision B5 of the consent and privacy spec (`docs/specs/consent-p
 | Revoked privileges in the migration | The migration that creates each table revokes `UPDATE`, `DELETE`, and `TRUNCATE` from `PUBLIC` and from every role other than the owner that holds a grant on it, including grants from `ALTER DEFAULT PRIVILEGES`. | Every role except the owner. |
 | A separate API role | The API connects as a role that does not own the tables, so it cannot disable the triggers or grant itself the privileges back. | The API, and anyone who takes over the API's connection. |
 
-**Without a separate API role, the consent ledger, the compliance audit trail, and the AI audit
-log are protected by the triggers only.** A table owner can disable a trigger (`ALTER TABLE … DISABLE TRIGGER`), so an
+**Without a separate API role, the consent ledger, the compliance audit trail, the AI audit
+log, and stage transitions are protected by the triggers only.** A table owner can disable a trigger (`ALTER TABLE … DISABLE TRIGGER`), so an
 API that connects as the owner could still change or delete their rows. The API detects this: at
 startup, it logs one warning naming every append-only table its role can still update, delete
 from, or truncate. A change to the AI audit log is still detected afterwards: it is hash-chained,
@@ -84,9 +84,18 @@ after that validation.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_api;
 
 -- The append-only tables: SELECT and INSERT only.
-REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs FROM talvoro_api;
-GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs TO talvoro_api;
+REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
+GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
+
+The pipeline migration backfills default stages while the application fleet is stopped.
+It also builds `candidates_search_idx` within its transaction, which blocks writes to
+`candidates` for the duration of the build. For a large installation, prepare the extensions
+and SQL functions using the definitions in the pipeline migration, then run its exact
+`CREATE INDEX` statement with `CONCURRENTLY IF NOT EXISTS` before deploying. Verify that the
+index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
+updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
+updates, and any change to the database's `LC_CTYPE`.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue

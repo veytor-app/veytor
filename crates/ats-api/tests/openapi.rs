@@ -89,8 +89,20 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                 ["application/problem+json"],
                 "{method} {path} {status}"
             );
+            let schema = &content["application/problem+json"]["schema"]["$ref"];
+            let problem_details = match (operation["operationId"].as_str(), status.as_str()) {
+                (Some("movePipelineApplication"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/PipelineMoveConflict");
+                    &doc["components"]["schemas"]["PipelineMoveConflict"]["allOf"][0]["$ref"]
+                }
+                (Some("movePipelineApplications"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
+                    &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
+                }
+                _ => schema,
+            };
             assert_eq!(
-                content["application/problem+json"]["schema"]["$ref"], PROBLEM_DETAILS_REF,
+                problem_details, PROBLEM_DETAILS_REF,
                 "{method} {path} {status}"
             );
         }
@@ -194,14 +206,14 @@ fn the_committed_document_is_up_to_date() {
 }
 
 #[tokio::test]
-async fn every_documented_operation_is_served() {
+async fn runtime_routes_match_documented_operation_availability() {
     let router = app::router(
         common::state(common::unreachable_pool()),
         LayerConfig::default(),
     );
     let doc = document();
 
-    for (path, method, _) in operations(&doc) {
+    for (path, method, operation) in operations(&doc) {
         let uri = concrete_path(&path);
         let method = Method::from_bytes(method.to_uppercase().as_bytes()).expect("method");
         let request = Request::builder()
@@ -212,6 +224,13 @@ async fn every_documented_operation_is_served() {
 
         let response = common::send(&router, request).await;
 
+        if operation["x-contract-only"] == true {
+            assert_eq!(
+                response.status, 404,
+                "{method} {path} is a preview operation"
+            );
+            continue;
+        }
         assert_ne!(
             response.status, 404,
             "{method} {path} is documented but not served"
@@ -397,4 +416,72 @@ fn team_operations_document_what_an_api_key_may_do() {
         100,
         "the replacement body states the same cap"
     );
+}
+
+#[test]
+fn pipeline_contract_exposes_typed_operations_without_activating_them() {
+    let doc = document();
+    let unit = "/v1/business-units/{business_unit_id}";
+    let contract = [
+        ("/jobs/{job_id}/stages", "get", "200", "PipelineStages"),
+        ("/jobs/{job_id}/stages", "post", "201", "PipelineStage"),
+        (
+            "/jobs/{job_id}/stages/{stage_id}",
+            "patch",
+            "200",
+            "PipelineStage",
+        ),
+        (
+            "/jobs/{job_id}/stages/{stage_id}/archive",
+            "post",
+            "200",
+            "PipelineStage",
+        ),
+        ("/jobs/{job_id}/pipeline", "get", "200", "PipelineBoard"),
+        (
+            "/jobs/{job_id}/applications",
+            "get",
+            "200",
+            "PipelineApplicationPage",
+        ),
+        (
+            "/jobs/{job_id}/applications",
+            "post",
+            "201",
+            "PipelineApplication",
+        ),
+        (
+            "/applications/{application_id}",
+            "get",
+            "200",
+            "PipelineApplication",
+        ),
+        (
+            "/candidates/{candidate_id}/applications",
+            "get",
+            "200",
+            "CandidateApplications",
+        ),
+        (
+            "/applications/{application_id}/move-stage",
+            "post",
+            "200",
+            "PipelineApplication",
+        ),
+        (
+            "/jobs/{job_id}/applications/move-stage",
+            "post",
+            "200",
+            "BulkStageMove",
+        ),
+    ];
+    for (path, verb, status, response) in contract {
+        let operation = &doc["paths"][format!("{unit}{path}")][verb];
+        assert_eq!(operation["x-contract-only"], true, "{verb} {path}");
+        assert_eq!(
+            operation["responses"][status]["content"]["application/json"]["schema"]["$ref"],
+            format!("#/components/schemas/{response}"),
+            "{verb} {path}"
+        );
+    }
 }

@@ -104,6 +104,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "ai_audit_payloads",
             "ai_scoring_audit_logs",
             "api_keys",
+            "applications",
             "audit_logs",
             "business_unit_memberships",
             "business_units",
@@ -117,11 +118,13 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "object_deletions",
             "organizations",
             "password_reset_tokens",
+            "pipeline_stages",
             "portal_links",
             "portal_sessions",
             "privacy_consents",
             "privacy_requests",
             "sessions",
+            "stage_transitions",
             "users"
         ]
     );
