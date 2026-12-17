@@ -87,7 +87,17 @@ scenario(
     await handle.focus();
     await expect(handle).toBeFocused();
     await page.keyboard.press("Space");
+    await expect(page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.pickedUp") })).toHaveCount(
+      1,
+    );
     await page.keyboard.press("ArrowRight");
+    await expect(
+      page.getByRole("status").filter({
+        hasText: translate(appLocale, "pipeline.targetStage", {
+          stage: translate(appLocale, "pipeline.stages.screening"),
+        }),
+      }),
+    ).toHaveCount(1);
     await page.keyboard.press("Enter");
     await expect(screening.getByTestId(second)).toBeVisible();
     await page.reload();

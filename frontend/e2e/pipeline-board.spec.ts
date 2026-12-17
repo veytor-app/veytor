@@ -133,7 +133,13 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await keyboardHandle.focus();
     await expect(keyboardHandle).toBeFocused();
     await page.keyboard.press("Space");
+    await expect(page.getByRole("status").filter({ hasText: app.t("pipeline.pickedUp") })).toHaveCount(1);
     await page.keyboard.press("ArrowRight");
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: app.t("pipeline.targetStage", { stage: app.t("pipeline.stages.screening") }) }),
+    ).toHaveCount(1);
     await page.keyboard.press("Space");
     await expect(screening.getByTestId(`pipeline-card-${next.id}`)).toBeVisible();
     await expect(page.getByTestId(`drag-${next.id}`)).not.toHaveAttribute("aria-disabled", "true");
