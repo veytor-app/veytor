@@ -1661,6 +1661,7 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
         sender: sender.clone(),
         clock: org.app.clock.clone(),
         public_origin: common::ORIGIN.to_owned(),
+        trusted_origins: Vec::new(),
     };
     let sweep = ats_core::privacy::notice::sweep(&dispatcher, org.id)
         .await

@@ -555,6 +555,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         candidate,
         None,
         false,
+        None,
         &ats_core::privacy::notice::AuditContext {
             actor: ats_core::privacy::audit::Actor::System,
             trace_id: None,
