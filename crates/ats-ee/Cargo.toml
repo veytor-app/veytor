@@ -17,7 +17,12 @@ ats-api = { path = "../ats-api", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0" }
 # The assembled pack documents. Already in the tree through ats-core.
 jiff = "0.1"
+futures-util = { version = "0.3", default-features = false }
+serde = { workspace = true }
 serde_json = { workspace = true }
+# The anonymous compliance export spool. Already in the tree through proptest.
+tempfile = "3"
+tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
 # The edition parity scenario and transcript (spec §9.3).

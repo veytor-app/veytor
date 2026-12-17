@@ -16,8 +16,14 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use ats_core::ai::BoxFuture;
 use ats_core::auth::OrgRole;
+use ats_core::extensions::compliance::{
+    ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter,
+};
+use ats_core::tenancy::TenantTx;
 use ats_core::testing::compliance::{ComplianceSeed, PII, at, seed, seed_in};
 use ats_core::testing::{self, ai_feature};
 use axum::body::Body;
@@ -436,22 +442,16 @@ async fn a_dpo_export_returns_every_event_beyond_ten_thousand_with_a_shared_time
 #[derive(Debug)]
 struct ExportWithConcurrentWrite(sqlx::PgPool);
 
-impl ats_core::extensions::compliance::ComplianceExporter for ExportWithConcurrentWrite {
+impl ComplianceExporter for ExportWithConcurrentWrite {
     fn available(&self) -> bool {
         true
     }
 
     fn export<'a>(
         &'a self,
-        tx: &'a mut ats_core::tenancy::TenantTx,
-        request: ats_core::extensions::compliance::ComplianceExportRequest,
-    ) -> ats_core::ai::BoxFuture<
-        'a,
-        Result<
-            ats_core::extensions::compliance::ComplianceDocument,
-            ats_core::extensions::compliance::ComplianceError,
-        >,
-    > {
+        tx: &'a mut TenantTx,
+        request: ComplianceExportRequest,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
         Box::pin(async move {
             // The route has started the export transaction. Commit from another connection
             // before the exporter reads its sections.
@@ -602,4 +602,156 @@ async fn the_document_is_the_same_openapi_contract_in_both_builds() {
         schemas["ComplianceAiAuditEntry"]["properties"]["input_digest_comparison_only"].is_object()
     );
     assert!(schemas["AiAuditLogEntry"]["properties"]["input_digest"].is_object());
+}
+
+#[derive(Debug, Default)]
+struct PausingExport {
+    started: tokio::sync::Notify,
+    fail: tokio::sync::Notify,
+    finish: AtomicBool,
+}
+
+impl ComplianceExporter for PausingExport {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn export<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        request: ComplianceExportRequest,
+    ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
+        Box::pin(async move {
+            let document = ats_ee::compliance::EnterpriseExporter
+                .export(tx, request)
+                .await?;
+            if self.finish.load(Ordering::Relaxed) {
+                return Ok(document);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = document.0.metadata().await.unwrap();
+                assert_eq!(
+                    metadata.nlink(),
+                    0,
+                    "the spool must have no directory entry"
+                );
+                assert_eq!(metadata.mode() & 0o077, 0, "the spool must be private");
+            }
+            self.started.notify_one();
+            self.fail.notified().await;
+            Err(std::io::Error::other("simulated spool write failure").into())
+        })
+    }
+}
+
+#[tokio::test]
+async fn export_admission_rejects_overload_and_recovers_after_failure_and_cancellation() {
+    let mut app = EnterpriseApp::with_max_connections(3).await;
+    let exporter = std::sync::Arc::new(PausingExport::default());
+    let mut extensions = ats_ee::extensions();
+    extensions.compliance_exporter = exporter.clone();
+    app.set_extensions(extensions);
+    let request = |pack| {
+        Request::post(EXPORTS)
+            .header("origin", common::ORIGIN)
+            .header(
+                "cookie",
+                format!("__Host-talvoro_session={}", app.owner_session),
+            )
+            .header("content-type", "application/json")
+            .body(Body::from(body(pack).to_string()))
+            .unwrap()
+    };
+
+    let failing = tokio::spawn(app.router.clone().oneshot(request("dpo")));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        exporter.started.notified(),
+    )
+    .await
+    .expect("the exporter should reach its pause");
+    let busy = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.send("POST", EXPORTS, Some(&app.owner_session), body("eu_ai_act")),
+    )
+    .await
+    .expect("overload must fail promptly");
+    assert_problem(&busy, 503, "service-unavailable");
+    exporter.fail.notify_one();
+    assert_eq!(failing.await.unwrap().unwrap().status(), 500);
+
+    let cancelling = tokio::spawn(app.router.clone().oneshot(request("dpo")));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        exporter.started.notified(),
+    )
+    .await
+    .expect("the exporter should reach its pause");
+    cancelling.abort();
+    assert!(cancelling.await.unwrap_err().is_cancelled());
+
+    // All five verifications are still available after the rejected admission.
+    exporter.finish.store(true, Ordering::Relaxed);
+    for _ in 0..5 {
+        let response = app
+            .send("POST", EXPORTS, Some(&app.owner_session), body("eu_ai_act"))
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+}
+
+#[tokio::test]
+async fn a_finished_export_releases_the_connection_before_the_download_and_the_slot_on_drop() {
+    let app = EnterpriseApp::with_max_connections(1).await;
+    insert_erasure_events(&app.pool, app.organization, 1_001).await;
+    let request = || {
+        Request::post(EXPORTS)
+            .header("origin", common::ORIGIN)
+            .header(
+                "cookie",
+                format!("__Host-talvoro_session={}", app.owner_session),
+            )
+            .header("content-type", "application/json")
+            .body(Body::from(body("dpo").to_string()))
+            .unwrap()
+    };
+    let response = app.router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let mut download = response.into_body();
+    let first = download
+        .frame()
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert!(
+        first.len() < 1_001 * 100,
+        "the response delivered the entire export in one frame"
+    );
+
+    // Authentication and overload handling can use the only database connection even
+    // while the first response still holds its download slot.
+    let competing = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.router.clone().oneshot(request()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(competing.status(), 503);
+    drop(download);
+
+    let retry = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(retry.status, 200, "{}", retry.text);
+    assert_eq!(
+        retry.json["erasures"]["events"].as_array().unwrap().len(),
+        1_001
+    );
 }

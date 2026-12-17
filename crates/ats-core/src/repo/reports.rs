@@ -4,6 +4,9 @@
 //! business unit, on that unit (REL-01). The period is half-open: `from` is included, `to` is
 //! not. Nothing here writes, and nothing here reads personal data: candidates are only IDs.
 
+use std::borrow::Cow;
+
+use futures_util::{Stream, stream};
 use jiff::Timestamp;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -11,7 +14,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
-use crate::privacy::ai_audit::chain::ChainRow;
+use crate::privacy::ai_audit::AiAuditEntry;
 use crate::repo::ai_audit::read_row;
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -28,9 +31,7 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
-  AND ($6::text IS NULL OR (privacy_requests.created_at, id) > ($6::text::timestamptz, $7::uuid))
-ORDER BY privacy_requests.created_at, id
-LIMIT $5";
+ORDER BY privacy_requests.created_at, id";
 
 /// How the requests created in the period met their deadline, per kind. A request is on time
 /// when it was resolved by its `due_at`; one not resolved is overdue once `due_at` is before
@@ -82,9 +83,7 @@ WHERE /*tenant*/organization_id = $1
   AND action IN ('erasure.scheduled', 'erasure.completed', 'retention.anonymized')
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
   AND occurred_at < to_timestamp($4::float8 / 1000000)
-  AND ($6::text IS NULL OR (audit_logs.occurred_at, id) > ($6::text::timestamptz, $7::uuid))
-ORDER BY audit_logs.occurred_at, id
-LIMIT $5";
+ORDER BY audit_logs.occurred_at, id";
 
 const ERASURE_COUNTS: &str = "\
 SELECT action, count(*)::bigint AS total
@@ -112,9 +111,7 @@ WHERE /*tenant*/l.organization_id = $1
   AND ($2::uuid IS NULL OR l.business_unit_id = $2)
   AND l.occurred_at >= to_timestamp($3::float8 / 1000000)
   AND l.occurred_at < to_timestamp($4::float8 / 1000000)
-  AND ($6::bigint IS NULL OR l.chain_seq > $6)
-ORDER BY l.chain_seq
-LIMIT $5";
+ORDER BY l.chain_seq";
 
 /// The features, providers, and models the period's entries used.
 const AI_INVENTORY: &str = "\
@@ -157,8 +154,15 @@ WHERE /*tenant*/r.organization_id = $1
 GROUP BY r.status, r.resolution
 ORDER BY r.status, r.resolution NULLS FIRST";
 
+const RETENTION_UNITS: &str = "\
+SELECT id, country_code, retention_days, archived_at IS NOT NULL AS archived
+FROM business_units
+WHERE /*tenant*/organization_id = $1
+  AND ($2::uuid IS NULL OR id = $2)
+ORDER BY lower(name), id";
+
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 9] = [
+pub const QUERIES: [&str; 10] = [
     REQUEST_REGISTER,
     REQUEST_ADHERENCE,
     CONSENT_TOTALS,
@@ -168,6 +172,7 @@ pub const QUERIES: [&str; 9] = [
     AI_INVENTORY,
     AI_REVIEW_SHARE,
     AI_REVIEW_OUTCOMES,
+    RETENTION_UNITS,
 ];
 
 /// The period and the unit a report covers.
@@ -230,13 +235,6 @@ pub struct ErasureEventRow {
     pub occurred_at: Timestamp,
 }
 
-/// One entry of the AI audit log and whether it still has its payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AiLogRow {
-    pub row: ChainRow,
-    pub has_payload: bool,
-}
-
 /// What one feature, provider, and model did in the period.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InventoryRow {
@@ -265,8 +263,88 @@ pub struct ReviewOutcomeRow {
     pub total: u64,
 }
 
-// Bound each database read while still including every matching row in the export.
-const PAGE_SIZE: i64 = 1_000;
+/// A tenant report section read through a transaction-local cursor. PostgreSQL sends
+/// one batch per fetch, so a failed writer leaves at most one batch to drain.
+pub struct ReportRows<T> {
+    query: Cow<'static, str>,
+    unit: Option<BusinessUnitId>,
+    period: Option<(Timestamp, Timestamp)>,
+    now: Option<Timestamp>,
+    decode: fn(&PgRow) -> Result<T, DbError>,
+}
+
+impl<T> ReportRows<T> {
+    fn in_window(
+        query: &'static str,
+        window: Window,
+        decode: fn(&PgRow) -> Result<T, DbError>,
+    ) -> Self {
+        Self {
+            query: tenant_sql(query),
+            unit: window.unit,
+            period: Some((window.from, window.to)),
+            now: None,
+            decode,
+        }
+    }
+
+    /// Consume this stream before opening another report section on the same transaction.
+    /// If the export fails or is cancelled, rolling back the transaction closes its cursor.
+    pub fn fetch<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+    ) -> impl Stream<Item = Result<T, DbError>> + Send + 'a
+    where
+        T: Send + 'a,
+    {
+        stream::try_unfold(
+            (tx, None::<std::vec::IntoIter<PgRow>>),
+            move |(tx, mut batch)| async move {
+                match &mut batch {
+                    Some(rows) => {
+                        if let Some(row) = rows.next() {
+                            return Ok(Some(((self.decode)(&row)?, (tx, batch))));
+                        }
+                    }
+                    None => self.open(tx).await?,
+                }
+                // Each section reuses the cursor name with a different row shape.
+                let mut rows = sqlx::query("FETCH FORWARD 256 FROM compliance_export_section")
+                    .persistent(false)
+                    .fetch_all(tx.conn())
+                    .await?
+                    .into_iter();
+                match rows.next() {
+                    Some(row) => Ok(Some(((self.decode)(&row)?, (tx, Some(rows))))),
+                    None => {
+                        sqlx::query("CLOSE compliance_export_section")
+                            .execute(tx.conn())
+                            .await?;
+                        Ok(None)
+                    }
+                }
+            },
+        )
+    }
+
+    async fn open(&self, tx: &mut TenantTx) -> Result<(), DbError> {
+        let sql = format!(
+            "DECLARE compliance_export_section NO SCROLL CURSOR FOR {}",
+            self.query
+        );
+        let mut query = sqlx::query(&sql)
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.map(BusinessUnitId::as_uuid));
+        if let Some((from, to)) = self.period {
+            query = query.bind(micros(from)).bind(micros(to));
+        }
+        if let Some(now) = self.now {
+            query = query.bind(micros(now));
+        }
+        query.execute(tx.conn()).await?;
+        Ok(())
+    }
+}
 
 fn count(row: &PgRow, column: &'static str) -> Result<u64, DbError> {
     let value: i64 = row.try_get(column)?;
@@ -278,218 +356,112 @@ fn timestamp(row: &PgRow, column: &'static str) -> Result<Timestamp, DbError> {
 }
 
 /// The privacy requests created in `window`, oldest first.
-pub async fn request_register(
-    tx: &mut TenantTx,
-    window: Window,
-) -> Result<Vec<RegisterRow>, DbError> {
-    let mut output = Vec::<RegisterRow>::new();
-    let mut cursor: Option<(String, Uuid)> = None;
-    loop {
-        let rows = sqlx::query(&tenant_sql(REQUEST_REGISTER))
-            .bind(tx.organization_id().as_uuid())
-            .bind(window.unit.map(BusinessUnitId::as_uuid))
-            .bind(micros(window.from))
-            .bind(micros(window.to))
-            .bind(PAGE_SIZE)
-            .bind(cursor.as_ref().map(|(at, _)| at.as_str()))
-            .bind(cursor.as_ref().map(|(_, id)| *id))
-            .fetch_all(tx.conn())
-            .await?;
-        for row in &rows {
-            output.push(RegisterRow {
-                id: row.try_get("id")?,
-                business_unit_id: row.try_get("business_unit_id")?,
-                candidate_id: row.try_get("candidate_id")?,
-                kind: row.try_get("kind")?,
-                status: row.try_get("status")?,
-                resolution: row.try_get("resolution")?,
-                requested_by: row.try_get("requested_by")?,
-                ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
-                created_at: timestamp(row, "created_at")?,
-                due_at: timestamp(row, "due_at")?,
-                completed_at: row
-                    .try_get::<Option<i64>, _>("completed_at")?
-                    .map(from_micros),
-            });
-        }
-        if rows.len() < PAGE_SIZE as usize {
-            return Ok(output);
-        }
-        cursor = output
-            .last()
-            .map(|row| (row.created_at.to_string(), row.id));
-    }
+pub fn request_register(window: Window) -> ReportRows<RegisterRow> {
+    ReportRows::in_window(REQUEST_REGISTER, window, |row| {
+        Ok(RegisterRow {
+            id: row.try_get("id")?,
+            business_unit_id: row.try_get("business_unit_id")?,
+            candidate_id: row.try_get("candidate_id")?,
+            kind: row.try_get("kind")?,
+            status: row.try_get("status")?,
+            resolution: row.try_get("resolution")?,
+            requested_by: row.try_get("requested_by")?,
+            ai_audit_entry_id: row.try_get("ai_audit_entry_id")?,
+            created_at: timestamp(row, "created_at")?,
+            due_at: timestamp(row, "due_at")?,
+            completed_at: row
+                .try_get::<Option<i64>, _>("completed_at")?
+                .map(from_micros),
+        })
+    })
 }
 
 /// How the requests created in `window` met their deadline, per kind, as of `now`.
-pub async fn request_adherence(
-    tx: &mut TenantTx,
-    window: Window,
-    now: Timestamp,
-) -> Result<Vec<AdherenceRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(REQUEST_ADHERENCE))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .bind(micros(now))
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(AdherenceRow {
-                kind: row.try_get("kind")?,
-                total: count(row, "total")?,
-                resolved_on_time: count(row, "resolved_on_time")?,
-                resolved_late: count(row, "resolved_late")?,
-                unresolved_overdue: count(row, "unresolved_overdue")?,
-                unresolved_within_deadline: count(row, "unresolved_within_deadline")?,
-            })
+pub fn request_adherence(window: Window, now: Timestamp) -> ReportRows<AdherenceRow> {
+    let mut report = ReportRows::in_window(REQUEST_ADHERENCE, window, |row| {
+        Ok(AdherenceRow {
+            kind: row.try_get("kind")?,
+            total: count(row, "total")?,
+            resolved_on_time: count(row, "resolved_on_time")?,
+            resolved_late: count(row, "resolved_late")?,
+            unresolved_overdue: count(row, "unresolved_overdue")?,
+            unresolved_within_deadline: count(row, "unresolved_within_deadline")?,
         })
-        .collect()
+    });
+    report.now = Some(now);
+    report
 }
 
 /// The consent ledger rows of `window`, counted per purpose, notice pack, and notice version.
-pub async fn consent_totals(
-    tx: &mut TenantTx,
-    window: Window,
-) -> Result<Vec<ConsentTotalsRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(CONSENT_TOTALS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            let version: i32 = row.try_get("notice_version")?;
-            Ok(ConsentTotalsRow {
-                purpose: row.try_get("purpose")?,
-                notice_pack_id: row.try_get("notice_pack_id")?,
-                notice_version: u32::try_from(version)
-                    .map_err(|_| DbError::Query("a notice version is negative".into()))?,
-                granted: count(row, "granted")?,
-                withdrawn: count(row, "withdrawn")?,
-                expired: count(row, "expired")?,
-            })
+pub fn consent_totals(window: Window) -> ReportRows<ConsentTotalsRow> {
+    ReportRows::in_window(CONSENT_TOTALS, window, |row| {
+        let version: i32 = row.try_get("notice_version")?;
+        Ok(ConsentTotalsRow {
+            purpose: row.try_get("purpose")?,
+            notice_pack_id: row.try_get("notice_pack_id")?,
+            notice_version: u32::try_from(version)
+                .map_err(|_| DbError::Query("a notice version is negative".into()))?,
+            granted: count(row, "granted")?,
+            withdrawn: count(row, "withdrawn")?,
+            expired: count(row, "expired")?,
         })
-        .collect()
+    })
 }
 
 /// The erasure rows of the compliance audit trail in `window`, oldest first.
-pub async fn erasure_events(
-    tx: &mut TenantTx,
-    window: Window,
-) -> Result<Vec<ErasureEventRow>, DbError> {
-    let mut output = Vec::<ErasureEventRow>::new();
-    let mut cursor: Option<(String, Uuid)> = None;
-    loop {
-        let rows = sqlx::query(&tenant_sql(ERASURE_EVENTS))
-            .bind(tx.organization_id().as_uuid())
-            .bind(window.unit.map(BusinessUnitId::as_uuid))
-            .bind(micros(window.from))
-            .bind(micros(window.to))
-            .bind(PAGE_SIZE)
-            .bind(cursor.as_ref().map(|(at, _)| at.as_str()))
-            .bind(cursor.as_ref().map(|(_, id)| *id))
-            .fetch_all(tx.conn())
-            .await?;
-        for row in &rows {
-            let id_text = |column: &'static str| -> Result<Option<Uuid>, DbError> {
-                Ok(row
-                    .try_get::<Option<String>, _>(column)?
-                    .and_then(|text| Uuid::try_parse(&text).ok()))
-            };
-            output.push(ErasureEventRow {
-                audit_entry_id: row.try_get("id")?,
-                business_unit_id: row.try_get("business_unit_id")?,
-                action: row.try_get("action")?,
-                candidate_id: id_text("candidate_id")?,
-                request_id: id_text("request_id")?,
-                objects: row
-                    .try_get::<Option<i64>, _>("objects")?
-                    .and_then(|objects| u64::try_from(objects).ok())
-                    .unwrap_or_default(),
-                occurred_at: timestamp(row, "occurred_at")?,
-            });
-        }
-        if rows.len() < PAGE_SIZE as usize {
-            return Ok(output);
-        }
-        cursor = output
-            .last()
-            .map(|row| (row.occurred_at.to_string(), row.audit_entry_id));
-    }
+pub fn erasure_events(window: Window) -> ReportRows<ErasureEventRow> {
+    ReportRows::in_window(ERASURE_EVENTS, window, |row| {
+        let id_text = |column: &'static str| -> Result<Option<Uuid>, DbError> {
+            Ok(row
+                .try_get::<Option<String>, _>(column)?
+                .and_then(|text| Uuid::try_parse(&text).ok()))
+        };
+        Ok(ErasureEventRow {
+            audit_entry_id: row.try_get("id")?,
+            business_unit_id: row.try_get("business_unit_id")?,
+            action: row.try_get("action")?,
+            candidate_id: id_text("candidate_id")?,
+            request_id: id_text("request_id")?,
+            objects: row
+                .try_get::<Option<i64>, _>("objects")?
+                .and_then(|objects| u64::try_from(objects).ok())
+                .unwrap_or_default(),
+            occurred_at: timestamp(row, "occurred_at")?,
+        })
+    })
 }
 
 /// How many erasure rows of each action `window` holds.
-pub async fn erasure_counts(
-    tx: &mut TenantTx,
-    window: Window,
-) -> Result<Vec<(String, u64)>, DbError> {
-    let rows = sqlx::query(&tenant_sql(ERASURE_COUNTS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| Ok((row.try_get("action")?, count(row, "total")?)))
-        .collect()
+pub fn erasure_counts(window: Window) -> ReportRows<(String, u64)> {
+    ReportRows::in_window(ERASURE_COUNTS, window, |row| {
+        Ok((row.try_get("action")?, count(row, "total")?))
+    })
 }
 
 /// The AI audit log entries of `window` in chain order.
-pub async fn ai_log(tx: &mut TenantTx, window: Window) -> Result<Vec<AiLogRow>, DbError> {
-    let mut output = Vec::<AiLogRow>::new();
-    let mut cursor = None;
-    loop {
-        let rows = sqlx::query(&tenant_sql(AI_LOG))
-            .bind(tx.organization_id().as_uuid())
-            .bind(window.unit.map(BusinessUnitId::as_uuid))
-            .bind(micros(window.from))
-            .bind(micros(window.to))
-            .bind(PAGE_SIZE)
-            .bind(cursor)
-            .fetch_all(tx.conn())
-            .await?;
-        for row in &rows {
-            output.push(AiLogRow {
-                row: read_row(row)?,
-                has_payload: row.try_get("has_payload")?,
-            });
-        }
-        if rows.len() < PAGE_SIZE as usize {
-            return Ok(output);
-        }
-        cursor = output.last().map(|row| row.row.chain_seq);
-    }
+pub fn ai_log(window: Window) -> ReportRows<AiAuditEntry> {
+    ReportRows::in_window(AI_LOG, window, |row| {
+        Ok(AiAuditEntry::from_row(
+            read_row(row)?,
+            row.try_get("has_payload")?,
+        ))
+    })
 }
 
 /// The features, providers, and models the entries of `window` used.
-pub async fn ai_inventory(tx: &mut TenantTx, window: Window) -> Result<Vec<InventoryRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(AI_INVENTORY))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(InventoryRow {
-                feature: row.try_get("feature")?,
-                llm_purpose: row.try_get("llm_purpose")?,
-                provider: row.try_get("provider")?,
-                model: row.try_get("model")?,
-                prompt_version: row.try_get("prompt_version")?,
-                evaluations: count(row, "evaluations")?,
-                first_used: timestamp(row, "first_used")?,
-                last_used: timestamp(row, "last_used")?,
-            })
+pub fn ai_inventory(window: Window) -> ReportRows<InventoryRow> {
+    ReportRows::in_window(AI_INVENTORY, window, |row| {
+        Ok(InventoryRow {
+            feature: row.try_get("feature")?,
+            llm_purpose: row.try_get("llm_purpose")?,
+            provider: row.try_get("provider")?,
+            model: row.try_get("model")?,
+            prompt_version: row.try_get("prompt_version")?,
+            evaluations: count(row, "evaluations")?,
+            first_used: timestamp(row, "first_used")?,
+            last_used: timestamp(row, "last_used")?,
         })
-        .collect()
+    })
 }
 
 /// The evaluations of `window` and how many have a human review request.
@@ -508,24 +480,42 @@ pub async fn ai_review_share(tx: &mut TenantTx, window: Window) -> Result<Review
 }
 
 /// The human review requests about the evaluations of `window`, by status and resolution.
-pub async fn ai_review_outcomes(
-    tx: &mut TenantTx,
-    window: Window,
-) -> Result<Vec<ReviewOutcomeRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(AI_REVIEW_OUTCOMES))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(ReviewOutcomeRow {
-                status: row.try_get("status")?,
-                resolution: row.try_get("resolution")?,
-                total: count(row, "total")?,
-            })
+pub fn ai_review_outcomes(window: Window) -> ReportRows<ReviewOutcomeRow> {
+    ReportRows::in_window(AI_REVIEW_OUTCOMES, window, |row| {
+        Ok(ReviewOutcomeRow {
+            status: row.try_get("status")?,
+            resolution: row.try_get("resolution")?,
+            total: count(row, "total")?,
         })
-        .collect()
+    })
+}
+
+/// A business unit's stored retention configuration.
+pub struct RetentionUnitRow {
+    pub id: BusinessUnitId,
+    pub country_code: String,
+    pub own_days: Option<u32>,
+    pub archived: bool,
+}
+
+/// The stored retention configuration of each matching unit, including archived units.
+pub fn retention_units(unit: Option<BusinessUnitId>) -> ReportRows<RetentionUnitRow> {
+    ReportRows {
+        query: tenant_sql(RETENTION_UNITS),
+        unit,
+        period: None,
+        now: None,
+        decode: |row| {
+            Ok(RetentionUnitRow {
+                id: BusinessUnitId::from_uuid(row.try_get("id")?),
+                country_code: row.try_get("country_code")?,
+                own_days: row
+                    .try_get::<Option<i32>, _>("retention_days")?
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| DbError::Query("a retention setting is negative".into()))?,
+                archived: row.try_get("archived")?,
+            })
+        },
+    }
 }

@@ -250,6 +250,7 @@ impl Default for LayerConfig {
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    pub(crate) compliance_export_admission: Arc<Semaphore>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -310,6 +311,10 @@ impl AppState {
             // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
             portal_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).max(1),
+            )),
+            // Keep export transactions and temporary downloads bounded per API process.
+            compliance_export_admission: Arc::new(Semaphore::new(
+                (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             pool,
             readiness: ReadinessConfig::default(),

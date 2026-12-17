@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use serde_json::Value;
+use tokio::fs::File;
 
 use crate::ai::BoxFuture;
 use crate::db::DbError;
@@ -53,9 +53,9 @@ pub struct ComplianceExportRequest {
     pub verification: Verification,
 }
 
-/// A finished pack: a JSON document that holds no candidate PII.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ComplianceDocument(pub Value);
+/// A complete JSON pack in a private anonymous spool, rewound for reading.
+#[derive(Debug)]
+pub struct ComplianceDocument(pub File);
 
 /// Why a pack was not exported.
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +67,8 @@ pub enum ComplianceError {
     Database(#[from] DbError),
     #[error(transparent)]
     Serialization(#[from] serde_json::Error),
+    #[error(transparent)]
+    Write(#[from] std::io::Error),
 }
 
 /// Exports a compliance pack from the data the transaction's organization holds.
@@ -75,7 +77,7 @@ pub trait ComplianceExporter: Send + Sync + fmt::Debug {
     /// verification limit.
     fn available(&self) -> bool;
 
-    /// The pack `request` names, read through the caller's repeatable-read transaction.
+    /// Assemble the pack `request` names through the caller's repeatable-read transaction.
     fn export<'a>(
         &'a self,
         tx: &'a mut TenantTx,

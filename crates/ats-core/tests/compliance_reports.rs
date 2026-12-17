@@ -20,6 +20,142 @@ use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use sqlx::PgPool;
 
+use ats_core::db::DbError;
+use ats_core::privacy::ai_audit::{AiAuditEntry, ChainReport};
+use ats_core::privacy::reports::RetentionSetting;
+use ats_core::repo::reports::{
+    AdherenceRow, ConsentTotalsRow, ErasureEventRow, InventoryRow, RegisterRow, ReviewOutcomeRow,
+};
+use ats_core::tenancy::TenantTx;
+use futures_util::TryStreamExt;
+
+/// The erasures and retention anonymizations of the period.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErasureData {
+    /// Rows per action (`erasure.scheduled`, `erasure.completed`, `retention.anonymized`).
+    pub counts: Vec<(String, u64)>,
+    pub events: Vec<ErasureEventRow>,
+}
+
+/// What the `dpo` pack reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DpoData {
+    /// The requests created in the period, oldest first.
+    pub requests: Vec<RegisterRow>,
+    /// Deadline adherence per kind of request.
+    pub adherence: Vec<AdherenceRow>,
+    /// Consent ledger rows per purpose and notice version.
+    pub consents: Vec<ConsentTotalsRow>,
+    pub erasures: ErasureData,
+    /// Every unit of the organization, or the one named.
+    pub retention: Vec<RetentionSetting>,
+}
+
+/// The human review requests about the period's AI evaluations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewData {
+    /// The AI evaluations of the period.
+    pub evaluations: u64,
+    /// How many of them have a human review request.
+    pub with_review_request: u64,
+    /// `with_review_request` as a share of `evaluations`, in basis points (hundredths of a
+    /// percent, rounded down); `0` when there are no evaluations.
+    pub share_basis_points: u32,
+    /// The requests by status and resolution.
+    pub outcomes: Vec<ReviewOutcomeRow>,
+}
+
+/// What the `eu_ai_act` pack reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EuAiActData {
+    /// The verification of the whole chain of the organization, as it stands now.
+    pub chain: ChainReport,
+    /// The period's entries in chain order.
+    pub entries: Vec<AiAuditEntry>,
+    pub inventory: Vec<InventoryRow>,
+    pub review: ReviewData,
+    /// The notice versions shown for the AI purposes, with the consent rows they produced.
+    pub ai_notice_versions: Vec<ConsentTotalsRow>,
+}
+
+async fn collect_dpo(
+    tx: &mut TenantTx,
+    window: Window,
+    now: Timestamp,
+) -> Result<DpoData, DbError> {
+    Ok(DpoData {
+        requests: reports::request_register(window)
+            .fetch(tx)
+            .try_collect()
+            .await?,
+        adherence: reports::request_adherence(window, now)
+            .fetch(tx)
+            .try_collect()
+            .await?,
+        consents: reports::consent_totals(window)
+            .fetch(tx)
+            .try_collect()
+            .await?,
+        erasures: ErasureData {
+            counts: reports::erasure_counts(window)
+                .fetch(tx)
+                .try_collect()
+                .await?,
+            events: reports::erasure_events(window)
+                .fetch(tx)
+                .try_collect()
+                .await?,
+        },
+        retention: retention_settings(tx, window.unit).await?,
+    })
+}
+
+async fn retention_settings(
+    tx: &mut TenantTx,
+    unit: Option<ats_core::ids::BusinessUnitId>,
+) -> Result<Vec<RetentionSetting>, DbError> {
+    reports::retention_units(unit)
+        .fetch(tx)
+        .and_then(|row| std::future::ready(reports::retention_setting(row)))
+        .try_collect()
+        .await
+}
+
+async fn eu_ai_act(
+    tx: &mut TenantTx,
+    window: Window,
+    now: Timestamp,
+    verification: Verification,
+) -> Result<EuAiActData, DbError> {
+    let chain = reports::verify_chain(tx, now, verification).await?;
+    let share = reports::ai_review_share(tx, window).await?;
+    Ok(EuAiActData {
+        chain,
+        entries: reports::ai_log(window).fetch(tx).try_collect().await?,
+        inventory: reports::ai_inventory(window)
+            .fetch(tx)
+            .try_collect()
+            .await?,
+        review: ReviewData {
+            evaluations: share.evaluations,
+            with_review_request: share.with_review_request,
+            share_basis_points: reports::share_basis_points(
+                share.with_review_request,
+                share.evaluations,
+            ),
+            outcomes: reports::ai_review_outcomes(window)
+                .fetch(tx)
+                .try_collect()
+                .await?,
+        },
+        ai_notice_versions: reports::consent_totals(window)
+            .fetch(tx)
+            .try_filter(|row| std::future::ready(reports::is_ai_notice(row)))
+            .try_collect()
+            .await?,
+    })
+}
+
 struct World {
     _db: TestDatabase,
     pool: PgPool,
@@ -64,7 +200,7 @@ fn verification() -> Verification {
 async fn the_dpo_data_reports_the_register_the_ledger_the_erasures_and_the_retention() {
     let w = world().await;
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    let data = reports::dpo(&mut tx, december(), now()).await.unwrap();
+    let data = collect_dpo(&mut tx, december(), now()).await.unwrap();
     tx.commit().await.unwrap();
 
     // The register: six requests, oldest first.
@@ -172,7 +308,7 @@ async fn the_dpo_data_reports_the_register_the_ledger_the_erasures_and_the_reten
 async fn the_eu_ai_act_data_reports_the_chain_the_log_the_inventory_and_the_reviews() {
     let w = world().await;
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    let data = reports::eu_ai_act(&mut tx, december(), now(), verification())
+    let data = eu_ai_act(&mut tx, december(), now(), verification())
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -253,7 +389,7 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
         unit: None,
     };
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    let data = reports::eu_ai_act(&mut tx, window, now(), verification())
+    let data = eu_ai_act(&mut tx, window, now(), verification())
         .await
         .unwrap();
     assert_eq!(data.entries.len(), 2);
@@ -267,14 +403,14 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
         unit: Some(w.acme.unit_b),
         ..december()
     };
-    let data = reports::eu_ai_act(&mut tx, unit_b, now(), verification())
+    let data = eu_ai_act(&mut tx, unit_b, now(), verification())
         .await
         .unwrap();
     assert_eq!(data.entries.len(), 1);
     assert_eq!(data.inventory[0].evaluations, 1);
     assert_eq!(data.review.evaluations, 1);
     assert_eq!(data.review.with_review_request, 1);
-    let dpo = reports::dpo(&mut tx, unit_b, now()).await.unwrap();
+    let dpo = collect_dpo(&mut tx, unit_b, now()).await.unwrap();
     assert_eq!(dpo.requests.len(), 1);
     assert_eq!(dpo.retention.len(), 1);
     assert_eq!(dpo.retention[0].business_unit_id, w.acme.unit_b);
@@ -287,12 +423,12 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
         to: "2025-02-01T00:00:00Z".parse().unwrap(),
         unit: None,
     };
-    let data = reports::eu_ai_act(&mut tx, empty, now(), verification())
+    let data = eu_ai_act(&mut tx, empty, now(), verification())
         .await
         .unwrap();
     assert_eq!(data.entries.len(), 0);
     assert_eq!(data.review.share_basis_points, 0);
-    let dpo = reports::dpo(&mut tx, empty, now()).await.unwrap();
+    let dpo = collect_dpo(&mut tx, empty, now()).await.unwrap();
     assert!(dpo.requests.is_empty() && dpo.adherence.is_empty());
     tx.commit().await.unwrap();
 }
@@ -301,8 +437,8 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
 async fn another_organizations_rows_never_appear() {
     let w = world().await;
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    let dpo = reports::dpo(&mut tx, december(), now()).await.unwrap();
-    let ai = reports::eu_ai_act(&mut tx, december(), now(), verification())
+    let dpo = collect_dpo(&mut tx, december(), now()).await.unwrap();
+    let ai = eu_ai_act(&mut tx, december(), now(), verification())
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -346,14 +482,14 @@ async fn another_organizations_rows_never_appear() {
         ..december()
     };
     assert!(
-        reports::dpo(&mut tx, foreign_unit, now())
+        collect_dpo(&mut tx, foreign_unit, now())
             .await
             .unwrap()
             .requests
             .is_empty()
     );
     assert_eq!(
-        reports::eu_ai_act(&mut tx, foreign_unit, now(), verification())
+        eu_ai_act(&mut tx, foreign_unit, now(), verification())
             .await
             .unwrap()
             .entries
@@ -361,7 +497,7 @@ async fn another_organizations_rows_never_appear() {
         0
     );
     assert!(
-        reports::retention_settings(&mut tx, Some(w.globex.unit_a))
+        retention_settings(&mut tx, Some(w.globex.unit_a))
             .await
             .unwrap()
             .is_empty()
@@ -373,8 +509,8 @@ async fn another_organizations_rows_never_appear() {
 async fn no_report_holds_candidate_pii_a_message_or_a_response() {
     let w = world().await;
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    let dpo = reports::dpo(&mut tx, december(), now()).await.unwrap();
-    let ai = reports::eu_ai_act(&mut tx, december(), now(), verification())
+    let dpo = collect_dpo(&mut tx, december(), now()).await.unwrap();
+    let ai = eu_ai_act(&mut tx, december(), now(), verification())
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -392,8 +528,8 @@ async fn no_report_holds_candidate_pii_a_message_or_a_response() {
 async fn every_report_query_filters_on_the_organization() {
     let w = world().await;
     let mut tx = testing::tenant_tx(&w.pool, w.acme.organization).await;
-    reports::dpo(&mut tx, december(), now()).await.unwrap();
-    reports::eu_ai_act(&mut tx, december(), now(), verification())
+    collect_dpo(&mut tx, december(), now()).await.unwrap();
+    eu_ai_act(&mut tx, december(), now(), verification())
         .await
         .unwrap();
     tx.commit().await.unwrap();

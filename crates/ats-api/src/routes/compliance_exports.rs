@@ -16,12 +16,15 @@ use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::reports::{Verification, Window};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
+use axum::Extension;
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse;
-use axum::{Extension, Json};
+use futures_util::StreamExt;
 use jiff::Timestamp;
 use serde::Deserialize;
+use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -108,6 +111,7 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
+        (status = 503, description = "Service Unavailable: export capacity is busy. Retry later.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_compliance_export(
@@ -140,6 +144,11 @@ pub async fn create_compliance_export(
     if !exporter.available() {
         return Err(ApiError::EnterpriseFeature);
     }
+    let permit = state
+        .compliance_export_admission
+        .clone()
+        .try_acquire_owned()
+        .map_err(ApiError::service_unavailable)?;
     let unit = body.business_unit_id.map(BusinessUnitId::from_uuid);
     let now = state.clock.now();
     if pack == Pack::EuAiAct {
@@ -182,9 +191,23 @@ pub async fn create_compliance_export(
             ComplianceError::EnterpriseFeature => ApiError::EnterpriseFeature,
             ComplianceError::Database(error) => error.into(),
             ComplianceError::Serialization(error) => ApiError::internal(error),
+            ComplianceError::Write(error) => ApiError::internal(error),
         })?;
     tx.commit().await?;
-    Ok(([(CACHE_CONTROL, "private, no-store")], Json(document.0)))
+
+    // Keep the slot until the download is complete or dropped so a slow client cannot leave
+    // an arbitrary number of finished spools open.
+    let stream = ReaderStream::new(document.0).map(move |chunk| {
+        let _guard = &permit;
+        chunk
+    });
+    Ok((
+        [
+            (CACHE_CONTROL, "private, no-store"),
+            (CONTENT_TYPE, "application/json"),
+        ],
+        Body::from_stream(stream),
+    ))
 }
 
 async fn require_unit(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), ApiError> {

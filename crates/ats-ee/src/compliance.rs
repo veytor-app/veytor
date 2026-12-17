@@ -1,24 +1,30 @@
 //! The Enterprise compliance export packs (consent and privacy spec §7.9; ADR 0004 §8).
 //!
-//! This module only assembles a document from the values of [`ats_core::privacy::reports`]. It
-//! runs no SQL of its own, and it holds no candidate PII: a candidate is an ID. The route, the
-//! permission checks, and the verification limit are in `ats-api`.
+//! The exporter writes each section from Community report data one row at a time. It runs
+//! no SQL and candidates appear by ID only.
+
+use std::io::{self, SeekFrom};
 
 use ats_api::routes::compliance_exports::document::{
-    AiAuditLog, ChainHead, ChainVerification, ComplianceAiAuditEntry, ComplianceExportDocument,
-    ConsentTotals, CriterionWeight, DeadlineAdherence, DpoDocument, DpoPack, ErasureCount,
-    ErasureEvent, ErasureReport, EuAiActDocument, EuAiActPack, ExportMetadata, ExportPeriod,
-    HumanReviewReport, InventoryItem, PrivacyRequest, PrivacyRequestReport, RetentionSetting,
-    ReviewOutcome,
+    ChainHead, ChainVerification, ComplianceAiAuditEntry, ConsentTotals, CriterionWeight,
+    DeadlineAdherence, ErasureCount, ErasureEvent, ExportMetadata, ExportPeriod, InventoryItem,
+    PrivacyRequest, RetentionSetting, ReviewOutcome,
 };
 use ats_core::ai::BoxFuture;
 use ats_core::extensions::compliance::{
     ComplianceDocument, ComplianceError, ComplianceExportRequest, ComplianceExporter, Pack,
 };
-use ats_core::privacy::reports::{self, DpoData, EuAiActData, Window};
+use ats_core::privacy::ai_audit::AiAuditEntry;
+use ats_core::privacy::reports::{self, Verification, Window};
 use ats_core::repo::reports::{ConsentTotalsRow, RegisterRow};
 use ats_core::tenancy::TenantTx;
+use futures_util::{Stream, StreamExt, TryStreamExt};
 use jiff::Timestamp;
+use serde::Serialize;
+use tokio::fs::File;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
+
+type ExportWriter = BufWriter<File>;
 
 /// The Enterprise exporter of the `dpo` and `eu_ai_act` packs.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,21 +47,257 @@ impl ComplianceExporter for EnterpriseExporter {
                 now,
                 verification,
             } = request;
-            let metadata = metadata(pack, window, now);
-            let document = match pack {
-                Pack::Dpo => ComplianceExportDocument::Dpo(dpo_document(
-                    metadata,
-                    reports::dpo(tx, window, now).await?,
-                    now,
-                )),
-                Pack::EuAiAct => ComplianceExportDocument::EuAiAct(eu_ai_act_document(
-                    metadata,
-                    reports::eu_ai_act(tx, window, now, verification).await?,
-                )),
-            };
-            Ok(ComplianceDocument(serde_json::to_value(document)?))
+            // The spool is anonymous and closes on error, cancellation, or download completion.
+            let file = tokio::task::spawn_blocking(open_spool)
+                .await
+                .map_err(io::Error::other)??;
+            let mut spool = BufWriter::new(File::from_std(file));
+            let output = &mut spool;
+            let meta = metadata(pack, window, now);
+            output.write_all(b"{\"pack\":").await?;
+            write_json(output, &pack.as_str()).await?;
+            output.write_all(b",\"format_version\":").await?;
+            write_json(output, &meta.format_version).await?;
+            output.write_all(b",\"generated_at\":").await?;
+            write_json(output, &meta.generated_at).await?;
+            output.write_all(b",\"period\":").await?;
+            write_json(output, &meta.period).await?;
+            output.write_all(b",\"notes\":").await?;
+            write_json(output, &meta.notes).await?;
+            match pack {
+                Pack::Dpo => dpo(output, tx, window, now).await?,
+                Pack::EuAiAct => eu_ai_act(output, tx, window, now, verification).await?,
+            }
+            output.write_all(b"}").await?;
+            output.flush().await?;
+            let mut file = spool.into_inner();
+            file.seek(SeekFrom::Start(0)).await?;
+            Ok(ComplianceDocument(file))
         })
     }
+}
+
+fn open_spool() -> io::Result<std::fs::File> {
+    let file = tempfile::tempfile()?;
+    // Set owner-only permissions before writing any export data, independently of umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+// Only a single serialized row is in memory here. The caller buffers small writes to disk.
+async fn write_json(
+    output: &mut ExportWriter,
+    value: &impl Serialize,
+) -> Result<(), ComplianceError> {
+    output.write_all(&serde_json::to_vec(value)?).await?;
+    Ok(())
+}
+
+async fn write_array<T, E>(
+    output: &mut ExportWriter,
+    rows: impl Stream<Item = Result<T, E>>,
+) -> Result<usize, ComplianceError>
+where
+    T: Serialize,
+    ComplianceError: From<E>,
+{
+    let mut rows = std::pin::pin!(rows);
+    output.write_all(b"[").await?;
+    let mut count = 0;
+    while let Some(row) = rows.next().await {
+        let row = row?;
+        if count != 0 {
+            output.write_all(b",").await?;
+        }
+        write_json(output, &row).await?;
+        count += 1;
+    }
+    output.write_all(b"]").await?;
+    Ok(count)
+}
+
+async fn dpo(
+    output: &mut ExportWriter,
+    tx: &mut TenantTx,
+    window: Window,
+    now: Timestamp,
+) -> Result<(), ComplianceError> {
+    output
+        .write_all(b",\"privacy_requests\":{\"register\":")
+        .await?;
+    write_array(
+        output,
+        reports::request_register(window)
+            .fetch(tx)
+            .map_ok(|row| request(row, now)),
+    )
+    .await?;
+
+    output.write_all(b",\"deadline_adherence\":").await?;
+    write_array(
+        output,
+        reports::request_adherence(window, now)
+            .fetch(tx)
+            .map_ok(|row| DeadlineAdherence {
+                kind: row.kind,
+                total: row.total,
+                resolved_on_time: row.resolved_on_time,
+                resolved_late: row.resolved_late,
+                unresolved_overdue: row.unresolved_overdue,
+                unresolved_within_deadline: row.unresolved_within_deadline,
+            }),
+    )
+    .await?;
+
+    output.write_all(b"},\"consent_ledger\":").await?;
+    write_array(
+        output,
+        reports::consent_totals(window)
+            .fetch(tx)
+            .map_ok(consent_totals),
+    )
+    .await?;
+
+    output.write_all(b",\"erasures\":{\"counts\":").await?;
+    write_array(
+        output,
+        reports::erasure_counts(window)
+            .fetch(tx)
+            .map_ok(|(action, total)| ErasureCount { action, total }),
+    )
+    .await?;
+    output.write_all(b",\"events\":").await?;
+    write_array(
+        output,
+        reports::erasure_events(window)
+            .fetch(tx)
+            .map_ok(|row| ErasureEvent {
+                audit_entry_id: row.audit_entry_id,
+                business_unit_id: row.business_unit_id,
+                action: row.action,
+                candidate_id: row.candidate_id,
+                request_id: row.request_id,
+                objects: row.objects,
+                occurred_at: row.occurred_at.to_string(),
+            }),
+    )
+    .await?;
+
+    output.write_all(b"},\"retention_settings\":").await?;
+    let settings = reports::retention_units(window.unit);
+    let settings = settings
+        .fetch(tx)
+        .and_then(|row| std::future::ready(reports::retention_setting(row)));
+    write_array(
+        output,
+        settings.map_ok(|unit| RetentionSetting {
+            business_unit_id: unit.business_unit_id.as_uuid(),
+            country_code: unit.country_code,
+            archived: unit.archived,
+            own_days: unit.own_days,
+            pack_default_days: unit.default_days,
+            pack_min_days: unit.min_days,
+            pack_max_days: unit.max_days,
+            legal_hold_days: unit.legal_hold_days,
+            effective_days: unit.effective_days,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn eu_ai_act(
+    output: &mut ExportWriter,
+    tx: &mut TenantTx,
+    window: Window,
+    now: Timestamp,
+    verification: Verification,
+) -> Result<(), ComplianceError> {
+    let chain = reports::verify_chain(tx, now, verification).await?;
+    output.write_all(b",\"chain_verification\":").await?;
+    write_json(
+        output,
+        &ChainVerification {
+            verified: chain.verified,
+            entries: chain.entries,
+            erased_entries: chain.erased_entries,
+            head: ChainHead {
+                chain_seq: chain.head.chain_seq,
+                row_hash: hex(&chain.head.row_hash),
+            },
+            first_broken_entry_id: chain.first_broken_entry_id,
+            broken_reason: chain.broken_reason.map(|reason| reason.as_str()),
+        },
+    )
+    .await?;
+
+    output.write_all(b",\"ai_audit_log\":{\"entries\":").await?;
+    let count = write_array(
+        output,
+        reports::ai_log(window).fetch(tx).map_ok(audit_entry),
+    )
+    .await?;
+    output.write_all(b",\"entries_total\":").await?;
+    write_json(output, &count).await?;
+
+    output.write_all(b"},\"inventory\":").await?;
+    write_array(
+        output,
+        reports::ai_inventory(window)
+            .fetch(tx)
+            .map_ok(|row| InventoryItem {
+                feature: row.feature,
+                llm_purpose: row.llm_purpose,
+                provider: row.provider,
+                model: row.model,
+                prompt_version: row.prompt_version,
+                evaluations: row.evaluations,
+                first_used: row.first_used.to_string(),
+                last_used: row.last_used.to_string(),
+            }),
+    )
+    .await?;
+
+    let share = reports::ai_review_share(tx, window).await?;
+    output
+        .write_all(b",\"human_review\":{\"evaluations\":")
+        .await?;
+    write_json(output, &share.evaluations).await?;
+    output.write_all(b",\"with_review_request\":").await?;
+    write_json(output, &share.with_review_request).await?;
+    output.write_all(b",\"share_basis_points\":").await?;
+    write_json(
+        output,
+        &reports::share_basis_points(share.with_review_request, share.evaluations),
+    )
+    .await?;
+    output.write_all(b",\"outcomes\":").await?;
+    write_array(
+        output,
+        reports::ai_review_outcomes(window)
+            .fetch(tx)
+            .map_ok(|row| ReviewOutcome {
+                status: row.status,
+                resolution: row.resolution,
+                total: row.total,
+            }),
+    )
+    .await?;
+
+    output.write_all(b"},\"ai_notice_versions\":").await?;
+    write_array(
+        output,
+        reports::consent_totals(window)
+            .fetch(tx)
+            .try_filter(|row| std::future::ready(reports::is_ai_notice(row)))
+            .map_ok(consent_totals),
+    )
+    .await?;
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -84,70 +326,6 @@ fn metadata(pack: Pack, window: Window, now: Timestamp) -> ExportMetadata {
             business_unit_id: window.unit.map(|unit| unit.as_uuid()),
         },
         notes,
-    }
-}
-
-fn dpo_document(metadata: ExportMetadata, data: DpoData, now: Timestamp) -> DpoDocument {
-    DpoDocument {
-        pack: DpoPack::Dpo,
-        metadata,
-        privacy_requests: PrivacyRequestReport {
-            register: data
-                .requests
-                .into_iter()
-                .map(|row| request(row, now))
-                .collect(),
-            deadline_adherence: data
-                .adherence
-                .into_iter()
-                .map(|row| DeadlineAdherence {
-                    kind: row.kind,
-                    total: row.total,
-                    resolved_on_time: row.resolved_on_time,
-                    resolved_late: row.resolved_late,
-                    unresolved_overdue: row.unresolved_overdue,
-                    unresolved_within_deadline: row.unresolved_within_deadline,
-                })
-                .collect(),
-        },
-        consent_ledger: data.consents.into_iter().map(consent_totals).collect(),
-        erasures: ErasureReport {
-            counts: data
-                .erasures
-                .counts
-                .into_iter()
-                .map(|(action, total)| ErasureCount { action, total })
-                .collect(),
-            events: data
-                .erasures
-                .events
-                .into_iter()
-                .map(|row| ErasureEvent {
-                    audit_entry_id: row.audit_entry_id,
-                    business_unit_id: row.business_unit_id,
-                    action: row.action,
-                    candidate_id: row.candidate_id,
-                    request_id: row.request_id,
-                    objects: row.objects,
-                    occurred_at: row.occurred_at.to_string(),
-                })
-                .collect(),
-        },
-        retention_settings: data
-            .retention
-            .into_iter()
-            .map(|unit| RetentionSetting {
-                business_unit_id: unit.business_unit_id.as_uuid(),
-                country_code: unit.country_code,
-                archived: unit.archived,
-                own_days: unit.own_days,
-                pack_default_days: unit.default_days,
-                pack_min_days: unit.min_days,
-                pack_max_days: unit.max_days,
-                legal_hold_days: unit.legal_hold_days,
-                effective_days: unit.effective_days,
-            })
-            .collect(),
     }
 }
 
@@ -190,93 +368,36 @@ fn consent_totals(row: ConsentTotalsRow) -> ConsentTotals {
     }
 }
 
-fn eu_ai_act_document(metadata: ExportMetadata, data: EuAiActData) -> EuAiActDocument {
-    let chain = data.chain;
-    EuAiActDocument {
-        pack: EuAiActPack::EuAiAct,
-        metadata,
-        chain_verification: ChainVerification {
-            verified: chain.verified,
-            entries: chain.entries,
-            erased_entries: chain.erased_entries,
-            head: ChainHead {
-                chain_seq: chain.head.chain_seq,
-                row_hash: hex(&chain.head.row_hash),
-            },
-            first_broken_entry_id: chain.first_broken_entry_id,
-            broken_reason: chain.broken_reason.map(|reason| reason.as_str()),
-        },
-        ai_audit_log: AiAuditLog {
-            entries_total: data.entries.len(),
-            entries: data
-                .entries
-                .into_iter()
-                .map(|entry| ComplianceAiAuditEntry {
-                    id: entry.id.as_uuid(),
-                    business_unit_id: entry.business_unit_id.as_uuid(),
-                    candidate_id: entry.candidate_id.as_uuid(),
-                    purpose: entry.purpose.map(|purpose| purpose.as_str()),
-                    consent_id: entry.consent_id.as_uuid(),
-                    feature: entry.feature,
-                    llm_purpose: entry.llm_purpose,
-                    provider: entry.provider,
-                    model: entry.model,
-                    prompt_version: entry.prompt_version,
-                    weights: entry
-                        .weights
-                        .criteria
-                        .into_iter()
-                        .map(|criterion| CriterionWeight {
-                            name: criterion.name,
-                            weight: criterion.weight,
-                        })
-                        .collect(),
-                    input_digest_comparison_only: hex(&entry.input_digest),
-                    payload_digest: hex(&entry.payload_digest),
-                    usage_record_id: entry.usage_record_id,
-                    request_id: Some(entry.request_id).filter(|id| !id.is_empty()),
-                    occurred_at: entry.occurred_at.to_string(),
-                    chain_version: entry.chain_version,
-                    chain_seq: entry.chain_seq,
-                    prev_hash: hex(&entry.prev_hash),
-                    row_hash: hex(&entry.row_hash),
-                    payload_erased: !entry.has_payload,
-                })
-                .collect(),
-        },
-        inventory: data
-            .inventory
+fn audit_entry(entry: AiAuditEntry) -> ComplianceAiAuditEntry {
+    ComplianceAiAuditEntry {
+        id: entry.id.as_uuid(),
+        business_unit_id: entry.business_unit_id.as_uuid(),
+        candidate_id: entry.candidate_id.as_uuid(),
+        purpose: entry.purpose.map(|purpose| purpose.as_str()),
+        consent_id: entry.consent_id.as_uuid(),
+        feature: entry.feature,
+        llm_purpose: entry.llm_purpose,
+        provider: entry.provider,
+        model: entry.model,
+        prompt_version: entry.prompt_version,
+        weights: entry
+            .weights
+            .criteria
             .into_iter()
-            .map(|row| InventoryItem {
-                feature: row.feature,
-                llm_purpose: row.llm_purpose,
-                provider: row.provider,
-                model: row.model,
-                prompt_version: row.prompt_version,
-                evaluations: row.evaluations,
-                first_used: row.first_used.to_string(),
-                last_used: row.last_used.to_string(),
+            .map(|criterion| CriterionWeight {
+                name: criterion.name,
+                weight: criterion.weight,
             })
             .collect(),
-        human_review: HumanReviewReport {
-            evaluations: data.review.evaluations,
-            with_review_request: data.review.with_review_request,
-            share_basis_points: data.review.share_basis_points,
-            outcomes: data
-                .review
-                .outcomes
-                .into_iter()
-                .map(|row| ReviewOutcome {
-                    status: row.status,
-                    resolution: row.resolution,
-                    total: row.total,
-                })
-                .collect(),
-        },
-        ai_notice_versions: data
-            .ai_notice_versions
-            .into_iter()
-            .map(consent_totals)
-            .collect(),
+        input_digest_comparison_only: hex(&entry.input_digest),
+        payload_digest: hex(&entry.payload_digest),
+        usage_record_id: entry.usage_record_id,
+        request_id: Some(entry.request_id).filter(|id| !id.is_empty()),
+        occurred_at: entry.occurred_at.to_string(),
+        chain_version: entry.chain_version,
+        chain_seq: entry.chain_seq,
+        prev_hash: hex(&entry.prev_hash),
+        row_hash: hex(&entry.row_hash),
+        payload_erased: !entry.has_payload,
     }
 }
