@@ -270,10 +270,12 @@ export function draftWithAi(
   businessUnitId: string,
   jobId: string,
   brief: string,
+  signal?: AbortSignal,
   client: ApiClient = apiClient,
 ): Promise<ArchitectAnswer> {
   return client.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/architect", {
     params: { path: { business_unit_id: businessUnitId, job_id: jobId } },
     body: { brief },
+    ...(signal ? { signal } : {}),
   });
 }

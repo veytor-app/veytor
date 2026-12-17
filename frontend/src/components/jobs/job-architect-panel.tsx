@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import type { TFunction } from "i18next";
 import { CircleAlert, PenLine } from "lucide-react";
-import { useFormContext } from "react-hook-form";
+import { useFormContext, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
@@ -28,7 +28,9 @@ import {
 } from "@/lib/jobs/api";
 
 import {
+  appliedScorecard,
   applyProposal,
+  contextKey,
   findingsOf,
   formatBudgetRenewal,
   PROPOSAL_PARTS,
@@ -52,25 +54,48 @@ export type JobArchitectPanelProps = {
  */
 export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchitectPanelProps) {
   const { t } = useTranslation();
-  const { getValues, setValue, formState } = useFormContext<JobFormValues>();
+  const { getValues, setValue, formState, control } = useFormContext<JobFormValues>();
+  const live = useWatch({ control }) as JobFormValues;
+  const { defaultValues } = useFormState({ control });
+  const context = contextKey(live);
+  const savedContext = contextKey(defaultValues ?? {});
+  const contextChanged = context !== savedContext;
+  const abortRef = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
-  const [answer, setAnswer] = useState<{ result: ArchitectAnswer; current: JobFormValues } | null>(null);
+  const [answer, setAnswer] = useState<{ result: ArchitectAnswer; context: string } | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<ProposalPart>>(new Set(PROPOSAL_PARTS));
 
   const mutation = useMutation({
-    mutationFn: () => draftWithAi(businessUnitId, jobId, brief.trim()),
-    onSuccess: (result) => {
-      setAnswer({ result, current: structuredClone(getValues()) });
+    mutationFn: async (savedContext: string) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const result = await draftWithAi(businessUnitId, jobId, brief.trim(), controller.signal);
+      controller.signal.throwIfAborted();
+      return { result, context: savedContext };
+    },
+    onSuccess: (nextAnswer) => {
+      setAnswer(nextAnswer);
       setSelected(new Set(PROPOSAL_PARTS));
     },
   });
+
+  const close = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    mutation.reset();
+    setOpen(false);
+  };
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const stale = answer !== null && answer.context !== context;
 
   const briefLength = characterCount(brief.trim());
   const canDraft = briefLength >= 1 && briefLength <= MAX_BRIEF_CHARS && !mutation.isPending;
 
   const apply = () => {
-    if (!answer) {
+    if (!answer || stale) {
       return;
     }
     const next = applyProposal(getValues(), answer.result.proposal, selected);
@@ -78,7 +103,7 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
     for (const field of ["title", "description", "criteria", "knockout_questions", "attributes"] as const) {
       setValue(field, next[field], options);
     }
-    setOpen(false);
+    close();
     onApplied();
   };
 
@@ -88,7 +113,14 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
         <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
         {t("jobs.architect.open")}
       </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) {
+            close();
+          }
+        }}
+      >
         <SheetContent
           side="right"
           closeLabel={t("jobs.architect.close")}
@@ -117,10 +149,19 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
                 />
               )}
             </FieldShell>
+            {contextChanged ? (
+              <p
+                role="note"
+                data-testid="job-architect-unsaved-warning"
+                className="bg-muted text-muted-foreground rounded-md border p-3 text-sm"
+              >
+                {t("jobs.architect.unsavedContext")}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
-                onClick={() => mutation.mutate()}
+                onClick={() => mutation.mutate(savedContext)}
                 disabled={!canDraft}
                 data-testid="job-architect-generate"
               >
@@ -146,10 +187,14 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
                   ? findingsSummary(t, answer.result.compliance.findings.length, answer.result.compliance.blocking)
                   : ""}
             </p>
-            {mutation.isError ? <ArchitectError error={mutation.error} onRetry={() => mutation.mutate()} /> : null}
+            {mutation.isError ? (
+              <ArchitectError error={mutation.error} onRetry={() => mutation.mutate(savedContext)} />
+            ) : null}
             {answer ? (
               <Proposal
                 answer={answer}
+                current={live}
+                stale={stale}
                 selected={selected}
                 onToggle={(part, on) =>
                   setSelected((previous) => {
@@ -167,10 +212,15 @@ export function JobArchitectPanel({ businessUnitId, jobId, onApplied }: JobArchi
           </div>
           {answer ? (
             <SheetFooter className="bg-background sticky bottom-0 flex-row flex-wrap justify-end border-t">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)} data-testid="job-architect-cancel">
+              <Button type="button" variant="outline" onClick={close} data-testid="job-architect-cancel">
                 {t("jobs.architect.cancel")}
               </Button>
-              <Button type="button" onClick={apply} disabled={selected.size === 0} data-testid="job-architect-apply">
+              <Button
+                type="button"
+                onClick={apply}
+                disabled={selected.size === 0 || stale}
+                data-testid="job-architect-apply"
+              >
                 {selected.size === PROPOSAL_PARTS.length
                   ? t("jobs.architect.applyAll")
                   : t("jobs.architect.applySelected", { count: selected.size })}
@@ -320,10 +370,14 @@ function UnassignedFindings({ findings }: { findings: ComplianceFinding[] }) {
 
 function Proposal({
   answer,
+  current,
+  stale,
   selected,
   onToggle,
 }: {
-  answer: { result: ArchitectAnswer; current: JobFormValues };
+  answer: { result: ArchitectAnswer };
+  current: JobFormValues;
+  stale: boolean;
   selected: ReadonlySet<ProposalPart>;
   onToggle: (part: ProposalPart, on: boolean) => void;
 }) {
@@ -346,6 +400,15 @@ function Proposal({
       >
         {t("jobs.architect.proposal.notice")}
       </p>
+      {stale ? (
+        <p
+          role="alert"
+          data-testid="job-architect-stale"
+          className="border-destructive/40 text-card-foreground rounded-md border p-3 text-sm"
+        >
+          {t("jobs.architect.stale")}
+        </p>
+      ) : null}
       <p
         data-testid="job-architect-findings-summary"
         data-blocking={blocking}
@@ -359,7 +422,8 @@ function Proposal({
           key={part}
           part={part}
           answer={answer}
-          checked={selected.has(part)}
+          current={current}
+          selected={selected}
           onToggle={(on) => onToggle(part, on)}
         />
       ))}
@@ -376,17 +440,26 @@ function Proposal({
 function ProposalPartCard({
   part,
   answer,
-  checked,
+  current,
+  selected,
   onToggle,
 }: {
   part: ProposalPart;
-  answer: { result: ArchitectAnswer; current: JobFormValues };
-  checked: boolean;
+  answer: { result: ArchitectAnswer };
+  current: JobFormValues;
+  selected: ReadonlySet<ProposalPart>;
   onToggle: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { proposal, compliance } = answer.result;
-  const { current } = answer;
+  const mustHave = t("jobs.architect.mustHave");
+  const linkText = (key: string | null | undefined, names: readonly { id: string; name: string }[]) => {
+    const target = key ? names.find((entry) => entry.id === key) : undefined;
+    return target ? t("jobs.architect.link", { name: target.name }) : t("jobs.architect.noLink");
+  };
+  const currentCriteria = current.criteria.map(({ key, name }) => ({ id: key, name }));
+  const preview = appliedScorecard(current, proposal, new Set([...selected, "scorecard"]));
+  const { cleared } = appliedScorecard(current, proposal, selected);
   const findings = findingsOf(compliance.findings, part);
   const id = `job-architect-part-${part}`;
 
@@ -402,13 +475,23 @@ function ProposalPartCard({
             items={current.criteria.map((criterion) => ({
               text: criterion.name,
               detail: criterion.weight === "" ? undefined : criterion.weight,
+              badge: criterion.must_have ? mustHave : undefined,
+              note: criterion.description,
             }))}
           />
         );
       case "knockout":
         return <ItemList items={current.knockout_questions.map(({ question }) => ({ text: question }))} />;
       case "scorecard":
-        return <ItemList items={current.attributes.map(({ name }) => ({ text: name }))} />;
+        return (
+          <ItemList
+            items={current.attributes.map((attribute) => ({
+              text: attribute.name,
+              note: attribute.description,
+              sub: linkText(attribute.criterion_key, currentCriteria),
+            }))}
+          />
+        );
     }
   })();
   const proposedView = (() => {
@@ -423,6 +506,8 @@ function ProposalPartCard({
             items={proposal.criteria.map((criterion) => ({
               text: criterion.name,
               detail: String(criterion.weight),
+              badge: criterion.must_have ? mustHave : undefined,
+              note: criterion.description,
             }))}
           />
         );
@@ -437,7 +522,18 @@ function ProposalPartCard({
           />
         );
       case "scorecard":
-        return <ItemList items={proposal.scorecard_template.attributes.map(({ name }) => ({ text: name }))} />;
+        return (
+          <ItemList
+            items={preview.attributes.map((attribute) => ({
+              text: attribute.name,
+              note: attribute.description,
+              sub: linkText(attribute.criterion_key, [
+                ...proposal.criteria.map(({ id, name }) => ({ id, name })),
+                ...currentCriteria,
+              ]),
+            }))}
+          />
+        );
     }
   })();
 
@@ -446,7 +542,7 @@ function ProposalPartCard({
       <div className="flex flex-wrap items-center gap-3">
         <Checkbox
           id={id}
-          checked={checked}
+          checked={selected.has(part)}
           onCheckedChange={(value) => onToggle(value === true)}
           data-testid={`field-${id}`}
         />
@@ -464,6 +560,11 @@ function ProposalPartCard({
           {proposedView}
         </div>
       </div>
+      {cleared.length > 0 && (part === "scorecard" || part === "criteria") ? (
+        <p role="note" className="text-muted-foreground text-sm" data-testid={`${id}-cleared-links`}>
+          {t("jobs.architect.clearedLinks", { names: cleared.join(", ") })}
+        </p>
+      ) : null}
       {findings.length > 0 ? (
         <ul className="flex flex-col gap-2 border-t pt-3" data-testid={`${id}-findings`}>
           {findings.map((finding) => (
@@ -493,7 +594,14 @@ function TextValue({ value }: { value: string }) {
 function ItemList({
   items,
 }: {
-  items: { text: string; detail?: string | undefined; detailIsUserContent?: boolean }[];
+  items: {
+    text: string;
+    detail?: string | undefined;
+    detailIsUserContent?: boolean;
+    badge?: string | undefined;
+    note?: string | undefined;
+    sub?: string | undefined;
+  }[];
 }) {
   const { t } = useTranslation();
   if (items.length === 0) {
@@ -504,16 +612,37 @@ function ItemList({
       {items.map((item, index) => (
         // The list is a snapshot that never reorders.
         // biome-ignore lint/suspicious/noArrayIndexKey: static snapshot
-        <li key={index} className="flex items-baseline justify-between gap-3 text-sm">
-          <span className="text-card-foreground min-w-0 break-words" {...USER_CONTENT}>
-            {item.text}
-          </span>
-          {item.detail ? (
+        <li key={index} className="flex flex-col gap-0.5 text-sm">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-card-foreground min-w-0 break-words" {...USER_CONTENT}>
+              {item.text}
+              {item.badge ? (
+                <Badge variant="outline" className="ml-2" data-testid="job-architect-must-have">
+                  {item.badge}
+                </Badge>
+              ) : null}
+            </span>
+            {item.detail ? (
+              <span
+                className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums"
+                {...(item.detailIsUserContent === false ? {} : USER_CONTENT)}
+              >
+                {item.detail}
+              </span>
+            ) : null}
+          </div>
+          {item.note ? (
             <span
-              className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums"
-              {...(item.detailIsUserContent === false ? {} : USER_CONTENT)}
+              className="text-muted-foreground text-xs break-words"
+              data-testid="job-architect-item-note"
+              {...USER_CONTENT}
             >
-              {item.detail}
+              {item.note}
+            </span>
+          ) : null}
+          {item.sub ? (
+            <span className="text-muted-foreground text-xs" data-testid="job-architect-item-link">
+              {item.sub}
             </span>
           ) : null}
         </li>

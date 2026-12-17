@@ -595,7 +595,13 @@
         "retry": "Tentar novamente",
         "budgetExhausted": "O orçamento de uso de IA deste período acabou. Tente novamente mais tarde.",
         "budgetExhaustedUntil": "O orçamento de uso de IA deste período acabou. Ele é renovado em {{moment}}."
-      }
+      },
+      "mustHave": "Obrigatório",
+      "link": "Avalia: {{name}}",
+      "noLink": "Não avalia nenhum critério",
+      "clearedLinks": "Esta aplicação remove o vínculo com o critério de: {{names}}.",
+      "unsavedContext": "Idioma, país, local ou remuneração têm alterações não salvas. A proposta é gerada com base na vaga salva: salve primeiro e depois gere.",
+      "stale": "Idioma, país, local ou remuneração diferem da vaga com a qual esta proposta foi gerada e verificada. Salve a vaga, se preciso, e gere novamente antes de aplicar."
     }
   },
   "candidates": {
