@@ -29,6 +29,7 @@ pub mod portal;
 pub mod privacy_consents;
 pub mod privacy_requests;
 pub mod sessions;
+pub mod sso;
 pub mod users;
 
 /// Marks the explicit tenant filter in a query.
