@@ -351,7 +351,7 @@ pub enum ConsentError { NoActiveConsent { purpose: Purpose }, CandidateAnonymize
 - **`ConsentTicket`** (`proof.ticket()`) is an owned value that carries the same identity between transactions. It authorizes the AI call only, never a database write.
 - **Where it is required:**
   1. reading candidate data for AI (`ats_core::privacy::ai_inputs::*`) takes `&ConsentProof` and returns `CandidateAiInput`, whose text has no public accessor;
-  2. `LlmGateway::complete_for_candidate(ctx, &ConsentTicket, request)` is the only way candidate data reaches a provider; it checks that the ticket's organization and candidate match the call and its inputs. `LlmGateway::complete` stays for text that is not candidate data, and feature code never passes candidate text to it;
+  2. `LlmGateway::complete_for_candidate(ctx, &ConsentTicket, request, check: &dyn AttemptCheck)` is the only way candidate data reaches a provider; it checks that the ticket's organization and candidate match the call and its inputs. `LlmGateway::complete` stays for text that is not candidate data, and feature code never passes candidate text to it;
   3. storing an AI result and its audit row (`ats_core::privacy::ai_audit::append`) takes a `ConsentProof` produced in the committing transaction;
   4. every AI job calls the guard before anything else (REL-03);
   5. in the database, the insert trigger and composite foreign key of §5.4.

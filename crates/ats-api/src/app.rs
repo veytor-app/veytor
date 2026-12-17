@@ -486,7 +486,8 @@ pub fn build_llm_gateway(
         Arc::new(resolver),
         Arc::new(PgUsageStore::new(pool.clone())),
         clock,
-    );
+    )
+    .with_authorization_pool(pool.clone());
     for kind in [
         ProviderKind::OpenAiCompatible,
         ProviderKind::Anthropic,
