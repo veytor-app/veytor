@@ -10,7 +10,8 @@ import { type Job, jobProfileQueryOptions } from "@/lib/jobs/api";
 import { EditorSection, EmptyList } from "./form-controls";
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
-import { USER_CONTENT } from "./user-content";
+import { OpeningActions, type WorkflowActions } from "./job-workflow";
+import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 
 /** One value of the read-only view: a term and its value. */
 function Detail({ testId, term, children }: { testId: string; term: string; children: ReactNode }) {
@@ -33,7 +34,7 @@ function NotSet() {
  * A job read-only (job requisitions spec §9 S5 AC 2): every value the editor has, for a job that is
  * not a `draft` or a user without `jobs.manage`.
  */
-export function JobDetails({ job }: { job: Job }) {
+export function JobDetails({ job, openingActions }: { job: Job; openingActions?: WorkflowActions }) {
   const { t } = useTranslation();
   const labels = useJobLabels();
   const profile = useQuery(jobProfileQueryOptions(job.location.country_code));
@@ -89,7 +90,7 @@ export function JobDetails({ job }: { job: Job }) {
             lang={job.language}
             {...USER_CONTENT}
           >
-            {job.description}
+            {normalizeLineEndings(job.description)}
           </p>
         )}
       </EditorSection>
@@ -99,23 +100,35 @@ export function JobDetails({ job }: { job: Job }) {
           {job.openings.map((opening, index) => (
             <li
               key={opening.id}
-              className="flex items-baseline gap-3 text-sm"
+              className="flex flex-wrap items-center gap-3 border-b py-2 text-sm last:border-b-0"
               data-testid={`job-details-opening-${index}`}
             >
-              <span className="text-muted-foreground">
-                {t("jobs.editor.openings.targetStartDate", { number: String(index + 1) })}
-              </span>
-              {opening.target_start_date ? (
-                <span
-                  className="font-mono tabular-nums"
-                  data-testid={`job-details-opening-${index}-date`}
-                  {...USER_CONTENT}
-                >
-                  {opening.target_start_date}
-                </span>
-              ) : (
-                <NotSet />
-              )}
+              <div className="grid gap-1">
+                <span className="font-medium">{t("jobs.workflow.openingNumber", { number: String(index + 1) })}</span>
+                <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                  <span data-testid={`job-opening-status-${index}`}>
+                    {t(`jobs.workflow.openingStatuses.${opening.status}`)}
+                  </span>
+                  {opening.target_start_date ? (
+                    <span>
+                      {t("jobs.workflow.startDate")}{" "}
+                      <time
+                        dateTime={opening.target_start_date}
+                        className="font-mono tabular-nums"
+                        data-testid={`job-details-opening-${index}-date`}
+                        {...USER_CONTENT}
+                      >
+                        {opening.target_start_date}
+                      </time>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              {openingActions ? (
+                <div className="flex flex-wrap gap-2 sm:ms-auto">
+                  <OpeningActions job={job} opening={opening} index={index} actions={openingActions} />
+                </div>
+              ) : null}
             </li>
           ))}
         </ol>
@@ -129,7 +142,12 @@ export function JobDetails({ job }: { job: Job }) {
             {criteria.map((criterion, index) => (
               <li key={criterion.id} className="flex flex-col gap-1" data-testid={`job-details-criterion-${index}`}>
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-card-foreground text-sm font-medium" lang={job.language} {...USER_CONTENT}>
+                  <span
+                    className="text-card-foreground text-sm font-medium"
+                    data-testid={`job-details-criterion-${index}-name`}
+                    lang={job.language}
+                    {...USER_CONTENT}
+                  >
                     {criterion.name}
                   </span>
                   <span
@@ -147,7 +165,12 @@ export function JobDetails({ job }: { job: Job }) {
                   </span>
                 ) : null}
                 {criterion.description ? (
-                  <p className="text-muted-foreground text-sm" lang={job.language} {...USER_CONTENT}>
+                  <p
+                    className="text-muted-foreground text-sm"
+                    data-testid={`job-details-criterion-${index}-description`}
+                    lang={job.language}
+                    {...USER_CONTENT}
+                  >
                     {criterion.description}
                   </p>
                 ) : null}
@@ -168,7 +191,12 @@ export function JobDetails({ job }: { job: Job }) {
                 className="flex flex-col gap-1 text-sm"
                 data-testid={`job-details-knockout-${index}`}
               >
-                <span className="text-card-foreground" lang={job.language} {...USER_CONTENT}>
+                <span
+                  className="text-card-foreground"
+                  data-testid={`job-details-knockout-${index}-question`}
+                  lang={job.language}
+                  {...USER_CONTENT}
+                >
                   {question.question}
                 </span>
                 <span className="text-muted-foreground text-xs">

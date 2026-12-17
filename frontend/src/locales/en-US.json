@@ -320,6 +320,102 @@
     }
   },
   "jobs": {
+    "workflow": {
+      "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
+      "openingNumber": "Opening {{number}}",
+      "startDate": "Target start date",
+      "rules": {
+        "us": {
+          "pay": {
+            "range_required": "Add a salary range."
+          },
+          "location": {
+            "subdivision_required": "Choose a state for the work location."
+          }
+        },
+        "eu": {
+          "pay": {
+            "range_required": "Add a salary range."
+          }
+        },
+        "br": {
+          "pay": {
+            "range_recommended": "Consider including a salary range."
+          }
+        }
+      },
+      "title": "Publication workflow",
+      "compliance": "Compliance findings",
+      "noFindings": "No findings in the saved job.",
+      "findingGroups": {
+        "block": "Blocks submission",
+        "warn": "Warnings to review"
+      },
+      "categories": {
+        "age": "Age",
+        "sex_or_gender": "Sex or gender",
+        "pregnancy_or_family": "Pregnancy or family",
+        "marital_status": "Marital status",
+        "race_or_color": "Race or color",
+        "national_origin_or_citizenship": "National origin or citizenship",
+        "religion": "Religion",
+        "disability": "Disability",
+        "sexual_orientation": "Sexual orientation",
+        "appearance": "Appearance",
+        "pay": "Pay transparency",
+        "location": "Work location"
+      },
+      "viewField": "Go to field",
+      "history": "Approval history",
+      "loadingHistory": "Loading approval history",
+      "historyFailed": "Approval history could not be loaded.",
+      "emptyHistory": "This job has no submissions yet.",
+      "decisions": {
+        "pending": "Pending",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "withdrawn": "Withdrawn"
+      },
+      "selfApproved": "Owner self-approval",
+      "submittedHeadcount": "Submitted headcount",
+      "submittedPay": "Submitted pay",
+      "saveFirst": "Save your changes before submitting or closing this job.",
+      "publicLink": "View public job",
+      "notReady": "Complete these items before this job can be published.",
+      "checkCompliance": "Review this field for compliance.",
+      "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
+      "conflict": "This job changed. Review the latest job details before trying again.",
+      "failed": "The job could not be updated. Try again.",
+      "rejectTitle": "Reject this submission?",
+      "rejectHint": "Explain what needs to change. Your comment appears in the approval history.",
+      "comment": "Rejection comment",
+      "cancel": "Cancel",
+      "openingStatuses": {
+        "open": "Open",
+        "filled": "Filled",
+        "cancelled": "Cancelled"
+      },
+      "actions": {
+        "submit": "Submit for approval",
+        "withdraw": "Withdraw",
+        "approve": "Approve",
+        "reject": "Reject",
+        "unpublish": "Unpublish",
+        "close": "Close job",
+        "fill": "Fill opening",
+        "cancel": "Cancel opening",
+        "reopen": "Reopen opening"
+      }
+    },
+    "careers": {
+      "openRoles": "Open roles",
+      "back": "All open roles",
+      "requirements": "Requirements",
+      "loading": "Loading careers page",
+      "loadFailed": "The careers page could not be loaded.",
+      "notFoundTitle": "Page not found",
+      "notFoundDescription": "This careers page is unavailable."
+    },
     "empty": {
       "title": "No jobs yet",
       "description": "Jobs you open for hiring will be listed here."
@@ -536,6 +632,72 @@
         "salaryPeriodRequired": "Choose the period the salary is for.",
         "salaryWithoutAmounts": "Enter the amounts, or set the period back to none."
       }
+    },
+    "architect": {
+      "open": "Draft with AI",
+      "close": "Close",
+      "title": "Draft with AI",
+      "description": "Describe the role in your own words. The AI proposes a description, criteria, knockout questions, and a scorecard. Nothing changes on the job until you apply parts of it and save.",
+      "brief": {
+        "label": "Brief",
+        "hint": "What the role is for, up to {{max}} characters.",
+        "placeholder": "For example: a senior engineer to run our platform team's reliability work.",
+        "count": "{{current}} / {{max}}"
+      },
+      "generate": "Generate proposal",
+      "regenerate": "Generate again",
+      "generating": "Generating…",
+      "cancel": "Cancel",
+      "applyAll": "Apply all",
+      "applySelected_one": "Apply {{count}} part",
+      "applySelected_other": "Apply {{count}} parts",
+      "applied": "Parts of an AI draft are in the editor. Review them, then save the job to keep them.",
+      "current": "Current",
+      "proposed": "Proposed",
+      "empty": "Nothing yet.",
+      "generation": "Provider {{provider}}, model {{model}}",
+      "parts": {
+        "title": "Title",
+        "description": "Description",
+        "criteria": "Criteria",
+        "knockout": "Knockout questions",
+        "scorecard": "Scorecard"
+      },
+      "proposal": {
+        "title": "Proposal",
+        "notice": "This text was drafted by AI. Review it before you use it: you are responsible for what you publish."
+      },
+      "findings": {
+        "none": "The legal guardrail found nothing in this proposal.",
+        "warnings_one": "The legal guardrail found {{count}} point to review.",
+        "warnings_other": "The legal guardrail found {{count}} points to review.",
+        "blocking_one": "The legal guardrail found {{count}} point, and a blocking one stops this job from being submitted until it is fixed.",
+        "blocking_other": "The legal guardrail found {{count}} points, and a blocking one stops this job from being submitted until it is fixed.",
+        "severity": {
+          "block": "Blocking",
+          "warn": "Warning"
+        },
+        "general": "Findings outside the parts"
+      },
+      "errors": {
+        "notConfigured": "AI is not configured for your organization.",
+        "notConfiguredLink": "Open the AI provider settings",
+        "notConfiguredAsk": "Ask an administrator to configure an AI provider.",
+        "rateLimited": "Too many AI requests. Try again in a moment.",
+        "rateLimitedAfter_one": "Too many AI requests. Try again in {{count}} second.",
+        "rateLimitedAfter_other": "Too many AI requests. Try again in {{count}} seconds.",
+        "upstream": "The AI provider did not give a usable answer.",
+        "failed": "The proposal could not be generated.",
+        "retry": "Try again",
+        "budgetExhausted": "The AI usage budget for this period is used up. Try again later.",
+        "budgetExhaustedUntil": "The AI usage budget for this period is used up. It renews on {{moment}}."
+      },
+      "mustHave": "Must have",
+      "link": "Rates: {{name}}",
+      "noLink": "Rates no criterion",
+      "clearedLinks": "This apply clears the criterion link of: {{names}}.",
+      "unsavedContext": "Some job details have unsaved changes. The proposal uses the saved job. Save your changes before generating.",
+      "stale": "Some job details differ from those used to generate and check this proposal. Save the job if needed, then generate again before you apply."
     }
   },
   "candidates": {
@@ -1246,6 +1408,18 @@
       "backHome": "Go to Overview"
     },
     "fields": {
+      "job": {
+        "title_required": "Enter a job title.",
+        "description_required": "Enter a job description.",
+        "contract_type_required": "Choose a contract type.",
+        "criteria_required": "Add at least one criterion.",
+        "opening_required": "Add at least one open position."
+      },
+      "comment": {
+        "required": "Enter a reason for rejection.",
+        "too_long": "Use at most 1,000 characters.",
+        "control_characters": "Remove control characters from the comment."
+      },
       "invalid": "Check this field.",
       "email": {
         "invalid": "Enter a valid email address."

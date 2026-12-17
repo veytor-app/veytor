@@ -54,8 +54,13 @@ pub trait CandidateDataProvider: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>>;
 }
 
-pub const PROVIDERS: &[&dyn CandidateDataProvider] =
-    &[&Candidates, &Requests, &AiAudit, &PortalSignIn];
+pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
+    &Candidates,
+    &Requests,
+    &AiAudit,
+    &PortalSignIn,
+    &Applications,
+];
 
 /// Assembles the versioned document and records the completed request and audit entry in the
 /// same transaction. Locking the candidate first keeps the export ordered against erasure,
@@ -223,6 +228,59 @@ impl CandidateDataProvider for Candidates {
             .await?;
             Ok(Vec::new())
         })
+    }
+}
+
+struct Applications;
+
+impl CandidateDataProvider for Applications {
+    fn tables(&self) -> &'static [&'static str] {
+        &["applications", "stage_transitions"]
+    }
+
+    fn export<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        Box::pin(async move {
+            let rows = repo::candidate_data::application_history(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+            )
+            .await?;
+            let applications: Vec<_> = rows
+                .chunk_by(|left, right| left.id == right.id)
+                .map(|rows| {
+                    let history: Vec<_> = rows
+                        .iter()
+                        .filter_map(|row| {
+                            let at = row.moved_at_micros?;
+                            Some(json!({
+                                "from_stage": row.from_stage,
+                                "to_stage": row.to_stage,
+                                "moved_at": repo::from_micros(at).to_string(),
+                            }))
+                        })
+                        .collect();
+                    json!({ "job_title": rows[0].job_title, "stage_history": history })
+                })
+                .collect();
+            Ok(Map::from_iter([(
+                "applications".into(),
+                json!(applications),
+            )]))
+        })
+    }
+
+    fn erase<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _reference: &'a CandidateRef,
+    ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
+        // These rows contain no identifying fields and remain for funnel reporting.
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

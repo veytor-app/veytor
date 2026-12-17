@@ -28,7 +28,10 @@ use std::pin::Pin;
 use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
-pub use candidate::{CandidateCallError, CandidateCompletion, CandidateRequest};
+pub use candidate::{
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
+    NoFurtherCheck, RefusalReason,
+};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
     CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,

@@ -500,7 +500,8 @@ async fn mixed_credentials_get_401_after_the_origin_check() {
 
 #[tokio::test]
 async fn only_a_valid_key_skips_the_origin_check_on_a_key_route() {
-    // S8a2 rule 3: the item 9 (i)/(ii) cases run on `POST /v1/business-units` here.
+    // The item 9 (i)/(ii) cases run on `POST /v1/business-units` here; S8a3 runs them again on
+    // `POST /v1/invitations` in `invitation_issuance_refuses_the_credentials_the_origin_rules_refuse`.
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-origin").await;
     let (_, valid) = created(&app, &acme.owner_token, json!({ "role": "admin" })).await;
@@ -632,7 +633,7 @@ async fn only_a_valid_key_skips_the_origin_check_on_a_key_route() {
 }
 
 #[tokio::test]
-async fn team_operations_are_closed_to_every_key_until_s8a3() {
+async fn team_operations_refuse_keys_that_do_not_authenticate_and_mixed_credentials() {
     use ats_core::auth::permissions::BusinessUnitRole as Role;
 
     let mail = Arc::new(RecordingEmailSender::new());
@@ -672,7 +673,7 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
     expire_keys(&app);
 
     // (method, uri, body) of every §7.5 operation that needs `users.manage`, on member
-    // targets (S8a2 rule 4).
+    // targets (S8a2 rule 4; a valid key's own cases are in `team_keys.rs` since S8a3).
     let member_uri = member.to_string();
     let invitation_uri = format!("/v1/invitations/{invitation_id}");
     let unsafe_ops: Vec<(&str, String, Option<Value>)> = vec![
@@ -698,35 +699,6 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
         ("POST", format!("/v1/users/{member_uri}/deactivate"), None),
         ("POST", format!("/v1/users/{member_uri}/reactivate"), None),
     ];
-
-    // The valid admin key: `403 forbidden` with the correct `Origin` and with none.
-    for (method, uri, body) in &unsafe_ops {
-        for origin in [Some(ORIGIN), None] {
-            let response = key_send(
-                &app,
-                method,
-                uri,
-                Some(&bearer(&admin_key)),
-                None,
-                origin,
-                body.clone(),
-            )
-            .await;
-            assert_problem(&response, 403, "forbidden");
-            assert_no_set_cookie(&response);
-        }
-    }
-    let listed = key_send(
-        &app,
-        "GET",
-        "/v1/invitations",
-        Some(&bearer(&admin_key)),
-        None,
-        None,
-        None,
-    )
-    .await;
-    assert_problem(&listed, 403, "forbidden");
 
     // Each non-authenticating key of item 9 (i) and mixed credentials: `401` with the
     // correct `Origin`, `403 csrf-rejected` with a missing or foreign one (steps 2 then 3).
@@ -828,7 +800,7 @@ async fn team_operations_are_closed_to_every_key_until_s8a3() {
     );
     assert!(
         mail.sent().is_empty(),
-        "no email for a closed team operation"
+        "no email for a request that does not authenticate"
     );
     let me = common::me(&app.router, &member_token).await;
     assert_eq!(me.status, 200, "{}", me.text);
@@ -2445,4 +2417,98 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
         session_times(&app.pool, acme.id, session.session_id).await,
         times
     );
+}
+
+/// S8a3 item 9 (i)/(iii) and item 11 on `POST /v1/invitations` as written: nothing is stored,
+/// nothing is sent, and no use of the key is recorded.
+#[tokio::test]
+async fn invitation_issuance_refuses_the_credentials_the_origin_rules_refuse() {
+    let mail = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(mail.clone()).await;
+    let acme = org(&app, "acme-invite-origin").await;
+    let address = "origin@acme-invite-origin.example";
+    let (valid_id, valid) = created(&app, &acme.owner_token, json!({ "role": "admin" })).await;
+    let (expired_id, expired) = expiring(&app, &acme.owner_token).await;
+    let body = || json!({ "email": address, "org_role": "member", "memberships": [] });
+    let pending = |app: &AuthApp, token: String| {
+        let router = app.router.clone();
+        async move {
+            let listed = call(&router, "GET", "/v1/invitations", &token, None).await;
+            assert_eq!(listed.status, 200, "{}", listed.text);
+            listed.json()["invitations"].as_array().unwrap().len()
+        }
+    };
+
+    // An expired key, with a foreign, a missing, and the public `Origin`.
+    expire_keys(&app);
+    let owner_session = acme.owner_token.clone();
+    let expired_before = last_used(&app.pool, acme.id, &expired_id).await;
+    for (origin, status, slug) in [
+        (Some(FOREIGN_ORIGIN), 403, "csrf-rejected"),
+        (None, 403, "csrf-rejected"),
+        (Some(ORIGIN), 401, "unauthenticated"),
+    ] {
+        let response = key_send(
+            &app,
+            "POST",
+            "/v1/invitations",
+            Some(&bearer(&expired)),
+            None,
+            origin,
+            Some(body()),
+        )
+        .await;
+        assert_problem(&response, status, slug);
+        assert_no_set_cookie(&response);
+    }
+    assert_eq!(pending(&app, owner_session.clone()).await, 0);
+    assert!(mail.sent().is_empty(), "no email for a refused key");
+    assert_eq!(
+        last_used(&app.pool, acme.id, &expired_id).await,
+        expired_before
+    );
+
+    // A valid key beside another credential is not the accepted principal: a portal cookie
+    // with a foreign `Origin` is `403`, a session cookie with the public `Origin` is `401`.
+    let used_before = last_used(&app.pool, acme.id, &valid_id).await;
+    let portal = key_send(
+        &app,
+        "POST",
+        "/v1/invitations",
+        Some(&bearer(&valid)),
+        Some("__Host-talvoro_portal=anything".to_owned()),
+        Some(FOREIGN_ORIGIN),
+        Some(body()),
+    )
+    .await;
+    assert_problem(&portal, 403, "csrf-rejected");
+    let mixed = key_send(
+        &app,
+        "POST",
+        "/v1/invitations",
+        Some(&bearer(&valid)),
+        Some(session_cookie(&acme.owner_token)),
+        Some(ORIGIN),
+        Some(body()),
+    )
+    .await;
+    assert_problem(&mixed, 401, "unauthenticated");
+    assert_no_set_cookie(&mixed);
+    assert_eq!(pending(&app, owner_session).await, 0);
+    assert!(mail.sent().is_empty(), "no email for mixed credentials");
+    assert_eq!(last_used(&app.pool, acme.id, &valid_id).await, used_before);
+
+    // Control: the valid key alone, with no `Origin`, issues the invitation and records its use.
+    let sent = key_send(
+        &app,
+        "POST",
+        "/v1/invitations",
+        Some(&bearer(&valid)),
+        None,
+        None,
+        Some(body()),
+    )
+    .await;
+    assert_eq!(sent.status, 201, "{}", sent.text);
+    assert_eq!(mail.sent().len(), 1);
 }

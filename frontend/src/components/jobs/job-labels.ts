@@ -21,7 +21,9 @@ export type JobLabels = {
    */
   contractType: (pack: string, id: string, apiLabel?: string) => string;
   /** The job's pay with `Intl`, such as "R$ 8.000,00 – R$ 12.000,00 per month", or `null`. */
-  salary: (salary: Job["salary"]) => string | null;
+  salary: (
+    salary: Pick<NonNullable<Job["salary"]>, "currency" | "period" | "min_cents" | "max_cents"> | null | undefined,
+  ) => string | null;
 };
 
 export function useJobLabels(): JobLabels {

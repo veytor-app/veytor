@@ -62,7 +62,7 @@ started with another one for the reasons above.
 
 ## Upgrading an installation
 
-The migration `20261223000000_candidate_identity_keys.sql`:
+The migration `20261225000000_candidate_identity_keys.sql`:
 
 - deletes every portal link and session that is open when it runs (a session lives two hours at
   most), so candidates sign in again once;

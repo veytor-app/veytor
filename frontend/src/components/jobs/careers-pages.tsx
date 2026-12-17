@@ -1,0 +1,206 @@
+import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+
+import { ArrowLeft } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Button } from "@/components/ui/button";
+import { isApiError } from "@/lib/api-client";
+import {
+  careersCountriesQueryOptions,
+  careersQueryOptions,
+  type PublicJobSummary,
+  publicJobQueryOptions,
+} from "@/lib/jobs/careers";
+
+import { useJobLabels } from "./job-labels";
+import { JobLocation } from "./job-location";
+import { normalizeLineEndings, USER_CONTENT } from "./user-content";
+
+export function CareersList({ organizationSlug }: { organizationSlug: string }) {
+  const { t } = useTranslation();
+  const query = useQuery(careersQueryOptions(organizationSlug));
+
+  if (!query.isSuccess || query.isFetching) {
+    return <CareersStatus query={query} />;
+  }
+  const { organization, items } = query.data;
+  return (
+    <div className="grid gap-6" data-testid="careers-list">
+      <div className="space-y-1">
+        <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
+          {organization.name}
+        </p>
+        <h1 className="text-3xl font-semibold sm:text-4xl">{t("jobs.careers.openRoles")}</h1>
+      </div>
+      <ul className="bg-card divide-y rounded-md border">
+        {items.map((job) => (
+          <li key={job.id} className="grid gap-2 px-4 py-4 sm:px-5" data-testid={`careers-job-${job.id}`}>
+            <h2 className="text-lg font-semibold">
+              <Link
+                to="/careers/$organizationSlug/jobs/$jobId"
+                params={{ organizationSlug, jobId: job.id }}
+                className="text-foreground break-words hover:underline focus-visible:outline-2"
+                data-testid={`careers-job-link-${job.id}`}
+                lang={job.language}
+                {...USER_CONTENT}
+              >
+                {job.title}
+              </Link>
+            </h2>
+            <JobMetadata job={job} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function CareersJob({ organizationSlug, jobId }: { organizationSlug: string; jobId: string }) {
+  const { t } = useTranslation();
+  const query = useQuery(publicJobQueryOptions(organizationSlug, jobId));
+  if (!query.isSuccess || query.isFetching) {
+    return <CareersStatus query={query} />;
+  }
+  const job = query.data;
+
+  return (
+    <div className="grid gap-6" data-testid="careers-job">
+      <Button asChild size="sm" variant="ghost" className="-ms-2 w-fit">
+        <Link to="/careers/$organizationSlug" params={{ organizationSlug }} data-testid="careers-back">
+          <ArrowLeft aria-hidden="true" size={16} strokeWidth={1.75} />
+          {t("jobs.careers.back")}
+        </Link>
+      </Button>
+      <div className="grid gap-3 border-b pb-6">
+        <h1 lang={job.language} className="text-3xl font-semibold break-words sm:text-4xl" {...USER_CONTENT}>
+          {job.title}
+        </h1>
+        <JobMetadata job={job} />
+      </div>
+      <section aria-labelledby="careers-description-title" className="grid max-w-prose gap-3">
+        <h2 id="careers-description-title" className="text-xl font-semibold">
+          {t("jobs.editor.sections.description")}
+        </h2>
+        <div className="space-y-4 break-words" data-testid="careers-description" lang={job.language} {...USER_CONTENT}>
+          {descriptionBlocks(job.description).map((block) =>
+            block.kind === "list" ? (
+              <ul key={block.line} className="list-disc space-y-1 ps-6">
+                {block.lines.map(({ line, text }) => (
+                  <li key={line}>{text}</li>
+                ))}
+              </ul>
+            ) : (
+              <p key={block.line} className="whitespace-pre-line">
+                {block.lines.map(({ text }) => text).join("\n")}
+              </p>
+            ),
+          )}
+        </div>
+      </section>
+      {job.requirements.length > 0 ? (
+        <section aria-labelledby="careers-requirements-title" className="grid max-w-prose gap-3">
+          <h2 id="careers-requirements-title" className="text-xl font-semibold">
+            {t("jobs.careers.requirements")}
+          </h2>
+          <ul className="list-disc space-y-2 ps-6">
+            {job.requirements.map((requirement, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: The public API returns a read-only ordered list without IDs.
+              <li key={`${index}:${requirement.name}`} className="break-words">
+                <strong lang={job.language} {...USER_CONTENT}>
+                  {requirement.name}
+                </strong>
+                {requirement.must_have ? (
+                  <span className="text-muted-foreground ms-2 text-xs">{t("jobs.editor.criteria.mustHave")}</span>
+                ) : null}
+                {requirement.description ? (
+                  <p lang={job.language} className="whitespace-pre-line" {...USER_CONTENT}>
+                    {requirement.description}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function JobMetadata({ job }: { job: PublicJobSummary }) {
+  const labels = useJobLabels();
+  const salary = labels.salary(job.salary);
+  const countries = useQuery(careersCountriesQueryOptions());
+  const pack = countries.data?.find(({ code }) => code === job.location.country_code)?.pack_id;
+  return (
+    <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+      <span className="break-words" {...USER_CONTENT}>
+        {job.business_unit.display_name}
+      </span>
+      <JobLocation location={job.location} testId={`careers-location-${job.id}`} />
+      <span>{labels.workplaceType(job.workplace_type)}</span>
+      {job.contract_type && !countries.isPending ? (
+        <span data-testid="careers-contract-type">
+          {labels.contractType(pack ?? "", job.contract_type.id, job.contract_type.label)}
+        </span>
+      ) : null}
+      {salary ? (
+        <span className="text-foreground font-mono tabular-nums" data-testid="careers-job-pay">
+          {salary}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function CareersStatus({ query }: { query: UseQueryResult }) {
+  const { t } = useTranslation();
+  if (query.isFetching || query.isPending) {
+    return <QueryLoading testId="careers-loading" label={t("jobs.careers.loading")} />;
+  }
+  if (isApiError(query.error) && query.error.status === 404) {
+    return (
+      <div className="bg-card grid gap-2 rounded-md border p-5 sm:p-6">
+        <h1 className="text-2xl font-semibold" data-testid="careers-not-found">
+          {t("jobs.careers.notFoundTitle")}
+        </h1>
+        <p className="text-muted-foreground">{t("jobs.careers.notFoundDescription")}</p>
+      </div>
+    );
+  }
+  return (
+    <QueryError
+      error={query.error}
+      testId="careers-error"
+      message={t("jobs.careers.loadFailed")}
+      retryLabel={t("jobs.retry")}
+      onRetry={() => void query.refetch()}
+    />
+  );
+}
+
+type DescriptionBlock = {
+  kind: "paragraph" | "list";
+  line: number;
+  lines: { line: number; text: string }[];
+};
+
+/** Blank lines end a paragraph or list; "- " starts a list item. React renders each line as text. */
+function descriptionBlocks(description: string): DescriptionBlock[] {
+  const blocks: DescriptionBlock[] = [];
+  let current: DescriptionBlock | undefined;
+  for (const [line, text] of normalizeLineEndings(description).split("\n").entries()) {
+    if (text.trim() === "") {
+      current = undefined;
+      continue;
+    }
+    const kind = text.startsWith("- ") ? "list" : "paragraph";
+    if (current?.kind !== kind) {
+      current = { kind, line, lines: [] };
+      blocks.push(current);
+    }
+    current.lines.push({ line, text: kind === "list" ? text.slice(2) : text });
+  }
+  return blocks;
+}

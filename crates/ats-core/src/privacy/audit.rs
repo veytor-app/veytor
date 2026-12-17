@@ -13,10 +13,12 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::country_packs::Purpose;
+use crate::extensions::compliance::Pack;
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobId,
-    OrganizationId, PortalLinkId, PortalSessionId, UserId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
+    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
 };
+use crate::jobs::JobStatus;
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,6 +50,7 @@ pub enum AuditAction {
     PortalLinkSent,
     PortalSignedIn,
     ExportGenerated,
+    ComplianceExportGenerated,
     PrivacyRequestCreated,
     PrivacyRequestResolved,
     ErasureScheduled,
@@ -61,10 +64,30 @@ pub enum AuditAction {
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
+    /// A job was submitted for approval (job requisitions spec §7.4).
+    JobSubmitted,
+    /// A submission was withdrawn before it was decided.
+    JobWithdrawn,
+    /// A submission was approved and the job opened.
+    JobApproved,
+    /// A submission was rejected; the comment is never recorded here.
+    JobRejected,
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed.
+    JobClosed,
+    /// An opening was filled.
+    JobOpeningFilled,
+    /// An opening was cancelled.
+    JobOpeningCancelled,
+    /// A filled opening was reopened.
+    JobOpeningReopened,
+    /// The last open opening was filled and the job became filled.
+    JobFilled,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 38] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -81,6 +104,7 @@ impl AuditAction {
         Self::PortalLinkSent,
         Self::PortalSignedIn,
         Self::ExportGenerated,
+        Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestResolved,
         Self::ErasureScheduled,
@@ -92,6 +116,16 @@ impl AuditAction {
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
         Self::JobAiDraftGenerated,
+        Self::JobSubmitted,
+        Self::JobWithdrawn,
+        Self::JobApproved,
+        Self::JobRejected,
+        Self::JobUnpublished,
+        Self::JobClosed,
+        Self::JobOpeningFilled,
+        Self::JobOpeningCancelled,
+        Self::JobOpeningReopened,
+        Self::JobFilled,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -113,6 +147,7 @@ impl AuditAction {
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportGenerated => "export.generated",
+            Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestResolved => "privacy_request.resolved",
             Self::ErasureScheduled => "erasure.scheduled",
@@ -124,6 +159,16 @@ impl AuditAction {
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
+            Self::JobSubmitted => "job.submitted",
+            Self::JobWithdrawn => "job.withdrawn",
+            Self::JobApproved => "job.approved",
+            Self::JobRejected => "job.rejected",
+            Self::JobUnpublished => "job.unpublished",
+            Self::JobClosed => "job.closed",
+            Self::JobOpeningFilled => "job.opening_filled",
+            Self::JobOpeningCancelled => "job.opening_cancelled",
+            Self::JobOpeningReopened => "job.opening_reopened",
+            Self::JobFilled => "job.filled",
         }
     }
 
@@ -379,6 +424,53 @@ pub enum AuditEvent {
         outcome: &'static str,
         finding_rule_ids: Vec<String>,
     },
+    /// A job was submitted for approval (job requisitions spec §7.4): the approval's ID, the
+    /// headcount, the rule set version, and the `warn` rule IDs the approver sees.
+    JobSubmitted {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+    },
+    /// A pending submission was withdrawn.
+    JobWithdrawn {
+        approval_id: JobApprovalId,
+    },
+    /// A submission was approved. `self_approved` is true when an owner approved their own
+    /// submission (Q1).
+    JobApproved {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+        self_approved: bool,
+    },
+    /// A submission was rejected. The comment is staff free text and never appears.
+    JobRejected {
+        approval_id: JobApprovalId,
+    },
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed from `previous_status`, which cancelled
+    /// `cancelled_openings` open openings.
+    JobClosed {
+        previous_status: JobStatus,
+        cancelled_openings: u32,
+    },
+    /// An opening was filled.
+    JobOpeningFilled {
+        opening_id: JobOpeningId,
+    },
+    /// An opening was cancelled.
+    JobOpeningCancelled {
+        opening_id: JobOpeningId,
+    },
+    /// A filled opening was reopened.
+    JobOpeningReopened {
+        opening_id: JobOpeningId,
+    },
+    /// The job's last open opening was filled, so the job is `filled`.
+    JobFilled,
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -471,6 +563,12 @@ pub enum AuditEvent {
     ExportGenerated {
         request_id: Uuid,
     },
+    /// A generated compliance pack, identified by its kind and requested time window.
+    ComplianceExportGenerated {
+        pack: Pack,
+        from: Timestamp,
+        to: Timestamp,
+    },
     PrivacyRequestCreated {
         request_id: Uuid,
     },
@@ -508,6 +606,16 @@ impl AuditEvent {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
+            Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
+            Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
+            Self::JobApproved { .. } => AuditAction::JobApproved,
+            Self::JobRejected { .. } => AuditAction::JobRejected,
+            Self::JobUnpublished => AuditAction::JobUnpublished,
+            Self::JobClosed { .. } => AuditAction::JobClosed,
+            Self::JobOpeningFilled { .. } => AuditAction::JobOpeningFilled,
+            Self::JobOpeningCancelled { .. } => AuditAction::JobOpeningCancelled,
+            Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
+            Self::JobFilled => AuditAction::JobFilled,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -526,6 +634,7 @@ impl AuditEvent {
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } => AuditAction::PrivacyRequestCreated,
             Self::PrivacyRequestResolved { .. } => AuditAction::PrivacyRequestResolved,
             Self::ErasureScheduled { .. } => AuditAction::ErasureScheduled,
@@ -555,6 +664,44 @@ impl AuditEvent {
                 "outcome": outcome,
                 "finding_rule_ids": finding_rule_ids,
             }),
+            Self::JobUnpublished | Self::JobFilled => json!({}),
+            Self::JobSubmitted {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+            }),
+            Self::JobWithdrawn { approval_id } | Self::JobRejected { approval_id } => {
+                json!({ "approval_id": approval_id })
+            }
+            Self::JobApproved {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+                self_approved,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+                "self_approved": self_approved,
+            }),
+            Self::JobClosed {
+                previous_status,
+                cancelled_openings,
+            } => json!({
+                "previous_status": previous_status.as_str(),
+                "cancelled_openings": cancelled_openings,
+            }),
+            Self::JobOpeningFilled { opening_id }
+            | Self::JobOpeningCancelled { opening_id }
+            | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
             }
@@ -634,6 +781,11 @@ impl AuditEvent {
                 "first_broken_entry_id": first_broken_entry_id,
             }),
             Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ComplianceExportGenerated { pack, from, to } => json!({
+                "pack": pack.as_str(),
+                "from": from.to_string(),
+                "to": to.to_string(),
+            }),
             Self::PrivacyRequestCreated { request_id } => json!({ "request_id": request_id }),
             Self::PrivacyRequestResolved { request_id } => json!({ "request_id": request_id }),
             Self::ConsentExpired {
@@ -810,6 +962,7 @@ mod tests {
         fn details_hold_ids_and_closed_values_only(
             version in 1u32..1000,
             purpose in prop::sample::select(Purpose::ALL.to_vec()),
+            pack in prop::sample::select(Pack::ALL.to_vec()),
         ) {
             let events = [
                 AuditEvent::CandidateCreated,
@@ -834,12 +987,18 @@ mod tests {
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ComplianceExportGenerated {
+                    pack,
+                    from: Timestamp::UNIX_EPOCH,
+                    to: Timestamp::from_second(i64::from(version)).unwrap(),
+                },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
+                    || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
                     || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call"].contains(&text)
             };

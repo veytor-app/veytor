@@ -13,7 +13,7 @@ use sqlx::migrate::Migrator;
 use sqlx::{PgPool, Row};
 
 /// The migration of this slice.
-const MIGRATION: i64 = 20261223000000;
+const MIGRATION: i64 = 20261225000000;
 
 async fn connect(test_db: &TestDatabase) -> PgPool {
     db::connect(&test_db.settings()).await.expect("connect")

@@ -103,6 +103,7 @@ exit 0
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -161,6 +162,7 @@ exit 0
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -416,6 +418,18 @@ exit 0
 <         "recruiter"
 <       ],
 <       "id": "jobs.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "hiring_manager"
+<       ],
+<       "id": "jobs.approve",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -1571,6 +1585,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -2038,6 +2053,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
@@ -2102,6 +2118,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
@@ -2532,4 +2549,328 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "privacy_contact_email": null,
 <   "retention_days": null,
 <   "tax_id": null
+< }
+
+## 69. create a job draft
+
+> POST /v1/business-units/<id-9>/jobs
+> cookie: session
+> {
+>   "contract_type": "full_time",
+>   "description": "Build and run the services.",
+>   "location_subdivision_code": "US-TX",
+>   "requirements_json": {
+>     "criteria": [
+>       {
+>         "description": "Production services.",
+>         "must_have": true,
+>         "name": "Rust",
+>         "weight": 100
+>       }
+>     ]
+>   },
+>   "title": "Platform Engineer"
+> }
+< 201 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-43>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-44>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-45>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 70. read the job draft
+
+> GET /v1/business-units/<id-9>/jobs/<id-43>
+> cookie: session
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-43>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-44>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-45>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 71. submit the job for approval
+
+> POST /v1/business-units/<id-9>/jobs/<id-43>/submit
+> cookie: session
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-43>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-44>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": {
+<     "id": "<id-46>",
+<     "submitted_at": "<timestamp>",
+<     "submitted_by": {
+<       "id": "<id-7>",
+<       "kind": "user"
+<     }
+<   },
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-45>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "pending_approval",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 72. the owner approves the job
+
+> POST /v1/business-units/<id-9>/jobs/<id-43>/approve
+> cookie: session
+> {
+>   "approval_id": "<id-46>"
+> }
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-43>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": "<timestamp>",
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-44>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-45>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "open",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 73. the owner asks for the fcra pack
+
+> POST /v1/compliance-exports
+> cookie: session
+> {
+>   "from": "<timestamp>",
+>   "pack": "fcra",
+>   "to": "<timestamp>"
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "pack.unknown",
+<       "message": "The pack must be `dpo` or `eu_ai_act`.",
+<       "pointer": "/pack"
+<     }
+<   ],
+<   "instance": "/v1/compliance-exports",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-47>",
+<   "type": "urn:talvoro:problem:validation-failed"
 < }

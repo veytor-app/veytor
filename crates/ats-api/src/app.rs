@@ -41,6 +41,9 @@ use crate::error::{self, ApiError};
 use crate::health::ReadinessConfig;
 use crate::request_id::{self, RequestId};
 
+/// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
+pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// API settings, parsed once at startup.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
@@ -69,6 +72,10 @@ pub struct ApiConfig {
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
     pub email: Option<EmailSettings>,
+    /// `VEYTOR_EMAIL_SEND_DEADLINE_SECS`, default 30 s: the longest the whole send of one
+    /// invitation email may take, retries included, before the request answers `502`
+    /// (ADR 0007 §2 step 2).
+    pub email_send_deadline: std::time::Duration,
     /// Object storage (`STORAGE_BACKEND`, `STORAGE_*`, `S3_*`, `AWS_*`). `None` when
     /// `STORAGE_BACKEND` is unset: no file can be stored or downloaded, and `/readyz` has no
     /// `storage` check. Parsed at startup so an unknown backend or a missing value stops the
@@ -193,6 +200,19 @@ impl ApiConfig {
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
             email: EmailSettings::from_lookup(&lookup)?,
+            email_send_deadline: {
+                let secs: u64 = parse_var(
+                    &lookup,
+                    "VEYTOR_EMAIL_SEND_DEADLINE_SECS",
+                    DEFAULT_EMAIL_SEND_DEADLINE.as_secs(),
+                )?;
+                if secs == 0 {
+                    return Err(ConfigError::Invalid {
+                        name: "VEYTOR_EMAIL_SEND_DEADLINE_SECS",
+                    });
+                }
+                std::time::Duration::from_secs(secs)
+            },
             storage: StorageSettings::from_lookup(&lookup)?,
             auth: AuthConfig::from_lookup(&lookup)?,
             allow_rls_bypass: match lookup_var(&lookup, "DATABASE_ALLOW_RLS_BYPASS").as_deref() {
@@ -246,6 +266,7 @@ impl Default for LayerConfig {
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    pub(crate) compliance_export_admission: Arc<Semaphore>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -277,6 +298,9 @@ pub struct AppState {
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
     pub digest_keys: DigestKeys,
+    /// `VEYTOR_EMAIL_SEND_DEADLINE_SECS`: the end-to-end deadline of one invitation email's send
+    /// (ADR 0007 §2 step 2).
+    pub email_send_deadline: std::time::Duration,
     /// The LLM gateway (ADR 0005 §5): built once at startup from the configuration, the pool,
     /// and this state's clock, with one adapter per real provider kind and the fake provider
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
@@ -295,6 +319,7 @@ impl std::fmt::Debug for AppState {
             .field("secrets", &self.secrets)
             .field("llm_gateway", &self.llm_gateway.is_some())
             .field("lock_timeout", &self.lock_timeout)
+            .field("email_send_deadline", &self.email_send_deadline)
             .finish_non_exhaustive()
     }
 }
@@ -310,6 +335,10 @@ impl AppState {
             portal_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).max(1),
             )),
+            // Keep export transactions and temporary downloads bounded per API process.
+            compliance_export_admission: Arc::new(Semaphore::new(
+                (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
+            )),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
@@ -323,6 +352,7 @@ impl AppState {
             deliver_notice: None,
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
+            email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
         }
     }
@@ -347,6 +377,11 @@ impl AppState {
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
         self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_email_send_deadline(mut self, deadline: std::time::Duration) -> Self {
+        self.email_send_deadline = deadline;
         self
     }
 
@@ -498,7 +533,8 @@ pub fn build_llm_gateway(
         Arc::new(resolver),
         Arc::new(PgUsageStore::new(pool.clone())),
         clock,
-    );
+    )
+    .with_authorization_pool(pool.clone());
     for kind in [
         ProviderKind::OpenAiCompatible,
         ProviderKind::Anthropic,
@@ -642,7 +678,8 @@ impl PreparedApi {
         };
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
-            .with_lock_timeout(config.database.lock_timeout);
+            .with_lock_timeout(config.database.lock_timeout)
+            .with_email_send_deadline(config.email_send_deadline);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.storage = storage;
         state.email = email;

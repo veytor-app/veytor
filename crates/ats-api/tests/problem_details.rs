@@ -60,6 +60,12 @@ async fn variant(Path(name): Path<String>) -> Result<(), ApiError> {
         "job-state-conflict" => ApiError::JobStateConflict {
             status: ats_core::jobs::JobStatus::Open,
         },
+        "job-not-ready" => ApiError::JobNotReady(vec![FieldError::with_code(
+            "/contract_type",
+            "job.contract_type_required",
+            "The job needs a contract type.",
+        )]),
+        "self-approval-not-allowed" => ApiError::SelfApprovalNotAllowed,
         "rate-limited" => ApiError::RateLimited {
             retry_after: Duration::from_secs(30),
         },
@@ -113,6 +119,12 @@ async fn every_api_error_variant_has_its_documented_type_title_and_status() {
         ("erasure-scheduled", "Erasure Scheduled", 409),
         ("recent-sign-in-required", "Recent Sign-In Required", 403),
         ("job-state-conflict", "Job State Conflict", 409),
+        ("job-not-ready", "Job Not Ready", 422),
+        (
+            "self-approval-not-allowed",
+            "Self Approval Not Allowed",
+            403,
+        ),
         ("rate-limited", "Rate Limited", 429),
         ("budget-exhausted", "Budget Exhausted", 429),
         ("not-ready", "Not Ready", 503),

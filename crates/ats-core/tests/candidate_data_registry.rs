@@ -40,6 +40,155 @@ async fn every_table_with_candidate_data_is_claimed_by_one_provider() {
 }
 
 #[tokio::test]
+async fn applications_export_includes_only_the_candidates_stage_history_and_survives_erasure() {
+    use ats_core::ids::UserId;
+    use ats_core::privacy::audit::Actor;
+    use ats_core::privacy::registry::{self, CandidateRef};
+    use ats_core::privacy::requests::RequestedBy;
+    use ats_core::testing::{self, pipeline::insert_application};
+    use serde_json::json;
+
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "application-export").await;
+    let (other_org, other_org_unit) =
+        testing::create_organization(&pool, "other-application-export").await;
+    let other_unit = testing::create_business_unit(&pool, org, "Other unit").await;
+    let actor = UserId::new();
+    let at = "2026-01-01T09:00:00Z".parse().unwrap();
+
+    let mut applications = Vec::new();
+    for (organization, business_unit, email) in [
+        (org, unit, "candidate@example.test"),
+        (org, unit, "other-candidate@example.test"),
+        (org, other_unit, "other-unit@example.test"),
+        (other_org, other_org_unit, "other-organization@example.test"),
+    ] {
+        let candidate = testing::insert_candidate(
+            &pool,
+            organization,
+            business_unit,
+            actor,
+            "Example Candidate",
+            email,
+            at,
+        )
+        .await;
+        applications.push(
+            insert_application(&pool, organization, business_unit, candidate, actor, at).await,
+        );
+    }
+    let application = &applications[0];
+    let reference = CandidateRef {
+        business_unit_id: unit,
+        candidate_id: application.candidate_id,
+        at,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE pipeline_stages SET name = 'Onsite interview', archived_at = now()
+                 WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(application.interview_stage_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO stage_transitions
+            (id, organization_id, business_unit_id, job_id, application_id,
+             from_stage_id, to_stage_id, moved_by, moved_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6,
+                 jsonb_build_object('kind', 'user', 'id', $7::uuid),
+                 TIMESTAMPTZ '2026-01-02 15:30:00+00')",
+    )
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(application.job_id)
+    .bind(application.application_id)
+    .bind(application.applied_stage_id)
+    .bind(application.interview_stage_id)
+    .bind(actor.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let exported = registry::export(
+        &mut tx,
+        &reference,
+        RequestedBy::Candidate,
+        Actor::System,
+        None,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        exported["applications"],
+        json!([{
+            "job_title": "Example job",
+            "stage_history": [
+                { "from_stage": null, "to_stage": "Applied", "moved_at": "2026-01-01T09:00:00Z" },
+                { "from_stage": "Applied", "to_stage": "Onsite interview", "moved_at": "2026-01-02T15:30:00Z" }
+            ]
+        }])
+    );
+
+    let provider = PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"applications"))
+        .unwrap();
+    assert!(provider.tables().contains(&"stage_transitions"));
+    for (organization, candidate_ref) in [
+        (other_org, reference),
+        (
+            org,
+            CandidateRef {
+                business_unit_id: other_unit,
+                ..reference
+            },
+        ),
+    ] {
+        let mut tx = testing::tenant_tx(&pool, organization).await;
+        let section = provider.export(&mut tx, &candidate_ref).await.unwrap();
+        assert_eq!(section["applications"], json!([]));
+    }
+
+    let before_applications = testing::snapshot(&pool, "applications").await;
+    let before_transitions = testing::snapshot(&pool, "stage_transitions").await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    ats_core::repo::candidates::get_for_update(&mut tx, unit, reference.candidate_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        provider
+            .erase(&mut tx, &reference)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        testing::snapshot(&pool, "applications").await,
+        before_applications
+    );
+    assert_eq!(
+        testing::snapshot(&pool, "stage_transitions").await,
+        before_transitions
+    );
+}
+
+#[tokio::test]
 async fn providers_clear_personal_data_and_keep_the_counted_records() {
     use std::sync::Arc;
 

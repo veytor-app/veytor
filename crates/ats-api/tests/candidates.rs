@@ -776,6 +776,82 @@ async fn commit_during(
     }
 }
 
+/// A write that waited for a number lock must see the phone's release, even when the
+/// database's default snapshot would still show the previous holder (ADR 0010 §5).
+#[tokio::test]
+async fn phone_writes_see_a_release_with_a_repeatable_read_default() {
+    let org = Org::with_app(AuthApp::with_repeatable_read(None).await).await;
+    let default: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+        .fetch_one(&org.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "repeatable read");
+
+    let target = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Target", "email": "target@example.com" }),
+        )
+        .await;
+    for (patch, phone) in [(false, "+14155550123"), (true, "+14155550124")] {
+        let holder_email = format!("holder-{patch}@example.com");
+        let holder = org
+            .created(
+                org.us_unit,
+                json!({ "full_name": "Holder", "email": holder_email, "phone": phone }),
+            )
+            .await;
+        let holder_id = CandidateId::from_uuid(holder["id"].as_str().unwrap().parse().unwrap());
+        let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+        let current = repo::candidates::get_for_update(&mut held, org.us_unit, holder_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut updated = current.fields().unwrap();
+        updated.phone = None;
+        repo::number_locks::lock(&mut held, &testing::digest_keys(), [phone])
+            .await
+            .unwrap();
+        repo::candidates::update(
+            &mut held,
+            org.us_unit,
+            holder_id,
+            &updated,
+            common::start_time(),
+            current.retention_until,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (response, waited) = commit_during(&org.app.pool, held, async {
+            if patch {
+                org.call(
+                    &org.owner,
+                    "PATCH",
+                    &uri(org.us_unit, &target),
+                    Some(json!({ "phone": phone })),
+                )
+                .await
+            } else {
+                org.create(
+                    org.us_unit,
+                    json!({ "full_name": "New holder", "phone": phone, "email": "new@example.com" }),
+                )
+                .await
+            }
+        })
+        .await;
+        assert!(waited, "the phone write must wait for the number lock");
+        assert_eq!(
+            response.status,
+            if patch { 200 } else { 201 },
+            "{}",
+            response.text
+        );
+        assert_eq!(response.json()["phone"], phone);
+    }
+}
+
 /// An open transaction that has done what the unit `PATCH` does when the unit's country
 /// becomes `country`: the organization locked, the unit row updated, its candidates' retention
 /// recomputed.

@@ -49,6 +49,18 @@ export function otherAccountFor(projectName: string): BootstrapAccount {
   };
 }
 
+/** The owner of the organization whose provider settings the credentials scenarios change. */
+export function llmCredentialsAccountFor(projectName: string): BootstrapAccount {
+  const account = accountFor(projectName);
+  const slug = `${account.organizationSlug}-llm-settings`;
+  return {
+    ...account,
+    organizationSlug: slug,
+    organizationName: `Stark Talent ${projectName}`,
+    email: `owner@${slug}.example.com`,
+  };
+}
+
 /**
  * The owner of an organization for the Enterprise Edition scenarios of a project
  * (`e2e-pt-br-dark-ee`), served by the Enterprise API (`editions.ts`). It lives in the same test

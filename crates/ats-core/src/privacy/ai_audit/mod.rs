@@ -512,7 +512,7 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),

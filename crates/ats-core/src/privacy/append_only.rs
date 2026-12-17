@@ -11,8 +11,12 @@ use sqlx::PgPool;
 use crate::db::DbError;
 
 /// The append-only tables, sorted. A schema test checks that each has both triggers, enabled.
-pub const APPEND_ONLY_TABLES: [&str; 3] =
-    ["ai_scoring_audit_logs", "audit_logs", "privacy_consents"];
+pub const APPEND_ONLY_TABLES: [&str; 4] = [
+    "ai_scoring_audit_logs",
+    "audit_logs",
+    "privacy_consents",
+    "stage_transitions",
+];
 
 /// The SQLSTATE the append-only trigger raises: `object_not_in_prerequisite_state`.
 pub const APPEND_ONLY_SQLSTATE: &str = "55000";

@@ -22,6 +22,7 @@ use ats_core::auth::OrgRole;
 use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::{NoticeLocale, Purpose};
 use ats_core::db;
+use ats_core::ids::UserId;
 use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId, PortalLinkId};
 use ats_core::privacy::append_only::{APPEND_ONLY_SQLSTATE, APPEND_ONLY_TABLES, changeable_tables};
 use ats_core::privacy::audit::{Actor, AuditEvent, AuditFilter, NewAuditEntry, Subject};
@@ -143,12 +144,14 @@ async fn append_only_tables_refuse_update_delete_and_truncate_with_55000() {
         .await
         .expect("an AI audit row");
 
+    testing::pipeline::insert_application(&pool, w.a, w.a1, w.in_a1, UserId::new(), now()).await;
+
     for table in APPEND_ONLY_TABLES {
         let before = testing::snapshot(&pool, table).await;
         assert_eq!(before.len(), 1, "{table}");
         for statement in [
             format!(
-                "UPDATE {table} SET occurred_at = occurred_at WHERE organization_id = $1 AND $2::uuid IS NOT NULL"
+                "UPDATE {table} SET id = id WHERE organization_id = $1 AND $2::uuid IS NOT NULL"
             ),
             format!("DELETE FROM {table} WHERE organization_id = $1 AND $2::uuid IS NOT NULL"),
         ] {

@@ -263,6 +263,9 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
     let org = org(&app, "exports").await;
     let id = candidate(&app, &org, "BR", "exports@example.com").await;
     let another = candidate(&app, &org, "US", "other-candidate@example.com").await;
+    let applied_at = app.clock.now();
+    testing::pipeline::insert_application(&app.pool, org.id, org.unit, id, org.owner, applied_at)
+        .await;
     let cookie = portal_session(&app, &org, id).await;
     let entry = score(&app, &org, id).await;
     app.clock.advance(Duration::from_secs(1));
@@ -329,6 +332,15 @@ async fn both_exports_include_every_section_and_record_a_completed_request() {
         assert_eq!(exported["controller"]["organization_name"], "exports Inc.");
         assert_eq!(exported["candidate"]["id"], id.to_string());
         assert_eq!(exported["candidate"]["email"], "exports@example.com");
+        assert_eq!(
+            exported["applications"],
+            json!([{
+                "job_title": "Example job",
+                "stage_history": [
+                    { "from_stage": null, "to_stage": "Applied", "moved_at": applied_at.to_string() }
+                ]
+            }])
+        );
         assert_eq!(exported["consents"].as_array().unwrap().len(), 2);
         assert_eq!(exported["consents"][0]["action"], "granted");
         assert_eq!(exported["consents"][1]["action"], "withdrawn");

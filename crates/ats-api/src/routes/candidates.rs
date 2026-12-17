@@ -50,6 +50,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::masking::PersonMasker;
 use crate::routes::patch::present;
 use crate::routes::portal::ConsentSummary;
+use crate::routes::team::database_error;
 
 /// The default and the largest page of the list.
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -821,6 +822,7 @@ fn body(
         (status = 404, description = "Not Found: no such unit in the caller's organization, or it is archived and the caller lacks `business_units.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_candidate(
@@ -849,7 +851,8 @@ pub async fn create_candidate(
         },
     )?;
     let now = state.clock.now();
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let write_error = |error| database_error(error, state.lock_timeout);
     // The unit's country as of this transaction, not the scope's earlier read. Holding the unit
     // row `FOR SHARE` orders this insert against a change of the unit's country: that change
     // either committed first, so this reads the new country, or waits for this insert, so its
@@ -857,7 +860,8 @@ pub async fn create_candidate(
     // candidate-first lock order (spec §4) still holds.
     let (unit_country, unit_days) =
         repo::business_units::retention_for_share(&mut tx, scope.business_unit.id)
-            .await?
+            .await
+            .map_err(write_error)?
             .ok_or(ApiError::NotFound)?;
     let retention_until = retention_until(&unit_country, unit_days, &valid, now)?;
     // The number lock is the last lock of the transaction (ADR 0010 section 5).
@@ -866,7 +870,8 @@ pub async fn create_candidate(
         &state.digest_keys,
         valid.phone.iter().map(String::as_str),
     )
-    .await?;
+    .await
+    .map_err(write_error)?;
     let holders =
         repo::candidates::conflicts(&mut tx, scope.business_unit.id, None, (&valid).into()).await?;
     if !holders.is_empty() {
@@ -891,7 +896,7 @@ pub async fn create_candidate(
             drop(tx);
             return Err(backstop_conflict(&scope, &state, None, &valid).await);
         }
-        Err(WriteError::Database(err)) => return Err(err.into()),
+        Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
     audit(
         &mut tx,
@@ -1198,6 +1203,7 @@ pub async fn record_privacy_notice(
         (status = 409, description = "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed, with the codes of `createCandidate`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock wait timed out. No changes were saved; retry after the time in Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_candidate(
@@ -1209,10 +1215,12 @@ pub async fn update_candidate(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let write_error = |error| database_error(error, state.lock_timeout);
     // The candidate's row is locked first (spec §4, lock order).
     let current = repo::candidates::get_for_update(&mut tx, unit, id)
-        .await?
+        .await
+        .map_err(write_error)?
         .ok_or(ApiError::NotFound)?;
     scope
         .ctx
@@ -1280,7 +1288,8 @@ pub async fn update_candidate(
             .chain(valid.phone.iter())
             .map(String::as_str),
     )
-    .await?;
+    .await
+    .map_err(write_error)?;
     let holders = repo::candidates::conflicts(&mut tx, unit, Some(id), (&valid).into()).await?;
     if !holders.is_empty() {
         drop(tx);
@@ -1295,7 +1304,7 @@ pub async fn update_candidate(
                 drop(tx);
                 return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
             }
-            Err(WriteError::Database(err)) => return Err(err.into()),
+            Err(WriteError::Database(error)) => return Err(write_error(error)),
         };
     audit(
         &mut tx,

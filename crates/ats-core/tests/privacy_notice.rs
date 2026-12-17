@@ -841,7 +841,7 @@ async fn the_upgrade_backfill_leaves_the_notice_owed_until_an_api_write_binds_a_
         migrations: Cow::Owned(
             db::MIGRATOR
                 .iter()
-                .filter(|migration| migration.version < 20261223000000)
+                .filter(|migration| migration.version < 20261225000000)
                 .cloned()
                 .collect(),
         ),

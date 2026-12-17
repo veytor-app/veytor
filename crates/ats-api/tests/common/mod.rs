@@ -228,7 +228,7 @@ impl AuthApp {
         Self::build_on(TestDatabase::create().await, trusted_proxies, email).await
     }
 
-    /// An app on a database whose transactions default to repeatable read.
+    /// An app whose test role defaults to repeatable read only in its own database.
     pub async fn with_repeatable_read(email: Option<Arc<dyn EmailSender>>) -> Self {
         use sqlx::Connection;
         let test_db = TestDatabase::create().await;
@@ -237,7 +237,7 @@ impl AuthApp {
             .expect("connect to the test database");
         let name = test_db.name();
         sqlx::query(&format!(
-            r#"ALTER DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
+            r#"ALTER ROLE CURRENT_USER IN DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
         ))
         .execute(&mut connection)
         .await

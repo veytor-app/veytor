@@ -26,8 +26,9 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    countries, erasure, files, invitations, jobs, llm_credentials, organization, password_reset,
-    portal, privacy_requests, roles, users,
+    compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
+    llm_credentials, organization, password_reset, portal, privacy_requests, public_jobs, roles,
+    users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -41,7 +42,7 @@ use crate::routes::{
                        (`application/problem+json`).",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
-    components(schemas(ProblemDetails)),
+    components(schemas(ProblemDetails, job_workflow::WithdrawRequest)),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
         (name = "meta", description = "The API's own description."),
@@ -51,6 +52,7 @@ use crate::routes::{
         (name = "organization", description = "The caller's organization."),
         (name = "business-units", description = "Business units: subsidiaries, country offices, and external clients."),
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
+        (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
@@ -106,6 +108,18 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
+        .routes(routes!(public_jobs::list_public_jobs))
+        .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(job_workflow::submit_job))
+        .routes(routes!(job_workflow::withdraw_job))
+        .routes(routes!(job_workflow::approve_job))
+        .routes(routes!(job_workflow::reject_job))
+        .routes(routes!(job_workflow::unpublish_job))
+        .routes(routes!(job_workflow::close_job))
+        .routes(routes!(job_workflow::list_job_approvals))
+        .routes(routes!(job_workflow::fill_job_opening))
+        .routes(routes!(job_workflow::cancel_job_opening))
+        .routes(routes!(job_workflow::reopen_job_opening))
         .routes(routes!(roles::get_roles))
         .routes(routes!(
             invitations::list_invitations,
@@ -131,6 +145,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(audit_logs::list_audit_logs))
         .routes(routes!(ai_audit_logs::list_ai_audit_logs))
         .routes(routes!(ai_audit_logs::verify_ai_audit_logs))
+        .routes(routes!(compliance_exports::create_compliance_export))
         .routes(routes!(privacy_requests::create_portal_request))
         .routes(routes!(privacy_requests::get_portal_request))
         .routes(routes!(privacy_requests::list_unit_requests))
@@ -152,9 +167,15 @@ pub fn routes() -> Router<AppState> {
     documented_routes().split_for_parts().0
 }
 
-/// The OpenAPI document of [`routes`].
+/// The OpenAPI metadata registered with [`routes`].
+pub fn served_document() -> utoipa::openapi::OpenApi {
+    documented_routes().split_for_parts().1
+}
+
+/// The OpenAPI document of [`routes`] and explicitly marked preview contracts.
 pub fn document() -> utoipa::openapi::OpenApi {
-    let (_, mut document) = documented_routes().split_for_parts();
+    let mut document = served_document();
+    document.merge(crate::pipeline_contract::document());
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,
@@ -172,7 +193,24 @@ pub fn document() -> utoipa::openapi::OpenApi {
             add_internal_error(operation);
         }
     }
+    state_membership_cap(&mut document);
     document
+}
+
+/// `PUT /v1/users/{user_id}/memberships` takes a bare array, which has no field to annotate:
+/// state its cap (the one `CreateInvitation.memberships` states) on the request body schema.
+fn state_membership_cap(document: &mut utoipa::openapi::OpenApi) {
+    let body = document
+        .paths
+        .paths
+        .get_mut("/v1/users/{user_id}/memberships")
+        .and_then(|item| item.put.as_mut())
+        .and_then(|operation| operation.request_body.as_mut())
+        .and_then(|body| body.content.get_mut("application/json"))
+        .and_then(|content| content.schema.as_mut());
+    if let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Array(array))) = body {
+        array.max_items = Some(crate::routes::team::MAX_MEMBERSHIPS);
+    }
 }
 
 /// Any handler can fail unexpectedly (a panic becomes a `500`), so every operation lists the

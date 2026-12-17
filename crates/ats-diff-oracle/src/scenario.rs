@@ -1126,6 +1126,79 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(made_unit.status, 201, "{}", made_unit.body);
 
+    let jobs = format!("/v1/business-units/{engineering}/jobs");
+    let created = run
+        .call(
+            "create a job draft",
+            owner,
+            Method::POST,
+            &jobs,
+            Request::json(json!({
+                "title": "Platform Engineer",
+                "description": "Build and run the services.",
+                "contract_type": "full_time",
+                "location_subdivision_code": "US-TX",
+                "requirements_json": { "criteria": [
+                    { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true },
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let job = format!("{jobs}/{}", id(&created.body["id"]));
+    let read = run
+        .call(
+            "read the job draft",
+            owner,
+            Method::GET,
+            &job,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.body["status"], "draft");
+
+    let submitted = run
+        .call(
+            "submit the job for approval",
+            owner,
+            Method::POST,
+            &format!("{job}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    assert_eq!(submitted.body["status"], "pending_approval");
+
+    let approved = run
+        .call(
+            "the owner approves the job",
+            owner,
+            Method::POST,
+            &format!("{job}/approve"),
+            Request::json(json!({ "approval_id": submitted.body["pending_approval"]["id"] })),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    assert_eq!(approved.body["status"], "open");
+
+    // Compliance export packs (ATS-002 S10): `fcra` is no pack in either edition. The two packs
+    // themselves differ by design: the Community build answers `403 enterprise-feature`.
+    let fcra = run
+        .call(
+            "the owner asks for the fcra pack",
+            owner,
+            Method::POST,
+            "/v1/compliance-exports",
+            Request::json(json!({
+                "pack": "fcra",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        )
+        .await;
+    assert_eq!(fcra.status, 422, "{}", fcra.body);
+
     // Stops the server.
     run.server = None;
     run.out

@@ -89,8 +89,28 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                 ["application/problem+json"],
                 "{method} {path} {status}"
             );
+            let schema = &content["application/problem+json"]["schema"]["$ref"];
+            let problem_details = match (operation["operationId"].as_str(), status.as_str()) {
+                (Some("createPipelineApplication"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/PipelineIntakeConflict");
+                    let conflict = &doc["components"]["schemas"]["PipelineIntakeConflict"];
+                    let application_id = &conflict["allOf"][1]["properties"]["application_id"];
+                    assert_eq!(application_id["type"], "string");
+                    assert_eq!(application_id["format"], "uuid");
+                    &conflict["allOf"][0]["$ref"]
+                }
+                (Some("movePipelineApplication"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/PipelineMoveConflict");
+                    &doc["components"]["schemas"]["PipelineMoveConflict"]["allOf"][0]["$ref"]
+                }
+                (Some("movePipelineApplications"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
+                    &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
+                }
+                _ => schema,
+            };
             assert_eq!(
-                content["application/problem+json"]["schema"]["$ref"], PROBLEM_DETAILS_REF,
+                problem_details, PROBLEM_DETAILS_REF,
                 "{method} {path} {status}"
             );
         }
@@ -194,14 +214,14 @@ fn the_committed_document_is_up_to_date() {
 }
 
 #[tokio::test]
-async fn every_documented_operation_is_served() {
+async fn runtime_routes_match_documented_operation_availability() {
     let router = app::router(
         common::state(common::unreachable_pool()),
         LayerConfig::default(),
     );
     let doc = document();
 
-    for (path, method, _) in operations(&doc) {
+    for (path, method, operation) in operations(&doc) {
         let uri = concrete_path(&path);
         let method = Method::from_bytes(method.to_uppercase().as_bytes()).expect("method");
         let request = Request::builder()
@@ -212,6 +232,13 @@ async fn every_documented_operation_is_served() {
 
         let response = common::send(&router, request).await;
 
+        if operation["x-contract-only"] == true {
+            assert_eq!(
+                response.status, 404,
+                "{method} {path} is a preview operation"
+            );
+            continue;
+        }
         assert_ne!(
             response.status, 404,
             "{method} {path} is documented but not served"
@@ -230,6 +257,7 @@ fn concrete_path(template: &str) -> String {
         .split('/')
         .map(|segment| match segment {
             "{country_code}" => "US",
+            "{job_id}" => "00000000-0000-4000-8000-000000000001",
             _ if segment.starts_with('{') && segment.ends_with('}') => "x",
             _ => segment,
         })
@@ -342,4 +370,126 @@ fn password_change_documents_403_for_an_api_key_and_for_csrf() {
         content["application/problem+json"]["schema"]["$ref"],
         PROBLEM_DETAILS_REF
     );
+}
+
+/// S8a3 item 9: the §7.5 operations state that only a user session issues or manages an
+/// `owner` or `admin` invitation or changes or ends an owner or an admin, and that an API key
+/// acts on `member` users and invitations only; resend, revoke, deactivate, and reactivate list
+/// a `403` with the Problem Details body; the membership lists state their cap.
+#[test]
+fn team_operations_document_what_an_api_key_may_do() {
+    let doc = document();
+    let operations = [
+        ("/v1/invitations", "post"),
+        ("/v1/invitations/{invitation_id}/resend", "post"),
+        ("/v1/invitations/{invitation_id}", "delete"),
+        ("/v1/users/{user_id}", "patch"),
+        ("/v1/users/{user_id}/memberships", "put"),
+        ("/v1/users/{user_id}/deactivate", "post"),
+        ("/v1/users/{user_id}/reactivate", "post"),
+    ];
+    for (path, method) in operations {
+        let operation = &doc["paths"][path][method];
+        let description = operation["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{method} {path}: {operation}"));
+        assert!(
+            description.contains("Only a user session issues or manages an `owner` or `admin`"),
+            "{method} {path}: {description}"
+        );
+        assert!(
+            description.contains("an API key acts on `member` users and `member` invitations only"),
+            "{method} {path}: {description}"
+        );
+        let forbidden = &operation["responses"]["403"];
+        assert_eq!(
+            forbidden["content"]["application/problem+json"]["schema"]["$ref"], PROBLEM_DETAILS_REF,
+            "{method} {path}"
+        );
+        let text = forbidden["description"].as_str().unwrap();
+        assert!(text.contains("users.manage"), "{method} {path}: {text}");
+        assert_eq!(
+            operation["responses"]["503"]["content"]["application/problem+json"]["schema"]["$ref"],
+            PROBLEM_DETAILS_REF,
+            "{method} {path}: a lock timeout is a documented 503"
+        );
+    }
+    assert_eq!(
+        doc["components"]["schemas"]["CreateInvitation"]["properties"]["memberships"]["maxItems"],
+        100
+    );
+    assert_eq!(
+        doc["paths"]["/v1/users/{user_id}/memberships"]["put"]["requestBody"]["content"]["application/json"]
+            ["schema"]["maxItems"],
+        100,
+        "the replacement body states the same cap"
+    );
+}
+
+#[test]
+fn pipeline_contract_exposes_typed_operations_without_activating_them() {
+    let doc = document();
+    let unit = "/v1/business-units/{business_unit_id}";
+    let contract = [
+        ("/jobs/{job_id}/stages", "get", "200", "PipelineStages"),
+        ("/jobs/{job_id}/stages", "post", "201", "PipelineStage"),
+        (
+            "/jobs/{job_id}/stages/{stage_id}",
+            "patch",
+            "200",
+            "PipelineStage",
+        ),
+        (
+            "/jobs/{job_id}/stages/{stage_id}/archive",
+            "post",
+            "200",
+            "PipelineStage",
+        ),
+        ("/jobs/{job_id}/pipeline", "get", "200", "PipelineBoard"),
+        (
+            "/jobs/{job_id}/applications",
+            "get",
+            "200",
+            "PipelineApplicationPage",
+        ),
+        (
+            "/jobs/{job_id}/applications",
+            "post",
+            "201",
+            "PipelineApplication",
+        ),
+        (
+            "/applications/{application_id}",
+            "get",
+            "200",
+            "PipelineApplication",
+        ),
+        (
+            "/candidates/{candidate_id}/applications",
+            "get",
+            "200",
+            "CandidateApplications",
+        ),
+        (
+            "/applications/{application_id}/move-stage",
+            "post",
+            "200",
+            "PipelineApplication",
+        ),
+        (
+            "/jobs/{job_id}/applications/move-stage",
+            "post",
+            "200",
+            "BulkStageMove",
+        ),
+    ];
+    for (path, verb, status, response) in contract {
+        let operation = &doc["paths"][format!("{unit}{path}")][verb];
+        assert_eq!(operation["x-contract-only"], true, "{verb} {path}");
+        assert_eq!(
+            operation["responses"][status]["content"]["application/json"]["schema"]["$ref"],
+            format!("#/components/schemas/{response}"),
+            "{verb} {path}"
+        );
+    }
 }

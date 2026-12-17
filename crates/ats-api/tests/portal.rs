@@ -1141,7 +1141,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 18] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -1158,11 +1158,16 @@ const PUBLIC: [(&str, &str); 16] = [
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-/// AC 6, over every operation of the OpenAPI document.
+/// AC 6, over every operation registered on the router.
 #[tokio::test]
 async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let app = AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await;
@@ -1183,7 +1188,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let portal = portal.cookie_value().to_owned();
     let staff = acme.owner_token.clone();
 
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut checked = 0;
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
