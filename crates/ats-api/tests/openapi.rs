@@ -431,7 +431,7 @@ fn team_operations_document_what_an_api_key_may_do() {
 }
 
 #[test]
-fn pipeline_contract_exposes_typed_operations_without_activating_them() {
+fn pipeline_contract_exposes_the_typed_live_operations() {
     let doc = document();
     let unit = "/v1/business-units/{business_unit_id}";
     let contract = [
@@ -489,7 +489,7 @@ fn pipeline_contract_exposes_typed_operations_without_activating_them() {
     ];
     for (path, verb, status, response) in contract {
         let operation = &doc["paths"][format!("{unit}{path}")][verb];
-        assert_eq!(operation["x-contract-only"], true, "{verb} {path}");
+        assert!(operation.get("x-contract-only").is_none(), "{verb} {path}");
         assert_eq!(
             operation["responses"][status]["content"]["application/json"]["schema"]["$ref"],
             format!("#/components/schemas/{response}"),

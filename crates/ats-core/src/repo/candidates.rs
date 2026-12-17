@@ -164,6 +164,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+const GET_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE"
+);
+
 const LIST: &str = concat!(
     "SELECT ",
     columns!(),
@@ -263,6 +272,15 @@ pub async fn get_for_update(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Reads the row under a shared lock until the transaction ends.
+pub async fn get_for_share(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: CandidateId,
+) -> Result<Option<Candidate>, DbError> {
+    fetch_one(tx, GET_FOR_SHARE, unit, id).await
 }
 
 async fn fetch_one(

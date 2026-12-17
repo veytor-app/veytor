@@ -9089,7 +9089,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}": {
       "get": {
-        "description": "Pipeline contract preview. Requires applications.read.",
+        "description": "Read an application and its history. Requires applications.read.",
         "operationId": "getPipelineApplication",
         "parameters": [
           {
@@ -9165,13 +9165,12 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
       "post": {
-        "description": "Pipeline contract preview. Requires applications.manage.",
+        "description": "Move one application. Requires applications.manage.",
         "operationId": "movePipelineApplication",
         "parameters": [
           {
@@ -9264,6 +9263,16 @@
             },
             "description": "stage-conflict with current_stage_id, or pipeline-conflict."
           },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -9297,8 +9306,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/archive": {
@@ -9809,7 +9817,7 @@
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications": {
       "get": {
-        "description": "Pipeline contract preview. Requires applications.read.",
+        "description": "Read a candidate's applications. Requires applications.read.",
         "operationId": "listCandidateApplications",
         "parameters": [
           {
@@ -9885,8 +9893,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -11231,7 +11238,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications": {
       "get": {
-        "description": "Pipeline contract preview. Requires applications.read.",
+        "description": "Read a stage's next page. Requires applications.read.",
         "operationId": "listPipelineApplications",
         "parameters": [
           {
@@ -11338,7 +11345,7 @@
                 }
               }
             },
-            "description": "Malformed cursor."
+            "description": "Malformed cursor or query."
           },
           "401": {
             "content": {
@@ -11393,11 +11400,10 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Pipeline contract preview. Requires applications.manage.",
+        "description": "Create a staff application. Requires applications.manage.",
         "operationId": "createPipelineApplication",
         "parameters": [
           {
@@ -11533,13 +11539,12 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
       "post": {
-        "description": "Pipeline contract preview. Requires applications.manage.",
+        "description": "Move applications in one transaction. Requires applications.manage.",
         "operationId": "movePipelineApplications",
         "parameters": [
           {
@@ -11632,6 +11637,16 @@
             },
             "description": "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict."
           },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -11665,8 +11680,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
@@ -12536,7 +12550,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline": {
       "get": {
-        "description": "Pipeline contract preview. Requires applications.read.",
+        "description": "Read the live board. Requires applications.read.",
         "operationId": "getPipelineBoard",
         "parameters": [
           {
@@ -12617,6 +12631,16 @@
             },
             "description": "Success."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -12680,8 +12704,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
@@ -12800,7 +12823,7 @@
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
       "get": {
-        "description": "Pipeline contract preview. Requires jobs.read.",
+        "description": "List a job's pipeline stages in board order. Requires jobs.read.",
         "operationId": "listPipelineStages",
         "parameters": [
           {
@@ -12840,7 +12863,17 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The pipeline stages."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
           },
           "401": {
             "content": {
@@ -12870,7 +12903,7 @@
                 }
               }
             },
-            "description": "The resource is outside the caller's scope or does not exist."
+            "description": "The job is outside the caller's scope or does not exist."
           },
           "500": {
             "content": {
@@ -12885,11 +12918,10 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       },
       "post": {
-        "description": "Pipeline contract preview. Requires jobs.manage.",
+        "description": "Create a pipeline stage. Requires jobs.manage.",
         "operationId": "createPipelineStage",
         "parameters": [
           {
@@ -13015,13 +13047,12 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}": {
       "patch": {
-        "description": "Pipeline contract preview. Requires jobs.manage.",
+        "description": "Update a pipeline stage. Requires jobs.manage.",
         "operationId": "updatePipelineStage",
         "parameters": [
           {
@@ -13156,13 +13187,12 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive": {
       "post": {
-        "description": "Pipeline contract preview. Requires jobs.manage.",
+        "description": "Archive an empty pipeline stage. Requires jobs.manage.",
         "operationId": "archivePipelineStage",
         "parameters": [
           {
@@ -13267,8 +13297,7 @@
         },
         "tags": [
           "pipeline"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
@@ -17128,7 +17157,7 @@
       "name": "llm-credentials"
     },
     {
-      "description": "Pipeline contract preview.",
+      "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
     },
     {

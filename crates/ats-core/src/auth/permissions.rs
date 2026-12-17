@@ -55,6 +55,8 @@ pub enum UnitPermission {
     /// Approves or rejects a job's submission (job requisitions spec §7.2). Users only, never
     /// an API key: a person always opens the gate.
     JobsApprove,
+    ApplicationsRead,
+    ApplicationsManage,
     CandidatesRead,
     CandidatesManage,
     CandidatesPiiRead,
@@ -107,11 +109,13 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
         Self::JobsApprove,
+        Self::ApplicationsRead,
+        Self::ApplicationsManage,
         Self::CandidatesRead,
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
@@ -124,6 +128,8 @@ impl UnitPermission {
             Self::JobsRead => "jobs.read",
             Self::JobsManage => "jobs.manage",
             Self::JobsApprove => "jobs.approve",
+            Self::ApplicationsRead => "applications.read",
+            Self::ApplicationsManage => "applications.manage",
             Self::CandidatesRead => "candidates.read",
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
@@ -279,7 +285,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 19] = [
+pub const MATRIX: [MatrixRow; 21] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -313,6 +319,14 @@ pub const MATRIX: [MatrixRow; 19] = [
     ),
     unit(UnitPermission::JobsManage, &[Recruiter]),
     unit(UnitPermission::JobsApprove, &[HiringManager]),
+    unit(
+        UnitPermission::ApplicationsRead,
+        &[Recruiter, HiringManager, ClientReviewer],
+    ),
+    unit(
+        UnitPermission::ApplicationsManage,
+        &[Recruiter, HiringManager],
+    ),
     unit(
         UnitPermission::CandidatesRead,
         &[Recruiter, HiringManager, ClientReviewer],

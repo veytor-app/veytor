@@ -73,6 +73,14 @@ typed_ids! {
     JobOpeningId;
     /// One submission of a job for approval, and its decision.
     JobApprovalId;
+    /// A pipeline stage of one job.
+    PipelineStageId;
+    /// A candidate's application to one job.
+    ApplicationId;
+    /// One immutable transition in an application's stage history.
+    #[derive(sqlx::Type)]
+    #[sqlx(transparent)]
+    StageTransitionId;
     /// One immutable block-document revision of a business unit's career site.
     CareerSiteRevisionId;
 }
