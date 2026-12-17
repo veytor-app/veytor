@@ -15,12 +15,22 @@ use crate::tenancy::TenantTx;
 
 use super::ScorecardError;
 
+#[derive(serde::Serialize)]
 pub struct Template {
     pub id: ScorecardTemplateId,
     pub stage_id: PipelineStageId,
     pub attributes: Vec<ScorecardAttribute>,
+    #[serde(serialize_with = "serialize_timestamp")]
     pub created_at: Timestamp,
+    #[serde(serialize_with = "serialize_timestamp")]
     pub updated_at: Timestamp,
+}
+
+fn serialize_timestamp<S: serde::Serializer>(
+    value: &Timestamp,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
 }
 
 #[derive(sqlx::FromRow)]
@@ -79,6 +89,28 @@ pub async fn get(
         .fetch_optional(tx.conn())
         .await?
         .map(Template::from))
+}
+
+pub(super) async fn for_job(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+) -> Result<Vec<Template>, DbError> {
+    const SQL: &str = "
+        SELECT id, stage_id, attributes,
+            (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+            (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
+        FROM scorecard_templates
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3";
+    Ok(sqlx::query_as::<_, TemplateRow>(&tenant_sql(SQL))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .fetch_all(tx.conn())
+        .await?
+        .into_iter()
+        .map(Template::from)
+        .collect())
 }
 
 /// Edit the template under the job and stage locks, in a guarded transaction.
