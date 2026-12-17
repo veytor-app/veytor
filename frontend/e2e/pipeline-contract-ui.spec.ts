@@ -255,6 +255,70 @@ scenario("preserves the server placement when the refresh after a stale bulk mov
   }
 });
 
+scenario("keeps affected cards and counts together when an unrelated column refresh fails", async ({ page }) => {
+  const fetch = pipelineFixture(2);
+  const failColumn = latch();
+  let peerApplication: string;
+  let partialRefresh = false;
+  try {
+    await openFixture(page, async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith(`/applications/${ids.application}/move-stage`)) {
+        const moved = await fetch(request);
+        const peerMove = await fetch(
+          new Request(url.href.replace(ids.application, peerApplication), {
+            method: "POST",
+            body: JSON.stringify({ from_stage_id: ids.applied, to_stage_id: ids.screening }),
+          }),
+        );
+        expect(peerMove.status).toBe(200);
+        partialRefresh = true;
+        return moved;
+      }
+      if (partialRefresh && url.searchParams.get("stage_id") === ids.interview) {
+        await failColumn.wait;
+        return new Response(null, { status: 422 });
+      }
+      return fetch(request);
+    });
+    const peerCard = page.getByTestId(/^pipeline-card-/).filter({ hasText: "Candidate 2" });
+    const peerTestId = await peerCard.getAttribute("data-testid");
+    if (!peerTestId) throw new Error("The peer application is missing.");
+    peerApplication = peerTestId.replace("pipeline-card-", "");
+    const boardRead = page.waitForResponse((response) => partialRefresh && response.url().includes("/pipeline?"));
+    const screeningRead = page.waitForResponse(
+      (response) => partialRefresh && response.url().includes(`stage_id=${ids.screening}`),
+    );
+    const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
+    const count = page.getByTestId(`pipeline-count-${ids.screening}`);
+    const cards = screening.getByTestId(/^pipeline-card-/);
+    await page.getByTestId(`pipeline-move-${ids.application}`).click();
+    await page.getByTestId(`pipeline-move-${ids.application}-${ids.screening}`).click();
+    const [fresh, freshScreening] = await Promise.all([boardRead, screeningRead]);
+    const boardData: components["schemas"]["PipelineBoard"] = await fresh.json();
+    const columnData: components["schemas"]["PipelineApplicationPage"] = await freshScreening.json();
+    expect(boardData.stages.find(({ stage }) => stage.id === ids.screening)?.application_count).toBe(2);
+    expect(columnData.items).toHaveLength(2);
+    await expect(count).toHaveText("1");
+    await expect(cards).toHaveCount(1);
+    failColumn.release();
+
+    const retry = page.getByTestId("pipeline-refresh-retry");
+    await expect(retry).toBeVisible();
+    await expect(count).toHaveText("1");
+    await expect(cards).toHaveCount(1);
+    await expect(screening.getByText("Example Candidate")).toBeVisible();
+    partialRefresh = false;
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await expect(count).toHaveText("2");
+    await expect(cards).toHaveCount(2);
+    await expect(screening.getByText("Candidate 2")).toBeVisible();
+  } finally {
+    failColumn.release();
+  }
+});
+
 scenario("keeps a pending move when an older board read completes", async ({ page }) => {
   const read = latch();
   const write = latch();

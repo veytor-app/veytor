@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import {
@@ -36,12 +37,34 @@ type StageCreate = { name: string; after: string | null; requestKey: string };
 type StageWrite = StageCreate | { id: string; update: StageUpdate } | { archive: string };
 const FIRST = "first";
 
-export function StageSettingsPage({ job }: { job: string }) {
-  const { unit } = useActiveBusinessUnit();
-  return unit ? <UnitStageSettings key={`${unit.id}:${job}`} unit={unit.id} job={job} /> : null;
+function readStageCreate(key: string): StageCreate | undefined {
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (!stored) return undefined;
+    const value: Partial<StageCreate> | null = JSON.parse(stored);
+    if (
+      value &&
+      typeof value.name === "string" &&
+      (typeof value.after === "string" || value.after === null) &&
+      typeof value.requestKey === "string"
+    ) {
+      return { name: value.name, after: value.after, requestKey: value.requestKey };
+    }
+  } catch {
+    // A new create still has to persist its request before the POST.
+  }
 }
 
-function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
+export function StageSettingsPage({ job }: { job: string }) {
+  const { unit } = useActiveBusinessUnit();
+  const me = useMe();
+  const actor = me?.user?.id ?? me?.api_key?.id;
+  if (!unit || !me || !actor) return null;
+  const createKey = `veytor.pipeline.stage-create.${me.organization.id}.${actor}.${unit.id}.${job}`;
+  return <UnitStageSettings key={createKey} unit={unit.id} job={job} createKey={createKey} />;
+}
+
+function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string; createKey: string }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -50,6 +73,11 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
   const [reloading, setReloading] = useState(false);
   const [reloadFailed, setReloadFailed] = useState(false);
   const stages = useQuery(stagesQuery(unit, job));
+  function clearCreate(write: StageCreate) {
+    if (readStageCreate(createKey)?.requestKey === write.requestKey) sessionStorage.removeItem(createKey);
+    setCreateAttempt(undefined);
+  }
+
   const mutation = useMutation({
     mutationFn: async (write: StageWrite) => {
       if ("archive" in write) await archiveStage(unit, job, write.archive);
@@ -57,25 +85,23 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
       else await createStage(unit, job, write.name, write.after, write.requestKey);
     },
     onMutate: (write) => {
-      if ("requestKey" in write) setCreateAttempt(write);
+      if ("requestKey" in write) {
+        // Save before sending so a reload or navigation cannot turn a retry into a new create.
+        sessionStorage.setItem(createKey, JSON.stringify(write));
+        setCreateAttempt(write);
+      }
       return bindToIdentity();
     },
     onSuccess: async (_data, write, identity) => {
-      await identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
       identity(() => {
-        if ("requestKey" in write) setCreateAttempt(undefined);
-        setEditor(null);
+        if ("requestKey" in write) clearCreate(write);
       });
+      await identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
+      identity(() => setEditor(null));
     },
     onError: (error, write, identity) => {
-      if (
-        "requestKey" in write &&
-        isApiError(error) &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408
-      ) {
-        identity?.(() => setCreateAttempt(undefined));
+      if ("requestKey" in write && isApiError(error) && (error.status === 409 || error.status === 422)) {
+        identity?.(() => clearCreate(write));
       }
     },
   });
@@ -104,6 +130,7 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
   }
 
   function open(next: Editor) {
+    if (next.mode === "add") setCreateAttempt(readStageCreate(createKey));
     mutation.reset();
     setReloadFailed(false);
     setEditor(next);

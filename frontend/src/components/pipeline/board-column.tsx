@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { cardName, stageName } from "./labels";
 
 export type CardPlacement = { card: Card; stage: string; enteredAt: string };
+export type ColumnSnapshot = { pages: Pick<Column, "items" | "next_cursor">[]; count: number };
 const CARD_HEIGHT = 88;
 
 export function BoardColumn({
@@ -30,7 +31,7 @@ export function BoardColumn({
   column,
   stages,
   placements,
-  count,
+  snapshot,
   setHeading,
   selected,
   canMove,
@@ -44,7 +45,7 @@ export function BoardColumn({
   column: Column;
   stages: Stage[];
   placements: ReadonlyMap<string, CardPlacement>;
-  count: number;
+  snapshot: ColumnSnapshot | undefined;
   setHeading: (node: HTMLHeadingElement | null) => void;
   selected: ReadonlyMap<string, Card>;
   canMove: boolean;
@@ -62,7 +63,7 @@ export function BoardColumn({
   const { setNodeRef, isOver } = useDroppable({ id: stage, disabled: !canMove || busy });
   const query = useInfiniteQuery(columnQuery(unit, job, column));
   const cards = new Map<string, Card>();
-  for (const page of query.data.pages) {
+  for (const page of snapshot?.pages ?? query.data.pages) {
     for (const card of page.items) {
       if (!placements.has(card.id)) cards.set(card.id, card);
     }
@@ -89,7 +90,9 @@ export function BoardColumn({
     },
   });
 
-  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  const { fetchNextPage, isFetching } = query;
+  const hasNextPage = !snapshot && query.hasNextPage;
+  const isFetchNextPageError = !snapshot && query.isFetchNextPageError;
   useEffect(() => {
     const root = scrollRef.current;
     const sentinel = sentinelRef.current;
@@ -166,7 +169,7 @@ export function BoardColumn({
           {stageName(t, column.stage)}
         </h2>
         <span data-testid={`pipeline-count-${stage}`} className="text-muted-foreground font-mono text-xs tabular-nums">
-          {new Intl.NumberFormat(i18n.language).format(count)}
+          {new Intl.NumberFormat(i18n.language).format(Math.max(0, snapshot?.count ?? column.application_count))}
         </span>
       </div>
       <div
@@ -206,7 +209,7 @@ export function BoardColumn({
           })}
           <div ref={sentinelRef} className="pointer-events-none absolute inset-x-0 bottom-0 h-px" aria-hidden />
         </div>
-        {query.isFetchingNextPage && (
+        {!snapshot && query.isFetchingNextPage && (
           <p role="status" className="text-muted-foreground px-3 text-sm">
             {t("pipeline.loading")}
           </p>

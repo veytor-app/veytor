@@ -174,6 +174,11 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await page.getByTestId("pipeline-stage-save").click();
     await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.stageCreateUncertain"));
     await page.unroute(dropFirstCreateResponse);
+    await page.reload();
+    await page.getByTestId("pipeline-stage-add").click();
+    await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.stageCreateUncertain"));
+    await expect(page.getByTestId("pipeline-stage-name")).toHaveValue("Technical test");
+    await expect(page.getByTestId("pipeline-stage-after")).toContainText(app.t("pipeline.stages.screening"));
     const replay = page.waitForResponse(
       (response) => response.url() === stagesUrl && response.request().method() === "POST",
     );
@@ -182,6 +187,9 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     const stages = page.getByRole("listitem").filter({ has: page.getByTestId(/^pipeline-stage-rename-/) });
     const added = stages.filter({ hasText: "Technical test" });
     await expect(added).toHaveCount(1);
+    const audit = await owner.readJobAudit(job.id, "pipeline.stage_created");
+    expect(audit.items).toHaveLength(1);
+    expect(audit.next_cursor).toBeNull();
     await added.getByTestId(/^pipeline-stage-rename-/).click();
     await page.getByTestId("pipeline-stage-name").fill("Technical exercise");
     await page.getByTestId("pipeline-stage-save").click();

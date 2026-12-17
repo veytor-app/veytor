@@ -32,11 +32,19 @@ import {
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
-import { boardQuery, type Card, columnQuery, type Move, moveApplications, pipelineKey } from "@/lib/pipeline/api";
+import {
+  boardQuery,
+  type Card,
+  type Column,
+  columnQuery,
+  type Move,
+  moveApplications,
+  pipelineKey,
+} from "@/lib/pipeline/api";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
-import { BoardColumn, type CardPlacement } from "./board-column";
+import { BoardColumn, type CardPlacement, type ColumnSnapshot } from "./board-column";
 import { AddCandidateDialog } from "./intake";
 import { cardName, pipelineError, stageName } from "./labels";
 
@@ -44,18 +52,30 @@ type BoardProps = { job: string; applicationId: string | undefined; showApplicat
 const EMPTY_PLACEMENTS: ReadonlyMap<string, CardPlacement> = new Map();
 const KEYBOARD_DROP_CODES = ["Space", "Enter"];
 type BoardMove = Move & { keyboardCard?: Card };
-type Projection = { counts: Map<string, number>; cards: Map<string, CardPlacement> };
+type Projection = { columns: Map<string, ColumnSnapshot>; cards: Map<string, CardPlacement> };
 
-function projectMove(counts: ReadonlyMap<string, number>, cards: Map<string, CardPlacement>): Projection {
-  const adjusted = new Map<string, number>();
+function projectMove(before: ReadonlyMap<string, ColumnSnapshot>, cards: Map<string, CardPlacement>): Projection {
+  const columns = new Map<string, ColumnSnapshot>();
   function adjust(stage: string, delta: number) {
-    adjusted.set(stage, (adjusted.get(stage) ?? counts.get(stage) ?? 0) + delta);
+    const column = columns.get(stage) ?? before.get(stage);
+    if (column) columns.set(stage, { ...column, count: column.count + delta });
   }
   for (const { card, stage } of cards.values()) {
     adjust(card.stage_id, -1);
     adjust(stage, 1);
   }
-  return { counts: adjusted, cards };
+  return { columns, cards };
+}
+
+function sameFirstPage(column: Column, page: ColumnSnapshot["pages"][number]) {
+  return (
+    page.next_cursor === column.next_cursor &&
+    page.items.length === column.items.length &&
+    page.items.every((card, index) => {
+      const boardCard = column.items[index];
+      return card.id === boardCard?.id && card.stage_entered_at === boardCard.stage_entered_at;
+    })
+  );
 }
 
 export function PipelineBoardPage(props: BoardProps) {
@@ -118,15 +138,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           const agree = fresh.stages.every((column) => {
             const options = columnQuery(unit, job, column);
             const firstPage = client.getQueryData(options.queryKey)?.pages[0];
-            return (
-              !firstPage ||
-              (firstPage.next_cursor === column.next_cursor &&
-                firstPage.items.length === column.items.length &&
-                firstPage.items.every((card, index) => {
-                  const boardCard = column.items[index];
-                  return card.id === boardCard?.id && card.stage_entered_at === boardCard.stage_entered_at;
-                }))
-            );
+            return !firstPage || sameFirstPage(column, firstPage);
           });
           if (agree) setProjection(undefined);
           else setRefreshFailed(true);
@@ -147,14 +159,23 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
     mutationFn: (move: BoardMove) => moveApplications(unit, job, move),
     onMutate: (move) => {
       const identity = bindToIdentity();
-      const counts = new Map(columns.map(({ stage, application_count }) => [stage.id, application_count]));
+      // Hold cards and counts from the same pre-write view until the refresh can replace both.
+      const before = new Map<string, ColumnSnapshot>();
+      for (const column of columns) {
+        const pages = client.getQueryData(columnQuery(unit, job, column).queryKey)?.pages;
+        const firstPage = pages?.[0];
+        before.set(column.stage.id, {
+          pages: firstPage && sameFirstPage(column, firstPage) ? pages : [column],
+          count: column.application_count,
+        });
+      }
       const enteredAt = new Date().toISOString();
       setNotice(undefined);
       if (move.keyboardCard) focusStage(move.target);
       setProjection(
-        projectMove(counts, new Map(move.cards.map((card) => [card.id, { card, stage: move.target, enteredAt }]))),
+        projectMove(before, new Map(move.cards.map((card) => [card.id, { card, stage: move.target, enteredAt }]))),
       );
-      return { identity, counts };
+      return { identity, before };
     },
     onSuccess: (moved, move, context) => {
       context.identity(() => {
@@ -165,7 +186,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           if (original)
             placements.set(card.id, { card: original, stage: card.stage_id, enteredAt: card.stage_entered_at });
         }
-        setProjection(projectMove(context.counts, placements));
+        setProjection(projectMove(context.before, placements));
         setSelected((previous) => {
           const remaining = new Map(previous);
           for (const card of moved) remaining.delete(card.id);
@@ -183,7 +204,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           const stage = stale.get(card.id);
           if (stage) replacements.set(card.id, { card, stage, enteredAt: card.stage_entered_at });
         }
-        setProjection(replacements.size ? projectMove(context.counts, replacements) : undefined);
+        setProjection(replacements.size ? projectMove(context.before, replacements) : undefined);
         setNotice({ error, names: cards.filter((card) => stale.has(card.id)).map((card) => cardName(t, card)) });
         if (stale.size) setSelected(new Map());
         if (keyboardCard && document.activeElement === stageHeadings.current.get(target)) {
@@ -381,7 +402,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
               column={column}
               stages={stages}
               placements={projection?.cards ?? EMPTY_PLACEMENTS}
-              count={Math.max(0, projection?.counts.get(column.stage.id) ?? column.application_count)}
+              snapshot={projection?.columns.get(column.stage.id)}
               setHeading={(node) => {
                 if (node) stageHeadings.current.set(column.stage.id, node);
                 else stageHeadings.current.delete(column.stage.id);
