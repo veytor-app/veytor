@@ -13,7 +13,7 @@ use ats_core::auth::team::Caller;
 use ats_core::extensions::compliance::{ComplianceError, ComplianceExportRequest, Pack};
 use ats_core::ids::BusinessUnitId;
 use ats_core::privacy::ai_audit::VerifyThrottle;
-use ats_core::privacy::audit::TraceId;
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::privacy::reports::{Verification, Window};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
@@ -158,14 +158,15 @@ pub async fn create_compliance_export(
         require_unit(&mut lookup, unit).await?;
         lookup.commit().await?;
     }
+    let verification = Verification {
+        actor: ctx.actor(),
+        trace_id: TraceId::parse(trace_id(&request_id)),
+    };
     let request = ComplianceExportRequest {
         pack,
         window: Window { from, to, unit },
         now,
-        verification: Verification {
-            actor: ctx.actor(),
-            trace_id: TraceId::parse(trace_id(&request_id)),
-        },
+        verification: verification.clone(),
     };
     let prepared = exporter.prepare(request).await.map_err(export_error)?;
     if pack == Pack::EuAiAct {
@@ -187,6 +188,22 @@ pub async fn create_compliance_export(
         require_unit(&mut tx, unit).await?;
     }
     let document = prepared.export(&mut tx).await.map_err(export_error)?;
+    let subject = unit.map_or_else(
+        || Subject::Organization(tx.organization_id()),
+        Subject::BusinessUnit,
+    );
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: unit,
+            actor: verification.actor,
+            subject,
+            event: AuditEvent::ComplianceExportGenerated { pack, from, to },
+            trace_id: verification.trace_id,
+            occurred_at: now,
+        },
+    )
+    .await?;
     tx.commit().await?;
 
     Ok((

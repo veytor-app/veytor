@@ -394,6 +394,108 @@ async fn dpo_needs_privacy_read_and_eu_ai_act_needs_privacy_manage() {
     assert_problem(&response, 422, "validation-failed");
 }
 
+async fn audit_entries(w: &World, action: &str) -> Vec<Value> {
+    let response = w
+        .app
+        .send(
+            "GET",
+            &format!("/v1/audit-logs?action={action}"),
+            Some(&w.owner),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    response.json["items"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn compliance_exports_record_pack_window_scope_actor_and_trace() {
+    let w = world().await;
+    let created = w
+        .app
+        .send(
+            "POST",
+            "/v1/api-keys",
+            Some(&w.owner),
+            json!({ "name": "Compliance", "grant": { "role": "admin" } }),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let key = created.json["key"].as_str().unwrap();
+
+    let dpo = as_key(&w, key, "POST", EXPORTS, body("dpo")).await;
+    assert_eq!(dpo.status, 200, "{}", dpo.text);
+    let mut request = body("eu_ai_act");
+    request["business_unit_id"] = json!(w.app.unit);
+    let ai = export(&w, &w.owner, request).await;
+    assert_eq!(ai.status, 200, "{}", ai.text);
+
+    let entries = audit_entries(&w, "compliance_export.generated").await;
+    assert_eq!(entries.len(), 2);
+    for (response, pack, unit, actor, subject) in [
+        (
+            dpo,
+            "dpo",
+            Value::Null,
+            json!({ "kind": "api_key", "id": created.json["api_key"]["id"] }),
+            json!({ "kind": "organization", "id": w.app.organization }),
+        ),
+        (
+            ai,
+            "eu_ai_act",
+            json!(w.app.unit),
+            json!({ "kind": "user", "id": w.app.owner }),
+            json!({ "kind": "business_unit", "id": w.app.unit }),
+        ),
+    ] {
+        let trace = response.headers["x-request-id"].to_str().unwrap();
+        let entry = entries
+            .iter()
+            .find(|entry| entry["trace_id"] == trace)
+            .unwrap();
+        assert_eq!(entry["business_unit_id"], unit);
+        assert_eq!(entry["actor"], actor);
+        assert_eq!(entry["subject"], subject);
+        assert_eq!(
+            entry["details"],
+            json!({
+                "pack": pack,
+                "from": "2026-12-01T00:00:00Z",
+                "to": "2027-01-01T00:00:00Z",
+            })
+        );
+        if pack == "eu_ai_act" {
+            let verifications = audit_entries(&w, "ai_audit.chain_verified").await;
+            assert_eq!(verifications.len(), 1);
+            assert_eq!(verifications[0]["trace_id"], trace);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_export_audit_write_failure_prevents_delivery_and_rolls_back_verification() {
+    let w = world().await;
+    sqlx::query("ALTER TABLE audit_logs ADD CHECK (action <> 'compliance_export.generated')")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+
+    for pack in ["dpo", "eu_ai_act"] {
+        let response = export(&w, &w.owner, body(pack)).await;
+        assert_problem(&response, 500, "internal-error");
+    }
+    assert!(
+        audit_entries(&w, "compliance_export.generated")
+            .await
+            .is_empty()
+    );
+    assert!(
+        audit_entries(&w, "ai_audit.chain_verified")
+            .await
+            .is_empty()
+    );
+}
+
 // Every row has the same timestamp, so a timestamp-only cursor would skip rows at a page boundary.
 async fn insert_erasure_events(
     pool: &sqlx::PgPool,
