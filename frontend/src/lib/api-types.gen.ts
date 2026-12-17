@@ -325,7 +325,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Pipeline contract preview. Requires applications.read. */
+        /** @description Read an application and its history. Requires applications.read. */
         get: operations["getPipelineApplication"];
         put?: never;
         post?: never;
@@ -344,7 +344,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Pipeline contract preview. Requires applications.manage. */
+        /** @description Move one application. Requires applications.manage. */
         post: operations["movePipelineApplication"];
         delete?: never;
         options?: never;
@@ -434,7 +434,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Pipeline contract preview. Requires applications.read. */
+        /** @description Read a candidate's applications. Requires applications.read. */
         get: operations["listCandidateApplications"];
         put?: never;
         post?: never;
@@ -544,10 +544,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Pipeline contract preview. Requires applications.read. */
+        /** @description Read a stage's next page. Requires applications.read. */
         get: operations["listPipelineApplications"];
         put?: never;
-        /** @description Pipeline contract preview. Requires applications.manage. */
+        /** @description Create a staff application. Requires applications.manage. */
         post: operations["createPipelineApplication"];
         delete?: never;
         options?: never;
@@ -564,7 +564,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Pipeline contract preview. Requires applications.manage. */
+        /** @description Move applications in one transaction. Requires applications.manage. */
         post: operations["movePipelineApplications"];
         delete?: never;
         options?: never;
@@ -756,7 +756,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Pipeline contract preview. Requires applications.read. */
+        /** @description Read the live board. Requires applications.read. */
         get: operations["getPipelineBoard"];
         put?: never;
         post?: never;
@@ -794,10 +794,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Pipeline contract preview. Requires jobs.read. */
+        /** @description List a job's pipeline stages in board order. Requires jobs.read. */
         get: operations["listPipelineStages"];
         put?: never;
-        /** @description Pipeline contract preview. Requires jobs.manage. */
+        /** @description Create a pipeline stage. Requires jobs.manage. */
         post: operations["createPipelineStage"];
         delete?: never;
         options?: never;
@@ -818,7 +818,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Pipeline contract preview. Requires jobs.manage. */
+        /** @description Update a pipeline stage. Requires jobs.manage. */
         patch: operations["updatePipelineStage"];
         trace?: never;
     };
@@ -831,7 +831,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Pipeline contract preview. Requires jobs.manage. */
+        /** @description Archive an empty pipeline stage. Requires jobs.manage. */
         post: operations["archivePipelineStage"];
         delete?: never;
         options?: never;
@@ -5273,6 +5273,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["PipelineMoveConflict"];
                 };
             };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description The target belongs to a different job or equals the source stage. */
             422: {
                 headers: {
@@ -6215,7 +6224,7 @@ export interface operations {
                     "application/json": components["schemas"]["PipelineApplicationPage"];
                 };
             };
-            /** @description Malformed cursor. */
+            /** @description Malformed cursor or query. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6447,6 +6456,15 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["BulkPipelineMoveConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Invalid or duplicate items, or a target or application from another job. */
@@ -7129,6 +7147,15 @@ export interface operations {
                     "application/json": components["schemas"]["PipelineBoard"];
                 };
             };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -7282,13 +7309,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The pipeline stages. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineStages"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Unauthenticated. */
@@ -7309,7 +7345,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The resource is outside the caller's scope or does not exist. */
+            /** @description The job is outside the caller's scope or does not exist. */
             404: {
                 headers: {
                     [name: string]: unknown;

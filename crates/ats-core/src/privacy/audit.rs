@@ -42,6 +42,11 @@ pub enum AuditAction {
     AiAuditChainVerified,
     BusinessUnitRetentionChanged,
     JobCreated,
+    PipelineStageCreated,
+    PipelineStageUpdated,
+    PipelineStageArchived,
+    ApplicationCreated,
+    ApplicationStageMoved,
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
@@ -68,7 +73,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 35] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::ConsentGranted,
@@ -88,6 +93,11 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
+        Self::PipelineStageCreated,
+        Self::PipelineStageUpdated,
+        Self::PipelineStageArchived,
+        Self::ApplicationCreated,
+        Self::ApplicationStageMoved,
         Self::JobAiDraftGenerated,
         Self::JobSubmitted,
         Self::JobWithdrawn,
@@ -123,6 +133,11 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
+            Self::PipelineStageCreated => "pipeline.stage_created",
+            Self::PipelineStageUpdated => "pipeline.stage_updated",
+            Self::PipelineStageArchived => "pipeline.stage_archived",
+            Self::ApplicationCreated => "application.created",
+            Self::ApplicationStageMoved => "application.stage_moved",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
@@ -277,6 +292,14 @@ impl CandidateField {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineStageField {
+    Name,
+    Position,
+    EntryAutomations,
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -284,6 +307,27 @@ pub enum AuditEvent {
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
     JobCreated,
+    PipelineStageCreated {
+        stage_id: Uuid,
+    },
+    PipelineStageUpdated {
+        stage_id: Uuid,
+        changed_fields: Vec<PipelineStageField>,
+    },
+    PipelineStageArchived {
+        stage_id: Uuid,
+    },
+    ApplicationCreated {
+        application_id: Uuid,
+        job_id: JobId,
+    },
+    ApplicationStageMoved {
+        application_id: Uuid,
+        job_id: JobId,
+        from_stage_id: Uuid,
+        to_stage_id: Uuid,
+        bulk_move_id: Option<Uuid>,
+    },
     /// The AI Job Architect generated a draft proposal for a job (ADR 0005 §3). `provider` is
     /// the provider kind name, `model` the model name, `outcome` the gateway outcome name
     /// (`success`, `not_configured`, ...), and `finding_rule_ids` the guardrail rules the
@@ -447,6 +491,11 @@ impl AuditEvent {
         match self {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::PipelineStageCreated { .. } => AuditAction::PipelineStageCreated,
+            Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
+            Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
+            Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
+            Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
             Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
             Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
@@ -482,6 +531,33 @@ impl AuditEvent {
     pub fn details(&self) -> Value {
         match self {
             Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::PipelineStageCreated { stage_id } | Self::PipelineStageArchived { stage_id } => {
+                json!({ "stage_id": stage_id })
+            }
+            Self::PipelineStageUpdated {
+                stage_id,
+                changed_fields,
+            } => {
+                json!({ "stage_id": stage_id, "changed_fields": changed_fields })
+            }
+            Self::ApplicationCreated {
+                application_id,
+                job_id,
+            } => {
+                json!({ "application_id": application_id, "job_id": job_id })
+            }
+            Self::ApplicationStageMoved {
+                application_id,
+                job_id,
+                from_stage_id,
+                to_stage_id,
+                bulk_move_id,
+            } => {
+                json!({
+                    "application_id": application_id, "job_id": job_id, "from_stage_id": from_stage_id,
+                    "to_stage_id": to_stage_id, "bulk_move_id": bulk_move_id,
+                })
+            }
             Self::JobAiDraftGenerated {
                 provider,
                 model,

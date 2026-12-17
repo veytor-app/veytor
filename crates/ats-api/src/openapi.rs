@@ -27,8 +27,8 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, organization, password_reset, portal, privacy_requests, public_jobs, roles,
-    users,
+    llm_credentials, organization, password_reset, pipeline, portal, privacy_requests, public_jobs,
+    roles, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -105,6 +105,21 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
+        .routes(routes!(
+            pipeline::list_pipeline_stages,
+            pipeline::create_pipeline_stage
+        ))
+        .routes(routes!(pipeline::update_pipeline_stage))
+        .routes(routes!(pipeline::archive_pipeline_stage))
+        .routes(routes!(pipeline::get_pipeline_board))
+        .routes(routes!(
+            pipeline::list_pipeline_applications,
+            pipeline::create_pipeline_application
+        ))
+        .routes(routes!(pipeline::get_pipeline_application))
+        .routes(routes!(pipeline::list_candidate_applications))
+        .routes(routes!(pipeline::move_pipeline_application))
+        .routes(routes!(pipeline::move_pipeline_applications))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(public_jobs::list_public_jobs))
@@ -171,10 +186,11 @@ pub fn served_document() -> utoipa::openapi::OpenApi {
     documented_routes().split_for_parts().1
 }
 
-/// The OpenAPI document of [`routes`] and explicitly marked preview contracts.
+/// The OpenAPI document of [`routes`].
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = served_document();
     document.merge(crate::pipeline_contract::document());
+    crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

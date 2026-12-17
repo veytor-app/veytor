@@ -13,6 +13,8 @@ mod tenancy;
 pub(crate) use ai_feature::raised_min_notice_version;
 pub use tenancy::explicit_tenant_filter_removed;
 pub(crate) use tenancy::record_query;
+#[cfg(test)]
+pub(crate) use tenancy::with_query_trace;
 pub use tenancy::{
     CountingPasswords, TenantDigest, anonymize_candidate, any_organization, backend_pid,
     count_rows, create_business_unit, create_organization, create_organization_with_id,

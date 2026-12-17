@@ -118,8 +118,20 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    #[error("pipeline conflict")]
+    PipelineConflict { detail: &'static str },
     /// A write targets a candidate whose personal data was erased (consent and privacy spec
     /// §4).
+    #[error("pipeline not ready")]
+    PipelineNotReady,
+    #[error("application exists")]
+    ApplicationExists { application_id: uuid::Uuid },
+    #[error("stage conflict")]
+    StageConflict { current_stage: uuid::Uuid },
+    #[error("bulk stage conflict")]
+    BulkStageConflict {
+        items: Vec<crate::pipeline_contract::StalePipelineApplication>,
+    },
     #[error("candidate anonymized")]
     CandidateAnonymized,
     /// A consent grant names a notice version or hash that is no longer current (consent and
@@ -241,6 +253,10 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
+            Self::PipelineNotReady => &PIPELINE_NOT_READY,
+            Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
@@ -266,7 +282,7 @@ impl ApiError {
     /// The `detail` member: the problem type's fixed text, or the variant's own.
     fn detail(&self) -> &'static str {
         match self {
-            Self::Conflict { detail } => detail,
+            Self::Conflict { detail } | Self::PipelineConflict { detail } => detail,
             Self::JobStateConflict { status } => job_state_detail(*status),
             Self::JobTransitionConflict { status } => job_transition_detail(*status),
             Self::OpeningStateConflict { status } => opening_state_detail(*status),
@@ -462,6 +478,14 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    PIPELINE_CONFLICT: "pipeline-conflict", CONFLICT, "Pipeline Conflict",
+        "The request conflicts with the current state of the pipeline.";
+    PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",
+        "This job has no active stage.";
+    APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
+        "This candidate already has an application for this job.";
+    STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
+        "One or more applications changed stages. Refresh before moving them.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
@@ -570,7 +594,28 @@ fn render(
             _ => None,
         },
     };
-    let bytes = serde_json::to_vec(&body).expect("Problem Details always serialize");
+    let bytes = match error {
+        ApiError::ApplicationExists { application_id } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
+                problem: body,
+                application_id: Some(*application_id),
+            })
+        }
+        ApiError::StageConflict { current_stage } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+                problem: body,
+                current_stage_id: Some(*current_stage),
+            })
+        }
+        ApiError::BulkStageConflict { items } => {
+            serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
+                problem: body,
+                items: Some(items.clone()),
+            })
+        }
+        _ => serde_json::to_vec(&body),
+    }
+    .expect("Problem Details always serialize");
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     if let Some(retry_after) = error.retry_after() {
