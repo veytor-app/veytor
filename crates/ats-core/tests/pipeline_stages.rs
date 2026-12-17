@@ -69,6 +69,7 @@ fn stage_write_sequences_follow_a_reference_list() {
                                     name: None,
                                     after_stage_id: Some(after(&model, destination)),
                                     entry_automations: None,
+                                    expected_entry_automations: None,
                                 },
                                 now,
                             )
