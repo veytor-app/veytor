@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -7,56 +7,109 @@ import { type ComplianceFinding, type Job, jobFieldPath } from "@/lib/jobs/api";
 import { EditorSection } from "./form-controls";
 import { USER_CONTENT } from "./user-content";
 
-const editorFields: Record<string, string> = {
-  title: "field-job-title",
-  description: "field-job-description",
-  location_city: "field-job-city",
-  location_subdivision_code: "field-job-subdivision",
-  salary_min: "field-job-salary-min",
+type EditorKey = Extract<ParseKeys, `jobs.editor.${string}`>;
+
+const fields: Record<string, { label: EditorKey; editor: string; detail: string }> = {
+  title: { label: "jobs.editor.fields.title", editor: "field-job-title", detail: "job-heading" },
+  description: {
+    label: "jobs.editor.fields.description",
+    editor: "field-job-description",
+    detail: "job-details-description-text",
+  },
+  contract_type: {
+    label: "jobs.editor.fields.contractType",
+    editor: "field-job-contract-type",
+    detail: "job-details-contract-type",
+  },
+  location_city: {
+    label: "jobs.editor.fields.city",
+    editor: "field-job-city",
+    detail: "job-details-location-value-city",
+  },
+  location_subdivision_code: {
+    label: "jobs.editor.fields.subdivision",
+    editor: "field-job-subdivision",
+    detail: "job-details-location-value-subdivision",
+  },
+  salary_min: { label: "jobs.editor.sections.salary", editor: "field-job-salary-min", detail: "job-details-salary" },
+  "criteria.root": {
+    label: "jobs.editor.sections.criteria",
+    editor: "job-section-criteria",
+    detail: "job-details-criteria",
+  },
+  "openings.root": {
+    label: "jobs.editor.sections.openings",
+    editor: "job-section-openings",
+    detail: "job-details-openings",
+  },
 };
 
-const detailFields: Record<string, string> = {
-  title: "job-heading",
-  description: "job-details-description-text",
-  location_city: "job-details-location-value-city",
-  location_subdivision_code: "job-details-location-value-subdivision",
-  salary_min: "job-details-salary",
-};
-
-function findingTarget(pointer: string, editable: boolean): string | undefined {
+export function jobFieldSource(job: Job, pointer: string, editable: boolean) {
   const path = jobFieldPath(pointer);
-  if (!path) {
-    return undefined;
-  }
+  if (!path) return undefined;
   const criterion = /^criteria\.(\d+)\.(name|description)$/.exec(path);
   if (criterion) {
     const [, index, field] = criterion;
-    return editable ? `field-job-criterion-${index}-${field}` : `job-details-criterion-${index}-${field}`;
+    const value = job.requirements_json.criteria[Number(index)];
+    return {
+      id: `${editable ? "field-job" : "job-details"}-criterion-${index}-${field}`,
+      label:
+        field === "description"
+          ? ("jobs.editor.criteria.description" as const)
+          : ("jobs.editor.criteria.name" as const),
+      number: String(Number(index) + 1),
+      savedText: field === "description" ? value?.description : value?.name,
+    };
   }
   const knockout = /^knockout_questions\.(\d+)\.question$/.exec(path);
   if (knockout) {
-    return `${editable ? "field-job" : "job-details"}-knockout-${knockout[1]}-question`;
+    const index = Number(knockout[1]);
+    return {
+      id: `${editable ? "field-job" : "job-details"}-knockout-${index}-question`,
+      label: "jobs.editor.knockout.question" as const,
+      number: String(index + 1),
+      savedText: job.knockout_questions[index]?.question,
+    };
   }
-  return (editable ? editorFields : detailFields)[path];
+  const field = fields[path];
+  if (!field) return undefined;
+  return {
+    id: editable
+      ? field.editor
+      : path === "description" && !job.description.trim()
+        ? "job-details-description"
+        : field.detail,
+    label: field.label,
+    savedText: path === "description" ? job.description : undefined,
+  };
 }
 
-/** Offsets in the API are UTF-16, like DOM and input selection offsets. */
-function revealFinding(trigger: HTMLElement, targetId: string, { excerpt, start, end }: ComplianceFinding) {
+export function revealJobField(
+  trigger: HTMLElement,
+  targetId: string,
+  finding?: ComplianceFinding,
+  savedText?: string,
+) {
   const page = trigger.closest('[data-testid="page-job"]');
   const target = page?.querySelector<HTMLElement>(`[data-testid="${targetId}"]`);
-  if (!target) {
-    return;
-  }
+  if (!target) return;
   target.scrollIntoView({ block: "center" });
   const input = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-  if (!input && !target.matches("button, [tabindex]")) {
-    target.tabIndex = -1;
-  }
+  if (!input && !target.matches("button, [tabindex]")) target.tabIndex = -1;
   target.focus({ preventScroll: true });
+
+  if (finding?.start === undefined || finding.end === undefined || !finding.excerpt) return;
+  let { start, end, excerpt } = finding;
   const value = input ? target.value : target.textContent;
-  if (start === undefined || end === undefined || value.slice(start, end) !== excerpt) {
-    return;
+  // The API and DOM both use UTF-16 offsets, but textareas collapse CRLF and CR to LF.
+  if (target instanceof HTMLTextAreaElement && savedText !== undefined) {
+    const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
+    if (normalize(savedText) !== value) return;
+    start = normalize(savedText.slice(0, start)).length;
+    end = normalize(savedText.slice(0, end)).length;
+    excerpt = normalize(excerpt);
   }
+  if (value.slice(start, end) !== excerpt) return;
   if (input) {
     target.setSelectionRange(start, end);
   } else if (target.firstChild instanceof Text && target.firstChild.length >= end) {
@@ -89,7 +142,7 @@ export function JobCompliance({ job, editable }: { job: Job; editable: boolean }
                 <h3 className="text-sm font-semibold">{t(`jobs.workflow.findingGroups.${severity}`)}</h3>
                 <ul className="divide-y rounded-md border" data-testid={`job-findings-${severity}`}>
                   {findings.map((finding, index) => {
-                    const target = findingTarget(finding.pointer, editable);
+                    const target = jobFieldSource(job, finding.pointer, editable);
                     return (
                       <li
                         key={`${finding.pointer}:${finding.rule_id}:${finding.start ?? ""}`}
@@ -108,7 +161,9 @@ export function JobCompliance({ job, editable }: { job: Job; editable: boolean }
                             variant="link"
                             size="sm"
                             className="h-auto max-w-full text-left break-words whitespace-normal"
-                            onClick={(event) => revealFinding(event.currentTarget, target, finding)}
+                            onClick={(event) =>
+                              revealJobField(event.currentTarget, target.id, finding, target.savedText)
+                            }
                             data-testid={`job-finding-${severity}-${index}-source`}
                           >
                             {finding.excerpt ? (

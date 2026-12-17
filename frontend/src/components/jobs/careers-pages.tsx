@@ -190,7 +190,7 @@ type DescriptionBlock = {
 function descriptionBlocks(description: string): DescriptionBlock[] {
   const blocks: DescriptionBlock[] = [];
   let current: DescriptionBlock | undefined;
-  for (const [line, text] of description.split(/\r?\n/).entries()) {
+  for (const [line, text] of description.split(/\r\n|[\r\n]/).entries()) {
     if (text.trim() === "") {
       current = undefined;
       continue;

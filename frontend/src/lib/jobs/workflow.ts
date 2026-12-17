@@ -9,8 +9,8 @@ import { CAREERS_QUERY_KEY } from "./careers";
 export type Approval = components["schemas"]["ApprovalBody"];
 
 export type JobTransition =
-  | { action: "submit" | "withdraw" | "unpublish" | "close" }
-  | { action: "approve"; approvalId: string }
+  | { action: "submit" | "unpublish" | "close" }
+  | { action: "approve" | "withdraw"; approvalId: string }
   | { action: "reject"; approvalId: string; comment: string }
   | { action: "fill" | "cancel" | "reopen"; openingId: string };
 
@@ -41,8 +41,8 @@ export async function transitionJob(
   const base = "/v1/business-units/{business_unit_id}/jobs/{job_id}";
   try {
     const job = await (() => {
-      if (transition.action === "approve") {
-        return apiClient.POST(`${base}/approve`, {
+      if (transition.action === "approve" || transition.action === "withdraw") {
+        return apiClient.POST(`${base}/${transition.action}`, {
           params: { path },
           body: { approval_id: transition.approvalId },
         });
@@ -67,6 +67,9 @@ export async function transitionJob(
       sameIdentity(() => queryClient.invalidateQueries({ queryKey: CAREERS_QUERY_KEY })),
     ]);
   } catch (error) {
+    if (isApiError(error) && error.type === JOB_NOT_READY_TYPE) {
+      await sameIdentity(() => queryClient.invalidateQueries({ queryKey: jobKey }));
+    }
     // A conflict or lost response can mean another state is already committed on the server.
     if (isApiError(error) && (error.type === JOB_STATE_CONFLICT_TYPE || error.status === 0 || error.status >= 500)) {
       await sameIdentity(() =>

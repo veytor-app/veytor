@@ -382,6 +382,7 @@
       "saveFirst": "Save your changes before submitting or closing this job.",
       "publicLink": "View public job",
       "notReady": "Complete these items before this job can be published.",
+      "checkCompliance": "Review this field for compliance.",
       "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
       "failed": "The job could not be updated. Try again.",
       "rejectTitle": "Reject this submission?",

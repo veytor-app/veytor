@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 
+import type { Job } from "../src/lib/jobs/api";
 import { STORAGE_KEYS } from "../src/lib/preferences";
+import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
-import { expectLocalizedStrings, findContrastFailures } from "./support/audits";
+import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -38,9 +40,10 @@ test("a compliant Colorado job goes live only after approval and disappears when
     const manager = await owner.createUser("co-manager", "member", [
       { business_unit_id: unitId, role: "hiring_manager" },
     ]);
+    const admin = await owner.createUser("co-admin", "admin");
     const title = `Support Engineer ${randomUUID().slice(0, 8)}`;
     const description =
-      "Support companies younger than 10 years. <strong>Plain text</strong>\n\n- Diagnose issues\n- Improve documentation";
+      "Support companies younger than 10 years. <strong>Plain text</strong>\r\r- Diagnose issues\r- Improve documentation";
     await signInAs(page, origin, recruiter);
     app.signedIn();
     await app.open("/jobs");
@@ -49,8 +52,27 @@ test("a compliant Colorado job goes live only after approval and disappears when
     await page.getByTestId("job-create-submit").click();
     await expect(page.getByTestId("job-editor")).toBeVisible();
     const jobPath = new URL(page.url()).pathname;
+    const jobUrl = new URL(`v1/business-units/${unitId}${jobPath}`, app.monitor.apiBase).toString();
     const careers = `/careers/${account.organizationSlug}`;
     const publicJob = `${careers}${jobPath}`;
+
+    async function saveDescriptionThroughApi(value: string) {
+      const response = await page.request.patch(jobUrl, { headers: { Origin: origin }, data: { description: value } });
+      expect(response.status()).toBe(200);
+      expect((await response.json()).description).toBe(value);
+      await app.open(jobPath);
+    }
+
+    async function selectUnit() {
+      const response = await page.request.get(new URL("v1/me", app.monitor.apiBase).toString());
+      expect(response.status()).toBe(200);
+      const me: Me = await response.json();
+      expect(me.permissions.business_units[unitId]).toEqual(expect.arrayContaining(["jobs.manage", "jobs.approve"]));
+      await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+        key: `${STORAGE_KEYS.activeBusinessUnit}.${me.user?.id}`,
+        value: unitId,
+      });
+    }
 
     async function captureLayouts(surface: Page, name: string) {
       const original = surface.viewportSize();
@@ -69,9 +91,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await choose(page, "field-job-subdivision", "job-subdivision-option-US-CO");
       await page.getByTestId("field-job-city").fill("Denver");
       const text = page.getByTestId("field-job-description");
-      await text.fill("Support our customers, men only.");
       await page.getByTestId("job-save").click();
       await expect(page.getByTestId("job-save-status")).toBeVisible();
+      await saveDescriptionThroughApi("Support our customers.\r\nHelp our team.\rmen only.");
       const blocks = page.getByTestId("job-findings-block");
       await expect(blocks.getByRole("listitem")).toHaveCount(2);
       await expect(blocks).toContainText(app.t("jobs.workflow.rules.us.pay.range_required"));
@@ -85,7 +107,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
         ),
       ).toBe("men only");
 
-      await text.fill(description);
+      await saveDescriptionThroughApi(description);
       await page.getByTestId("field-job-salary-min").fill("80000");
       await page.getByTestId("field-job-salary-max").fill("100000");
       await choose(page, "field-job-salary-period", "job-salary-period-option-year");
@@ -105,6 +127,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
     });
 
     const expectUnavailable = async () => {
+      await publicPage.goto(careers);
+      await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+      await expect(publicPage.getByRole("link", { name: title, exact: true })).toHaveCount(0);
       await publicPage.goto(publicJob);
       await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
       await expect(publicPage.getByTestId("app-sidebar")).toHaveCount(0);
@@ -121,21 +146,118 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-approval-headcount")).toHaveText("1");
       await expect(page.getByTestId("job-findings-warn")).toContainText("younger than 10");
       await captureLayouts(page, "approval");
+      const approveUrl = `${jobUrl}/approve`;
+      const missingRule = { pointer: "/description", code: "compliance.new_description_rule" };
+      const refreshedRule = {
+        code: "compliance.generic.sex.preference",
+        rule_id: "generic.sex.preference",
+        pointer: "/title",
+        severity: "block",
+        category: "sex",
+        legal_reference: "Updated rules citation",
+      };
+      await expect(page.getByTestId("job-findings-block")).toHaveCount(0);
+      await page.route(
+        jobUrl,
+        async (route) => {
+          const response = await route.fetch();
+          const job: Job = await response.json();
+          job.compliance.blocking = true;
+          job.compliance.findings.push(refreshedRule);
+          await route.fulfill({ response, json: job });
+        },
+        { times: 1 },
+      );
+      app.monitor.expectErrorResponse({ url: approveUrl, status: 422 });
+      await page.route(
+        approveUrl,
+        (route) =>
+          route.fulfill({
+            status: 422,
+            contentType: "application/problem+json",
+            json: {
+              type: "urn:talvoro:problem:job-not-ready",
+              title: "Job not ready",
+              status: 422,
+              errors: [missingRule, refreshedRule],
+            },
+          }),
+        { times: 1 },
+      );
+      const refresh = page.waitForResponse(
+        (response) => response.url() === jobUrl && response.request().method() === "GET" && response.ok(),
+      );
+      await page.getByTestId("job-approve").click();
+      await expect(page.getByTestId("job-not-ready")).toBeVisible();
+      await refresh;
+      await expect(page.getByTestId("job-findings-block")).toContainText(refreshedRule.legal_reference);
+      const source = page.getByTestId("job-not-ready").getByRole("button", {
+        name: app.t("jobs.editor.fields.description"),
+      });
+      await source.click();
+      await expect(page.getByTestId("job-details-description-text")).toBeFocused();
+
       const rejection = "Clarify which customers the team supports.";
       await page.getByTestId("job-reject").click();
       await expect(page.getByTestId("job-reject-confirm")).toBeDisabled();
       await page.getByTestId("job-reject-comment").fill(rejection);
-      await page.getByTestId("job-reject-confirm").click();
+      const reject = page.getByTestId("job-reject-confirm");
+      await reject.hover();
+      await animationsFinished(page);
+      expect(await findContrastFailures(page, '[data-testid="job-reject-dialog"]')).toEqual([]);
+      await captureLayouts(page, "reject-dialog");
+      await reject.click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
       await expect(page.getByTestId("job-approval-history")).toContainText(rejection);
 
       await signInAs(page, origin, recruiter);
       await app.open(jobPath);
       await page.getByTestId("job-submit").click();
-      await page.getByTestId("job-withdraw").click();
+      const withdraw = page.getByTestId("job-withdraw");
+      await expect(withdraw).toBeVisible();
+      const initial = await page.request.get(jobUrl);
+      expect(initial.status()).toBe(200);
+      const oldApproval: string = (await initial.json()).pending_approval.id;
+      const withdrawUrl = `${jobUrl}/withdraw`;
+      const withdraws: string[] = [];
+      page.on("request", (request) => {
+        if (request.url() === withdrawUrl && request.method() === "POST") {
+          withdraws.push(request.postDataJSON().approval_id);
+        }
+      });
+      let newApproval: string | undefined;
+      await page.route(
+        withdrawUrl,
+        async (route) => {
+          const headers = { Origin: origin };
+          const withdrawn = await page.request.post(withdrawUrl, { headers, data: { approval_id: oldApproval } });
+          expect(withdrawn.status()).toBe(200);
+          const resubmitted = await page.request.post(`${jobUrl}/submit`, { headers });
+          expect(resubmitted.status()).toBe(200);
+          newApproval = (await resubmitted.json()).pending_approval.id;
+          expect(newApproval).not.toBe(oldApproval);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      app.monitor.expectErrorResponse({ url: withdrawUrl, status: 409 });
+      await withdraw.click();
+      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.editor.errors.conflict"));
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
       await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.decisions.withdrawn"));
+      expect(withdraws).toEqual([oldApproval]);
+
+      await withdraw.click();
+      await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.draft"));
+      expect(withdraws).toEqual([oldApproval, newApproval]);
+      await signInAs(page, origin, admin);
+      await selectUnit();
+      await app.open(jobPath);
       await page.getByTestId("job-submit").click();
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
+      await expect(page.getByTestId("job-withdraw")).toBeVisible();
+      await expect(page.getByTestId("job-approve")).toHaveCount(0);
+      await expect(page.getByTestId("job-reject")).toHaveCount(0);
 
       await signInAs(page, origin, manager);
       await app.open(jobPath);
@@ -185,6 +307,59 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.closed"));
       await expect(page.getByTestId("job-opening-reopen-0")).toHaveCount(0);
       await expectUnavailable();
+    });
+
+    await test.step("unpublishing and closing hide roles and an owner can approve their own submission", async () => {
+      await app.signIn();
+      await selectUnit();
+      await app.open("/jobs");
+      await page.getByTestId("job-create").click();
+      await page.getByTestId("field-job-create-title").fill(`${title} Lead`);
+      await page.getByTestId("job-create-submit").click();
+      await expect(page.getByTestId("job-editor")).toBeVisible();
+      const ownerJobPath = new URL(page.url()).pathname;
+      const ownerJobUrl = new URL(`v1/business-units/${unitId}${ownerJobPath}`, app.monitor.apiBase).toString();
+      const ownerTitle = `${title} Lead`;
+      const ownerPublicJob = `${careers}${ownerJobPath}`;
+      const response = await page.request.patch(ownerJobUrl, {
+        headers: { Origin: origin },
+        data: {
+          language: "en-US",
+          description,
+          contract_type: "full_time",
+          location_subdivision_code: "US-CO",
+          salary_min_cents: 8000000,
+          salary_max_cents: 10000000,
+          salary_period: "year",
+          requirements_json: {
+            criteria: [{ id: randomUUID(), name: "Customer support", weight: 100, must_have: false }],
+          },
+        },
+      });
+      expect(response.status()).toBe(200);
+      await app.open(ownerJobPath);
+
+      for (const action of ["unpublish", "close"] as const) {
+        await page.getByTestId("job-submit").click();
+        await page.getByTestId("job-approve").click();
+        await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.selfApproved"));
+        await publicPage.goto(careers);
+        await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveAttribute(
+          "href",
+          ownerPublicJob,
+        );
+        await publicPage.goto(ownerPublicJob);
+        await expect(publicPage.getByRole("heading", { name: ownerTitle })).toBeVisible();
+        await page.getByTestId(`job-${action}`).click();
+        await expect(page.getByTestId("job-status")).toHaveText(
+          app.t(action === "close" ? "jobs.statuses.closed" : "jobs.statuses.draft"),
+        );
+        await publicPage.goto(careers);
+        await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+        await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveCount(0);
+        await publicPage.goto(ownerPublicJob);
+        await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+      }
     });
   } finally {
     await visitor.close();

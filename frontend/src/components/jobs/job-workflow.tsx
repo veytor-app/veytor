@@ -24,7 +24,7 @@ import { fieldErrorKey } from "@/lib/server-errors";
 import type { Me } from "@/lib/session";
 
 import { EditorSection } from "./form-controls";
-import { complianceFindingLabel, JobCompliance } from "./job-compliance";
+import { complianceFindingLabel, JobCompliance, jobFieldSource, revealJobField } from "./job-compliance";
 import { useJobLabels } from "./job-labels";
 import { USER_CONTENT } from "./user-content";
 
@@ -64,7 +64,7 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
       {hasActions || actions.error ? (
         <EditorSection testId="job-workflow" title={t("jobs.workflow.title")}>
           {pending && snapshot ? <ApprovalSnapshot approval={snapshot} /> : null}
-          <WorkflowError error={actions.error} job={job} />
+          <WorkflowError error={actions.error} job={job} editable={editable} />
           <div className="flex flex-wrap items-center gap-2">
             {editable ? (
               <>
@@ -98,7 +98,7 @@ export function JobWorkflow({ job, me, businessUnitId, editable, draftLocked, ac
                 variant="outline"
                 data-testid="job-withdraw"
                 disabled={locked}
-                onClick={() => actions.run({ action: "withdraw" })}
+                onClick={() => actions.run({ action: "withdraw", approvalId: pending.id })}
               >
                 {t("jobs.workflow.actions.withdraw")}
               </Button>
@@ -244,7 +244,7 @@ function ApprovalHistory({ items }: { items: Approval[] }) {
   );
 }
 
-function WorkflowError({ error, job }: { error: unknown; job: Job }) {
+function WorkflowError({ error, job, editable }: { error: unknown; job: Job; editable: boolean }) {
   const { t, i18n } = useTranslation();
   if (!error) {
     return null;
@@ -260,7 +260,28 @@ function WorkflowError({ error, job }: { error: unknown; job: Job }) {
             const finding = job.compliance.findings.find(
               (candidate) => candidate.code === code && candidate.pointer === pointer,
             );
-            return <li key={key}>{finding ? complianceFindingLabel(t, finding) : t(fieldErrorKey(i18n, code))}</li>;
+            const target = jobFieldSource(job, pointer, editable);
+            const message = finding
+              ? complianceFindingLabel(t, finding)
+              : code?.startsWith("compliance.")
+                ? t("jobs.workflow.checkCompliance")
+                : t(fieldErrorKey(i18n, code));
+            return (
+              <li key={key}>
+                {message}
+                {target ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="ms-2 h-auto max-w-full p-0 text-start break-words whitespace-normal"
+                    onClick={(event) => revealJobField(event.currentTarget, target.id, finding, target.savedText)}
+                  >
+                    {t(target.label, { number: target.number })}
+                  </Button>
+                ) : null}
+              </li>
+            );
           })}
         </ul>
       </div>
@@ -329,7 +350,13 @@ function RejectDialog({
             <Button type="button" variant="outline" disabled={busy} onClick={onClose} data-testid="job-reject-cancel">
               {t("jobs.workflow.cancel")}
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy || !valid} data-testid="job-reject-confirm">
+            <Button
+              type="submit"
+              variant="destructive"
+              className="hover:bg-destructive dark:bg-destructive dark:text-background disabled:bg-muted disabled:text-muted-foreground dark:disabled:bg-muted hover:underline disabled:opacity-100"
+              disabled={busy || !valid}
+              data-testid="job-reject-confirm"
+            >
               {t("jobs.workflow.actions.reject")}
             </Button>
           </div>
