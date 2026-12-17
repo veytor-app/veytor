@@ -277,7 +277,7 @@ function WorkflowError({ error, job, editable }: { error: unknown; job: Job; edi
   return (
     <p role="alert" className="text-sm font-medium" data-testid="job-workflow-error">
       {type === JOB_STATE_CONFLICT_TYPE
-        ? t("jobs.editor.errors.conflict")
+        ? t("jobs.workflow.conflict")
         : type === SELF_APPROVAL_TYPE
           ? t("jobs.workflow.selfApprovalForbidden")
           : t("jobs.workflow.failed")}

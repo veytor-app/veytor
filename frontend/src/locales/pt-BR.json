@@ -384,6 +384,7 @@
       "notReady": "Complete estes itens antes de publicar a vaga.",
       "checkCompliance": "Revise a conformidade deste campo.",
       "selfApprovalForbidden": "Somente um proprietário da organização pode aprovar o próprio envio.",
+      "conflict": "Esta vaga mudou. Confira os dados atualizados antes de tentar novamente.",
       "failed": "Não foi possível atualizar a vaga. Tente novamente.",
       "rejectTitle": "Rejeitar este envio?",
       "rejectHint": "Explique o que precisa mudar. Seu comentário aparece no histórico de aprovações.",

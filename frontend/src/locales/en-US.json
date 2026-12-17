@@ -384,6 +384,7 @@
       "notReady": "Complete these items before this job can be published.",
       "checkCompliance": "Review this field for compliance.",
       "selfApprovalForbidden": "Only an organization owner can approve their own submission.",
+      "conflict": "This job changed. Review the latest job details before trying again.",
       "failed": "The job could not be updated. Try again.",
       "rejectTitle": "Reject this submission?",
       "rejectHint": "Explain what needs to change. Your comment appears in the approval history.",

@@ -265,9 +265,10 @@ test("a compliant Colorado job goes live only after approval and disappears when
       expect(staleRejection.status()).toBe(409);
       expect(staleRejection.request().postDataJSON().approval_id).toBe(initialApproval);
       await expect(rejectDialog).toBeHidden();
-      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.editor.errors.conflict"));
+      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.workflow.conflict"));
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
       await expect(page.getByTestId("job-approval-pay")).toHaveText(revisedPayLabel);
+      await captureLayouts(page, "approval-conflict", false);
 
       await rejectButton.click();
       await expect(comment).toHaveValue("");
@@ -323,7 +324,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       );
       app.monitor.expectErrorResponse({ url: withdrawUrl, status: 409 });
       await withdraw.click();
-      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.editor.errors.conflict"));
+      await expect(page.getByTestId("job-workflow-error")).toHaveText(app.t("jobs.workflow.conflict"));
       await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.pending_approval"));
       await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.decisions.withdrawn"));
       expect(withdraws).toEqual([oldApproval]);
