@@ -880,11 +880,12 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 "{what}"
             );
         }
-        if response.status == 200 && uri.ends_with("/archive") {
-            archived = true;
-        }
-        if response.status == 200 && uri.ends_with("/unarchive") {
-            archived = false;
+        if response.status == 200 {
+            match (method, path.as_str()) {
+                ("post", "/v1/business-units/{business_unit_id}/archive") => archived = true,
+                ("post", "/v1/business-units/{business_unit_id}/unarchive") => archived = false,
+                _ => {}
+            }
         }
     }
 }
