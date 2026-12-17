@@ -78,6 +78,8 @@ typed_ids! {
     /// A candidate's application to one job.
     ApplicationId;
     /// One immutable transition in an application's stage history.
+    #[derive(sqlx::Type)]
+    #[sqlx(transparent)]
     StageTransitionId;
 }
 

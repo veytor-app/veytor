@@ -195,7 +195,7 @@ async fn a_failure_after_writes_rolls_back_the_move_history_and_activity() {
         .await
         .unwrap();
     assert_eq!(history.len(), 1);
-    assert_eq!(history[0].id, world.fixture.transition_id);
+    assert_eq!(history[0].id.as_uuid(), world.fixture.transition_id);
     let candidate = repo::candidates::get(&mut tx, world.unit, world.fixture.candidate_id)
         .await
         .unwrap()

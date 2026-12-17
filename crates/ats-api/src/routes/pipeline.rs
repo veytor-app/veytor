@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use ats_core::auth::UserStatus;
 use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
@@ -150,7 +151,7 @@ async fn record_stage_change(
     event: AuditEvent,
     request_id: &Option<Extension<RequestId>>,
     now: jiff::Timestamp,
-) -> Result<(), ApiError> {
+) -> Result<(), DbError> {
     repo::audit_logs::append(
         tx,
         &NewAuditEntry {
@@ -170,6 +171,7 @@ async fn validate_automations(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     inputs: Vec<StageEntryAutomationInput>,
+    lock_timeout: std::time::Duration,
 ) -> Result<Vec<Automation>, ApiError> {
     if inputs.len() > 5 {
         return Err(invalid(
@@ -182,7 +184,9 @@ async fn validate_automations(
         .iter()
         .any(|input| matches!(input, StageEntryAutomationInput::NotifyUsers { .. }))
     {
-        repo::organizations::lock(tx).await?;
+        repo::organizations::lock(tx)
+            .await
+            .map_err(|error| database_error(error, lock_timeout))?;
     }
     let mut ids = BTreeSet::new();
     let mut automations = Vec::with_capacity(inputs.len());
@@ -336,7 +340,9 @@ pub async fn create_pipeline_stage(
     .await
     .map_err(|error| stage_error(error, state.lock_timeout))?;
     let event = AuditEvent::PipelineStageCreated { stage_id: stage.id };
-    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok((StatusCode::CREATED, Json(body)))
@@ -388,7 +394,9 @@ pub async fn update_pipeline_stage(
     .flatten()
     .collect();
     let entry_automations = match request.entry_automations {
-        Some(inputs) => Some(validate_automations(&mut tx, unit, inputs).await?),
+        Some(inputs) => {
+            Some(validate_automations(&mut tx, unit, inputs, state.lock_timeout).await?)
+        }
         None => None,
     };
     let patch = StagePatch {
@@ -412,7 +420,9 @@ pub async fn update_pipeline_stage(
         stage_id: stage.id,
         changed_fields,
     };
-    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))
@@ -449,7 +459,9 @@ pub async fn archive_pipeline_stage(
         .await
         .map_err(|error| stage_error(error, state.lock_timeout))?;
     let event = AuditEvent::PipelineStageArchived { stage_id: stage.id };
-    record_stage_change(&mut tx, &scope, job, event, &request_id, now).await?;
+    record_stage_change(&mut tx, &scope, job, event, &request_id, now)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))
@@ -540,7 +552,7 @@ async fn application_body(
     .into_iter()
     .map(|transition| {
         Ok(PipelineTransition {
-            id: transition.id,
+            id: transition.id.as_uuid(),
             from_stage_id: transition.from_stage_id,
             to_stage_id: transition.to_stage_id,
             moved_by: decode(transition.moved_by)?,

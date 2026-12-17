@@ -37,7 +37,7 @@ impl Card {
 
 #[derive(sqlx::FromRow)]
 pub struct Transition {
-    pub id: Uuid,
+    pub id: StageTransitionId,
     pub from_stage_id: Option<Uuid>,
     pub to_stage_id: Uuid,
     pub moved_by: Value,

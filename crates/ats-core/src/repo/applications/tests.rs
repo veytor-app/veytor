@@ -227,7 +227,18 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
         use crate::pipeline::applications::{Move, MoveItem, move_stage};
         use crate::repo::candidates::CreatedBy;
 
+        const COUNTERS: &str = "
+            SELECT relname::text, n_tup_ins, n_tup_upd FROM pg_stat_xact_user_tables
+            WHERE n_tup_ins + n_tup_upd + n_tup_del > 0 ORDER BY relname";
         let mut move_tx = testing::tenant_tx(&pool, org).await;
+        let before: std::collections::BTreeMap<String, (i64, i64)> =
+            sqlx::query_as::<_, (String, i64, i64)>(COUNTERS)
+                .fetch_all(move_tx.conn())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(relation, inserts, updates)| (relation, (inserts, updates)))
+                .collect();
         move_stage(
             &mut move_tx,
             unit,
@@ -245,13 +256,19 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
         )
         .await
         .unwrap();
-        let written: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT relname::text, n_tup_ins, n_tup_upd FROM pg_stat_xact_user_tables
-             WHERE n_tup_ins + n_tup_upd + n_tup_del > 0 ORDER BY relname",
-        )
-        .fetch_all(move_tx.conn())
-        .await
-        .unwrap();
+        let written: Vec<(String, i64, i64)> = sqlx::query_as::<_, (String, i64, i64)>(COUNTERS)
+            .fetch_all(move_tx.conn())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|(relation, inserts, updates)| {
+                let (previous_inserts, previous_updates) =
+                    before.get(&relation).copied().unwrap_or_default();
+                let inserts = inserts - previous_inserts;
+                let updates = updates - previous_updates;
+                (inserts != 0 || updates != 0).then_some((relation, inserts, updates))
+            })
+            .collect();
         assert_eq!(
             written,
             [
