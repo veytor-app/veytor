@@ -67,15 +67,9 @@ async fn the_dpo_data_reports_the_register_the_ledger_the_erasures_and_the_reten
     let data = reports::dpo(&mut tx, december(), now()).await.unwrap();
     tx.commit().await.unwrap();
 
-    // The register: six requests, oldest first, none cut.
-    assert_eq!(data.requests.items.len(), 6);
-    assert!(!data.requests.truncated);
-    let created: Vec<_> = data
-        .requests
-        .items
-        .iter()
-        .map(|row| row.created_at)
-        .collect();
+    // The register: six requests, oldest first.
+    assert_eq!(data.requests.len(), 6);
+    let created: Vec<_> = data.requests.iter().map(|row| row.created_at).collect();
     assert!(created.windows(2).all(|pair| pair[0] <= pair[1]));
 
     // Adherence per kind, as of 2026-12-31.
@@ -140,7 +134,6 @@ async fn the_dpo_data_reports_the_register_the_ledger_the_erasures_and_the_reten
     let events: Vec<_> = data
         .erasures
         .events
-        .items
         .iter()
         .map(|event| (event.action.as_str(), event.candidate_id, event.objects))
         .collect();
@@ -188,11 +181,10 @@ async fn the_eu_ai_act_data_reports_the_chain_the_log_the_inventory_and_the_revi
     assert!(data.chain.verified);
     assert_eq!(data.chain.entries, 4);
     assert_eq!(data.chain.head.chain_seq, 4);
-    assert_eq!(data.entries_total, 4);
-    assert!(!data.entries.truncated);
-    let ids: Vec<_> = data.entries.items.iter().map(|entry| entry.id).collect();
+    assert_eq!(data.entries.len(), 4);
+    let ids: Vec<_> = data.entries.iter().map(|entry| entry.id).collect();
     assert_eq!(ids, w.acme.entries);
-    let last = data.entries.items.last().unwrap();
+    let last = data.entries.last().unwrap();
     assert_eq!(last.row_hash, data.chain.head.row_hash);
 
     // One feature, one model.
@@ -264,13 +256,8 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
     let data = reports::eu_ai_act(&mut tx, window, now(), verification())
         .await
         .unwrap();
-    assert_eq!(data.entries_total, 2);
-    let seqs: Vec<_> = data
-        .entries
-        .items
-        .iter()
-        .map(|entry| entry.chain_seq)
-        .collect();
+    assert_eq!(data.entries.len(), 2);
+    let seqs: Vec<_> = data.entries.iter().map(|entry| entry.chain_seq).collect();
     assert_eq!(seqs, [2, 3]);
     // The chain is the whole organization's, whatever the period.
     assert_eq!(data.chain.entries, 4);
@@ -283,15 +270,15 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
     let data = reports::eu_ai_act(&mut tx, unit_b, now(), verification())
         .await
         .unwrap();
-    assert_eq!(data.entries_total, 1);
+    assert_eq!(data.entries.len(), 1);
     assert_eq!(data.inventory[0].evaluations, 1);
     assert_eq!(data.review.evaluations, 1);
     assert_eq!(data.review.with_review_request, 1);
     let dpo = reports::dpo(&mut tx, unit_b, now()).await.unwrap();
-    assert_eq!(dpo.requests.items.len(), 1);
+    assert_eq!(dpo.requests.len(), 1);
     assert_eq!(dpo.retention.len(), 1);
     assert_eq!(dpo.retention[0].business_unit_id, w.acme.unit_b);
-    assert_eq!(dpo.erasures.events.items.len(), 1);
+    assert_eq!(dpo.erasures.events.len(), 1);
     assert!(dpo.consents.iter().all(|row| row.granted == 1));
 
     // A period with nothing in it is empty, not an error.
@@ -303,10 +290,10 @@ async fn a_period_is_half_open_and_a_unit_filter_narrows_every_list() {
     let data = reports::eu_ai_act(&mut tx, empty, now(), verification())
         .await
         .unwrap();
-    assert_eq!(data.entries_total, 0);
+    assert_eq!(data.entries.len(), 0);
     assert_eq!(data.review.share_basis_points, 0);
     let dpo = reports::dpo(&mut tx, empty, now()).await.unwrap();
-    assert!(dpo.requests.items.is_empty() && dpo.adherence.is_empty());
+    assert!(dpo.requests.is_empty() && dpo.adherence.is_empty());
     tx.commit().await.unwrap();
 }
 
@@ -331,14 +318,12 @@ async fn another_organizations_rows_never_appear() {
         .collect();
     assert!(
         dpo.requests
-            .items
             .iter()
             .all(|row| !foreign.contains(&row.candidate_id))
     );
     assert!(
         dpo.erasures
             .events
-            .items
             .iter()
             .all(|row| row.candidate_id.is_none_or(|id| !foreign.contains(&id)))
     );
@@ -350,7 +335,6 @@ async fn another_organizations_rows_never_appear() {
     );
     assert!(
         ai.entries
-            .items
             .iter()
             .all(|entry| !foreign.contains(&entry.candidate_id.as_uuid()))
     );
@@ -366,14 +350,14 @@ async fn another_organizations_rows_never_appear() {
             .await
             .unwrap()
             .requests
-            .items
             .is_empty()
     );
     assert_eq!(
         reports::eu_ai_act(&mut tx, foreign_unit, now(), verification())
             .await
             .unwrap()
-            .entries_total,
+            .entries
+            .len(),
         0
     );
     assert!(

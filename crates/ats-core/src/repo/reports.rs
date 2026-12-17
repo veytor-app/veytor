@@ -28,7 +28,8 @@ WHERE /*tenant*/organization_id = $1
   AND ($2::uuid IS NULL OR business_unit_id = $2)
   AND created_at >= to_timestamp($3::float8 / 1000000)
   AND created_at < to_timestamp($4::float8 / 1000000)
-ORDER BY created_at, id
+  AND ($6::text IS NULL OR (privacy_requests.created_at, id) > ($6::text::timestamptz, $7::uuid))
+ORDER BY privacy_requests.created_at, id
 LIMIT $5";
 
 /// How the requests created in the period met their deadline, per kind. A request is on time
@@ -81,7 +82,8 @@ WHERE /*tenant*/organization_id = $1
   AND action IN ('erasure.scheduled', 'erasure.completed', 'retention.anonymized')
   AND occurred_at >= to_timestamp($3::float8 / 1000000)
   AND occurred_at < to_timestamp($4::float8 / 1000000)
-ORDER BY occurred_at, id
+  AND ($6::text IS NULL OR (audit_logs.occurred_at, id) > ($6::text::timestamptz, $7::uuid))
+ORDER BY audit_logs.occurred_at, id
 LIMIT $5";
 
 const ERASURE_COUNTS: &str = "\
@@ -110,17 +112,9 @@ WHERE /*tenant*/l.organization_id = $1
   AND ($2::uuid IS NULL OR l.business_unit_id = $2)
   AND l.occurred_at >= to_timestamp($3::float8 / 1000000)
   AND l.occurred_at < to_timestamp($4::float8 / 1000000)
+  AND ($6::bigint IS NULL OR l.chain_seq > $6)
 ORDER BY l.chain_seq
 LIMIT $5";
-
-/// How many entries the AI audit log holds for the period.
-const AI_LOG_COUNT: &str = "\
-SELECT count(*)::bigint AS total
-FROM ai_scoring_audit_logs l
-WHERE /*tenant*/l.organization_id = $1
-  AND ($2::uuid IS NULL OR l.business_unit_id = $2)
-  AND l.occurred_at >= to_timestamp($3::float8 / 1000000)
-  AND l.occurred_at < to_timestamp($4::float8 / 1000000)";
 
 /// The features, providers, and models the period's entries used.
 const AI_INVENTORY: &str = "\
@@ -164,14 +158,13 @@ GROUP BY r.status, r.resolution
 ORDER BY r.status, r.resolution NULLS FIRST";
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 10] = [
+pub const QUERIES: [&str; 9] = [
     REQUEST_REGISTER,
     REQUEST_ADHERENCE,
     CONSENT_TOTALS,
     ERASURE_EVENTS,
     ERASURE_COUNTS,
     AI_LOG,
-    AI_LOG_COUNT,
     AI_INVENTORY,
     AI_REVIEW_SHARE,
     AI_REVIEW_OUTCOMES,
@@ -272,6 +265,9 @@ pub struct ReviewOutcomeRow {
     pub total: u64,
 }
 
+// Bound each database read while still including every matching row in the export.
+const PAGE_SIZE: i64 = 1_000;
+
 fn count(row: &PgRow, column: &'static str) -> Result<u64, DbError> {
     let value: i64 = row.try_get(column)?;
     u64::try_from(value).map_err(|_| DbError::Query("a count is negative".into()))
@@ -281,23 +277,26 @@ fn timestamp(row: &PgRow, column: &'static str) -> Result<Timestamp, DbError> {
     Ok(from_micros(row.try_get(column)?))
 }
 
-/// The privacy requests created in `window`, at most `limit`, oldest first.
+/// The privacy requests created in `window`, oldest first.
 pub async fn request_register(
     tx: &mut TenantTx,
     window: Window,
-    limit: i64,
 ) -> Result<Vec<RegisterRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(REQUEST_REGISTER))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .bind(limit)
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(RegisterRow {
+    let mut output = Vec::<RegisterRow>::new();
+    let mut cursor: Option<(String, Uuid)> = None;
+    loop {
+        let rows = sqlx::query(&tenant_sql(REQUEST_REGISTER))
+            .bind(tx.organization_id().as_uuid())
+            .bind(window.unit.map(BusinessUnitId::as_uuid))
+            .bind(micros(window.from))
+            .bind(micros(window.to))
+            .bind(PAGE_SIZE)
+            .bind(cursor.as_ref().map(|(at, _)| at.as_str()))
+            .bind(cursor.as_ref().map(|(_, id)| *id))
+            .fetch_all(tx.conn())
+            .await?;
+        for row in &rows {
+            output.push(RegisterRow {
                 id: row.try_get("id")?,
                 business_unit_id: row.try_get("business_unit_id")?,
                 candidate_id: row.try_get("candidate_id")?,
@@ -311,9 +310,15 @@ pub async fn request_register(
                 completed_at: row
                     .try_get::<Option<i64>, _>("completed_at")?
                     .map(from_micros),
-            })
-        })
-        .collect()
+            });
+        }
+        if rows.len() < PAGE_SIZE as usize {
+            return Ok(output);
+        }
+        cursor = output
+            .last()
+            .map(|row| (row.created_at.to_string(), row.id));
+    }
 }
 
 /// How the requests created in `window` met their deadline, per kind, as of `now`.
@@ -372,28 +377,31 @@ pub async fn consent_totals(
         .collect()
 }
 
-/// The erasure rows of the compliance audit trail in `window`, at most `limit`, oldest first.
+/// The erasure rows of the compliance audit trail in `window`, oldest first.
 pub async fn erasure_events(
     tx: &mut TenantTx,
     window: Window,
-    limit: i64,
 ) -> Result<Vec<ErasureEventRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(ERASURE_EVENTS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .bind(limit)
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
+    let mut output = Vec::<ErasureEventRow>::new();
+    let mut cursor: Option<(String, Uuid)> = None;
+    loop {
+        let rows = sqlx::query(&tenant_sql(ERASURE_EVENTS))
+            .bind(tx.organization_id().as_uuid())
+            .bind(window.unit.map(BusinessUnitId::as_uuid))
+            .bind(micros(window.from))
+            .bind(micros(window.to))
+            .bind(PAGE_SIZE)
+            .bind(cursor.as_ref().map(|(at, _)| at.as_str()))
+            .bind(cursor.as_ref().map(|(_, id)| *id))
+            .fetch_all(tx.conn())
+            .await?;
+        for row in &rows {
             let id_text = |column: &'static str| -> Result<Option<Uuid>, DbError> {
                 Ok(row
                     .try_get::<Option<String>, _>(column)?
                     .and_then(|text| Uuid::try_parse(&text).ok()))
             };
-            Ok(ErasureEventRow {
+            output.push(ErasureEventRow {
                 audit_entry_id: row.try_get("id")?,
                 business_unit_id: row.try_get("business_unit_id")?,
                 action: row.try_get("action")?,
@@ -404,9 +412,15 @@ pub async fn erasure_events(
                     .and_then(|objects| u64::try_from(objects).ok())
                     .unwrap_or_default(),
                 occurred_at: timestamp(row, "occurred_at")?,
-            })
-        })
-        .collect()
+            });
+        }
+        if rows.len() < PAGE_SIZE as usize {
+            return Ok(output);
+        }
+        cursor = output
+            .last()
+            .map(|row| (row.occurred_at.to_string(), row.audit_entry_id));
+    }
 }
 
 /// How many erasure rows of each action `window` holds.
@@ -426,40 +440,31 @@ pub async fn erasure_counts(
         .collect()
 }
 
-/// The AI audit log entries of `window` in chain order, at most `limit`.
-pub async fn ai_log(
-    tx: &mut TenantTx,
-    window: Window,
-    limit: i64,
-) -> Result<Vec<AiLogRow>, DbError> {
-    let rows = sqlx::query(&tenant_sql(AI_LOG))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .bind(limit)
-        .fetch_all(tx.conn())
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(AiLogRow {
+/// The AI audit log entries of `window` in chain order.
+pub async fn ai_log(tx: &mut TenantTx, window: Window) -> Result<Vec<AiLogRow>, DbError> {
+    let mut output = Vec::<AiLogRow>::new();
+    let mut cursor = None;
+    loop {
+        let rows = sqlx::query(&tenant_sql(AI_LOG))
+            .bind(tx.organization_id().as_uuid())
+            .bind(window.unit.map(BusinessUnitId::as_uuid))
+            .bind(micros(window.from))
+            .bind(micros(window.to))
+            .bind(PAGE_SIZE)
+            .bind(cursor)
+            .fetch_all(tx.conn())
+            .await?;
+        for row in &rows {
+            output.push(AiLogRow {
                 row: read_row(row)?,
                 has_payload: row.try_get("has_payload")?,
-            })
-        })
-        .collect()
-}
-
-/// How many AI audit log entries `window` holds.
-pub async fn ai_log_count(tx: &mut TenantTx, window: Window) -> Result<u64, DbError> {
-    let row = sqlx::query(&tenant_sql(AI_LOG_COUNT))
-        .bind(tx.organization_id().as_uuid())
-        .bind(window.unit.map(BusinessUnitId::as_uuid))
-        .bind(micros(window.from))
-        .bind(micros(window.to))
-        .fetch_one(tx.conn())
-        .await?;
-    count(&row, "total")
+            });
+        }
+        if rows.len() < PAGE_SIZE as usize {
+            return Ok(output);
+        }
+        cursor = output.last().map(|row| row.row.chain_seq);
+    }
 }
 
 /// The features, providers, and models the entries of `window` used.

@@ -5,18 +5,22 @@
 //! `ats_core::privacy::reports` into the document: the Community build answers
 //! `403 enterprise-feature`.
 
+pub mod document;
+
 use ats_core::auth::permissions::OrgPermission;
+use ats_core::auth::team::Caller;
 use ats_core::extensions::compliance::{ComplianceError, ComplianceExportRequest, Pack};
 use ats_core::ids::BusinessUnitId;
 use ats_core::privacy::ai_audit::VerifyThrottle;
 use ats_core::privacy::audit::TraceId;
 use ats_core::privacy::reports::{Verification, Window};
 use ats_core::repo;
+use ats_core::tenancy::TenantTx;
 use axum::extract::State;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -26,9 +30,7 @@ use crate::auth::AuthContext;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-
-/// The longest period one export covers.
-pub const MAX_PERIOD_DAYS: i64 = 366;
+use document::ComplianceExportDocument;
 
 /// What to export.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -38,7 +40,7 @@ pub struct ComplianceExportBody {
     /// The start of the period, inclusive (RFC 3339).
     #[schema(format = "date-time")]
     pub from: String,
-    /// The end of the period, exclusive (RFC 3339). After `from`, at most 366 days later.
+    /// The end of the period, exclusive (RFC 3339). Must be after `from`.
     #[schema(format = "date-time")]
     pub to: String,
     /// Only this business unit. Absent: the whole organization.
@@ -66,15 +68,6 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
             "period.not_after_from",
             "The end of the period must be after its start.",
         )]),
-        (Ok(from), Ok(to))
-            if to.duration_since(from) > SignedDuration::from_hours(24 * MAX_PERIOD_DAYS) =>
-        {
-            Err(vec![FieldError::with_code(
-                "/to",
-                "period.too_long",
-                "A period covers at most 366 days.",
-            )])
-        }
         (Ok(from), Ok(to)) => Ok((from, to)),
         (from, to) => Err([from.err(), to.err()].into_iter().flatten().collect()),
     }
@@ -82,8 +75,8 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
 
 /// Export a compliance pack.
 ///
-/// Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act` (owner and admin users,
-/// never an API key). Returns a JSON document with the keys `pack`, `period`, `generated_at`,
+/// Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin
+/// users can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,
 /// `notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.
 ///
 /// - `dpo`: the privacy request register with deadline adherence, the consent ledger totals per
@@ -103,11 +96,11 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
     operation_id = "createComplianceExport",
     request_body = ComplianceExportBody,
     responses(
-        (status = 200, description = "The pack as a JSON document.", body = Object, content_type = "application/json"),
+        (status = 200, description = "The pack as a JSON document.", body = ComplianceExportDocument, content_type = "application/json"),
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: `business_unit_id` is not a unit of the organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not an RFC 3339 period of at most 366 days.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not a valid RFC 3339 period.", body = ProblemDetails, content_type = "application/problem+json"),
         (
             status = 429,
             description = "Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour.",
@@ -149,18 +142,29 @@ pub async fn create_compliance_export(
     }
     let unit = body.business_unit_id.map(BusinessUnitId::from_uuid);
     let now = state.clock.now();
-    let mut tx = ctx.tenant_tx().await?;
-    if let Some(unit) = unit
-        && repo::business_units::get(&mut tx, unit).await?.is_none()
-    {
-        return Err(ApiError::NotFound);
-    }
-    if pack == Pack::EuAiAct
-        && let Err(retry_after) = VerifyThrottle::new(state.pool.clone())
+    if pack == Pack::EuAiAct {
+        // Release any unit-validation connection before the shared counter checks out its own.
+        if let Some(unit) = unit {
+            let mut lookup = ctx.tenant_tx().await?;
+            require_unit(&mut lookup, unit).await?;
+            lookup.commit().await?;
+        }
+        if let Err(retry_after) = VerifyThrottle::new(state.pool.clone())
             .take(ctx.organization_id, now)
             .await?
-    {
-        return Err(ApiError::RateLimited { retry_after });
+        {
+            return Err(ApiError::RateLimited { retry_after });
+        }
+    }
+
+    let caller = ctx.caller();
+    let scope = match &caller {
+        Caller::Session(session) => &session.scope,
+        Caller::ApiKey(key) => &key.scope,
+    };
+    let mut tx = TenantTx::begin_repeatable_read(&state.pool, scope).await?;
+    if let Some(unit) = unit {
+        require_unit(&mut tx, unit).await?;
     }
     let request = ComplianceExportRequest {
         pack,
@@ -177,7 +181,15 @@ pub async fn create_compliance_export(
         .map_err(|error| match error {
             ComplianceError::EnterpriseFeature => ApiError::EnterpriseFeature,
             ComplianceError::Database(error) => error.into(),
+            ComplianceError::Serialization(error) => ApiError::internal(error),
         })?;
     tx.commit().await?;
     Ok(([(CACHE_CONTROL, "private, no-store")], Json(document.0)))
+}
+
+async fn require_unit(tx: &mut TenantTx, unit: BusinessUnitId) -> Result<(), ApiError> {
+    if repo::business_units::get(tx, unit).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    Ok(())
 }

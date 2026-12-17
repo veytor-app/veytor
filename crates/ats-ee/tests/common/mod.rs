@@ -12,7 +12,7 @@ use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
 use ats_core::testing::{self, TestDatabase};
 use axum::Router;
 use axum::body::Body;
-use axum::http::Request;
+use axum::http::{HeaderMap, Request};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -28,6 +28,7 @@ pub fn now() -> jiff::Timestamp {
 /// (`Null` when it is not JSON).
 pub struct Response {
     pub status: u16,
+    pub headers: HeaderMap,
     pub text: String,
     pub json: Value,
 }
@@ -47,8 +48,15 @@ pub struct EnterpriseApp {
 
 impl EnterpriseApp {
     pub async fn new() -> Self {
+        Self::with_max_connections(ats_core::config::DatabaseSettings::DEFAULT_MAX_CONNECTIONS)
+            .await
+    }
+
+    pub async fn with_max_connections(max_connections: u32) -> Self {
         let db = TestDatabase::create().await;
-        let pool = ats_core::db::connect(&db.settings()).await.unwrap();
+        let mut settings = db.settings();
+        settings.max_connections = max_connections;
+        let pool = ats_core::db::connect(&settings).await.unwrap();
         ats_core::db::migrate(&pool).await.unwrap();
         let (organization, unit) = testing::create_organization(&pool, "acme").await;
         let owner = testing::insert_user(
@@ -65,16 +73,9 @@ impl EnterpriseApp {
             .to_owned();
         let email = Arc::new(RecordingEmailSender::new());
         let clock = Arc::new(ManualClock::new(now()));
-        let state = AppState::new(pool.clone())
-            .with_extensions(ats_ee::extensions())
-            .with_email(email.clone())
-            .with_clock(clock.clone())
-            .with_auth(AuthConfig {
-                public_origin: Some(ORIGIN.to_owned()),
-                ..AuthConfig::default()
-            });
+        let router = Self::configured_router(&pool, &email, &clock, ats_ee::extensions());
         Self {
-            router: router(state, LayerConfig::default()),
+            router,
             pool,
             email,
             clock,
@@ -84,6 +85,27 @@ impl EnterpriseApp {
             owner_session,
             _db: db,
         }
+    }
+
+    pub fn set_extensions(&mut self, extensions: ats_core::extensions::Extensions) {
+        self.router = Self::configured_router(&self.pool, &self.email, &self.clock, extensions);
+    }
+
+    fn configured_router(
+        pool: &PgPool,
+        email: &Arc<RecordingEmailSender>,
+        clock: &Arc<ManualClock>,
+        extensions: ats_core::extensions::Extensions,
+    ) -> Router {
+        let state = AppState::new(pool.clone())
+            .with_extensions(extensions)
+            .with_email(email.clone())
+            .with_clock(clock.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                ..AuthConfig::default()
+            });
+        router(state, LayerConfig::default())
     }
 
     /// A user of the organization with `role`, signed in. Returns its ID and session cookie.
@@ -121,10 +143,16 @@ impl EnterpriseApp {
         };
         let response = self.router.clone().oneshot(request.unwrap()).await.unwrap();
         let status = response.status().as_u16();
+        let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        Response { status, text, json }
+        Response {
+            status,
+            headers,
+            text,
+            json,
+        }
     }
 }
 

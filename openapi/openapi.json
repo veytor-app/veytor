@@ -75,6 +75,25 @@
         ],
         "type": "object"
       },
+      "AiAuditLog": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceAiAuditEntry"
+            },
+            "type": "array"
+          },
+          "entries_total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries_total",
+          "entries"
+        ],
+        "type": "object"
+      },
       "AiAuditLogEntry": {
         "description": "One entry of the AI audit log. It holds no personal data: the evaluation itself is kept apart\nand erased with the candidate.",
         "properties": {
@@ -797,6 +816,22 @@
         ],
         "type": "string"
       },
+      "ChainHead": {
+        "properties": {
+          "chain_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "row_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain_seq",
+          "row_hash"
+        ],
+        "type": "object"
+      },
       "ChainHeadBody": {
         "description": "The chain head: the organization's last entry.",
         "properties": {
@@ -813,6 +848,48 @@
         "required": [
           "chain_seq",
           "row_hash"
+        ],
+        "type": "object"
+      },
+      "ChainVerification": {
+        "properties": {
+          "broken_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "erased_entries": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_broken_entry_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "$ref": "#/components/schemas/ChainHead"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified",
+          "entries",
+          "erased_entries",
+          "head",
+          "first_broken_entry_id",
+          "broken_reason"
         ],
         "type": "object"
       },
@@ -839,6 +916,115 @@
           "fail"
         ],
         "type": "string"
+      },
+      "ComplianceAiAuditEntry": {
+        "properties": {
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "chain_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "chain_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "consent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "input_digest_comparison_only": {
+            "description": "A keyed digest for comparison only. The verifier cannot recompute it from stored data.",
+            "type": "string"
+          },
+          "llm_purpose": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "payload_digest": {
+            "type": "string"
+          },
+          "payload_erased": {
+            "type": "boolean"
+          },
+          "prev_hash": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "row_hash": {
+            "type": "string"
+          },
+          "usage_record_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionWeight"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "business_unit_id",
+          "candidate_id",
+          "purpose",
+          "consent_id",
+          "feature",
+          "llm_purpose",
+          "provider",
+          "model",
+          "prompt_version",
+          "weights",
+          "input_digest_comparison_only",
+          "payload_digest",
+          "usage_record_id",
+          "request_id",
+          "occurred_at",
+          "chain_version",
+          "chain_seq",
+          "prev_hash",
+          "row_hash",
+          "payload_erased"
+        ],
+        "type": "object"
       },
       "ComplianceBody": {
         "description": "The legal guardrail's findings on the job's current content, computed on every read with the\nrules of the running build.",
@@ -887,7 +1073,7 @@
             "type": "string"
           },
           "to": {
-            "description": "The end of the period, exclusive (RFC 3339). After `from`, at most 366 days later.",
+            "description": "The end of the period, exclusive (RFC 3339). Must be after `from`.",
             "format": "date-time",
             "type": "string"
           }
@@ -898,6 +1084,17 @@
           "to"
         ],
         "type": "object"
+      },
+      "ComplianceExportDocument": {
+        "description": "A complete compliance pack. The `pack` field identifies the document shape.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DpoDocument"
+          },
+          {
+            "$ref": "#/components/schemas/EuAiActDocument"
+          }
+        ]
       },
       "ConsentActionBody": {
         "description": "What the candidate did, as the ledger recorded it.",
@@ -1082,6 +1279,45 @@
           "ai_scoring",
           "interview_recording",
           "talent_pool"
+        ],
+        "type": "object"
+      },
+      "ConsentTotals": {
+        "properties": {
+          "expired": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "granted": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notice_pack_id": {
+            "type": "string"
+          },
+          "notice_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "withdrawn": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purpose",
+          "notice_pack_id",
+          "notice_version",
+          "granted",
+          "withdrawn",
+          "expired"
         ],
         "type": "object"
       },
@@ -1713,6 +1949,64 @@
         ],
         "type": "object"
       },
+      "CriterionWeight": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "weight"
+        ],
+        "type": "object"
+      },
+      "DeadlineAdherence": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "resolved_late": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resolved_on_time": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved_overdue": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved_within_deadline": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "resolved_on_time",
+          "resolved_late",
+          "unresolved_overdue",
+          "unresolved_within_deadline"
+        ],
+        "type": "object"
+      },
       "DisqualifyingAnswerName": {
         "description": "The answer to a knockout question that does not meet the requirement.",
         "enum": [
@@ -1726,6 +2020,52 @@
         "enum": [
           "km",
           "mi"
+        ],
+        "type": "string"
+      },
+      "DpoDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExportMetadata"
+          },
+          {
+            "properties": {
+              "consent_ledger": {
+                "items": {
+                  "$ref": "#/components/schemas/ConsentTotals"
+                },
+                "type": "array"
+              },
+              "erasures": {
+                "$ref": "#/components/schemas/ErasureReport"
+              },
+              "pack": {
+                "$ref": "#/components/schemas/DpoPack"
+              },
+              "privacy_requests": {
+                "$ref": "#/components/schemas/PrivacyRequestReport"
+              },
+              "retention_settings": {
+                "items": {
+                  "$ref": "#/components/schemas/RetentionSetting"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "pack",
+              "privacy_requests",
+              "consent_ledger",
+              "erasures",
+              "retention_settings"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DpoPack": {
+        "enum": [
+          "dpo"
         ],
         "type": "string"
       },
@@ -1771,6 +2111,95 @@
         ],
         "type": "object"
       },
+      "ErasureCount": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ErasureEvent": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "audit_entry_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objects": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "audit_entry_id",
+          "business_unit_id",
+          "action",
+          "candidate_id",
+          "request_id",
+          "objects",
+          "occurred_at"
+        ],
+        "type": "object"
+      },
+      "ErasureReport": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/ErasureCount"
+            },
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ErasureEvent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "events"
+        ],
+        "type": "object"
+      },
       "ErasureRequest": {
         "additionalProperties": false,
         "description": "The confirmation every erasure needs: erasure cannot be undone.",
@@ -1790,6 +2219,56 @@
         "enum": [
           "completed",
           "scheduled"
+        ],
+        "type": "string"
+      },
+      "EuAiActDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExportMetadata"
+          },
+          {
+            "properties": {
+              "ai_audit_log": {
+                "$ref": "#/components/schemas/AiAuditLog"
+              },
+              "ai_notice_versions": {
+                "items": {
+                  "$ref": "#/components/schemas/ConsentTotals"
+                },
+                "type": "array"
+              },
+              "chain_verification": {
+                "$ref": "#/components/schemas/ChainVerification"
+              },
+              "human_review": {
+                "$ref": "#/components/schemas/HumanReviewReport"
+              },
+              "inventory": {
+                "items": {
+                  "$ref": "#/components/schemas/InventoryItem"
+                },
+                "type": "array"
+              },
+              "pack": {
+                "$ref": "#/components/schemas/EuAiActPack"
+              }
+            },
+            "required": [
+              "pack",
+              "chain_verification",
+              "ai_audit_log",
+              "inventory",
+              "human_review",
+              "ai_notice_versions"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "EuAiActPack": {
+        "enum": [
+          "eu_ai_act"
         ],
         "type": "string"
       },
@@ -1971,6 +2450,35 @@
         ],
         "type": "object"
       },
+      "ExportMetadata": {
+        "properties": {
+          "format_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "period": {
+            "$ref": "#/components/schemas/ExportPeriod"
+          }
+        },
+        "required": [
+          "format_version",
+          "generated_at",
+          "period",
+          "notes"
+        ],
+        "type": "object"
+      },
       "ExportNoticeIdentity": {
         "properties": {
           "locale": {
@@ -1993,6 +2501,31 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "ExportPeriod": {
+        "properties": {
+          "business_unit_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "business_unit_id"
         ],
         "type": "object"
       },
@@ -2203,6 +2736,81 @@
           "open",
           "filled",
           "cancelled"
+        ],
+        "type": "object"
+      },
+      "HumanReviewReport": {
+        "properties": {
+          "evaluations": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewOutcome"
+            },
+            "type": "array"
+          },
+          "share_basis_points": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "with_review_request": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "evaluations",
+          "with_review_request",
+          "share_basis_points",
+          "outcomes"
+        ],
+        "type": "object"
+      },
+      "InventoryItem": {
+        "properties": {
+          "evaluations": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "first_used": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_used": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "llm_purpose": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "llm_purpose",
+          "provider",
+          "model",
+          "prompt_version",
+          "evaluations",
+          "first_used",
+          "last_used"
         ],
         "type": "object"
       },
@@ -3619,6 +4227,98 @@
         ],
         "type": "string"
       },
+      "PrivacyRequest": {
+        "properties": {
+          "ai_audit_entry_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_status": {
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "business_unit_id",
+          "candidate_id",
+          "kind",
+          "status",
+          "resolution",
+          "requested_by",
+          "ai_audit_entry_id",
+          "created_at",
+          "due_at",
+          "completed_at",
+          "deadline_status"
+        ],
+        "type": "object"
+      },
+      "PrivacyRequestReport": {
+        "properties": {
+          "deadline_adherence": {
+            "items": {
+              "$ref": "#/components/schemas/DeadlineAdherence"
+            },
+            "type": "array"
+          },
+          "register": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacyRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "register",
+          "deadline_adherence"
+        ],
+        "type": "object"
+      },
       "ProblemDetails": {
         "description": "An RFC 7807 Problem Details body: the body of every error response\n(`application/problem+json`).",
         "properties": {
@@ -4034,12 +4734,95 @@
         ],
         "type": "object"
       },
+      "RetentionSetting": {
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "effective_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "legal_hold_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "own_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pack_default_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pack_max_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pack_min_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "business_unit_id",
+          "country_code",
+          "archived",
+          "own_days",
+          "pack_default_days",
+          "pack_min_days",
+          "pack_max_days",
+          "legal_hold_days",
+          "effective_days"
+        ],
+        "type": "object"
+      },
       "ReviewKind": {
         "enum": [
           "human_review",
           "dispute"
         ],
         "type": "string"
+      },
+      "ReviewOutcome": {
+        "properties": {
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "resolution",
+          "total"
+        ],
+        "type": "object"
       },
       "ReviewResolution": {
         "enum": [
@@ -7662,7 +8445,7 @@
     },
     "/v1/compliance-exports": {
       "post": {
-        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act` (owner and admin users,\nnever an API key). Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
+        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
         "operationId": "createComplianceExport",
         "requestBody": {
           "content": {
@@ -7679,7 +8462,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ComplianceExportDocument"
                 }
               }
             },
@@ -7723,7 +8506,7 @@
                 }
               }
             },
-            "description": "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not an RFC 3339 period of at most 366 days."
+            "description": "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not a valid RFC 3339 period."
           },
           "429": {
             "content": {

@@ -103,9 +103,11 @@ async fn as_key(world: &World, key: &str, method: &str, uri: &str, body: Value) 
         .unwrap();
     let response = world.app.router.clone().oneshot(request).await.unwrap();
     let status = response.status().as_u16();
+    let headers = response.headers().clone();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     Response {
         status,
+        headers,
         text: String::from_utf8_lossy(&bytes).into_owned(),
         json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     }
@@ -384,6 +386,139 @@ async fn dpo_needs_privacy_read_and_eu_ai_act_needs_privacy_manage() {
     assert_problem(&response, 422, "validation-failed");
 }
 
+// Every row has the same timestamp, so a timestamp-only cursor would skip rows at a page boundary.
+async fn insert_erasure_events(
+    pool: &sqlx::PgPool,
+    organization: ats_core::ids::OrganizationId,
+    count: i32,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(organization.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO audit_logs (id, organization_id, actor, action, subject, details, occurred_at)
+         SELECT gen_random_uuid(), $1, '{"kind":"system"}'::jsonb, 'erasure.completed',
+                jsonb_build_object('kind', 'candidate', 'id', gen_random_uuid()), '{}'::jsonb,
+                '2026-12-02T10:00:00Z'::timestamptz
+         FROM generate_series(1, $2)"#,
+    )
+    .bind(organization.as_uuid())
+    .bind(count)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dpo_export_returns_every_event_beyond_ten_thousand_with_a_shared_timestamp() {
+    let app = EnterpriseApp::new().await;
+    insert_erasure_events(&app.pool, app.organization, 10_001).await;
+    let mut request = body("dpo");
+    request["from"] = json!("2024-01-01T00:00:00Z");
+    let response = app
+        .send("POST", EXPORTS, Some(&app.owner_session), request)
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let events = response.json["erasures"]["events"].as_array().unwrap();
+    let ids: std::collections::BTreeSet<_> = events
+        .iter()
+        .map(|row| row["audit_entry_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(events.len(), 10_001);
+    assert_eq!(ids.len(), events.len());
+    assert_eq!(response.json["erasures"]["counts"][0]["total"], 10_001);
+}
+
+#[derive(Debug)]
+struct ExportWithConcurrentWrite(sqlx::PgPool);
+
+impl ats_core::extensions::compliance::ComplianceExporter for ExportWithConcurrentWrite {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn export<'a>(
+        &'a self,
+        tx: &'a mut ats_core::tenancy::TenantTx,
+        request: ats_core::extensions::compliance::ComplianceExportRequest,
+    ) -> ats_core::ai::BoxFuture<
+        'a,
+        Result<
+            ats_core::extensions::compliance::ComplianceDocument,
+            ats_core::extensions::compliance::ComplianceError,
+        >,
+    > {
+        Box::pin(async move {
+            // The route has started the export transaction. Commit from another connection
+            // before the exporter reads its sections.
+            insert_erasure_events(&self.0, tx.organization_id(), 1).await;
+            ats_ee::compliance::EnterpriseExporter
+                .export(tx, request)
+                .await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_dpo_export_excludes_a_write_committed_after_the_export_started() {
+    let mut app = EnterpriseApp::new().await;
+    insert_erasure_events(&app.pool, app.organization, 1).await;
+    let mut extensions = ats_ee::extensions();
+    extensions.compliance_exporter =
+        std::sync::Arc::new(ExportWithConcurrentWrite(app.pool.clone()));
+    app.set_extensions(extensions);
+
+    let response = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(
+        response.json["erasures"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(response.json["erasures"]["counts"][0]["total"], 1);
+
+    app.set_extensions(ats_ee::extensions());
+    let subsequent = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(subsequent.status, 200, "{}", subsequent.text);
+    assert_eq!(subsequent.json["erasures"]["counts"][0]["total"], 2);
+}
+
+#[tokio::test]
+async fn an_eu_ai_act_export_and_its_quota_check_share_a_one_connection_pool() {
+    let app = EnterpriseApp::with_max_connections(1).await;
+    let foreign = seed(&app.pool, "foreign").await;
+    let mut request = body("eu_ai_act");
+    request["business_unit_id"] = json!(foreign.unit_a.as_uuid());
+    let response = app
+        .send("POST", EXPORTS, Some(&app.owner_session), request)
+        .await;
+    assert_problem(&response, 404, "not-found");
+
+    let mut request = body("eu_ai_act");
+    request["business_unit_id"] = json!(app.unit.as_uuid());
+    for _ in 0..5 {
+        let response = app
+            .send("POST", EXPORTS, Some(&app.owner_session), request.clone())
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.json["chain_verification"]["verified"], true);
+    }
+    let response = app
+        .send("POST", EXPORTS, Some(&app.owner_session), request)
+        .await;
+    assert_problem(&response, 429, "rate-limited");
+}
+
 #[tokio::test]
 async fn an_eu_ai_act_export_counts_toward_the_verification_limit() {
     let w = world().await;
@@ -397,10 +532,14 @@ async fn an_eu_ai_act_export_counts_toward_the_verification_limit() {
     assert_eq!(export(&w, &w.owner, body("dpo")).await.status, 200);
 
     // The 6th run is refused by either route, with `Retry-After`, and records nothing.
-    let refused = export(&w, &w.owner, body("eu_ai_act")).await;
-    assert_problem(&refused, 429, "rate-limited");
-    let refused = verify(&w, &w.owner).await;
-    assert_problem(&refused, 429, "rate-limited");
+    w.app.clock.advance(std::time::Duration::from_secs(601));
+    for refused in [
+        export(&w, &w.owner, body("eu_ai_act")).await,
+        verify(&w, &w.owner).await,
+    ] {
+        assert_problem(&refused, 429, "rate-limited");
+        assert_eq!(refused.headers[axum::http::header::RETRY_AFTER], "2999");
+    }
     let rows = testing::snapshot(&w.app.pool, "audit_logs").await;
     assert_eq!(
         rows.iter()
@@ -412,7 +551,7 @@ async fn an_eu_ai_act_export_counts_toward_the_verification_limit() {
     assert_eq!(export(&w, &w.owner, body("dpo")).await.status, 200);
 
     // The next window allows a run again.
-    w.app.clock.advance(std::time::Duration::from_secs(3600));
+    w.app.clock.advance(std::time::Duration::from_secs(2999));
     assert_eq!(export(&w, &w.owner, body("eu_ai_act")).await.status, 200);
 }
 
@@ -446,5 +585,21 @@ async fn the_document_is_the_same_openapi_contract_in_both_builds() {
     assert_eq!(served.status, 200);
     let community: Value = serde_json::from_str(&ats_api::openapi::to_json()).unwrap();
     assert_eq!(served.json, community);
-    assert!(served.json["paths"][EXPORTS]["post"].is_object());
+    let schema = &served.json["paths"][EXPORTS]["post"]["responses"]["200"]["content"]["application/json"]
+        ["schema"];
+    assert_eq!(
+        schema["$ref"],
+        "#/components/schemas/ComplianceExportDocument"
+    );
+    let schema = &served.json["components"]["schemas"]["ComplianceExportDocument"];
+    assert_eq!(schema["oneOf"].as_array().unwrap().len(), 2);
+    let schemas = &served.json["components"]["schemas"];
+    assert_eq!(
+        schemas["AiAuditLog"]["properties"]["entries"]["items"]["$ref"],
+        "#/components/schemas/ComplianceAiAuditEntry"
+    );
+    assert!(
+        schemas["ComplianceAiAuditEntry"]["properties"]["input_digest_comparison_only"].is_object()
+    );
+    assert!(schemas["AiAuditLogEntry"]["properties"]["input_digest"].is_object());
 }

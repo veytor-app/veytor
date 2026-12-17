@@ -65,6 +65,8 @@ pub enum ComplianceError {
     EnterpriseFeature,
     #[error(transparent)]
     Database(#[from] DbError),
+    #[error(transparent)]
+    Serialization(#[from] serde_json::Error),
 }
 
 /// Exports a compliance pack from the data the transaction's organization holds.
@@ -73,7 +75,7 @@ pub trait ComplianceExporter: Send + Sync + fmt::Debug {
     /// verification limit.
     fn available(&self) -> bool;
 
-    /// The pack `request` names, read through `tx`.
+    /// The pack `request` names, read through the caller's repeatable-read transaction.
     fn export<'a>(
         &'a self,
         tx: &'a mut TenantTx,

@@ -70,11 +70,6 @@ async fn an_unknown_pack_and_a_bad_period_are_422_in_every_edition() {
             json!("2026-02-01T00:00:00Z"),
             "/to",
         ),
-        (
-            json!("2024-01-01T00:00:00Z"),
-            json!("2026-02-01T00:00:00Z"),
-            "/to",
-        ),
     ];
     for (from, to, pointer) in bad_periods {
         let response = post(
@@ -86,11 +81,11 @@ async fn an_unknown_pack_and_a_bad_period_are_422_in_every_edition() {
         assert_eq!(response.status, 422, "{from} {to}: {}", response.text);
         assert_eq!(response.json()["errors"][0]["pointer"], pointer);
     }
-    // A period of exactly 366 days is allowed (then the Community build refuses it).
+    // A period longer than a year is allowed (then the Community build refuses it).
     let response = post(
         &app,
         &acme.owner_token,
-        json!({ "pack": "dpo", "from": "2026-01-01T00:00:00Z", "to": "2027-01-02T00:00:00Z" }),
+        json!({ "pack": "dpo", "from": "2024-01-01T00:00:00Z", "to": "2027-01-02T00:00:00Z" }),
     )
     .await;
     assert_eq!(response.status, 403, "{}", response.text);

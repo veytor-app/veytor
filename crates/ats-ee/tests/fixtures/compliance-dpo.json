@@ -76,8 +76,7 @@
         "occurred_at": "2026-12-22T10:00:00Z",
         "request_id": "<uuid-10>"
       }
-    ],
-    "events_truncated": false
+    ]
   },
   "format_version": 1,
   "generated_at": "2026-12-31T00:00:00Z",
@@ -211,8 +210,7 @@
         "resolution": null,
         "status": "open"
       }
-    ],
-    "register_truncated": false
+    ]
   },
   "retention_settings": [
     {

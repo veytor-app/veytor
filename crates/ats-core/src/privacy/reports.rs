@@ -6,7 +6,8 @@
 //!
 //! A report holds no personal data: candidates appear by ID only, and a request's message and
 //! response, a candidate's name, and the AI evaluations are never read. A period is half-open:
-//! `from` is included and `to` is not. A list is cut at [`MAX_ROWS`] rows and says so.
+//! `from` is included and `to` is not. Open the export transaction with repeatable-read
+//! isolation so verification and all sections see the same snapshot.
 
 use jiff::Timestamp;
 
@@ -23,29 +24,8 @@ use crate::repo::reports::{
 };
 use crate::tenancy::TenantTx;
 
-/// The most rows of one list a report carries.
-pub const MAX_ROWS: u32 = 10_000;
-
 /// The period and the unit a report covers.
 pub use crate::repo::reports::Window;
-
-/// A list cut at [`MAX_ROWS`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Capped<T> {
-    pub items: Vec<T>,
-    /// `true` when the period holds more rows than `items`.
-    pub truncated: bool,
-}
-
-impl<T> Capped<T> {
-    fn from_fetched(mut items: Vec<T>) -> Self {
-        let truncated = items.len() > MAX_ROWS as usize;
-        items.truncate(MAX_ROWS as usize);
-        Self { items, truncated }
-    }
-}
-
-const FETCH_LIMIT: i64 = MAX_ROWS as i64 + 1;
 
 /// A unit's retention setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,14 +49,14 @@ pub struct RetentionSetting {
 pub struct ErasureData {
     /// Rows per action (`erasure.scheduled`, `erasure.completed`, `retention.anonymized`).
     pub counts: Vec<(String, u64)>,
-    pub events: Capped<ErasureEventRow>,
+    pub events: Vec<ErasureEventRow>,
 }
 
 /// What the `dpo` pack reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DpoData {
     /// The requests created in the period, oldest first.
-    pub requests: Capped<RegisterRow>,
+    pub requests: Vec<RegisterRow>,
     /// Deadline adherence per kind of request.
     pub adherence: Vec<AdherenceRow>,
     /// Consent ledger rows per purpose and notice version.
@@ -88,13 +68,12 @@ pub struct DpoData {
 
 /// The data of the `dpo` pack for `window`, as of `now`.
 pub async fn dpo(tx: &mut TenantTx, window: Window, now: Timestamp) -> Result<DpoData, DbError> {
-    let requests =
-        Capped::from_fetched(repo::reports::request_register(tx, window, FETCH_LIMIT).await?);
+    let requests = repo::reports::request_register(tx, window).await?;
     let adherence = repo::reports::request_adherence(tx, window, now).await?;
     let consents = repo::reports::consent_totals(tx, window).await?;
     let erasures = ErasureData {
         counts: repo::reports::erasure_counts(tx, window).await?,
-        events: Capped::from_fetched(repo::reports::erasure_events(tx, window, FETCH_LIMIT).await?),
+        events: repo::reports::erasure_events(tx, window).await?,
     };
     let retention = retention_settings(tx, window.unit).await?;
     Ok(DpoData {
@@ -163,9 +142,7 @@ pub struct EuAiActData {
     /// The verification of the whole chain of the organization, as it stands now.
     pub chain: ChainReport,
     /// The period's entries in chain order.
-    pub entries: Capped<AiAuditEntry>,
-    /// How many entries the period holds.
-    pub entries_total: u64,
+    pub entries: Vec<AiAuditEntry>,
     pub inventory: Vec<InventoryRow>,
     pub review: ReviewData,
     /// The notice versions shown for the AI purposes, with the consent rows they produced.
@@ -196,12 +173,11 @@ pub async fn eu_ai_act(
 ) -> Result<EuAiActData, DbError> {
     let chain =
         ai_audit::verify_and_record(tx, verification.actor, verification.trace_id, now).await?;
-    let entries = repo::reports::ai_log(tx, window, FETCH_LIMIT)
+    let entries = repo::reports::ai_log(tx, window)
         .await?
         .into_iter()
         .map(|row| AiAuditEntry::from_row(row.row, row.has_payload))
         .collect();
-    let entries_total = repo::reports::ai_log_count(tx, window).await?;
     let inventory = repo::reports::ai_inventory(tx, window).await?;
     let share = repo::reports::ai_review_share(tx, window).await?;
     let outcomes = repo::reports::ai_review_outcomes(tx, window).await?;
@@ -212,8 +188,7 @@ pub async fn eu_ai_act(
         .collect();
     Ok(EuAiActData {
         chain,
-        entries: Capped::from_fetched(entries),
-        entries_total,
+        entries,
         inventory,
         review: ReviewData {
             evaluations: share.evaluations,
@@ -238,13 +213,17 @@ mod tests {
         assert_eq!(share_basis_points(u64::MAX, u64::MAX), 10_000);
     }
 
-    #[test]
-    fn a_list_over_the_cap_is_cut_and_says_so() {
-        let full = Capped::from_fetched((0..MAX_ROWS).collect::<Vec<_>>());
-        assert!(!full.truncated);
-        let over = Capped::from_fetched((0..=MAX_ROWS).collect::<Vec<_>>());
-        assert!(over.truncated);
-        assert_eq!(over.items.len(), MAX_ROWS as usize);
+    proptest::proptest! {
+        #[test]
+        fn a_nonempty_review_share_is_rounded_down(whole in 1..=u64::MAX, sample in 0..=u64::MAX) {
+            let part = sample.min(whole);
+            let share = u128::from(share_basis_points(part, whole));
+            let whole = u128::from(whole);
+            let exact_numerator = u128::from(part) * 10_000;
+            proptest::prop_assert!(share <= 10_000);
+            proptest::prop_assert!(share * whole <= exact_numerator);
+            proptest::prop_assert!((share + 1) * whole > exact_numerator);
+        }
     }
 
     #[test]
