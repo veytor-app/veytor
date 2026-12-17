@@ -32,7 +32,7 @@ import {
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
-import { boardQuery, type Card, type Move, moveApplications, pipelineKey } from "@/lib/pipeline/api";
+import { boardQuery, type Card, columnQuery, type Move, moveApplications, pipelineKey } from "@/lib/pipeline/api";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
@@ -42,6 +42,21 @@ import { cardName, pipelineError, stageName } from "./labels";
 
 type BoardProps = { job: string; applicationId: string | undefined; showApplication: (id?: string) => void };
 const EMPTY_PLACEMENTS: ReadonlyMap<string, CardPlacement> = new Map();
+const KEYBOARD_DROP_CODES = ["Space", "Enter"];
+type BoardMove = Move & { keyboardCard?: Card };
+type Projection = { counts: Map<string, number>; cards: Map<string, CardPlacement> };
+
+function projectMove(counts: ReadonlyMap<string, number>, cards: Map<string, CardPlacement>): Projection {
+  const adjusted = new Map<string, number>();
+  function adjust(stage: string, delta: number) {
+    adjusted.set(stage, (adjusted.get(stage) ?? counts.get(stage) ?? 0) + delta);
+  }
+  for (const { card, stage } of cards.values()) {
+    adjust(card.stage_id, -1);
+    adjust(stage, 1);
+  }
+  return { counts: adjusted, cards };
+}
 
 export function PipelineBoardPage(props: BoardProps) {
   const { unit } = useActiveBusinessUnit();
@@ -60,7 +75,10 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<Map<string, Card>>(new Map());
   const [notice, setNotice] = useState<{ error: unknown; names: string[] }>();
-  const [projection, setProjection] = useState<{ boardVersion: number; cards: Map<string, CardPlacement> }>();
+  const [projection, setProjection] = useState<Projection>();
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const stageHeadings = useRef(new Map<string, HTMLHeadingElement>());
   const keyboardTarget = useRef<string | null>(null);
   const dragCard = useRef<Card | null>(null);
   const inspectTrigger = useRef<HTMLElement | null>(null);
@@ -72,32 +90,82 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
       t,
       stages.find((stage) => stage.id === id),
     );
+  function focusStage(stage: string) {
+    const target = stageHeadings.current.get(stage) ?? heading.current;
+    target?.focus();
+  }
+
+  async function refreshBoard(identity: ReturnType<typeof bindToIdentity>) {
+    await identity(async () => {
+      setRefreshing(true);
+      setRefreshFailed(false);
+      const boardOptions = boardQuery(unit, job);
+      const columnPrefix = [...pipelineKey(unit), "column", job];
+      const boardFilter = { queryKey: boardOptions.queryKey, exact: true };
+      const columnFilter = { queryKey: columnPrefix, type: "active" } as const;
+      try {
+        // A read started before the POST cannot confirm the result of the write.
+        await Promise.all([client.cancelQueries(boardFilter), client.cancelQueries(columnFilter)]);
+        const reads = identity(() =>
+          Promise.all([
+            client.fetchQuery({ ...boardOptions, staleTime: 0 }),
+            client.refetchQueries(columnFilter, { throwOnError: true }),
+          ]),
+        );
+        if (!reads) return;
+        const [fresh] = await reads;
+        identity(() => {
+          const agree = fresh.stages.every((column) => {
+            const options = columnQuery(unit, job, column);
+            const firstPage = client.getQueryData(options.queryKey)?.pages[0];
+            return (
+              !firstPage ||
+              (firstPage.next_cursor === column.next_cursor &&
+                firstPage.items.length === column.items.length &&
+                firstPage.items.every((card, index) => {
+                  const boardCard = column.items[index];
+                  return card.id === boardCard?.id && card.stage_entered_at === boardCard.stage_entered_at;
+                }))
+            );
+          });
+          if (agree) setProjection(undefined);
+          else setRefreshFailed(true);
+          void client.invalidateQueries({
+            queryKey: pipelineKey(unit),
+            predicate: ({ queryKey }) => queryKey[2] === "application" || queryKey[2] === "candidate",
+          });
+        });
+      } catch {
+        identity(() => setRefreshFailed(true));
+      } finally {
+        identity(() => setRefreshing(false));
+      }
+    });
+  }
+
   const mutation = useMutation({
-    mutationFn: (move: Move) => moveApplications(unit, job, move),
+    mutationFn: (move: BoardMove) => moveApplications(unit, job, move),
     onMutate: (move) => {
       const identity = bindToIdentity();
-      setNotice(undefined);
+      const counts = new Map(columns.map(({ stage, application_count }) => [stage.id, application_count]));
       const enteredAt = new Date().toISOString();
-      setProjection({
-        boardVersion: board.dataUpdatedAt,
-        cards: new Map(move.cards.map((card) => [card.id, { card, stage: move.target, enteredAt }])),
-      });
-      return { identity, boardVersion: board.dataUpdatedAt };
+      setNotice(undefined);
+      if (move.keyboardCard) focusStage(move.target);
+      setProjection(
+        projectMove(counts, new Map(move.cards.map((card) => [card.id, { card, stage: move.target, enteredAt }]))),
+      );
+      return { identity, counts };
     },
     onSuccess: (moved, move, context) => {
       context.identity(() => {
         const before = new Map(move.cards.map((card) => [card.id, card]));
-        setProjection({
-          boardVersion: context.boardVersion,
-          cards: new Map(
-            moved.flatMap((card) => {
-              const original = before.get(card.id);
-              return original
-                ? [[card.id, { card: original, stage: card.stage_id, enteredAt: card.stage_entered_at }]]
-                : [];
-            }),
-          ),
-        });
+        const placements = new Map<string, CardPlacement>();
+        for (const card of moved) {
+          const original = before.get(card.id);
+          if (original)
+            placements.set(card.id, { card: original, stage: card.stage_id, enteredAt: card.stage_entered_at });
+        }
+        setProjection(projectMove(context.counts, placements));
         setSelected((previous) => {
           const remaining = new Map(previous);
           for (const card of moved) remaining.delete(card.id);
@@ -105,7 +173,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
         });
       });
     },
-    onError: (error, { cards }, context) => {
+    onError: (error, { cards, target, keyboardCard }, context) => {
       context?.identity(() => {
         const conflict = isApiError(error) ? error.pipelineConflict : undefined;
         const stale = new Map(conflict?.items?.map((item) => [item.application_id, item.current_stage_id]));
@@ -115,16 +183,19 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           const stage = stale.get(card.id);
           if (stage) replacements.set(card.id, { card, stage, enteredAt: card.stage_entered_at });
         }
-        setProjection({ boardVersion: context.boardVersion, cards: replacements });
+        setProjection(replacements.size ? projectMove(context.counts, replacements) : undefined);
         setNotice({ error, names: cards.filter((card) => stale.has(card.id)).map((card) => cardName(t, card)) });
         if (stale.size) setSelected(new Map());
+        if (keyboardCard && document.activeElement === stageHeadings.current.get(target)) {
+          focusStage(stale.get(keyboardCard.id) ?? keyboardCard.stage_id);
+        }
       });
     },
-    onSettled: async (_data, _error, _move, context) => {
-      await context?.identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
-      context?.identity(() => setProjection(undefined));
+    onSettled: (_data, _error, _move, context) => {
+      if (context) return refreshBoard(context.identity);
     },
   });
+  const busy = mutation.isPending || refreshing || refreshFailed;
 
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context }) => {
     if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return;
@@ -142,7 +213,11 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
   };
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates, scrollBehavior: "auto" }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: keyboardCoordinates,
+      scrollBehavior: "auto",
+      keyboardCodes: { start: KEYBOARD_DROP_CODES, end: KEYBOARD_DROP_CODES, cancel: ["Escape", "Tab"] },
+    }),
   );
   const detect: CollisionDetection = (args) => {
     if (keyboardTarget.current) return [{ id: keyboardTarget.current }];
@@ -165,9 +240,9 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
   }
   if (!board.data) return null;
 
-  function moveCards(cards: Card[], target: string, bulk: boolean) {
-    if (!canMove || mutation.isPending || !cards.length || cards.some((card) => card.stage_id === target)) return;
-    mutation.mutate({ cards, target, bulk });
+  function moveCards(cards: Card[], target: string, bulk: boolean, keyboardCard?: Card) {
+    if (!canMove || busy || !cards.length || cards.some((card) => card.stage_id === target)) return;
+    mutation.mutate({ cards, target, bulk, ...(keyboardCard ? { keyboardCard } : {}) });
   }
 
   function inspect(id: string) {
@@ -210,7 +285,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" disabled={mutation.isPending} data-testid="pipeline-bulk-move">
+              <Button variant="outline" size="sm" disabled={busy} data-testid="pipeline-bulk-move">
                 {t("pipeline.moveSelected")}
               </Button>
             </DropdownMenuTrigger>
@@ -243,6 +318,19 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           {notice.names.length > 0 && <span> {notice.names.join(", ")}</span>}
         </p>
       )}
+      {refreshFailed && (
+        <div role="alert" className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+          <p>{t("pipeline.error.refreshBoard")}</p>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="pipeline-refresh-retry"
+            onClick={() => void refreshBoard(bindToIdentity())}
+          >
+            {t("pipeline.retry")}
+          </Button>
+        </div>
+      )}
       <DndContext
         id="pipeline-dnd"
         sensors={sensors}
@@ -269,9 +357,12 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
           dragCard.current = null;
           setActive(undefined);
         }}
-        onDragEnd={({ over }) => {
+        onDragEnd={({ over, activatorEvent }) => {
           const target = keyboardTarget.current ?? over?.id;
-          if (dragCard.current && typeof target === "string") moveCards([dragCard.current], target, false);
+          const card = dragCard.current;
+          if (card && typeof target === "string") {
+            moveCards([card], target, false, activatorEvent instanceof KeyboardEvent ? card : undefined);
+          }
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
@@ -285,10 +376,15 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
               job={job}
               column={column}
               stages={stages}
-              placements={projection?.boardVersion === board.dataUpdatedAt ? projection.cards : EMPTY_PLACEMENTS}
+              placements={projection?.cards ?? EMPTY_PLACEMENTS}
+              count={Math.max(0, projection?.counts.get(column.stage.id) ?? column.application_count)}
+              setHeading={(node) => {
+                if (node) stageHeadings.current.set(column.stage.id, node);
+                else stageHeadings.current.delete(column.stage.id);
+              }}
               selected={selected}
               canMove={canMove}
-              busy={mutation.isPending}
+              busy={busy}
               toggle={(card, checked) =>
                 setSelected((previous) => {
                   const next = new Map(previous);

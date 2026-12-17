@@ -314,3 +314,96 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         })
     );
 }
+
+#[tokio::test]
+async fn concurrent_stage_creates_with_the_same_key_create_and_audit_one_stage() {
+    let pipeline = Pipeline::new().await;
+    let key = uuid::Uuid::new_v4();
+    let body = json!({ "name": "Technical test", "request_key": key });
+    let (first, second) = tokio::join!(
+        pipeline.call("POST", "", Some(body.clone())),
+        pipeline.call("POST", "", Some(body.clone())),
+    );
+    let mut statuses = [first.status, second.status];
+    statuses.sort();
+    assert_eq!(statuses, [200, 201], "{} / {}", first.text, second.text);
+    assert_eq!(first.json()["id"], second.json()["id"]);
+
+    // A later intentional create may have the same name.
+    let other = pipeline
+        .call("POST", "", Some(json!({ "name": "Technical test" })))
+        .await;
+    assert_eq!(other.status, 201, "{}", other.text);
+    assert_ne!(other.json()["id"], first.json()["id"]);
+    let audit = call(
+        &pipeline.app.router,
+        "GET",
+        "/v1/audit-logs",
+        &pipeline.session,
+        None,
+    )
+    .await;
+    let audit = audit.json();
+    let creates = audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["action"] == "pipeline.stage_created");
+    assert_eq!(creates.count(), 2);
+}
+
+#[tokio::test]
+async fn concurrent_automation_updates_cannot_restore_an_action_from_a_stale_draft() {
+    let pipeline = Pipeline::new().await;
+    let defaults = pipeline.call("GET", "", None).await.json();
+    let stage = defaults["items"][0]["id"].as_str().unwrap();
+    let path = format!("/{stage}");
+    let created = pipeline
+        .call(
+            "PATCH",
+            &path,
+            Some(json!({
+                "entry_automations": [{"type": "send_candidate_email", "subject": "Update", "body": "Thank you."}],
+                "expected_entry_automations": [],
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 200, "{}", created.text);
+    let saved = created.json()["entry_automations"].clone();
+
+    let (left, right) = tokio::join!(
+        pipeline.call(
+            "PATCH",
+            &path,
+            Some(json!({
+                "entry_automations": [],
+                "expected_entry_automations": saved,
+            }))
+        ),
+        pipeline.call(
+            "PATCH",
+            &path,
+            Some(json!({
+                "entry_automations": [{"type": "notify_users", "user_ids": [pipeline.owner]}],
+                "expected_entry_automations": saved,
+            }))
+        ),
+    );
+    let (winner, loser) = if left.status == 200 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    assert_eq!(winner.status, 200, "{}", winner.text);
+    assert_eq!(loser.status, 409, "{}", loser.text);
+    assert_eq!(
+        loser.json()["detail"],
+        "The stage automations changed since they were loaded."
+    );
+
+    let stages = pipeline.call("GET", "", None).await.json();
+    assert_eq!(
+        stages["items"][0]["entry_automations"],
+        winner.json()["entry_automations"]
+    );
+}

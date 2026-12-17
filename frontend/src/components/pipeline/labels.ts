@@ -13,13 +13,35 @@ export function cardName(t: TFunction, card: Card) {
   return card.candidate.full_name ?? t("pipeline.maskedCandidate");
 }
 
+const STAGE_RULES = {
+  "The pipeline already has 20 active stages.": "pipeline.error.stageLimit",
+  "The pipeline must have at least one active stage.": "pipeline.error.lastStage",
+  "The stage still has applications.": "pipeline.error.stageHasApplications",
+  "Only active stages can be archived.": "pipeline.error.archiveInactiveStage",
+  "An archived stage cannot be edited.": "pipeline.error.editArchivedStage",
+  "Hired and rejected stages cannot be reordered.": "pipeline.error.reorderTerminalStage",
+  "The stage automations changed since they were loaded.": "pipeline.error.automationChanged",
+} as const;
+
+function stageRule(detail: string | undefined) {
+  return detail && Object.hasOwn(STAGE_RULES, detail) ? STAGE_RULES[detail as keyof typeof STAGE_RULES] : undefined;
+}
+
+export function isAutomationConflict(error: unknown) {
+  return (
+    isApiError(error) &&
+    error.type === "urn:talvoro:problem:pipeline-conflict" &&
+    stageRule(error.detail) === "pipeline.error.automationChanged"
+  );
+}
+
 export function pipelineError(t: TFunction, error: unknown) {
   if (!isApiError(error)) return t("pipeline.error.generic");
   switch (error.type) {
     case "urn:talvoro:problem:stage-conflict":
       return t("pipeline.error.stageConflict");
     case "urn:talvoro:problem:pipeline-conflict":
-      return t("pipeline.error.pipelineConflict");
+      return t(stageRule(error.detail) ?? "pipeline.error.pipelineConflict");
     case "urn:talvoro:problem:job-state-conflict":
       return t("pipeline.error.jobConflict");
     case "urn:talvoro:problem:pipeline-not-ready":

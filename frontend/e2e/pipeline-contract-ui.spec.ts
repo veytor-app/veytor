@@ -11,8 +11,18 @@ const scenario = test.extend<AppOptions>({
 });
 const board = `/jobs/${ids.job}/pipeline`;
 
-async function openFixture(page: Page, fetchPipeline: ReturnType<typeof pipelineFixture>) {
-  const me: components["schemas"]["Me"] = {
+function latch() {
+  let release: () => void = () => undefined;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+type Me = components["schemas"]["Me"];
+
+async function openFixture(page: Page, fetchPipeline: ReturnType<typeof pipelineFixture>, patch: Partial<Me> = {}) {
+  const me: Me = {
     business_units: [
       {
         id: ids.businessUnit,
@@ -31,12 +41,14 @@ async function openFixture(page: Page, fetchPipeline: ReturnType<typeof pipeline
       business_units: { [ids.businessUnit]: ["applications.read", "applications.manage", "jobs.read", "jobs.manage"] },
     },
     user: { id: ids.candidate, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
+    ...patch,
   };
   await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
   await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
   await installPipelineFixture(page, fetchPipeline);
   await page.goto(board);
   await expect(page.getByTestId("pipeline-board")).toBeVisible();
+  return me;
 }
 
 async function mouseDrag(page: Page, from: Locator, to: Locator) {
@@ -108,6 +120,29 @@ scenario(
     await page.getByTestId("pipeline-automation-add").click();
     await page.getByTestId("pipeline-automation-subject-0").fill("Update for {{candidate_name}}");
     await page.getByTestId("pipeline-automation-body-0").fill("Thank you for applying to {{job_title}}.");
+    for (const index of [1, 2, 3, 4]) {
+      await page.getByTestId("pipeline-automation-add").click();
+      await page.getByTestId(`pipeline-automation-subject-${index}`).fill("Stage update");
+      await page.getByTestId(`pipeline-automation-body-${index}`).fill("Thank you for applying.");
+    }
+    for (const viewport of [
+      { width: 390, height: 600 },
+      { width: 768, height: 320 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const dialog = page.getByTestId("pipeline-automation-dialog");
+      const save = page.getByTestId("pipeline-automation-save");
+      const cancel = page.getByTestId("pipeline-automation-cancel");
+      await save.scrollIntoViewIfNeeded();
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      const box = await dialog.boundingBox();
+      expect(box).not.toBeNull();
+      if (!box) throw new Error("The automation dialog has no bounds.");
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      await page.screenshot({ path: testInfo.outputPath(`pipeline-automation-${viewport.width}.png`) });
+    }
     await page.getByTestId("pipeline-automation-save").click();
     await expect(page.getByTestId("pipeline-automation-dialog")).toBeHidden();
     for (const width of [1440, 1024, 768, 390]) {
@@ -152,15 +187,18 @@ scenario("pages through 2,000 applications while bounding the mounted cards", as
   await expect(screening.getByText("Candidate 2000", { exact: true })).toBeVisible();
 });
 
-scenario("rolls back a stale bulk move and names only the conflicting application", async ({ page, context }) => {
-  let release: () => void = () => undefined;
-  const responseGate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+scenario("preserves the server placement when the refresh after a stale bulk move fails", async ({ page, context }) => {
+  const write = latch();
   const fetch = pipelineFixture(2);
+  let failRefresh = false;
   const intercepted: typeof fetch = async (request) => {
-    if (new URL(request.url).pathname.endsWith(`/jobs/${ids.job}/applications/move-stage`)) {
-      await responseGate;
+    const path = new URL(request.url).pathname;
+    if (path.endsWith(`/jobs/${ids.job}/applications/move-stage`)) {
+      await write.wait;
+      failRefresh = true;
+    }
+    if (failRefresh && request.method === "GET" && (path.endsWith("/pipeline") || path.endsWith("/applications"))) {
+      return new Response(null, { status: 422 });
     }
     return fetch(request);
   };
@@ -185,15 +223,188 @@ scenario("rolls back a stale bulk move and names only the conflicting applicatio
     await sent;
     await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(2);
     await expect(applied.getByTestId(/^pipeline-card-/)).toHaveCount(0);
-    release();
+    write.release();
     const warning = page.getByTestId("pipeline-move-error");
     await expect(warning).toContainText("Example Candidate");
     await expect(warning).not.toContainText("Candidate 2");
+    const retry = page.getByTestId("pipeline-refresh-retry");
+    await expect(retry).toBeVisible();
+    await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("1");
+    await expect(page.getByTestId(`pipeline-count-${ids.applied}`)).toHaveText("1");
     await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(0);
     await expect(screening.getByText("Example Candidate")).toBeVisible();
     await expect(applied.getByText("Candidate 2")).toBeVisible();
+    failRefresh = false;
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await expect(screening.getByText("Example Candidate")).toBeVisible();
+    await expect(page.getByTestId(`drag-${ids.application}`)).not.toHaveAttribute("aria-disabled", "true");
   } finally {
-    release();
+    write.release();
     await peer.close();
+  }
+});
+
+scenario("keeps a pending move when an older board read completes", async ({ page }) => {
+  const read = latch();
+  const write = latch();
+  const fetch = pipelineFixture();
+  let delayRead = false;
+  let staleResponse: Promise<Response> | undefined;
+  await page.clock.install();
+  try {
+    await openFixture(page, async (request) => {
+      const path = new URL(request.url).pathname;
+      if (delayRead && !staleResponse && path.endsWith("/pipeline")) {
+        staleResponse = fetch(request);
+        await read.wait;
+        const stale: components["schemas"]["PipelineBoard"] = await (await staleResponse).json();
+        return Response.json({ ...stale, job: { ...stale.job, title: "Background read completed" } });
+      }
+      if (path.endsWith("/move-stage")) await write.wait;
+      return fetch(request);
+    });
+    const boardRead = page.waitForRequest((request) => request.url().includes("/pipeline?"));
+    delayRead = true;
+    await page.clock.fastForward(31_000);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await boardRead;
+    const posted = page.waitForRequest((request) => request.url().endsWith("/move-stage"));
+    await page.getByTestId(`pipeline-move-${ids.application}`).click();
+    await page.getByTestId(`pipeline-move-${ids.application}-${ids.screening}`).click();
+    await posted;
+    const screening = page.getByTestId(`pipeline-column-${ids.screening}`);
+    await expect(screening.getByTestId(`pipeline-card-${ids.application}`)).toBeVisible();
+    read.release();
+    await expect(page.getByRole("heading", { name: "Background read completed" })).toBeVisible();
+    await expect(screening.getByTestId(`pipeline-card-${ids.application}`)).toBeVisible();
+    await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("1");
+    write.release();
+    await expect(page.getByTestId(`drag-${ids.application}`)).not.toHaveAttribute("aria-disabled", "true");
+  } finally {
+    read.release();
+    write.release();
+  }
+});
+
+scenario("Tab cancels a keyboard drag and a deliberate drop focuses a full destination", async ({ page }) => {
+  const fetch = pipelineFixture(1, 50);
+  let writes = 0;
+  let rejectMove = true;
+  await openFixture(page, (request) => {
+    if (new URL(request.url).pathname.endsWith("/move-stage")) {
+      writes++;
+      if (rejectMove) return Promise.resolve(new Response(null, { status: 422 }));
+    }
+    return fetch(request);
+  });
+  const handle = page.getByTestId(`drag-${ids.application}`);
+  await handle.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab");
+  await expect(handle).toBeFocused();
+  expect(writes).toBe(0);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("pipeline-move-error")).toBeVisible();
+  await expect(page.getByTestId(`pipeline-column-heading-${ids.applied}`)).toBeFocused();
+  await expect(handle).not.toHaveAttribute("aria-disabled", "true");
+  rejectMove = false;
+  await handle.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId(`pipeline-column-heading-${ids.screening}`)).toBeFocused();
+  await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("51");
+  await page.keyboard.press("Tab");
+  await expect(
+    page
+      .getByTestId(`pipeline-column-${ids.screening}`)
+      .getByTestId(/^pipeline-select-/)
+      .first(),
+  ).toBeFocused();
+  expect(writes).toBe(2);
+});
+
+scenario("read-only board hides application writes and denies stage settings", async ({ page }) => {
+  await openFixture(page, pipelineFixture(), {
+    permissions: {
+      organization: ["organization.read"],
+      business_units: { [ids.businessUnit]: ["applications.read", "jobs.read"] },
+    },
+  });
+  const surface = page.getByTestId("pipeline-board");
+  await expect(surface.getByTestId(`application-open-${ids.application}`)).toBeVisible();
+  for (const control of [
+    `drag-${ids.application}`,
+    `pipeline-move-${ids.application}`,
+    `pipeline-select-${ids.application}`,
+    "pipeline-bulk-move",
+    "pipeline-add-candidate",
+    "pipeline-stage-settings",
+  ]) {
+    await expect(surface.getByTestId(control)).toHaveCount(0);
+  }
+  await page.goto(`${board}/settings`);
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  await expect(page.getByTestId("pipeline-settings")).toHaveCount(0);
+});
+
+scenario("drops the create-and-add continuation after the initiating session ends", async ({ page }) => {
+  const response = latch();
+  const fetch = pipelineFixture();
+  let intakeWrites = 0;
+  const candidates = (url: URL) => url.pathname === `/v1/business-units/${ids.businessUnit}/candidates`;
+  await page.route(candidates, async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { items: [] } });
+    await response.wait;
+    const submitted = route.request().postDataJSON() as { full_name: string; email: string };
+    return route.fulfill({
+      status: 201,
+      json: { ...submitted, id: ids.candidate, business_unit_id: ids.businessUnit },
+    });
+  });
+  try {
+    const me = await openFixture(
+      page,
+      (request) => {
+        if (request.method === "POST" && new URL(request.url).pathname.endsWith("/applications")) intakeWrites++;
+        return fetch(request);
+      },
+      {
+        permissions: {
+          organization: ["organization.read"],
+          business_units: {
+            [ids.businessUnit]: ["applications.read", "applications.manage", "candidates.manage", "jobs.read"],
+          },
+        },
+      },
+    );
+    await page.getByTestId("pipeline-add-candidate").click();
+    await page.getByTestId("pipeline-create-candidate").click();
+    await page.getByTestId("field-candidate-full-name").fill("Delayed Candidate");
+    await page.getByTestId("field-candidate-email").fill("delayed@example.test");
+    const sent = page.waitForRequest((request) => request.method() === "POST" && candidates(new URL(request.url())));
+    await page.getByTestId("candidate-create-submit").click();
+    await sent;
+
+    me.user = { id: ids.applied, org_role: "owner", display_name: "New Recruiter", email: "new@example.test" };
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByTestId("candidate-create-submit")).toBeHidden();
+    await expect(page.getByTestId("user-menu")).toHaveAccessibleName(/New Recruiter/);
+    const returned = page.waitForResponse(
+      (reply) => reply.request().method() === "POST" && candidates(new URL(reply.url())),
+    );
+    response.release();
+    expect((await returned).status()).toBe(201);
+
+    await page.getByTestId("pipeline-add-candidate").click();
+    await expect(page.getByTestId("pipeline-candidate-select")).toBeDisabled();
+    await expect(page.getByTestId("pipeline-intake-error")).toHaveCount(0);
+    expect(intakeWrites).toBe(0);
+  } finally {
+    response.release();
   }
 });

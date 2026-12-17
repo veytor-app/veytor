@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import type { AppDriver } from "./support/app-test";
 import { expect, test } from "./support/app-test";
+import { animationsFinished, findContrastFailures } from "./support/audits";
 import { type CreatedUser, OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -145,25 +146,101 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
       await expect(page.getByTestId("pipeline-application-sheet")).toBeHidden();
     }
 
+    const other = await second.newPage();
+    await signInAs(other, app.monitor.appOrigin, peer);
     await page.getByTestId("pipeline-stage-settings").click();
+    const stagesUrl = `${job.url}/stages`;
+    const dropFirstCreateResponse = (url: URL) => url.toString() === stagesUrl;
+    await page.route(dropFirstCreateResponse, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const saved = await route.fetch({ maxRetries: 0 });
+      expect(saved.status()).toBe(201);
+      await route.fulfill({
+        status: 503,
+        contentType: "application/problem+json",
+        json: { type: "urn:talvoro:problem:outcome-unknown", title: "Outcome Unknown", status: 503 },
+      });
+    });
     await page.getByTestId("pipeline-stage-add").click();
     await page.getByTestId("pipeline-stage-name").fill("Technical test");
     await choose(page, "pipeline-stage-after", `pipeline-stage-after-${job.stage("screening")}`);
+    app.monitor.expectErrorResponse({ url: stagesUrl, status: 503 });
     await page.getByTestId("pipeline-stage-save").click();
+    await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.stageCreateUncertain"));
+    await page.unroute(dropFirstCreateResponse);
+    const replay = page.waitForResponse(
+      (response) => response.url() === stagesUrl && response.request().method() === "POST",
+    );
+    await page.getByTestId("pipeline-stage-save").click();
+    expect((await replay).status()).toBe(200);
     const stages = page.getByRole("listitem").filter({ has: page.getByTestId(/^pipeline-stage-rename-/) });
     const added = stages.filter({ hasText: "Technical test" });
-    await expect(added).toBeVisible();
+    await expect(added).toHaveCount(1);
     await added.getByTestId(/^pipeline-stage-rename-/).click();
     await page.getByTestId("pipeline-stage-name").fill("Technical exercise");
     await page.getByTestId("pipeline-stage-save").click();
     await expect(stages.nth(1).getByRole("heading")).toHaveText(app.t("pipeline.stages.screening"));
     await expect(stages.nth(2).getByRole("heading")).toHaveText("Technical exercise");
+
+    const renamed = stages.filter({ hasText: "Technical exercise" });
+    const row = await renamed.getAttribute("data-testid");
+    if (!row) throw new Error("The new stage has no identifier.");
+    const stageUrl = `${stagesUrl}/${row.replace("pipeline-stage-", "")}`;
+    await renamed.getByTestId(/^pipeline-stage-reorder-/).click();
+    await choose(page, "pipeline-stage-after", "pipeline-stage-after-first");
+    await page.getByTestId("pipeline-stage-save").click();
+    await expect(stages.first().getByRole("heading")).toHaveText("Technical exercise");
+
+    const headers = { Origin: app.monitor.appOrigin };
+    const savedEmail = await other.request.patch(stageUrl, {
+      headers,
+      data: { entry_automations: [{ type: "send_candidate_email", subject: "Stage update", body: "Thank you." }] },
+    });
+    expect(savedEmail.status()).toBe(200);
+    await page.reload();
+    await renamed.getByTestId(/^pipeline-stage-automation-/).click();
+    await expect(page.getByTestId("pipeline-automation-subject-0")).toHaveValue("Stage update");
+    const removedEmail = await other.request.patch(stageUrl, { headers, data: { entry_automations: [] } });
+    expect(removedEmail.status()).toBe(200);
+    await page.getByTestId("pipeline-automation-add").click();
+    await choose(page, "pipeline-automation-type-1", "pipeline-automation-users-1");
+    await page.getByTestId(`pipeline-automation-recipient-1-${peer.id}`).click();
+    app.monitor.expectErrorResponse({ url: stageUrl, status: 409 });
+    await page.getByTestId("pipeline-automation-save").click();
+    await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.automationChanged"));
+    await expect(page.getByTestId("pipeline-automation-save")).toBeDisabled();
+    await page.getByTestId("pipeline-automation-reload").click();
+    await expect(page.getByTestId("pipeline-automation-subject-0")).toHaveCount(0);
+    await expect(page.getByTestId("pipeline-automation-reload")).toHaveCount(0);
+    await page.getByTestId("pipeline-automation-add").click();
+    await choose(page, "pipeline-automation-type-0", "pipeline-automation-users-0");
+    await page.getByTestId(`pipeline-automation-recipient-0-${peer.id}`).click();
+    await page.getByTestId("pipeline-automation-save").click();
+    await expect(page.getByTestId("pipeline-automation-dialog")).toBeHidden();
+    await page.reload();
+    await renamed.getByTestId(/^pipeline-stage-automation-/).click();
+    await expect(page.getByTestId(`pipeline-automation-recipient-0-${peer.id}`)).toBeChecked();
+    const savedList: Schema["PipelineStages"] = await (await other.request.get(stagesUrl)).json();
+    const updated = savedList.items.find(({ id }) => stageUrl.endsWith(id));
+    expect(updated?.entry_automations).toEqual([{ id: expect.any(String), type: "notify_users", user_ids: [peer.id] }]);
+    await page.getByTestId("pipeline-automation-cancel").click();
+
+    await page.getByTestId(`pipeline-stage-archive-${job.stage("screening")}`).click();
+    app.monitor.expectErrorResponse({ url: `${stagesUrl}/${job.stage("screening")}/archive`, status: 409 });
+    await page.getByTestId("pipeline-stage-save").click();
+    await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.stageHasApplications"));
+    await page.getByTestId("pipeline-stage-cancel").click();
+    await renamed.getByTestId(/^pipeline-stage-archive-/).click();
+    await page.getByTestId("pipeline-stage-save").hover();
+    await animationsFinished(page);
+    expect(await findContrastFailures(page, '[data-testid="pipeline-stage-archive-dialog"]')).toEqual([]);
+    await page.getByTestId("pipeline-stage-save").click();
+    await expect(page.getByTestId(row)).toContainText(app.t("pipeline.settings.archived"));
+    await expect(page.getByTestId(row).getByTestId(/^pipeline-stage-archive-/)).toHaveCount(0);
     await page.getByTestId("pipeline-settings-back").click();
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
     await page.screenshot({ path: info.outputPath("pipeline-board.png") });
 
-    const other = await second.newPage();
-    await signInAs(other, app.monitor.appOrigin, peer);
     await other.goto(job.path);
     if (appLocale !== "en-US") {
       await choose(other, "locale-switcher", `locale-option-${appLocale}`);
@@ -196,6 +273,13 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await page.getByTestId("candidate-add-to-job-submit").click();
     await page.getByTestId("pipeline-existing-application").click();
     await expect(page.getByTestId("pipeline-application-sheet")).toBeVisible();
+
+    await signInAs(page, app.monitor.appOrigin, approver);
+    await page.goto(job.path);
+    await expect(page.getByTestId("pipeline-board")).toBeVisible();
+    await expect(page.getByTestId("pipeline-stage-settings")).toHaveCount(0);
+    await page.goto(`${job.path}/settings`);
+    await expect(page.getByTestId("forbidden-page")).toBeVisible();
 
     await signInAs(page, app.monitor.appOrigin, interviewer);
     await app.open(`/jobs/${job.id}`);

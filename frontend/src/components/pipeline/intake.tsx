@@ -26,13 +26,21 @@ import { pipelineError } from "./labels";
 function useIntake(unit: string, done: () => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ job, candidate }: { job: string; candidate: string }) => {
-      const identity = bindToIdentity();
-      const application = await addApplication(unit, job, candidate);
+    mutationFn: async ({
+      job,
+      candidate,
+      identity,
+    }: {
+      job: string;
+      candidate: string;
+      identity: ReturnType<typeof bindToIdentity>;
+    }) => {
+      const application = await identity(() => addApplication(unit, job, candidate));
+      if (!application) return identity;
       await identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
-      return { application, identity };
+      return identity;
     },
-    onSuccess: ({ identity }) => {
+    onSuccess: (identity) => {
       identity(done);
     },
   });
@@ -110,12 +118,12 @@ export function AddCandidateDialog({
         businessUnitId={unit}
         open
         onOpenChange={setCreate}
-        onCreated={(item) => {
+        onCreated={(item, identity) => {
           setCreated(item);
           setCandidate(item.id);
           setFilter("");
           setCreate(false);
-          intake.mutate({ job, candidate: item.id });
+          intake.mutate({ job, candidate: item.id, identity });
         }}
       />
     );
@@ -132,7 +140,7 @@ export function AddCandidateDialog({
           className="flex flex-col gap-4 p-6"
           onSubmit={(event) => {
             event.preventDefault();
-            if (candidate && !intake.isPending) intake.mutate({ job, candidate });
+            if (candidate && !intake.isPending) intake.mutate({ job, candidate, identity: bindToIdentity() });
           }}
         >
           <DialogTitle className="font-display">{t("pipeline.intake.addCandidate")}</DialogTitle>
@@ -296,7 +304,7 @@ function AddToJobDialog({ unit, candidate, close }: { unit: string; candidate: s
           className="grid gap-4 p-6"
           onSubmit={(event) => {
             event.preventDefault();
-            if (job && !intake.isPending) intake.mutate({ job, candidate });
+            if (job && !intake.isPending) intake.mutate({ job, candidate, identity: bindToIdentity() });
           }}
         >
           <DialogTitle className="font-display">{t("pipeline.intake.addToJob")}</DialogTitle>

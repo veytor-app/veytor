@@ -101,10 +101,10 @@ export async function moveApplications(unit: string, job: string, { cards, targe
   ];
 }
 
-export function createStage(unit: string, job: string, name: string, after: string | null) {
+export function createStage(unit: string, job: string, name: string, after: string | null, requestKey: string) {
   return apiClient.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", {
     params: { path: jobPath(unit, job) },
-    body: { name, after_stage_id: after },
+    body: { name, after_stage_id: after, request_key: requestKey },
   });
 }
 

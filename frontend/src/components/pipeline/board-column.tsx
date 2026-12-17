@@ -30,6 +30,8 @@ export function BoardColumn({
   column,
   stages,
   placements,
+  count,
+  setHeading,
   selected,
   canMove,
   busy,
@@ -42,6 +44,8 @@ export function BoardColumn({
   column: Column;
   stages: Stage[];
   placements: ReadonlyMap<string, CardPlacement>;
+  count: number;
+  setHeading: (node: HTMLHeadingElement | null) => void;
   selected: ReadonlyMap<string, Card>;
   canMove: boolean;
   busy: boolean;
@@ -63,11 +67,8 @@ export function BoardColumn({
       if (!placements.has(card.id)) cards.set(card.id, card);
     }
   }
-  let count = column.application_count;
   for (const { card, stage: destination, enteredAt } of placements.values()) {
-    if (card.stage_id === stage) count--;
     if (destination === stage) {
-      count++;
       cards.set(card.id, { ...card, stage_id: destination, stage_entered_at: enteredAt });
     }
   }
@@ -155,7 +156,13 @@ export function BoardColumn({
       )}
     >
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <h2 className="font-display min-w-0 truncate text-sm font-semibold" title={stageName(t, column.stage)}>
+        <h2
+          ref={setHeading}
+          tabIndex={-1}
+          data-testid={`pipeline-column-heading-${stage}`}
+          className="font-display focus-visible:outline-ring min-w-0 truncate text-sm font-semibold focus-visible:outline-2"
+          title={stageName(t, column.stage)}
+        >
           {stageName(t, column.stage)}
         </h2>
         <span data-testid={`pipeline-count-${stage}`} className="text-muted-foreground font-mono text-xs tabular-nums">

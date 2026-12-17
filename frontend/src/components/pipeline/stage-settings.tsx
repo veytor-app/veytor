@@ -28,11 +28,12 @@ import {
 import { bindToIdentity } from "@/lib/session";
 
 import { AutomationEditor } from "./automation-editor";
-import { pipelineError, stageName } from "./labels";
+import { isAutomationConflict, pipelineError, stageName } from "./labels";
 
 type StageEditorMode = { mode: "add" } | { mode: "rename" | "reorder" | "archive"; stage: Stage };
 type Editor = StageEditorMode | { mode: "automation"; stage: Stage };
-type StageWrite = { name: string; after: string | null } | { id: string; update: StageUpdate } | { archive: string };
+type StageCreate = { name: string; after: string | null; requestKey: string };
+type StageWrite = StageCreate | { id: string; update: StageUpdate } | { archive: string };
 const FIRST = "first";
 
 export function StageSettingsPage({ job }: { job: string }) {
@@ -44,30 +45,70 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [createAttempt, setCreateAttempt] = useState<StageCreate>();
+  const [editorVersion, setEditorVersion] = useState(0);
+  const [reloading, setReloading] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
   const stages = useQuery(stagesQuery(unit, job));
   const mutation = useMutation({
     mutationFn: async (write: StageWrite) => {
-      const identity = bindToIdentity();
       if ("archive" in write) await archiveStage(unit, job, write.archive);
       else if ("update" in write) await updateStage(unit, job, write.id, write.update);
-      else await createStage(unit, job, write.name, write.after);
-      await identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
-      return identity;
+      else await createStage(unit, job, write.name, write.after, write.requestKey);
     },
-    onSuccess: (identity) => {
-      identity(() => setEditor(null));
+    onMutate: (write) => {
+      if ("requestKey" in write) setCreateAttempt(write);
+      return bindToIdentity();
+    },
+    onSuccess: async (_data, write, identity) => {
+      await identity(() => client.invalidateQueries({ queryKey: pipelineKey(unit) }));
+      identity(() => {
+        if ("requestKey" in write) setCreateAttempt(undefined);
+        setEditor(null);
+      });
+    },
+    onError: (error, write, identity) => {
+      if ("requestKey" in write && isApiError(error) && error.status >= 400 && error.status < 500) {
+        identity?.(() => setCreateAttempt(undefined));
+      }
     },
   });
+
+  async function reloadAutomations(stage: Stage) {
+    const identity = bindToIdentity();
+    setReloading(true);
+    setReloadFailed(false);
+    try {
+      const latest = await stages.refetch({ throwOnError: true });
+      const current = latest.data?.items.find(({ id, archived_at }) => id === stage.id && !archived_at);
+      identity(() => {
+        if (!current) {
+          setReloadFailed(true);
+          return;
+        }
+        mutation.reset();
+        setEditor({ mode: "automation", stage: current });
+        setEditorVersion((version) => version + 1);
+      });
+    } catch {
+      identity(() => setReloadFailed(true));
+    } finally {
+      identity(() => setReloading(false));
+    }
+  }
+
   function open(next: Editor) {
     mutation.reset();
+    setReloadFailed(false);
     setEditor(next);
   }
   function close() {
-    if (!mutation.isPending) setEditor(null);
+    if (!mutation.isPending && !reloading) setEditor(null);
   }
   const items = stages.data?.items ?? [];
   const active = items.filter((stage) => stage.category === "active" && stage.archived_at === null);
   const error = mutation.error ? pipelineError(t, mutation.error) : undefined;
+  const automationConflict = isAutomationConflict(mutation.error);
   return (
     <div data-testid="pipeline-settings" className="max-w-4xl">
       <PageHeader title={t("pipeline.settings.title")} description={t("pipeline.settings.description")} />
@@ -77,7 +118,7 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
             {t("pipeline.settings.back")}
           </Link>
         </Button>
-        {stages.isSuccess && (
+        {stages.data && (
           <Button size="sm" data-testid="pipeline-stage-add" onClick={() => open({ mode: "add" })}>
             {t("pipeline.settings.add")}
           </Button>
@@ -96,7 +137,7 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
             onRetry={() => void stages.refetch()}
           />
         ))}
-      {stages.isSuccess && (
+      {stages.data && (
         <ol className="bg-card divide-y rounded-md border">
           {items.map((stage) => (
             <li
@@ -160,18 +201,27 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
       )}
       {editor?.mode === "automation" && (
         <AutomationEditor
+          key={editorVersion}
           unit={unit}
           stage={editor.stage}
-          busy={mutation.isPending}
+          busy={mutation.isPending || reloading}
           error={error}
+          reload={automationConflict ? () => void reloadAutomations(editor.stage) : undefined}
+          reloadFailed={reloadFailed}
           close={close}
-          save={(automations) => mutation.mutate({ id: editor.stage.id, update: { entry_automations: automations } })}
+          save={(automations) =>
+            mutation.mutate({
+              id: editor.stage.id,
+              update: { entry_automations: automations, expected_entry_automations: editor.stage.entry_automations },
+            })
+          }
         />
       )}
       {editor && editor.mode !== "automation" && (
         <StageEditor
           editor={editor}
           active={active}
+          pendingCreate={editor.mode === "add" ? createAttempt : undefined}
           busy={mutation.isPending}
           error={error}
           close={close}
@@ -185,6 +235,7 @@ function UnitStageSettings({ unit, job }: { unit: string; job: string }) {
 function StageEditor({
   editor,
   active,
+  pendingCreate,
   busy,
   error,
   close,
@@ -192,6 +243,7 @@ function StageEditor({
 }: {
   editor: StageEditorMode;
   active: Stage[];
+  pendingCreate: StageCreate | undefined;
   busy: boolean;
   error: string | undefined;
   close: () => void;
@@ -201,8 +253,10 @@ function StageEditor({
   const stage = "stage" in editor ? editor.stage : undefined;
   const index = active.findIndex(({ id }) => id === stage?.id);
   const previous = index > 0 ? active[index - 1]?.id : undefined;
-  const [name, setName] = useState(stage?.name ?? "");
-  const [after, setAfter] = useState((editor.mode === "add" ? active.at(-1)?.id : previous) ?? FIRST);
+  const [name, setName] = useState(pendingCreate?.name ?? stage?.name ?? "");
+  const [after, setAfter] = useState(
+    pendingCreate ? (pendingCreate.after ?? FIRST) : ((editor.mode === "add" ? active.at(-1)?.id : previous) ?? FIRST),
+  );
   return (
     <Dialog
       open
@@ -217,7 +271,9 @@ function StageEditor({
             event.preventDefault();
             if (busy) return;
             const destination = after === FIRST ? null : after;
-            if (editor.mode === "add" && name.trim()) save({ name: name.trim(), after: destination });
+            if (editor.mode === "add" && name.trim()) {
+              save(pendingCreate ?? { name: name.trim(), after: destination, requestKey: crypto.randomUUID() });
+            }
             if (stage && editor.mode === "rename") save({ id: stage.id, update: { name: name.trim() || null } });
             if (stage && editor.mode === "reorder") save({ id: stage.id, update: { after_stage_id: destination } });
             if (stage && editor.mode === "archive") save({ archive: stage.id });
@@ -239,6 +295,7 @@ function StageEditor({
                 data-testid="pipeline-stage-name"
                 value={name}
                 placeholder={stage?.default_key ? stageName(t, { ...stage, name: null }) : undefined}
+                disabled={busy || !!pendingCreate}
                 required={!stage?.default_key}
                 maxLength={60}
                 onChange={(event) => setName(event.target.value)}
@@ -249,7 +306,7 @@ function StageEditor({
           {(editor.mode === "add" || editor.mode === "reorder") && (
             <div className="grid gap-2">
               <Label htmlFor="pipeline-stage-after">{t("pipeline.settings.position")}</Label>
-              <Select value={after} onValueChange={setAfter}>
+              <Select value={after} onValueChange={setAfter} disabled={busy || !!pendingCreate}>
                 <SelectTrigger id="pipeline-stage-after" data-testid="pipeline-stage-after" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -268,9 +325,9 @@ function StageEditor({
               </Select>
             </div>
           )}
-          {error && (
+          {(error || (pendingCreate && !busy)) && (
             <p role="alert" data-testid="pipeline-stage-error" className="text-destructive text-sm">
-              {error}
+              {pendingCreate ? t("pipeline.error.stageCreateUncertain") : error}
             </p>
           )}
           <div className="flex justify-end gap-2">
@@ -280,13 +337,21 @@ function StageEditor({
             <Button
               type="submit"
               variant={editor.mode === "archive" ? "outline" : "default"}
-              className={editor.mode === "archive" ? "text-destructive hover:text-destructive" : undefined}
+              className={
+                editor.mode === "archive"
+                  ? "text-destructive hover:bg-background hover:text-destructive dark:hover:bg-background hover:underline"
+                  : undefined
+              }
               disabled={
                 busy || ((editor.mode === "add" || (editor.mode === "rename" && !stage?.default_key)) && !name.trim())
               }
               data-testid="pipeline-stage-save"
             >
-              {editor.mode === "archive" ? t("pipeline.settings.archive") : t("pipeline.save")}
+              {editor.mode === "archive"
+                ? t("pipeline.settings.archive")
+                : pendingCreate && !busy
+                  ? t("pipeline.retry")
+                  : t("pipeline.save")}
             </Button>
           </div>
         </form>

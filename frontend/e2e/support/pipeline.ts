@@ -117,7 +117,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
 }
 
 /** One independent scenario. IDs, dates, and responses repeat for the same requests. */
-export function pipelineFixture(applicationCount = 1) {
+export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   let sequence = 20;
   const nextId = () => id(sequence++);
   let clock = Date.parse(initialTime);
@@ -134,10 +134,11 @@ export function pipelineFixture(applicationCount = 1) {
   const applications = new Map<string, Application>([
     [application.id, { ...application, history: [transition(null, ids.applied, null, initialTime)] }],
   ]);
-  for (let index = 1; index < applicationCount; index++) {
-    const item = card(id(10_000 + index), id(20_000 + index), ids.applied, tick());
+  for (let index = 1; index < applicationCount + screeningCount; index++) {
+    const destination = index < applicationCount ? ids.applied : ids.screening;
+    const item = card(id(10_000 + index), id(20_000 + index), destination, tick());
     item.candidate.full_name = `Candidate ${index + 1}`;
-    applications.set(item.id, { ...item, history: [transition(null, ids.applied, null, item.created_at)] });
+    applications.set(item.id, { ...item, history: [transition(null, destination, null, item.created_at)] });
   }
 
   function transition(from: string | null, to: string, bulkMove: string | null, movedAt: string): Transition {

@@ -52,11 +52,13 @@ const createCandidateSchema = z.object({
 type CreateCandidateInput = z.input<typeof createCandidateSchema>;
 type CreateCandidateValues = z.output<typeof createCandidateSchema>;
 
+type OnCandidateCreated = (candidate: Candidate, identity: ReturnType<typeof bindToIdentity>) => void;
+
 export type CreateCandidateDialogProps = {
   businessUnitId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated?: ((candidate: Candidate) => void) | undefined;
+  onCreated?: OnCandidateCreated | undefined;
 };
 
 /**
@@ -85,7 +87,7 @@ function CreateCandidateForm({
 }: {
   businessUnitId: string;
   onCancel: () => void;
-  onCreated?: ((candidate: Candidate) => void) | undefined;
+  onCreated?: OnCandidateCreated | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -117,7 +119,7 @@ function CreateCandidateForm({
     }),
     onSuccess: ({ candidate, identity }) => {
       identity(() => {
-        if (onCreated) onCreated(candidate);
+        if (onCreated) onCreated(candidate, identity);
         else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });
       });
     },

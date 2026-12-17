@@ -30,6 +30,8 @@ export function AutomationEditor({
   stage,
   busy,
   error,
+  reload,
+  reloadFailed,
   close,
   save,
 }: {
@@ -37,6 +39,8 @@ export function AutomationEditor({
   stage: Stage;
   busy: boolean;
   error: string | undefined;
+  reload: (() => void) | undefined;
+  reloadFailed: boolean;
   close: () => void;
   save: (automations: Automation[]) => void;
 }) {
@@ -72,7 +76,7 @@ export function AutomationEditor({
           className="grid min-w-0 gap-4 p-6"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!busy && valid) save(drafts.map(({ value }) => value));
+            if (!busy && !reload && valid) save(drafts.map(({ value }) => value));
           }}
         >
           <DialogTitle className="font-display">{t("pipeline.settings.automations")}</DialogTitle>
@@ -232,9 +236,21 @@ export function AutomationEditor({
           {error && (
             <p role="alert" data-testid="pipeline-stage-error" className="text-destructive text-sm">
               {error}
+              {reloadFailed && <span> {t("pipeline.error.automationReloadFailed")}</span>}
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
+            {reload && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={reload}
+                disabled={busy}
+                data-testid="pipeline-automation-reload"
+              >
+                {t("pipeline.settings.reloadAutomations")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -253,7 +269,7 @@ export function AutomationEditor({
             >
               {t("pipeline.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !valid} data-testid="pipeline-automation-save">
+            <Button type="submit" disabled={busy || !!reload || !valid} data-testid="pipeline-automation-save">
               {t("pipeline.save")}
             </Button>
           </div>
