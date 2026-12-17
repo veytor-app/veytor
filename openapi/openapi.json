@@ -9818,7 +9818,7 @@
     },
     "/v1/compliance-exports": {
       "post": {
-        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
+        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nThe response has a fixed download deadline. A download interrupted by the deadline is\nincomplete. Retry the request to obtain a complete document.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
         "operationId": "createComplianceExport",
         "requestBody": {
           "content": {
@@ -9919,7 +9919,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: export capacity is busy. Retry later."
+            "description": "Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export."
           }
         },
         "summary": "Export a compliance pack.",

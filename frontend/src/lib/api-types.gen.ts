@@ -848,6 +848,9 @@ export interface paths {
          *       verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5
          *       runs per organization per hour. The `input_digest` of an entry is comparison only.
          *
+         *     The response has a fixed download deadline. A download interrupted by the deadline is
+         *     incomplete. Retry the request to obtain a complete document.
+         *
          *     Enterprise only: the Community build answers `403` with the `enterprise-feature` type.
          */
         post: operations["createComplianceExport"];
@@ -6877,7 +6880,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: export capacity is busy. Retry later. */
+            /** @description Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export. */
             503: {
                 headers: {
                     [name: string]: unknown;
