@@ -486,6 +486,50 @@ export interface paths {
         patch: operations["updateJob"];
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a job's approvals.
+         * @description Needs `jobs.read` in the unit. Every submission of the job, newest first, with who asked, who
+         *     decided, and the approver's comment.
+         */
+        get: operations["listJobApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a submission.
+         * @description Needs `jobs.approve` in the unit; an API key never holds it. Runs the readiness check and the
+         *     guardrail again, then opens the job. The user who submitted the job gets `403
+         *     self-approval-not-allowed`, except an organization owner, whose own approval is recorded as
+         *     `self_approved`. Of two concurrent decisions exactly one succeeds; the other gets `409`.
+         */
+        post: operations["approveJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
         parameters: {
             query?: never;
@@ -510,6 +554,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a job.
+         * @description Needs `jobs.manage` in the unit. Moves a `draft` or `open` job to `closed`, which is final;
+         *     every `open` opening becomes `cancelled`.
+         */
+        post: operations["closeJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
         parameters: {
             query?: never;
@@ -527,6 +592,156 @@ export interface paths {
          */
         put: operations["replaceJobOpenings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an opening.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` opening to `cancelled`, only while the job is
+         *     `open`. A job left without an open opening becomes `filled` when another opening is filled,
+         *     else `closed`.
+         */
+        post: operations["cancelJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill an opening.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` opening to `filled`, only while the job is
+         *     `open`. When it was the job's last open opening, the job becomes `filled`.
+         */
+        post: operations["fillJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a filled opening.
+         * @description Needs `jobs.manage` in the unit. Moves a `filled` opening back to `open` (a hire that fell
+         *     through), while the job is `open` or `filled`. A `filled` job becomes `open` again; its
+         *     headcount was already approved.
+         */
+        post: operations["reopenJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a submission.
+         * @description Needs `jobs.approve` in the unit; an API key never holds it. Returns the `pending_approval`
+         *     job to `draft`. The comment is required, and it is visible in the approvals list.
+         */
+        post: operations["rejectJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a job for approval.
+         * @description Needs `jobs.manage` in the unit. Moves a ready `draft` to `pending_approval` and records the
+         *     submission: the headcount, the pay, the guardrail rule set version, and the `warn` rule IDs the
+         *     approver sees. `422 job-not-ready` lists everything that is missing at once.
+         */
+        post: operations["submitJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unpublish an open job.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` job back to `draft`, which hides it from the
+         *     public until it is approved again.
+         */
+        post: operations["unpublishJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a submission.
+         * @description Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the
+         *     pending approval `withdrawn`.
+         */
+        post: operations["withdrawJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1154,6 +1369,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/organizations/{organization_slug}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An organization's open jobs.
+         * @description Public: no credential. Only `open` jobs exist here. An unknown organization, an organization
+         *     with no open job, and anything else without a job to show all get the same `404`.
+         */
+        get: operations["listPublicJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An open job.
+         * @description Public: no credential. A job in any status but `open`, another organization's job, an unknown
+         *     job, and an unknown organization all get the same `404`.
+         */
+        get: operations["getPublicJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -1446,6 +1703,62 @@ export interface components {
          * @enum {string}
          */
         ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        /** @description One submission of a job for approval, and how it ended. */
+        ApprovalBody: {
+            /** @description The approver's reason; required to reject. */
+            comment?: string | null;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: null | components["schemas"]["CreatedByBody"];
+            decision?: null | components["schemas"]["ApprovalDecisionName"];
+            /**
+             * Format: int32
+             * @description The openings that were not cancelled at submission.
+             */
+            headcount: number;
+            /** Format: uuid */
+            id: string;
+            /** @description The guardrail rule set version at submission. */
+            rules_version: string;
+            salary?: null | components["schemas"]["ApprovalSalaryBody"];
+            /** @description An organization owner approved their own submission. */
+            self_approved: boolean;
+            /** Format: date-time */
+            submitted_at: string;
+            submitted_by: components["schemas"]["CreatedByBody"];
+            /** @description The `warn` findings the approver saw. */
+            warning_rule_ids: string[];
+        };
+        /**
+         * @description How a submission ended: `approved`, `rejected`, or `withdrawn`.
+         * @enum {string}
+         */
+        ApprovalDecisionName: "approved" | "rejected" | "withdrawn";
+        /** @description A job's approvals. */
+        ApprovalList: {
+            /** @description Newest first. */
+            items: components["schemas"]["ApprovalBody"][];
+        };
+        /** @description The pay that was submitted for approval. */
+        ApprovalSalaryBody: {
+            /** @description ISO 4217, such as `BRL`. */
+            currency: string;
+            /** Format: int64 */
+            max_cents: number;
+            /** Format: int64 */
+            min_cents: number;
+            period: components["schemas"]["SalaryPeriodName"];
+        };
+        /** @description The decision on a pending submission. */
+        ApproveRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
+            /** @description The approver's reason, at most 1,000 characters. */
+            comment?: string | null;
+        };
         /** @description The answer of the AI Job Architect operation (spec §7.7). */
         ArchitectBody: {
             /** @description The legal guardrail's findings on the proposal, as if it were the job's content. */
@@ -2749,6 +3062,61 @@ export interface components {
             scorecard_template: components["schemas"]["ScorecardTemplateBody"];
             title: string;
         };
+        /** @description The business unit that opens a job, by its public display name only. */
+        PublicBusinessUnitBody: {
+            /** @description The unit's `branding_config.display_name`, else the organization's name. */
+            display_name: string;
+        };
+        /** @description A contract type of the job's pack. */
+        PublicContractTypeBody: {
+            id: string;
+            /** @description The `en-US` label. */
+            label: string;
+        };
+        /** @description A job's public page. */
+        PublicJobBody: components["schemas"]["PublicJobSummaryBody"] & {
+            /**
+             * @description Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
+             *     Never HTML.
+             */
+            description: string;
+            requirements: components["schemas"]["PublicRequirementBody"][];
+        };
+        /** @description A page of an organization's open jobs. */
+        PublicJobListBody: {
+            /** @description Newest `opened_at` first. */
+            items: components["schemas"]["PublicJobSummaryBody"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor?: string | null;
+            organization: components["schemas"]["PublicOrganizationBody"];
+        };
+        /** @description A job in the public list. */
+        PublicJobSummaryBody: {
+            business_unit: components["schemas"]["PublicBusinessUnitBody"];
+            contract_type?: null | components["schemas"]["PublicContractTypeBody"];
+            /** Format: uuid */
+            id: string;
+            language: components["schemas"]["JobLanguageName"];
+            location: components["schemas"]["LocationBody"];
+            /**
+             * Format: date-time
+             * @description When the job was approved.
+             */
+            opened_at: string;
+            salary?: null | components["schemas"]["SalaryBody"];
+            title: string;
+            workplace_type: components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description The organization a public page belongs to. */
+        PublicOrganizationBody: {
+            name: string;
+        };
+        /** @description A requirement of a job: no ID and no weight. */
+        PublicRequirementBody: {
+            description: string;
+            must_have: boolean;
+            name: string;
+        };
         /**
          * @description A consent purpose.
          * @enum {string}
@@ -2799,6 +3167,16 @@ export interface components {
             text?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description The rejection of a pending submission. */
+        RejectRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
+            /** @description Why the job is rejected: 1 to 1,000 characters, visible in the approvals list. */
+            comment: string;
         };
         RequestEntry: {
             /** Format: uuid */
@@ -4937,6 +5315,150 @@ export interface operations {
             };
         };
     };
+    listJobApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's approvals, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.read` in it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    approveJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description The job after the change: `open`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or the approver is the user who submitted the job (`self-approval-not-allowed`); or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     architectJob: {
         parameters: {
             query?: never;
@@ -5047,6 +5569,76 @@ export interface operations {
             };
         };
     };
+    closeJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     replaceJobOpenings: {
         parameters: {
             query?: never;
@@ -5112,6 +5704,524 @@ export interface operations {
             };
             /** @description Validation Failed. Codes: `openings.count` (fewer than 1 or more than 100), `openings.filled_removed`, `opening.unknown_id`, `opening.duplicate_id`, `opening.target_start_date_invalid`; or a field is unknown or of the wrong type. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    fillJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    reopenJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    rejectJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description The job after the change: `draft`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `comment` is missing (`comment.required`), too long, or holds control characters; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    unpublishJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    withdrawJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7168,6 +8278,104 @@ export interface operations {
             };
             /** @description Requires privacy.read. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPublicJobs: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description 1 to 100. Default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the organization's open jobs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicJobListBody"];
+                };
+            };
+            /** @description Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: the same answer for an unknown organization and for an organization without an open job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPublicJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicJobBody"];
+                };
+            };
+            /** @description Not Found: the same answer whatever the cause. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

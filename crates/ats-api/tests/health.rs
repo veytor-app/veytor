@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use ats_api::app::{self, AppState, LayerConfig};
@@ -60,6 +61,53 @@ async fn readyz_passes_on_a_migrated_database() {
             ],
         })
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous_schema() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    // The upgrade starts after the invitation address-history index on main.
+    const PREVIOUS_SCHEMA_VERSION: i64 = 20261222000000;
+    let previous = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(
+            db::MIGRATOR
+                .iter()
+                .filter(|migration| {
+                    migration.version <= PREVIOUS_SCHEMA_VERSION
+                        && migration.description != "job approvals"
+                })
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous
+        .run(&pool)
+        .await
+        .expect("apply previous migrations");
+    assert_eq!(
+        db::latest_applied_version(&pool).await.unwrap(),
+        Some(PREVIOUS_SCHEMA_VERSION)
+    );
+    let router = app::router(AppState::new(pool.clone()), LayerConfig::default());
+
+    let before = get(&router, "/readyz").await;
+    before.assert_problem("urn:talvoro:problem:not-ready", "Not Ready", 503, "/readyz");
+    assert_eq!(
+        before.json()["checks"][1],
+        json!({ "name": "migrations", "status": "fail" })
+    );
+
+    db::migrate(&pool).await.expect("upgrade the database");
+    let approvals_exist: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.job_approvals') IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(approvals_exist);
+    assert_eq!(get(&router, "/readyz").await.status, 200);
     pool.close().await;
 }
 

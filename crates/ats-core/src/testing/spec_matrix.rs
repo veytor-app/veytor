@@ -59,6 +59,7 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         }
         UnitPermission::JobsRead => &[Recruiter, HiringManager, Interviewer, ClientReviewer],
         UnitPermission::JobsManage => &[Recruiter],
+        UnitPermission::JobsApprove => &[HiringManager],
         UnitPermission::CandidatesRead => &[Recruiter, HiringManager, ClientReviewer],
         UnitPermission::CandidatesManage => &[Recruiter],
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],
@@ -84,4 +85,10 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
 /// and `organization.read`".
 pub fn unit_key_holds(permission: OrgPermission) -> bool {
     permission == OrgPermission::OrganizationRead
+}
+
+/// Whether an API key (of any grant) can ever hold the unit permission: `jobs.approve` is for
+/// users only (job requisitions spec §7.2).
+pub fn key_may_hold_unit(permission: UnitPermission) -> bool {
+    permission != UnitPermission::JobsApprove
 }

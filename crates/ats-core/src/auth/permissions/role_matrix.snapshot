@@ -14,6 +14,7 @@ privacy.manage | organization | owner, admin | - | -
 business_unit.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.manage | business_unit | owner, admin | recruiter | admin, recruiter
+jobs.approve | business_unit | owner, admin | hiring_manager | -
 candidates.read | business_unit | owner, admin | recruiter, hiring_manager, client_reviewer | admin, recruiter, hiring_manager
 candidates.manage | business_unit | owner, admin | recruiter | admin, recruiter
 candidates.pii.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager

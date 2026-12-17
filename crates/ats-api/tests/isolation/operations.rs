@@ -260,6 +260,8 @@ fn plans(
         let mut ids = foreign_ids(target);
         ids.extend(target.jobs.iter().map(|j| j.id.to_string()));
         ids.extend(target.jobs.iter().map(|j| j.opening.to_string()));
+        ids.extend([&target.open_job, &target.pending_job].map(|j| j.id.to_string()));
+        ids.push(target.pending_approval.to_string());
         ids
     };
     let per_foreign_job_unit = |method: &'static str, suffix: &str, body: Option<Value>| {
@@ -297,6 +299,7 @@ fn plans(
         if let Some(readable) = readable_unit(own, caller) {
             let mut ids: Vec<String> = target.jobs.iter().map(|j| j.id.to_string()).collect();
             ids.extend(target.jobs.iter().map(|j| j.opening.to_string()));
+            ids.extend([&target.open_job, &target.pending_job].map(|j| j.id.to_string()));
             ids.push(target.id.to_string());
             ids.push(target.units[0].id.to_string());
             plans.extend(ids.into_iter().map(|id| {
@@ -469,6 +472,129 @@ fn plans(
             "/architect",
             Some(json!({ "brief": "Draft this role" })),
         ),
+        // Jobs (job requisitions spec §7.4, §7.5, ATS-003 S3): a transition is addressed like any
+        // job operation: a foreign job (the target's open and pending ones among them) is `404`
+        // before any permission. The caller's own job with the other organization's approval or
+        // opening named is no foreign job: it changes nothing of the other organization.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => {
+            per_job("POST", "/submit", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => {
+            per_job("POST", "/withdraw", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => {
+            per_job("POST", "/unpublish", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => {
+            per_job("POST", "/close", None)
+        }
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals") => {
+            per_job("GET", "/approvals", None)
+        }
+        (
+            "post",
+            verb @ ("/v1/business-units/{business_unit_id}/jobs/{job_id}/approve"
+            | "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject"),
+        ) => {
+            let (suffix, body) = if verb.ends_with("/approve") {
+                (
+                    "/approve",
+                    json!({ "approval_id": target.pending_approval, "comment": "Taken over" }),
+                )
+            } else {
+                (
+                    "/reject",
+                    json!({ "approval_id": target.pending_approval, "comment": "Taken over" }),
+                )
+            };
+            let mut plans = per_job("POST", suffix, Some(body.clone()));
+            if let Some(readable) = readable_unit(own, caller)
+                && own.pending_job.unit == readable
+            {
+                plans.push(Plan::own(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{readable}/jobs/{}{suffix}",
+                        own.pending_job.id
+                    ),
+                    Some(body),
+                ));
+            }
+            plans
+        }
+        (
+            "post",
+            verb
+            @ ("/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill"
+            | "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel"
+            | "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen"),
+        ) => {
+            let operation = verb.rsplit('/').next().unwrap();
+            let foreign_opening = target
+                .jobs
+                .first()
+                .map_or(target.open_job.opening, |job| job.opening);
+            let suffix = format!("/openings/{foreign_opening}/{operation}");
+            let mut plans = per_job("POST", &suffix, None);
+            if let Some(readable) = readable_unit(own, caller) {
+                for mine in [&own.open_job, &own.pending_job]
+                    .into_iter()
+                    .filter(|j| j.unit == readable)
+                {
+                    plans.push(Plan::own(
+                        "POST",
+                        format!(
+                            "/v1/business-units/{readable}/jobs/{}/openings/{foreign_opening}/{operation}",
+                            mine.id
+                        ),
+                        None,
+                    ));
+                }
+            }
+            plans
+        }
+        // The public job pages (spec §7.6): the organization's own slug with its own open job;
+        // another organization's open job under this slug, and this one's under another's, is
+        // the same `404` as no job at all.
+        ("get", "/v1/public/organizations/{organization_slug}/jobs") => vec![Plan::own(
+            "GET",
+            format!("/v1/public/organizations/{}/jobs", own.slug),
+            None,
+        )],
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => vec![
+            Plan::foreign(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}",
+                    own.slug, target.open_job.id
+                ),
+                None,
+            ),
+            Plan::foreign(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}",
+                    target.slug, own.open_job.id
+                ),
+                None,
+            ),
+            Plan::foreign(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}",
+                    own.slug, target.pending_job.id
+                ),
+                None,
+            ),
+            Plan::own(
+                "GET",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}",
+                    own.slug, own.open_job.id
+                ),
+                None,
+            ),
+        ],
         // A wrong current password: `401`; only the login throttle (no tenant table) changes.
         ("post", "/v1/me/password") => vec![Plan::own(
             "POST",
@@ -1058,6 +1184,11 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/countries")
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
+            | ("get", "/v1/public/organizations/{organization_slug}/jobs")
+            | (
+                "get",
+                "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
+            )
             | ("post", "/v1/auth/sessions")
             | ("delete", "/v1/auth/sessions/current")
             | ("post", "/v1/auth/password-reset")
@@ -1732,6 +1863,7 @@ fn check(seed: u64, cases: u32) {
         "invitation_memberships",
         "jobs",
         "job_openings",
+        "job_approvals",
         "password_reset_tokens",
         "business_unit_memberships",
         "portal_links",
@@ -1787,6 +1919,17 @@ fn every_documented_operation_has_a_request_builder() {
         }],
         candidates: Vec::new(),
         jobs: Vec::new(),
+        open_job: world::Job {
+            id: ats_core::ids::JobId::new(),
+            unit: ats_core::ids::BusinessUnitId::new(),
+            opening: ats_core::ids::JobOpeningId::new(),
+        },
+        pending_job: world::Job {
+            id: ats_core::ids::JobId::new(),
+            unit: ats_core::ids::BusinessUnitId::new(),
+            opening: ats_core::ids::JobOpeningId::new(),
+        },
+        pending_approval: ats_core::ids::JobApprovalId::new(),
         api_key: ats_core::ids::ApiKeyId::new(),
     };
     let (own, target) = (tenant("own"), tenant("target"));

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 42] = [
+pub const SWITCH_STEPS: [(&str, &str); 53] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -90,6 +90,50 @@ pub const SWITCH_STEPS: [(&str, &str); 42] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/close",
     ),
     ("post", "/v1/invitations"),
     ("post", "/v1/invitations/{invitation_id}/resend"),
@@ -154,6 +198,12 @@ struct Caller {
     candidate_email: String,
     job: Option<String>,
     opening: Option<String>,
+    /// The job's opening the PUT added.
+    second_opening: Option<String>,
+    /// The opening the next opening step acts on.
+    target_opening: Option<String>,
+    /// The job's pending approval, as the last submission returned it.
+    approval: Option<String>,
     api_key: Option<String>,
     invitation: Option<String>,
     invitation_token: Option<String>,
@@ -539,6 +589,7 @@ impl Caller {
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
             ("{job_id}", &self.job, "job"),
+            ("{opening_id}", &self.target_opening, "target opening"),
             ("{api_key_id}", &self.api_key, "API key"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
@@ -655,6 +706,9 @@ async fn run_switch_pass(
             candidate_email: format!("switch-candidate-{n}-{index}@example.com"),
             job: None,
             opening: None,
+            second_opening: None,
+            target_opening: None,
+            approval: None,
             api_key: None,
             invitation: None,
             invitation_token: None,
@@ -793,9 +847,21 @@ async fn switch(
             Some(json!({ "title": "Switch job", "location_country_code": "US" })),
             201,
         ),
-        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
-            (Auth::Staff, Some(json!({ "title": "Switched job" })), 200)
-        }
+        // The content a job needs to be submitted: the unit is a US unit, so a state without a
+        // pay transparency law keeps the pay range optional.
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => (
+            Auth::Staff,
+            Some(json!({
+                "title": "Switched job",
+                "description": "Build and run the services.",
+                "contract_type": "full_time",
+                "location_subdivision_code": "US-TX",
+                "requirements_json": { "criteria": [
+                    { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true }
+                ] },
+            })),
+            200,
+        ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => (
             Auth::Staff,
             Some(json!([{ "id": Caller::id(&caller.opening, "opening") }, {}])),
@@ -804,6 +870,36 @@ async fn switch(
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
             Auth::Staff,
             Some(json!({ "brief": "Draft this switched job" })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => (Auth::Staff, None, 200),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => (
+            Auth::Staff,
+            Some(
+                json!({ "approval_id": Caller::id(&caller.approval, "approval"), "comment": "Looks right." }),
+            ),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => (
+            Auth::Staff,
+            Some(
+                json!({ "approval_id": Caller::id(&caller.approval, "approval"), "comment": "Not yet." }),
+            ),
             200,
         ),
         ("post", "/v1/invitations") => (
@@ -1028,6 +1124,11 @@ async fn switch(
         None
     };
 
+    caller.target_opening = if path.ends_with("/cancel") {
+        caller.second_opening.clone()
+    } else {
+        caller.opening.clone()
+    };
     let uri = caller.uri(path);
     let peer = next_peer();
     let method_name = method.to_uppercase();
@@ -1181,11 +1282,71 @@ async fn switch(
             let job = Caller::id(&caller.job, "job");
             assert_eq!(json["id"], job.as_str(), "{what}");
             for opening in json["openings"].as_array().expect("openings") {
-                caller
-                    .created
-                    .insert(opening["id"].as_str().unwrap().to_owned());
+                let id = opening["id"].as_str().unwrap().to_owned();
+                if Some(&id) != caller.opening.as_ref() {
+                    caller.second_opening = Some(id.clone());
+                }
+                caller.created.insert(id);
             }
             stored = Some(("job_openings", "job_id", job));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["id"], job.as_str(), "{what}");
+            assert_eq!(json["status"], "pending_approval", "{what}");
+            let approval = json["pending_approval"]["id"]
+                .as_str()
+                .expect("a pending approval ID")
+                .to_owned();
+            caller.created.insert(approval.clone());
+            caller.approval = Some(approval.clone());
+            stored = Some(("job_approvals", "id", approval));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => {
+            assert_eq!(json["status"], "draft", "{what}");
+            assert!(json["pending_approval"].is_null(), "{what}");
+            stored = Some((
+                "job_approvals",
+                "id",
+                Caller::id(&caller.approval, "approval"),
+            ));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => {
+            assert_eq!(json["status"], "open", "{what}");
+            // The owner approved their own submission (Q1).
+            stored = Some((
+                "job_approvals",
+                "id",
+                Caller::id(&caller.approval, "approval"),
+            ));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => {
+            assert_eq!(json["status"], "draft", "{what}");
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => {
+            assert_eq!(json["status"], "closed", "{what}");
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => {
+            assert_eq!(
+                json["id"],
+                Caller::id(&caller.job, "job").as_str(),
+                "{what}"
+            );
+            stored = Some(("job_openings", "job_id", Caller::id(&caller.job, "job")));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
             assert_eq!(json["generation"]["provider"], "fake", "{what}");
@@ -1514,6 +1675,7 @@ async fn switch(
             )
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
+            assert_eq!(row["status"], "draft", "{what}");
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let job = Caller::id(&caller.job, "job");
@@ -1556,11 +1718,145 @@ async fn switch(
             )
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
+            // Still the criterion the PATCH saved: the proposal is stored nowhere.
             assert_eq!(
-                row["requirements_json"],
-                json!({ "criteria": [] }),
+                row["requirements_json"]["criteria"]
+                    .as_array()
+                    .map(Vec::len),
+                Some(1),
                 "{what}"
             );
+            assert_eq!(
+                row["requirements_json"]["criteria"][0]["name"], "Rust",
+                "{what}"
+            );
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => {
+            let approval = Caller::id(&caller.approval, "approval");
+            let row = one_row(&app.pool, "job_approvals", "id", &approval, &what).await;
+            assert!(row["decision"].is_null(), "pending: {what}");
+            assert_eq!(
+                row["submitted_by"]["id"],
+                caller.owner.to_string(),
+                "{what}"
+            );
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "pending_approval", "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "withdrawn", "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "rejected", "{what}");
+            assert_eq!(row["comment"], "Not yet.", "{what}");
+            assert_eq!(row["decided_by"]["id"], caller.owner.to_string(), "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "approved", "{what}");
+            assert_eq!(row["self_approved"], true, "{what}");
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "open", "{what}");
+            assert!(!job["opened_at"].is_null(), "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.opening, "opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "filled", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.second_opening, "second opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "cancelled", "{what}");
+            // The other opening is filled, so the job followed its openings.
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "filled", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.opening, "opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "open", "{what}");
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "open", "{what}");
+            assert!(job["filled_at"].is_null(), "{what}");
         }
         ("patch", "/v1/users/{user_id}") => {
             let row = one_row(
@@ -2104,17 +2400,21 @@ fn the_tenant_switches_take_every_documented_write() {
 
 /// The check names a write as soon as the pass leaves it out: each write step in turn.
 #[test]
-fn the_write_check_names_a_dropped_step() {
-    for (index, &(method, path)) in SWITCH_STEPS.iter().enumerate() {
-        if method == "get" {
-            continue;
-        }
-        let mut steps = SWITCH_STEPS.to_vec();
-        steps.remove(index);
+fn the_write_check_names_a_dropped_operation() {
+    let writes: std::collections::BTreeSet<_> = SWITCH_STEPS
+        .into_iter()
+        .filter(|(method, _)| *method != "get")
+        .collect();
+    for (method, path) in writes {
+        // The history exercises submit more than once, so drop every occurrence.
+        let steps: Vec<_> = SWITCH_STEPS
+            .into_iter()
+            .filter(|step| *step != (method, path))
+            .collect();
         assert_eq!(
             uncovered_writes(&steps, SWITCH_EXCLUSIONS),
             vec![(method.to_owned(), path.to_owned())],
-            "without step {index}"
+            "without {method} {path}"
         );
     }
 }
