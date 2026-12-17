@@ -44,10 +44,11 @@ async fn refused_while_candidate_is_write_locked(advance: Duration, access: Port
     )
     .await;
     let clock = ManualClock::new(now());
-    let principal = sessions::authenticate(&pool, &token, &clock)
-        .await
-        .expect("authenticate")
-        .expect("a current session");
+    let principal =
+        sessions::authenticate(&pool, &ats_core::testing::digest_keys(), &token, &clock)
+            .await
+            .expect("authenticate")
+            .expect("a current session");
 
     // Another connection holds the write lock on the candidate row.
     let mut holder = testing::tenant_tx(&pool, organization_id).await;

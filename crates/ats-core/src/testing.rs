@@ -19,13 +19,26 @@ pub use tenancy::{
     CountingPasswords, TenantDigest, anonymize_candidate, any_organization, backend_pid,
     count_rows, create_business_unit, create_organization, create_organization_with_id,
     execute_plain, insert_candidate, insert_invitation, insert_membership, insert_password_reset,
-    insert_portal_session, insert_session, insert_user, password_hash, recorded_queries,
-    remove_explicit_tenant_filter, set_business_unit_state, set_user_status, snapshot,
-    tenant_digest, tenant_tables, tenant_tx, tenant_tx_without_row_level_security, try_execute,
-    try_insert_membership, until_someone_waits_on, until_waiters_on, until_waiters_on_or_done,
+    insert_phone_portal_session, insert_portal_session, insert_session, insert_user, password_hash,
+    recorded_queries, remove_explicit_tenant_filter, set_business_unit_state, set_user_status,
+    snapshot, tenant_digest, tenant_tables, tenant_tx, tenant_tx_without_row_level_security,
+    try_execute, try_insert_membership, until_someone_waits_on, until_waiters_on,
+    until_waiters_on_or_done,
 };
 
 use std::str::FromStr;
+
+use crate::candidates::identity::DigestKeys;
+
+/// The base64 identity digest key of the test suites (ADR 0010 section 2). Every process of a
+/// test uses it, so the stored digests and the checks agree.
+pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
+
+/// The digest keys of the test suites, without the check against a database: a unit test of a
+/// digest has none. A test that starts a process uses [`DigestKeys::load_with`].
+pub fn digest_keys() -> DigestKeys {
+    DigestKeys::parse_for_tests(TEST_IDENTITY_DIGEST_KEY).expect("the test key is valid")
+}
 
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection};

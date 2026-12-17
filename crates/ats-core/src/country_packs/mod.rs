@@ -22,6 +22,7 @@ mod currencies;
 mod eu;
 mod generic;
 pub mod job_rules;
+mod phone;
 pub mod privacy;
 mod tax_id;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub use job_rules::{
     FieldKind, JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired,
     RuleCategory, RuleScope, Severity, VectorField,
 };
+pub use phone::PhonePlan;
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
     RetentionRule, RightsDeadlines,
@@ -152,6 +154,13 @@ pub trait CountryPack: Send + Sync {
         country.table_defaults()
     }
 
+    /// The national phone plan of `country` (ADR 0010 section 2), or `None` for a country this
+    /// pack has no calling code for: a candidate of that country is created with the number in
+    /// international form.
+    fn phone_plan(&self, _country: CountryCode) -> Option<PhonePlan> {
+        None
+    }
+
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];
@@ -223,6 +232,11 @@ impl CountryPackRegistry {
             .copied()
             .find(|pack| pack.countries().contains(&country))
             .unwrap_or(&generic::GenericPack)
+    }
+
+    /// The phone plan of `country`, from its pack.
+    pub fn phone_plan(country: CountryCode) -> Option<PhonePlan> {
+        Self::for_country(country).phone_plan(country)
     }
 
     /// The privacy profile of `country`, from its pack.

@@ -35,6 +35,16 @@ pub const PROBLEM_JSON: &str = "application/problem+json";
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// One key of a write that another candidate holds (ADR 0010 section 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct KeyConflict {
+    /// `email`, `phone`, `tax_id` or `linkedin_url`.
+    pub key: String,
+    /// The candidate that holds the key.
+    #[schema(value_type = String, format = "uuid")]
+    pub candidate_id: uuid::Uuid,
+}
+
 /// One invalid field in a `validation-failed` response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FieldError {
@@ -118,10 +128,12 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// Another candidate of the business unit that is not anonymized holds a key of the write
+    /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
+    #[error("candidate key held")]
+    CandidateKeyHeld { conflicts: Vec<KeyConflict> },
     #[error("pipeline conflict")]
     PipelineConflict { detail: &'static str },
-    /// A write targets a candidate whose personal data was erased (consent and privacy spec
-    /// §4).
     #[error("pipeline not ready")]
     PipelineNotReady,
     #[error("application exists")]
@@ -132,6 +144,8 @@ pub enum ApiError {
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
     },
+    /// A write targets a candidate whose personal data was erased (consent and privacy spec
+    /// §4).
     #[error("candidate anonymized")]
     CandidateAnonymized,
     /// A consent grant names a notice version or hash that is no longer current (consent and
@@ -253,6 +267,7 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
             Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
@@ -478,6 +493,8 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
+        "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
     PIPELINE_CONFLICT: "pipeline-conflict", CONFLICT, "Pipeline Conflict",
         "The request conflicts with the current state of the pipeline.";
     PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",
@@ -544,6 +561,11 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     errors: Option<&'a [FieldError]>,
+    /// The keys of the request that another candidate holds, each with that candidate, for the
+    /// keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    conflicts: Option<&'a [KeyConflict]>,
     /// The readiness check results. Only on `not-ready`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -587,6 +609,10 @@ fn render(
         trace_id,
         errors: match error {
             ApiError::Validation(errors) | ApiError::JobNotReady(errors) => Some(errors),
+            _ => None,
+        },
+        conflicts: match error {
+            ApiError::CandidateKeyHeld { conflicts } => Some(conflicts),
             _ => None,
         },
         checks: match error {

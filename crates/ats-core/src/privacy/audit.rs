@@ -25,6 +25,27 @@ use crate::jobs::JobStatus;
 pub enum AuditAction {
     CandidateCreated,
     CandidateUpdated,
+    /// A write added, changed or cleared a candidate's email or phone (ADR 0010 section 5): the
+    /// key kind and the change, never a value.
+    CandidateContactKeyChanged,
+    /// The privacy notice was accepted by the provider (consent and privacy spec §7.12): the
+    /// channel only.
+    PrivacyNoticeSent,
+    /// A send that may or may not have reached the person: never retried, staff give the notice
+    /// another way.
+    PrivacyNoticeAmbiguous,
+    /// No address, or no channel for it: the closed outcome only.
+    PrivacyNoticeUndelivered,
+    /// A correction of the covered address reopened the notice: the address kind only.
+    PrivacyNoticeReopened,
+    /// Staff recorded that the notice was given outside Veytor: `received_via` only.
+    PrivacyNoticeRecorded,
+    /// The notice of a change of a contact key reached the person's other contact key.
+    KeyNoticeSent,
+    /// A change of a contact key had no reachable contact key to announce it to.
+    KeyNoticeUndelivered,
+    /// The send may have been accepted, but its outcome could not be confirmed.
+    KeyNoticeAmbiguous,
     ConsentGranted,
     ConsentWithdrawn,
     ConsentExpired,
@@ -73,9 +94,18 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 44] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
+        Self::CandidateContactKeyChanged,
+        Self::PrivacyNoticeSent,
+        Self::PrivacyNoticeAmbiguous,
+        Self::PrivacyNoticeUndelivered,
+        Self::PrivacyNoticeReopened,
+        Self::PrivacyNoticeRecorded,
+        Self::KeyNoticeSent,
+        Self::KeyNoticeUndelivered,
+        Self::KeyNoticeAmbiguous,
         Self::ConsentGranted,
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
@@ -116,6 +146,15 @@ impl AuditAction {
         match self {
             Self::CandidateCreated => "candidate.created",
             Self::CandidateUpdated => "candidate.updated",
+            Self::CandidateContactKeyChanged => "candidate.contact_key_changed",
+            Self::PrivacyNoticeSent => "privacy_notice.sent",
+            Self::PrivacyNoticeAmbiguous => "privacy_notice.ambiguous",
+            Self::PrivacyNoticeUndelivered => "privacy_notice.undelivered",
+            Self::PrivacyNoticeReopened => "privacy_notice.reopened",
+            Self::PrivacyNoticeRecorded => "privacy_notice.recorded",
+            Self::KeyNoticeSent => "key_notice.sent",
+            Self::KeyNoticeUndelivered => "key_notice.undelivered",
+            Self::KeyNoticeAmbiguous => "key_notice.ambiguous",
             Self::ConsentGranted => "consent.granted",
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
@@ -278,6 +317,97 @@ pub enum CandidateField {
     Phone,
     CountryCode,
     Locale,
+    TaxId,
+    LinkedinUrl,
+}
+
+/// How the person was told, outside Veytor, that the privacy notice was given: the closed values
+/// of `received_via` (consent and privacy spec §7.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedVia {
+    InPerson,
+    PhoneCall,
+    Letter,
+    Other,
+}
+
+impl ReceivedVia {
+    pub const ALL: [Self; 4] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InPerson => "in_person",
+            Self::PhoneCall => "phone_call",
+            Self::Letter => "letter",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|via| via.as_str() == value)
+    }
+}
+
+/// Why a notice reached nobody: the closed outcome of an undelivered notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undelivered {
+    /// The candidate holds no email and no phone.
+    NoAddress,
+    /// The candidate holds a phone, and no code channel exists to reach it.
+    ChannelUnavailable,
+}
+
+impl Undelivered {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoAddress => "no_address",
+            Self::ChannelUnavailable => "channel_unavailable",
+        }
+    }
+}
+
+/// How a write changed one contact key (ADR 0010 section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKeyChange {
+    Added,
+    Changed,
+    Cleared,
+}
+
+impl ContactKeyChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Changed => "changed",
+            Self::Cleared => "cleared",
+        }
+    }
+
+    /// How a key went from `before` to `after`, or `None` when it did not change.
+    pub fn between<T: PartialEq>(before: Option<&T>, after: Option<&T>) -> Option<Self> {
+        match (before, after) {
+            (None, None) => None,
+            (None, Some(_)) => Some(Self::Added),
+            (Some(_), None) => Some(Self::Cleared),
+            (Some(before), Some(after)) => (before != after).then_some(Self::Changed),
+        }
+    }
+}
+
+/// The two keys whose change is audited and announced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKey {
+    Email,
+    Phone,
+}
+
+impl ContactKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Phone => "phone",
+        }
+    }
 }
 
 impl CandidateField {
@@ -288,6 +418,8 @@ impl CandidateField {
             Self::Phone => "phone",
             Self::CountryCode => "country_code",
             Self::Locale => "locale",
+            Self::TaxId => "tax_id",
+            Self::LinkedinUrl => "linkedin_url",
         }
     }
 }
@@ -390,6 +522,39 @@ pub enum AuditEvent {
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
+    },
+    /// The key kind and how it changed. The actor is the row's actor.
+    CandidateContactKeyChanged {
+        key: ContactKey,
+        change: ContactKeyChange,
+    },
+    PrivacyNoticeSent {
+        /// `email`: the only channel before the code channel of ADR 0010 section 5.
+        channel: &'static str,
+    },
+    PrivacyNoticeAmbiguous {
+        channel: &'static str,
+    },
+    PrivacyNoticeUndelivered {
+        outcome: Undelivered,
+    },
+    PrivacyNoticeReopened {
+        /// The kind of the address that was covered.
+        address: ContactKey,
+    },
+    PrivacyNoticeRecorded {
+        received_via: ReceivedVia,
+    },
+    KeyNoticeSent {
+        key: ContactKey,
+        channel: &'static str,
+    },
+    KeyNoticeUndelivered {
+        key: ContactKey,
+        reason: Undelivered,
+    },
+    KeyNoticeAmbiguous {
+        key: ContactKey,
     },
     ConsentGranted {
         purpose: Purpose,
@@ -508,6 +673,15 @@ impl AuditEvent {
             Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
             Self::JobFilled => AuditAction::JobFilled,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
+            Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
+            Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
+            Self::PrivacyNoticeAmbiguous { .. } => AuditAction::PrivacyNoticeAmbiguous,
+            Self::PrivacyNoticeUndelivered { .. } => AuditAction::PrivacyNoticeUndelivered,
+            Self::PrivacyNoticeReopened { .. } => AuditAction::PrivacyNoticeReopened,
+            Self::PrivacyNoticeRecorded { .. } => AuditAction::PrivacyNoticeRecorded,
+            Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
+            Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
+            Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
@@ -614,6 +788,24 @@ impl AuditEvent {
             | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+            }
+            Self::CandidateContactKeyChanged { key, change } => {
+                json!({ "key": key.as_str(), "change": change.as_str() })
+            }
+            Self::PrivacyNoticeSent { channel } | Self::PrivacyNoticeAmbiguous { channel } => {
+                json!({ "channel": channel })
+            }
+            Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
+            Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
+            Self::PrivacyNoticeRecorded { received_via } => {
+                json!({ "received_via": received_via.as_str() })
+            }
+            Self::KeyNoticeSent { key, channel } => {
+                json!({ "key": key.as_str(), "channel": channel })
+            }
+            Self::KeyNoticeAmbiguous { key } => json!({ "key": key.as_str() }),
+            Self::KeyNoticeUndelivered { key, reason } => {
+                json!({ "key": key.as_str(), "reason": reason.as_str() })
             }
             Self::ConsentGranted {
                 purpose,
@@ -861,6 +1053,15 @@ mod tests {
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
+                AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
+                AuditEvent::PrivacyNoticeSent { channel: "email" },
+                AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
+                AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
+                AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
+                AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
+                AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
+                AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
                 AuditEvent::ConsentGranted { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: PortalSessionId::new() },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: Some(PortalSessionId::new()) },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: None },
@@ -885,7 +1086,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call"].contains(&text)
             };
             for event in events {
                 let details = event.details();

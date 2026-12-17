@@ -28,6 +28,7 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 
 use crate::ai::Clock;
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
@@ -90,6 +91,8 @@ pub enum PortalAccess {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalPrincipal {
     scope: TenantScope,
+    /// Checks the session's binding to the key it proved (ADR 0010 section 6).
+    keys: DigestKeys,
     pub session_id: PortalSessionId,
     pub business_unit_id: BusinessUnitId,
     pub candidate_id: CandidateId,
@@ -128,7 +131,13 @@ impl PortalPrincipal {
         Ok(Some(tx))
     }
 
-    pub fn scope(&self) -> &TenantScope {
+    pub(crate) fn keys(&self) -> &DigestKeys {
+        &self.keys
+    }
+
+    /// The tenant scope of this session. Crate-private: a handler gets its transaction only from
+    /// [`PortalPrincipal::begin`], which checks the session's binding under the candidate lock.
+    pub(crate) fn scope(&self) -> &TenantScope {
         &self.scope
     }
 

@@ -84,6 +84,52 @@ async fn audit_actions(app: &AuthApp, org: &Org, action: &str) -> Vec<Value> {
     response.json()["items"].as_array().unwrap().clone()
 }
 
+/// Both erasure entry points order a phone removal against other holders' writes.
+#[tokio::test]
+async fn erasures_take_the_number_lock_with_a_repeatable_read_role_default() {
+    let app = AuthApp::with_repeatable_read(None).await;
+    common::assert_candidate_write_isolation(&app.pool).await;
+    let org = org(&app, "erase-phone").await;
+    for (portal, phone) in [(false, "+5511988887777"), (true, "+5511988887778")] {
+        let email = format!("erase-{portal}@example.com");
+        let id = candidate(
+            &app,
+            &org,
+            json!({ "full_name": "Phone Holder", "email": email, "phone": phone }),
+        )
+        .await;
+        let token = portal_session(&app, &org, id).await;
+        let mut held = testing::tenant_tx(&app.pool, org.id).await;
+        repo::number_locks::lock(&mut held, &testing::digest_keys(), [phone])
+            .await
+            .unwrap();
+        let pid = testing::backend_pid(&mut held).await;
+        let mut erase = std::pin::pin!(async {
+            if portal {
+                portal_call(
+                    &app.router,
+                    "POST",
+                    "/v1/portal/erasure",
+                    &token,
+                    Some(json!({ "confirm": true })),
+                )
+                .await
+            } else {
+                staff_erase(&app, &org.owner_token, &org, id, true).await
+            }
+        });
+        tokio::select! {
+            response = &mut erase => panic!("erasure bypassed the number lock: {}", response.text),
+            () = testing::until_waiters_on(&app.pool, pid, 1) => {}
+        }
+        held.commit().await.unwrap();
+        let response = erase.await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.json()["status"], "completed");
+        assert!(get_candidate(&app, &org, id).await["phone"].is_null());
+    }
+}
+
 /// AC 1: a portal erasure needs a session opened in the last 15 minutes; it erases at once
 /// without a legal hold, ends the session, and returns a receipt that every later erasure, by the
 /// candidate or by staff, returns again.

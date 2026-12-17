@@ -390,8 +390,10 @@ export interface paths {
         put?: never;
         /**
          * Create a candidate.
-         * @description Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy
-         *     profile of the unit's country and the candidate's `country_code`.
+         * @description Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:
+         *     `email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates
+         *     who are not anonymized. `retention_until` comes from the effective privacy profile of the
+         *     unit's country and the candidate's `country_code`.
          */
         post: operations["createCandidate"];
         delete?: never;
@@ -479,6 +481,23 @@ export interface paths {
         put?: never;
         /** Generate the same candidate data export for authorized staff. */
         post: operations["exportCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record an outstanding privacy notice. Requires `candidates.manage` in the unit. */
+        post: operations["recordCandidatePrivacyNotice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2111,7 +2130,10 @@ export interface components {
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description `null` once anonymized, or when masked for the caller (listed in `masked_fields`). */
+            /**
+             * @description `null` when not given, once anonymized, or when masked for the caller (listed in
+             *     `masked_fields`).
+             */
             email?: string | null;
             /**
              * @description `null` once anonymized. Shortened to the given name and the last name's initial for a
@@ -2125,12 +2147,18 @@ export interface components {
              * @description Set at creation and by every change to the record by staff.
              */
             last_activity_at: string;
+            /**
+             * @description The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once
+             *     anonymized, or when masked for the caller (listed in `masked_fields`). Veytor never
+             *     requests it.
+             */
+            linkedin_url?: string | null;
             locale: components["schemas"]["CandidateLocale"];
             /**
              * @description The fields masked for the caller, written as `null`. Always empty in the Community
              *     Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-             *     `email` and `phone` here and a `full_name` shortened to the given name and the last
-             *     name's initial.
+             *     `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
+             *     given name and the last name's initial.
              */
             masked_fields: string[];
             /**
@@ -2138,12 +2166,14 @@ export interface components {
              *     `masked_fields`).
              */
             phone?: string | null;
+            privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
             /**
              * Format: date-time
              * @description When the candidate's data is due for anonymization: the effective privacy profile's
              *     retention after the last activity, or its legal hold when that is longer.
              */
             retention_until: string;
+            tax_id?: null | components["schemas"]["TaxIdOnFile"];
         };
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
@@ -2477,14 +2507,27 @@ export interface components {
             country_code?: string | null;
             /**
              * @description A valid address; stored lowercased. Unique in the business unit among candidates who are
-             *     not anonymized.
+             *     not anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and
+             *     `linkedin_url`; with none the request is `422 candidate.identity_required`.
              */
-            email: string;
+            email?: string | null;
             /** @description 1 to 200 characters after trimming. */
             full_name: string;
+            /**
+             * @description A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
+             *     canonical form and unique in the business unit among candidates who are not anonymized.
+             */
+            linkedin_url?: string | null;
             locale?: null | components["schemas"]["CandidateLocale"];
-            /** @description E.164, such as `+14155550123`. */
+            /**
+             * @description A phone number. Stored in E.164, such as `+14155550123`; a national number is read in
+             *     `phone_country_code`, else `country_code`, else the unit's country. Unique in the
+             *     business unit among candidates who are not anonymized.
+             */
             phone?: string | null;
+            /** @description The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored. */
+            phone_country_code?: string | null;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /** @description A new invitation. */
         CreateInvitation: {
@@ -2723,16 +2766,20 @@ export interface components {
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_activity_at: string;
+            /** @description The canonical profile URL, or `null`. */
+            linkedin_url?: string | null;
             locale: string;
             phone?: string | null;
             /** Format: date-time */
             retention_until: string;
+            tax_id?: null | components["schemas"]["ExportTaxId"];
         };
         ExportConsent: {
             action: string;
@@ -2821,6 +2868,12 @@ export interface components {
             /** Format: date-time */
             moved_at: string;
             to_stage: string;
+        };
+        ExportTaxId: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`: the value is never stored. */
+            on_file: boolean;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -3021,6 +3074,16 @@ export interface components {
          * @enum {string}
          */
         JobStatusName: "draft" | "pending_approval" | "open" | "closed" | "filled";
+        /** @description One key of a write that another candidate holds (ADR 0010 section 3). */
+        KeyConflict: {
+            /**
+             * Format: uuid
+             * @description The candidate that holds the key.
+             */
+            candidate_id: string;
+            /** @description `email`, `phone`, `tax_id` or `linkedin_url`. */
+            key: string;
+        };
         /** @description A yes-or-no question asked when a candidate applies. */
         KnockoutQuestionBody: {
             disqualifying_answer: components["schemas"]["DisqualifyingAnswerName"];
@@ -3475,7 +3538,8 @@ export interface components {
         };
         /** @description The candidate's own record. */
         PortalCandidateBody: {
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             locale: components["schemas"]["CandidateLocale"];
         };
@@ -3510,8 +3574,12 @@ export interface components {
         };
         /** @description A magic link request. */
         PortalLinkRequest: {
-            /** @description Compared case-insensitively after trimming. */
-            email: string;
+            /**
+             * @description Compared case-insensitively after trimming. A magic link goes to an email address, so a
+             *     request without one is answered like an address no candidate holds: `202`, nothing sent.
+             *     A candidate without an email signs in with a one-time code to their phone instead.
+             */
+            email?: string | null;
             /** @description The organization's slug, from the portal's address. */
             organization_slug: string;
         };
@@ -3578,6 +3646,36 @@ export interface components {
          * @enum {string}
          */
         PrincipalKind: "user" | "api_key";
+        /** @description The privacy notice of a candidate: whether it was given, and whether it is overdue. */
+        PrivacyNoticeBody: {
+            /**
+             * Format: date-time
+             * @description When the notice was sent, or the date staff recorded that it was given.
+             */
+            at?: string | null;
+            /**
+             * Format: date-time
+             * @description The legal deadline: the candidate's creation plus 30 days. A correction never moves it.
+             */
+            due_at?: string | null;
+            /**
+             * @description For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or
+             *     `channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.
+             */
+            outcome?: string | null;
+            /**
+             * @description Whether the person is still owed the notice and its deadline has come. A notice reopened
+             *     after its deadline is overdue at once and stays overdue until the replacement is accepted.
+             */
+            overdue: boolean;
+            /**
+             * @description `pending` (an email not yet accepted by the provider, or a notice reopened by a correction
+             *     of the address it went to), `sent`, `ambiguous` (a send that may or may not have reached
+             *     the person: give the notice another way), `undelivered`, or `recorded` (staff gave it
+             *     outside Veytor).
+             */
+            status: string;
+        };
         PrivacyRequest: {
             /** Format: uuid */
             ai_audit_entry_id: string | null;
@@ -3610,6 +3708,11 @@ export interface components {
         ProblemDetails: {
             /** @description The readiness check results. Only on `not-ready`. */
             checks?: components["schemas"]["Check"][];
+            /**
+             * @description The keys of the request that another candidate holds, each with that candidate, for the
+             *     keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
+             */
+            conflicts?: components["schemas"]["KeyConflict"][];
             /** @description An `en-US` explanation that is safe to show to an end user. */
             detail: string;
             /** @description The invalid fields. Only on `validation-failed`. */
@@ -3745,6 +3848,13 @@ export interface components {
             text?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
+        RecordPrivacyNotice: {
+            /** Format: date */
+            given_on: string;
+            /** @example letter */
+            received_via: string;
         };
         /** @description The rejection of a pending submission. */
         RejectRequest: {
@@ -3996,6 +4106,26 @@ export interface components {
             /** @description The `en-US` label, such as `EIN`, `VAT number`, or `CNPJ`. */
             label: string;
         };
+        /** @description A person tax ID that is on file. The value itself is never stored. */
+        TaxIdOnFile: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`. */
+            on_file: boolean;
+        };
+        /** @description A tax ID to validate and keep as a keyed digest. */
+        TaxIdRequest: {
+            /**
+             * @description A person tax ID kind of the country pack of the candidate's country (else the unit's),
+             *     such as `cpf`.
+             */
+            kind: string;
+            /**
+             * @description The number, in any usual spelling. Validated by the pack, checksum included, and never
+             *     stored or returned.
+             */
+            value: string;
+        };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
             /** @description Replaces the whole branding object. */
@@ -4023,15 +4153,24 @@ export interface components {
             /** @description `null` removes the tax ID. */
             tax_id?: string | null;
         };
-        /** @description Changes to a candidate. Every member is optional; a missing member keeps its value. */
+        /**
+         * @description Changes to a candidate. Every member is optional; a missing member keeps its value, and
+         *     `null` clears a key while another remains (`422 candidate.identity_required` otherwise).
+         */
         UpdateCandidate: {
             /** @description `null` removes the country of residence. */
             country_code?: string | null;
-            email?: string;
+            /** @description `null` removes the email. */
+            email?: string | null;
             full_name?: string;
+            /** @description `null` removes the profile URL. */
+            linkedin_url?: string | null;
             locale?: components["schemas"]["CandidateLocale"];
             /** @description `null` removes the phone. */
             phone?: string | null;
+            /** @description The country a national `phone` of this request is read in. Not stored. */
+            phone_country_code?: string;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
@@ -5513,7 +5652,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5522,7 +5661,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5533,6 +5672,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5657,7 +5805,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: another candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5686,6 +5834,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5835,6 +5992,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     exportCandidate: {
@@ -5900,6 +6066,107 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidatePrivacyNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordPrivacyNotice"];
+            };
+        };
+        responses: {
+            /** @description The candidate with the recorded notice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks candidates.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate already received the notice or is not owed one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid date or delivery method. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

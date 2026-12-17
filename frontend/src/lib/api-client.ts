@@ -39,10 +39,10 @@ export type FieldError = components["schemas"]["FieldError"];
  * The Problem Details members an `ApiError` keeps, typed by the generated schema. `detail`,
  * `instance`, `trace_id`, and `errors` are optional because a network failure or a response that
  * is not Problem Details has none of them. `status` is the HTTP status, or 0 when no response
- * arrived. Only recognized, validated extension members are retained.
+ * arrived. Recognized, validated candidate and pipeline conflict members are retained.
  */
 export type ProblemDetails = Pick<GeneratedProblemDetails, "type" | "title" | "status"> &
-  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors">>;
+  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors" | "conflicts">>;
 
 type PipelineConflict = Pick<
   components["schemas"]["PipelineMoveConflict"] &
@@ -62,6 +62,7 @@ export class ApiError extends Error implements ProblemDetails {
   readonly trace_id?: string;
   /** The invalid fields of a `validation-failed` problem, each with its JSON Pointer and `code`. */
   readonly errors?: FieldError[];
+  readonly conflicts?: GeneratedProblemDetails["conflicts"];
   /** How long to wait before trying again, from the response's `Retry-After` header. */
   readonly retryAfterSeconds?: number;
 
@@ -87,6 +88,9 @@ export class ApiError extends Error implements ProblemDetails {
     }
     if (problem.errors !== undefined) {
       this.errors = problem.errors;
+    }
+    if (problem.conflicts !== undefined) {
+      this.conflicts = problem.conflicts;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.retryAfterSeconds !== undefined) {
@@ -240,6 +244,21 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
+function candidateConflicts(value: unknown): GeneratedProblemDetails["conflicts"] {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    const { key, candidate_id } = item as Record<string, unknown>;
+    return typeof key === "string" && typeof candidate_id === "string" && candidate_id.length > 0
+      ? [{ key, candidate_id }]
+      : [];
+  });
+}
+
 /** Reads the documented Problem Details members of an error response. Anything else in the body is ignored. */
 async function toApiError(response: Response): Promise<ApiError> {
   const generic: ProblemDetails = { type: HTTP_ERROR_TYPE, title: statusTitle(response), status: response.status };
@@ -263,6 +282,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const traceId = optionalString(problem.trace_id);
   const errors = fieldErrors(problem.errors);
   const pipelineConflict = readPipelineConflict(response.status, problem);
+  const conflicts = candidateConflicts(problem.conflicts);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -273,6 +293,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(instance === undefined ? {} : { instance }),
       ...(traceId === undefined ? {} : { trace_id: traceId }),
       ...(errors === undefined ? {} : { errors }),
+      ...(conflicts === undefined ? {} : { conflicts }),
     },
     pipelineConflict ? { ...options, pipelineConflict } : options,
   );
