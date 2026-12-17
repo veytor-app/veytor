@@ -161,6 +161,10 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     const other = await second.newPage();
     await signInAs(other, app.monitor.appOrigin, peer);
     await other.goto(job.path);
+    if (appLocale !== "en-US") {
+      await choose(other, "locale-switcher", `locale-option-${appLocale}`);
+    }
+    await expect(other.locator("html")).toHaveAttribute("lang", appLocale);
     await expect(
       other.getByTestId(`pipeline-column-${job.stage("screening")}`).getByTestId(`pipeline-card-${first.id}`),
     ).toBeVisible();
