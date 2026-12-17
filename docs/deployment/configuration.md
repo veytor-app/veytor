@@ -79,3 +79,19 @@ The migration `20261223000000_candidate_identity_keys.sql`:
 
 Drain, then migrate, then start the new version: the old version cannot read the new
 `portal_links` and `portal_sessions` columns.
+
+## Privacy notice delivery origins
+
+The API binds each queued candidate privacy notice to its configured `PUBLIC_ORIGIN`.
+Workers use that origin for the sign-in link and the notice even when a different
+API instance claims the job or recovers it in the sweep.
+
+A worker accepts its own public origin by default. If deployments with different
+public origins share a queue, set `PRIVACY_NOTICE_TRUSTED_ORIGINS` on each to the
+comma-separated list of other canonical origins authorized to issue those links.
+Each entry is an HTTP or HTTPS origin with a host and optional port. The variable
+does not change the API's CSRF origin.
+
+A notice with a missing, invalid, or untrusted binding stays owed. Staff can
+record delivery through another channel. A contact correction that creates a
+new attempt binds the public origin configured on the API that handles the write.

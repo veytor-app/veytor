@@ -1,8 +1,9 @@
 //! The privacy notice of a candidate whose data was not collected from them (consent and privacy
 //! spec §7.12, ADR 0010 §7), for the email channel.
 //!
-//! Creating a candidate with an email stores a delivery **attempt** (an ID and the keyed digest of
-//! the email it is for) and reads `pending` until the provider accepts it. A candidate with no
+//! Creating a candidate with an email stores a delivery **attempt** (an ID, the keyed digest of
+//! the email it is for, and the API's configured public origin when present). The notice reads
+//! `pending` until the provider accepts it. A candidate with no
 //! email reads `undelivered`, with its reason. The state changes in one of three ways, each in
 //! the transaction of the write that causes it and under the candidate's lock:
 //!
@@ -29,6 +30,7 @@ use uuid::Uuid;
 use crate::ai::Clock;
 use crate::candidates::identity::{Digest, DigestKeys, ProofKind};
 use crate::candidates::{effective_profile, retention_days};
+use crate::config::parse_origin;
 use crate::country_packs::{CountryCode, NoticeKind, NoticeLocale, NoticeValues};
 use crate::db::DbError;
 use crate::email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail};
@@ -158,6 +160,8 @@ impl NoticeOutcome {
 pub struct Attempt {
     pub id: Uuid,
     pub digest: Digest,
+    /// Canonical public origin of the API that created this attempt. Older attempts may lack it.
+    pub origin: Option<String>,
 }
 
 /// The exclusive claim of an attempt, committed before the provider is called.
@@ -303,6 +307,7 @@ impl NoticeState {
                 self.attempt = Some(Attempt {
                     id: attempt_id,
                     digest,
+                    origin: None,
                 });
                 (self, vec![Effect::Dispatch(attempt_id)])
             }
@@ -471,13 +476,15 @@ pub async fn on_created(
     candidate: CandidateId,
     email: Option<&str>,
     has_phone: bool,
+    public_origin: Option<&str>,
     context: &AuditContext,
     now: Timestamp,
 ) -> Result<Option<Uuid>, DbError> {
     let digest = email_digest(keys, tx.organization_id(), email);
-    let (state, effects) = NoticeState::on_created(now, digest, has_phone, Uuid::new_v4());
+    let (mut state, effects) = NoticeState::on_created(now, digest, has_phone, Uuid::new_v4());
+    let attempt = bind_origin(&mut state, &effects, public_origin);
     write(tx, unit, candidate, &state, &effects, context, now).await?;
-    Ok(dispatch_of(&effects))
+    Ok(attempt)
 }
 
 /// Applies a write that changed the candidate's email, in the write's transaction and under the
@@ -491,6 +498,7 @@ pub async fn after_change(
     old_email: Option<&str>,
     new_email: Option<&str>,
     has_phone: bool,
+    public_origin: Option<&str>,
     context: &AuditContext,
     now: Timestamp,
 ) -> Result<Option<Uuid>, DbError> {
@@ -498,7 +506,7 @@ pub async fn after_change(
         return Ok(None);
     };
     let organization = tx.organization_id();
-    let (state, effects) = current.after_change(
+    let (mut state, effects) = current.after_change(
         now,
         email_digest(keys, organization, old_email).as_ref(),
         email_digest(keys, organization, new_email).as_ref(),
@@ -508,15 +516,23 @@ pub async fn after_change(
     if state == current {
         return Ok(None);
     }
+    let attempt = bind_origin(&mut state, &effects, public_origin);
     write(tx, unit, candidate, &state, &effects, context, now).await?;
-    Ok(dispatch_of(&effects))
+    Ok(attempt)
 }
 
-fn dispatch_of(effects: &[Effect]) -> Option<Uuid> {
-    effects.iter().find_map(|effect| match effect {
-        Effect::Dispatch(attempt) => Some(*attempt),
-        _ => None,
-    })
+fn bind_origin(
+    state: &mut NoticeState,
+    effects: &[Effect],
+    public_origin: Option<&str>,
+) -> Option<Uuid> {
+    let attempt = state.attempt.as_mut()?;
+    if !effects.contains(&Effect::Dispatch(attempt.id)) {
+        return None;
+    }
+    let origin = parse_origin(public_origin?, "PUBLIC_ORIGIN").ok()?;
+    attempt.origin = Some(origin);
+    Some(attempt.id)
 }
 
 /// Why a notice could not be recorded.
@@ -600,8 +616,10 @@ pub struct Dispatcher {
     pub keys: DigestKeys,
     pub sender: Arc<dyn EmailSender>,
     pub clock: Arc<dyn Clock>,
-    /// `PUBLIC_ORIGIN`, for the link and the Message-ID domain of the email.
+    /// This dispatcher's canonical `PUBLIC_ORIGIN`.
     pub public_origin: String,
+    /// Additional canonical origins explicitly permitted for this shared queue.
+    pub trusted_origins: Vec<String>,
 }
 
 /// The data of one email, read under the candidate's lock when the attempt is claimed.
@@ -611,6 +629,7 @@ struct Prepared {
     to: String,
     locale: crate::country_packs::NoticeLocale,
     organization_slug: String,
+    origin: String,
     organization_name: String,
     business_unit_name: String,
     notice: String,
@@ -619,13 +638,18 @@ struct Prepared {
 }
 
 impl Dispatcher {
+    fn allowed_origins(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.public_origin.as_str())
+            .chain(self.trusted_origins.iter().map(String::as_str))
+    }
+
     /// Sends the current attempt of a candidate's notice, or the attempt `expected` names.
     ///
     /// 1. In one transaction under the candidate's lock, a **final check** (the candidate is not
     ///    anonymized, the notice is `pending`, nobody holds the claim, the attempt is the
     ///    expected one, and the digest of the current email is the attempt's) and the **claim**.
-    ///    A legacy notice with no attempt gets one here. The link of the email is stored in the
-    ///    same transaction.
+    ///    The attempt must also name an origin this deployment trusts. The link of the email
+    ///    is stored in the same transaction.
     /// 2. The provider is called outside any transaction.
     /// 3. In a second transaction under the lock, the outcome is written only while the claim is
     ///    still this dispatcher's.
@@ -643,7 +667,7 @@ impl Dispatcher {
         let url = prepared
             .link
             .token
-            .link(&self.public_origin, &open_path(&prepared.organization_slug));
+            .link(&prepared.origin, &open_path(&prepared.organization_slug));
         let sent = match emails::build_for_attempt(
             &PortalEmail {
                 kind: PortalEmailKind::PrivacyNotice,
@@ -688,39 +712,19 @@ impl Dispatcher {
             return Ok(None);
         }
         let current = email_digest(&self.keys, organization, fields.email.as_deref());
-        let audit_context = AuditContext {
-            actor: Actor::System,
-            trace_id: None,
-        };
-        if state.attempt.is_none() {
-            // A notice that was never given or whose covered address could not be verified (the
-            // upgrade): it reaches the current keys by an attempt of its own.
-            let (next, effects) =
-                state
-                    .clone()
-                    .deliver(current, fields.phone.is_some(), Uuid::new_v4());
-            write(
-                &mut tx,
-                unit,
-                candidate,
-                &next,
-                &effects,
-                &audit_context,
-                now,
-            )
-            .await?;
-            if dispatch_of(&effects).is_none() {
-                tx.commit().await?;
-                return Ok(None);
-            }
-            state = next;
-        }
-        let Some(attempt) = state.attempt.clone() else {
+        let Some(attempt) = state.attempt.as_ref() else {
             return Ok(None);
         };
-        if expected.is_some_and(|expected| expected != attempt.id)
-            || current.as_ref() != Some(&attempt.digest)
-        {
+        let Some(origin) = attempt.origin.as_deref().filter(|origin| {
+            self.allowed_origins().any(|allowed| allowed == *origin)
+                && parse_origin(origin, "PUBLIC_ORIGIN").is_ok_and(|canonical| canonical == *origin)
+        }) else {
+            return Ok(None);
+        };
+        let origin = origin.to_owned();
+        let attempt_id = attempt.id;
+        let digest = attempt.digest;
+        if expected.is_some_and(|expected| expected != attempt_id) || current != Some(digest) {
             return Ok(None);
         }
         let Some(to) = fields.email.clone() else {
@@ -743,11 +747,7 @@ impl Dispatcher {
             DbError::Query("a business unit holds an unknown country code".into())
         })?;
         let profile = effective_profile(unit_country, fields.country);
-        let portal_url = format!(
-            "{}{}",
-            self.public_origin.trim_end_matches('/'),
-            portal_path(&organization_row.slug)
-        );
+        let portal_url = format!("{}{}", origin, portal_path(&organization_row.slug));
         let notice = profile
             .notices
             .get(NoticeKind::Privacy, fields.locale)
@@ -768,11 +768,7 @@ impl Dispatcher {
             candidate,
             &to,
             now,
-            format!(
-                "{}@{}",
-                attempt.id.simple(),
-                message_domain(&self.public_origin)
-            ),
+            format!("{}@{}", attempt_id.simple(), message_domain(&origin)),
         )
         .await?;
         tx.commit().await?;
@@ -782,11 +778,12 @@ impl Dispatcher {
             to,
             locale: fields.locale,
             organization_slug: organization_row.slug,
+            origin,
             organization_name: organization_row.name,
             business_unit_name: controller.name,
             notice,
-            attempt: attempt.id,
-            digest: attempt.digest,
+            attempt: attempt_id,
+            digest,
         }))
     }
 
@@ -910,7 +907,7 @@ pub struct SweepReport {
 }
 
 /// The daily notice sweep of one organization: every `pending` notice that nobody holds is
-/// dispatched (a failed first delivery, a legacy notice, a reopened one), and a claim that has no
+/// dispatched if its attempt has a trusted origin. A claim that has no
 /// outcome after [`STALE_CLAIM`] is marked `ambiguous`: the provider may have been called.
 pub async fn sweep(
     dispatcher: &Dispatcher,
@@ -924,7 +921,8 @@ pub async fn sweep(
         .unwrap_or(Timestamp::UNIX_EPOCH);
     let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;
     let stale = repo::privacy_notice::stale_claims(&mut tx, abandoned_before, SWEEP_BATCH).await?;
-    let pending = repo::privacy_notice::pending(&mut tx, SWEEP_BATCH).await?;
+    let origins: Vec<_> = dispatcher.allowed_origins().collect();
+    let pending = repo::privacy_notice::pending(&mut tx, SWEEP_BATCH, &origins).await?;
     tx.commit().await?;
     for (unit, candidate) in stale {
         let mut tx = TenantTx::begin(&dispatcher.pool, &scope).await?;

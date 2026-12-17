@@ -3,8 +3,8 @@
 //! collected from them. Each attempt is claimed before the provider is called, bound to the
 //! address it went to only on acceptance, and settled under the candidate's lock.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ats_core::ai::clock::ManualClock;
@@ -29,6 +29,9 @@ use jiff::Timestamp;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
+
+const ORIGIN: &str = "https://ats.veytor.test";
+const PEER_ORIGIN: &str = "https://peer.veytor.test";
 
 fn start() -> Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
@@ -126,6 +129,7 @@ async fn create(
         created.id,
         valid.email.as_deref(),
         valid.phone.is_some(),
+        Some(ORIGIN),
         &audit_context(),
         start(),
     )
@@ -166,6 +170,7 @@ async fn change_email(w: &World, id: CandidateId, email: Option<&str>) -> Option
         stored.email.as_deref(),
         email,
         stored.phone.is_some(),
+        Some(ORIGIN),
         &audit_context(),
         w.clock.now_for_tests(),
     )
@@ -201,7 +206,8 @@ fn dispatcher(w: &World, sender: Arc<dyn EmailSender>) -> Dispatcher {
         keys: w.keys.clone(),
         sender,
         clock: w.clock.clone(),
-        public_origin: "https://ats.veytor.test".to_owned(),
+        public_origin: ORIGIN.to_owned(),
+        trusted_origins: Vec::new(),
     }
 }
 
@@ -259,13 +265,15 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     // provider call is still in flight.
     struct Gate {
         calls: AtomicUsize,
+        body: Mutex<String>,
         entered: Notify,
         release: Notify,
     }
     impl EmailSender for Gate {
-        fn send(&self, _email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
             Box::pin(async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
+                *self.body.lock().unwrap() = email.text_body().to_owned();
                 self.entered.notify_one();
                 self.release.notified().await;
                 Ok(SentEmail {
@@ -278,6 +286,7 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
     let gate = Arc::new(Gate {
         calls: AtomicUsize::new(0),
+        body: Mutex::default(),
         entered: Notify::new(),
         release: Notify::new(),
     });
@@ -285,12 +294,18 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     let job = ats_core::privacy::jobs::deliver_notice_job(d.as_ref().clone())
         .await
         .unwrap();
+    let mut peer = d.as_ref().clone();
+    peer.public_origin = PEER_ORIGIN.to_owned();
+    peer.trusted_origins.push(ORIGIN.to_owned());
+    let peer_job = ats_core::privacy::jobs::deliver_notice_job(peer)
+        .await
+        .unwrap();
     let mut tx = testing::tenant_tx(&w.pool, w.org).await;
     ats_core::privacy::jobs::enqueue_notice(&job, &mut tx, w.unit, id, attempt.unwrap())
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let worker = job.start();
+    let worker = peer_job.start();
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .expect("the queued attempt reached the provider");
@@ -309,6 +324,9 @@ async fn overlapping_dispatches_of_one_attempt_make_one_provider_call() {
     assert!(state(&w, id).await.claim.is_some());
     gate.release.notify_one();
     worker.shutdown().await.unwrap();
+    let body = gate.body.lock().unwrap();
+    assert!(body.contains("https://ats.veytor.test/privacy/acme/open#token="));
+    assert!(!body.contains(PEER_ORIGIN));
     assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
     assert_eq!(state(&w, id).await.status, Some(NoticeStatus::Sent));
 }
@@ -455,11 +473,55 @@ async fn a_failing_provider_leaves_the_notice_pending_and_the_next_sweep_sends_t
     );
     assert!(pending.claim.is_none());
     assert_eq!(pending.attempt.as_ref().map(|a| a.id), attempt);
-    let report = notice::sweep(&d, w.org).await.unwrap();
+    let mut peer = dispatcher(&w, sender.clone());
+    peer.public_origin = PEER_ORIGIN.to_owned();
+    peer.trusted_origins.push(ORIGIN.to_owned());
+    let report = notice::sweep(&peer, w.org).await.unwrap();
     assert_eq!(report.sent, 1, "{report:?}");
     let sent = state(&w, id).await;
     assert_eq!(sent.status, Some(NoticeStatus::Sent));
     assert_eq!(recipients(&sender), ["ana@example.com"]);
+    let messages = sender.sent();
+    let body = messages[0].email.text_body();
+    assert!(body.contains("https://ats.veytor.test/privacy/acme/open#token="));
+    assert!(!body.contains(PEER_ORIGIN));
+}
+
+#[tokio::test]
+async fn an_attempt_needs_a_valid_origin_allowed_by_the_dispatcher() {
+    let w = world().await;
+    let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
+    let sender = Arc::new(RecordingEmailSender::new());
+    let d = dispatcher(&w, sender.clone());
+
+    let mut notice = state(&w, id).await;
+    for origin in [
+        None,
+        Some("https://ats.veytor.test/redirect"),
+        Some(PEER_ORIGIN),
+    ] {
+        notice.attempt.as_mut().unwrap().origin = origin.map(str::to_owned);
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        repo::candidates::get_for_update(&mut tx, w.unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        repo::privacy_notice::put(&mut tx, w.unit, id, &notice)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(
+            d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
+            Dispatched::Skipped
+        );
+        assert_eq!(
+            notice::sweep(&d, w.org).await.unwrap(),
+            notice::SweepReport::default()
+        );
+        assert!(sender.sent().is_empty());
+        assert_eq!(state(&w, id).await, notice);
+    }
 }
 
 #[derive(Default)]
@@ -765,11 +827,11 @@ async fn a_notice_sent_on_day_one_and_corrected_on_day_forty_reads_overdue_until
     assert!(trail.contains("privacy_notice.reopened"), "{trail}");
 }
 
-/// A candidate that exists at the upgrade reads pending with no covered address and no attempt
-/// (the migration cannot know where its notice went); the sweep gives it once to the current
-/// email, and the deadline stays the original one.
+/// An existing candidate's notice remains pending on upgrade because the migration cannot
+/// verify the old recipient or bind a public origin. A later API correction supplies the
+/// binding, so the sweep can send once to the current email without moving the deadline.
 #[tokio::test]
-async fn the_upgrade_backfill_gives_the_notice_again_to_the_current_email_once() {
+async fn the_upgrade_backfill_leaves_the_notice_owed_until_an_api_write_binds_a_new_attempt() {
     use sqlx::migrate::Migrator;
     use std::borrow::Cow;
 
@@ -842,9 +904,19 @@ async fn the_upgrade_backfill_gives_the_notice_again_to_the_current_email_once()
     );
     let sender = Arc::new(RecordingEmailSender::new());
     let d = dispatcher(&w, sender.clone());
+    assert_eq!(
+        notice::sweep(&d, org).await.unwrap(),
+        notice::SweepReport::default()
+    );
+    assert!(sender.sent().is_empty());
+    assert_eq!(state(&w, id).await, migrated);
+
+    change_email(&w, id, Some("current@example.com"))
+        .await
+        .unwrap();
     let report = notice::sweep(&d, org).await.unwrap();
     assert_eq!(report.sent, 1, "{report:?}");
-    assert_eq!(recipients(&sender), ["corrected@example.com"]);
+    assert_eq!(recipients(&sender), ["current@example.com"]);
     assert_eq!(
         notice::sweep(&d, org).await.unwrap(),
         notice::SweepReport::default()

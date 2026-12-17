@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
+use ats_api::background::BackgroundTasks;
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::email::RecordingEmailSender;
@@ -37,6 +38,7 @@ pub struct EnterpriseApp {
     pub router: Router,
     pub pool: PgPool,
     pub email: Arc<RecordingEmailSender>,
+    pub background: BackgroundTasks,
     pub organization: OrganizationId,
     pub unit: BusinessUnitId,
     pub owner: UserId,
@@ -71,7 +73,9 @@ impl EnterpriseApp {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
             });
+        let background = state.background.clone();
         Self {
+            background,
             router: router(state, LayerConfig::default()),
             pool,
             email,

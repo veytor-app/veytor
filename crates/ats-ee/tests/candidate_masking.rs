@@ -121,6 +121,8 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         ids.push(created.json["id"].as_str().unwrap().to_owned());
     }
 
+    app.background.idle().await;
+
     // The owner, the admin, the recruiter, and the hiring manager see every value.
     for session in [&app.owner_session, &admin, &recruiter, &hiring] {
         let listed = items(&app.send("GET", &list, Some(session), Value::Null).await);

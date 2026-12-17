@@ -83,6 +83,8 @@ pub struct ApiConfig {
     /// `RETENTION_SWEEP_SCHEDULE`: when the daily retention sweep runs, as a five-field cron
     /// expression in UTC. Default `0 3 * * *` (consent and privacy spec §7.8).
     pub retention_sweep_schedule: String,
+    /// `PRIVACY_NOTICE_TRUSTED_ORIGINS`: additional public origins trusted by the notice queue.
+    pub privacy_notice_trusted_origins: Vec<String>,
     /// `IDENTITY_DIGEST_KEY`: 32 random bytes, base64 (ADR 0010 section 2). Required: the API
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
@@ -212,6 +214,13 @@ impl ApiConfig {
                 })?;
                 schedule
             },
+            privacy_notice_trusted_origins: lookup_var(&lookup, "PRIVACY_NOTICE_TRUSTED_ORIGINS")
+                .map_or(Ok(Vec::new()), |origins| {
+                origins
+                    .split(',')
+                    .map(|origin| parse_origin(origin, "PRIVACY_NOTICE_TRUSTED_ORIGINS"))
+                    .collect()
+            })?,
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
         })
     }
@@ -253,6 +262,7 @@ pub struct AppState {
     /// Work requests start without waiting for it (password reset emails). Shutdown waits for
     /// it.
     pub background: BackgroundTasks,
+    privacy_notice_trusted_origins: Vec<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
@@ -309,6 +319,7 @@ impl AppState {
             auth: AuthConfig::default(),
             email: None,
             background: BackgroundTasks::new(),
+            privacy_notice_trusted_origins: Vec::new(),
             deliver_notice: None,
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
@@ -317,7 +328,7 @@ impl AppState {
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
-    /// email sender or a `PUBLIC_ORIGIN`, in which case the notices wait for the daily sweep.
+    /// email sender or a `PUBLIC_ORIGIN`.
     pub fn notice_dispatcher(&self) -> Option<ats_core::privacy::notice::Dispatcher> {
         Some(ats_core::privacy::notice::Dispatcher {
             pool: self.pool.clone(),
@@ -325,6 +336,7 @@ impl AppState {
             sender: self.email.clone()?,
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone()?,
+            trusted_origins: self.privacy_notice_trusted_origins.clone(),
         })
     }
 
@@ -631,6 +643,7 @@ impl PreparedApi {
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout);
+        state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();

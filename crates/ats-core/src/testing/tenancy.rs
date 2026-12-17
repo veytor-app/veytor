@@ -762,7 +762,8 @@ pub async fn anonymize_candidate(
              privacy_notice_due_at = NULL, privacy_notice_at = NULL,
              privacy_notice_address_kind = NULL, privacy_notice_address_digest = NULL,
              privacy_notice_reopened_at = NULL, privacy_notice_attempt_id = NULL,
-             privacy_notice_attempt_digest = NULL, privacy_notice_claim_id = NULL,
+             privacy_notice_attempt_digest = NULL, privacy_notice_attempt_origin = NULL,
+             privacy_notice_claim_id = NULL,
              privacy_notice_claimed_at = NULL,
              anonymized_at = to_timestamp($2::float8 / 1000000)
          WHERE id = $1",

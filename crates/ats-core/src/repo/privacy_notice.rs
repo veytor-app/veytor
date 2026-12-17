@@ -23,7 +23,8 @@ macro_rules! columns {
        (extract(epoch FROM privacy_notice_at) * 1000000)::bigint AS privacy_notice_at,
        privacy_notice_address_kind, privacy_notice_address_digest,
        (extract(epoch FROM privacy_notice_reopened_at) * 1000000)::bigint AS privacy_notice_reopened_at,
-       privacy_notice_attempt_id, privacy_notice_attempt_digest, privacy_notice_claim_id,
+       privacy_notice_attempt_id, privacy_notice_attempt_digest, privacy_notice_attempt_origin,
+       privacy_notice_claim_id,
        (extract(epoch FROM privacy_notice_claimed_at) * 1000000)::bigint AS privacy_notice_claimed_at"
     };
 }
@@ -46,7 +47,8 @@ SET privacy_notice_status = $4, privacy_notice_outcome = $5,
     privacy_notice_reopened_at = to_timestamp($10::float8 / 1000000),
     privacy_notice_attempt_id = $11, privacy_notice_attempt_digest = $12,
     privacy_notice_claim_id = $13,
-    privacy_notice_claimed_at = to_timestamp($14::float8 / 1000000)
+    privacy_notice_claimed_at = to_timestamp($14::float8 / 1000000),
+    privacy_notice_attempt_origin = $15
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND anonymized_at IS NULL";
 
@@ -57,6 +59,7 @@ SELECT business_unit_id, id, privacy_notice_attempt_id
 FROM candidates
 WHERE /*tenant*/organization_id = $1 AND anonymized_at IS NULL
   AND privacy_notice_status = 'pending' AND privacy_notice_claim_id IS NULL
+  AND privacy_notice_attempt_origin = ANY($3)
 ORDER BY privacy_notice_due_at, id
 LIMIT $2";
 
@@ -108,6 +111,7 @@ fn read(row: &PgRow) -> Result<NoticeState, DbError> {
             (Some(id), Some(digest)) => Some(Attempt {
                 id,
                 digest: Digest::from_bytes(&digest).ok_or_else(|| corrupt("attempt digest"))?,
+                origin: row.try_get("privacy_notice_attempt_origin")?,
             }),
             _ => None,
         },
@@ -167,6 +171,12 @@ pub async fn put(
         )
         .bind(state.claim.as_ref().map(|claim| claim.id))
         .bind(state.claim.as_ref().map(|claim| micros(claim.at)))
+        .bind(
+            state
+                .attempt
+                .as_ref()
+                .and_then(|attempt| attempt.origin.as_deref()),
+        )
         .execute(tx.conn())
         .await?
         .rows_affected();
@@ -181,12 +191,18 @@ pub struct PendingNotice {
     pub attempt: Option<Uuid>,
 }
 
-/// Up to `limit` pending, unclaimed notices of the transaction's organization.
-pub async fn pending(tx: &mut TenantTx, limit: i64) -> Result<Vec<PendingNotice>, DbError> {
+/// Up to `limit` pending, unclaimed notices of the transaction's organization whose origin
+/// is in the deployment policy.
+pub async fn pending(
+    tx: &mut TenantTx,
+    limit: i64,
+    origins: &[&str],
+) -> Result<Vec<PendingNotice>, DbError> {
     record_query(PENDING);
     let rows = sqlx::query(&tenant_sql(PENDING))
         .bind(tx.organization_id().as_uuid())
         .bind(limit)
+        .bind(origins)
         .fetch_all(tx.conn())
         .await?;
     rows.iter()

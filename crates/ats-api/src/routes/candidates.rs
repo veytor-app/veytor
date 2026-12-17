@@ -922,6 +922,7 @@ pub async fn create_candidate(
         candidate.id,
         valid.email.as_deref(),
         valid.phone.is_some(),
+        state.auth.public_origin.as_deref(),
         &notice_audit(&scope, &request_id),
         now,
     )
@@ -1324,6 +1325,7 @@ pub async fn update_candidate(
             stored.email.as_deref(),
             valid.email.as_deref(),
             valid.phone.is_some(),
+            state.auth.public_origin.as_deref(),
             &notice_audit(&scope, &request_id),
             now,
         )
