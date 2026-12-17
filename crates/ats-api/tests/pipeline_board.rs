@@ -205,6 +205,109 @@ async fn the_board_and_column_page_keep_timestamp_ties_and_scope_the_cursor() {
 }
 
 #[tokio::test]
+async fn board_and_column_reject_out_of_range_integer_limits() {
+    let board = Board::new().await;
+    let job_path = board.job_path();
+    let stage = board.add(1).await["stage_id"].as_str().unwrap().to_owned();
+
+    for (path, field) in [
+        (format!("{job_path}/pipeline?"), "limit_per_stage"),
+        (
+            format!("{job_path}/applications?stage_id={stage}&"),
+            "limit",
+        ),
+    ] {
+        for limit in ["-1", "0", "101", "256", "9223372036854775808"] {
+            let response = board
+                .call("GET", &format!("{path}{field}={limit}"), None)
+                .await;
+            assert_eq!(response.status, 422, "{field}={limit}: {}", response.text);
+            assert_eq!(response.json()["errors"][0]["pointer"], format!("/{field}"));
+        }
+        let malformed = board.call("GET", &format!("{path}{field}=1.5"), None).await;
+        assert_eq!(malformed.status, 400, "{}", malformed.text);
+    }
+}
+
+#[tokio::test]
+async fn application_history_lists_two_fixed_clock_moves_before_creation() {
+    let board = Board::new().await;
+    let first = board.add(1).await;
+    let second = board.add(2).await;
+    let job_path = board.job_path();
+    let stages = board
+        .call("GET", &format!("{job_path}/stages"), None)
+        .await
+        .json();
+    let applied = &stages["items"][0]["id"];
+    let screening = &stages["items"][1]["id"];
+    let interview = &stages["items"][2]["id"];
+    let first_path = format!("/applications/{}", first["id"].as_str().unwrap());
+
+    let single = board
+        .call(
+            "POST",
+            &format!("{first_path}/move-stage"),
+            Some(json!({"from_stage_id": applied, "to_stage_id": screening})),
+        )
+        .await;
+    assert_eq!(single.status, 200, "{}", single.text);
+    let single = single.json();
+    let bulk = board
+        .call(
+            "POST",
+            &format!("{job_path}/applications/move-stage"),
+            Some(json!({
+                "to_stage_id": interview,
+                "items": [
+                    {"application_id": first["id"], "from_stage_id": screening},
+                    {"application_id": second["id"], "from_stage_id": applied},
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(bulk.status, 200, "{}", bulk.text);
+    let bulk = bulk.json();
+    let response = board.call("GET", &first_path, None).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let response = response.json();
+    let history = response["history"].as_array().unwrap();
+    let stage_path: Vec<_> = history
+        .iter()
+        .map(|event| (&event["from_stage_id"], &event["to_stage_id"]))
+        .collect();
+    assert_eq!(
+        stage_path,
+        vec![
+            (screening, interview),
+            (applied, screening),
+            (&Value::Null, applied)
+        ]
+    );
+    assert_eq!(history[0]["bulk_move_id"], bulk["bulk_move_id"]);
+    assert_eq!(history[1], single["history"][0]);
+    assert_eq!(history[2], first["history"][0]);
+    for pair in history.windows(2) {
+        let timestamp = |event: &Value| {
+            event["moved_at"]
+                .as_str()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+        };
+        assert!(timestamp(&pair[0]) > timestamp(&pair[1]));
+    }
+    assert_eq!(
+        bulk["items"][0]["stage_entered_at"],
+        bulk["items"][1]["stage_entered_at"]
+    );
+    assert_eq!(
+        bulk["items"][1]["history"][0]["moved_at"],
+        history[0]["moved_at"]
+    );
+}
+
+#[tokio::test]
 async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
     let board = Board::new().await;
     let first = board.add(1).await;

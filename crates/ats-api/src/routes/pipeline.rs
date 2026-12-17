@@ -201,10 +201,10 @@ async fn validate_automations(
                         "Enter an email subject of one to 200 characters.",
                     ));
                 }
-                if !(1..=5000).contains(&body.chars().count()) {
+                if !(1..=5000).contains(&body.chars().count()) || body.contains('\0') {
                     return Err(invalid(
                         &format!("{pointer}/body"),
-                        "Enter an email body of one to 5,000 characters.",
+                        "Enter an email body of one to 5,000 characters without null characters.",
                     ));
                 }
                 validate_placeholders(&subject, &format!("{pointer}/subject"))?;
@@ -229,11 +229,11 @@ async fn validate_automations(
                 }
                 if message
                     .as_ref()
-                    .is_some_and(|message| message.chars().count() > 1000)
+                    .is_some_and(|message| message.chars().count() > 1000 || message.contains('\0'))
                 {
                     return Err(invalid(
                         &format!("{pointer}/message"),
-                        "Use at most 1,000 characters.",
+                        "Use at most 1,000 characters without null characters.",
                     ));
                 }
                 for (recipient, id) in user_ids.iter().copied().enumerate() {
@@ -615,12 +615,17 @@ pub async fn create_pipeline_application(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-fn page_limit(limit: Option<u8>, field: &str) -> Result<u16, ApiError> {
-    let limit = limit.unwrap_or(50);
-    if !(1..=100).contains(&limit) {
-        return Err(invalid(field, "Choose a page size from one to 100."));
+fn page_limit(limit: Option<&str>, field: &str) -> Result<u16, ApiError> {
+    let limit = limit.unwrap_or("50");
+    let digits = limit.strip_prefix(['+', '-']).unwrap_or(limit);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ApiError::MalformedRequest);
     }
-    Ok(u16::from(limit))
+    limit
+        .parse::<u16>()
+        .ok()
+        .filter(|limit| (1..=100).contains(limit))
+        .ok_or_else(|| invalid(field, "Choose a page size from one to 100."))
 }
 
 fn reject_preview_filters(filters: PipelineFilters) -> Result<(), ApiError> {
@@ -682,7 +687,7 @@ pub async fn get_pipeline_board(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
-    let limit = page_limit(query.limit_per_stage, "/limit_per_stage")?;
+    let limit = page_limit(query.limit_per_stage.as_deref(), "/limit_per_stage")?;
     reject_preview_filters(query.filters)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let rows = repo::applications::board(&mut tx, unit, job, limit + 1).await?;
@@ -722,7 +727,7 @@ pub async fn get_pipeline_board(
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), ListPipelineApplications, PipelineFilters),
     responses(
         (status = 200, description = "Success.", body = PipelineApplicationPage),
-        (status = 400, description = "Malformed cursor.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 400, description = "Malformed cursor or query.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -741,7 +746,7 @@ pub async fn list_pipeline_applications(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
-    let limit = page_limit(query.limit, "/limit")?;
+    let limit = page_limit(query.limit.as_deref(), "/limit")?;
     reject_preview_filters(query.filters)?;
     let cursor = query
         .cursor

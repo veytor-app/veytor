@@ -278,12 +278,15 @@ pub async fn move_stage(
         Some((_, false)) => {}
     }
 
+    // Derive one timestamp under the application locks so each transition follows its
+    // predecessor at PostgreSQL's microsecond precision, even when the clock stands still.
+    let latest = repo::applications::latest_transition_micros(tx, unit, job, &ids).await?;
+    let at = move_timestamp(input.at, latest)?;
     let bulk_move = input.job.map(|_| Uuid::new_v4());
     let actor = audit_actor(input.moved_by);
     let principal = actor.to_json();
     for row in applications {
-        repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), input.at)
-            .await?;
+        repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
         repo::applications::append_transition(
             tx,
             unit,
@@ -293,13 +296,13 @@ pub async fn move_stage(
                 from: Some(row.current_stage_id),
                 to: input.to_stage.as_uuid(),
                 actor: &principal,
-                at: input.at,
+                at,
                 bulk_move,
             },
         )
         .await?;
         let candidate = &locked_candidates[&row.candidate_id];
-        record_activity(tx, unit, candidate, input.at).await?;
+        record_activity(tx, unit, candidate, at).await?;
         repo::audit_logs::append(
             tx,
             &NewAuditEntry {
@@ -314,7 +317,7 @@ pub async fn move_stage(
                     bulk_move_id: bulk_move,
                 },
                 trace_id: input.trace_id.clone(),
-                occurred_at: input.at,
+                occurred_at: at,
             },
         )
         .await?;
@@ -329,9 +332,46 @@ pub async fn move_stage(
     })
 }
 
+fn move_timestamp(clock: Timestamp, latest: Option<i64>) -> Result<Timestamp, DbError> {
+    let clock = clock.as_microsecond();
+    let at = match latest {
+        Some(latest) if latest >= clock => latest
+            .checked_add(1)
+            .ok_or_else(|| DbError::Query("pipeline transition time exhausted".into()))?,
+        _ => clock,
+    };
+    Timestamp::from_microsecond(at)
+        .map_err(|_| DbError::Query("pipeline transition time out of range".into()))
+}
+
 fn audit_actor(actor: CreatedBy) -> Actor {
     match actor {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn move_time_is_the_earliest_microsecond_allowed_by_clock_and_history(
+            clock in -10_000_000i64..10_000_000,
+            prior_transitions in prop::collection::vec(-10_000_000i64..10_000_000, 0..=100),
+        ) {
+            let latest = prior_transitions.iter().copied().max();
+            let at = move_timestamp(Timestamp::from_microsecond(clock).unwrap(), latest)
+                .unwrap()
+                .as_microsecond();
+            prop_assert!(at >= clock);
+            prop_assert!(prior_transitions.iter().all(|prior| at > *prior));
+            if at > clock {
+                prop_assert!(prior_transitions.contains(&(at - 1)));
+            }
+        }
     }
 }

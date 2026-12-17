@@ -55,8 +55,9 @@ INSERT INTO applications (
     id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id, source,
     stage_entered_at, created_at, updated_at, created_by, automations_held
 )
-VALUES ($4, $1, $2, $3, $5, $6, 'staff', to_timestamp($7::float8 / 1000000),
-        to_timestamp($7::float8 / 1000000), to_timestamp($7::float8 / 1000000), $8, $9)
+VALUES ($4, $1, $2, $3, $5, $6, 'staff', (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
+        (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'),
+        (to_timestamp($7::bigint / 1000000) + ($7 % 1000000) * interval '1 microsecond'), $8, $9)
 ON CONFLICT (job_id, candidate_id) DO NOTHING RETURNING id";
 const EXISTING_APPLICATION: &str = "
 SELECT id FROM applications
@@ -64,7 +65,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 A
 const INSERT_TRANSITION: &str = "
 INSERT INTO stage_transitions (id, organization_id, business_unit_id, job_id, application_id,
     from_stage_id, to_stage_id, moved_by, moved_at, bulk_move_id)
-VALUES ($4, $1, $2, $3, $5, $6, $7, $8, to_timestamp($9::float8 / 1000000), $10)";
+VALUES ($4, $1, $2, $3, $5, $6, $7, $8, (to_timestamp($9::bigint / 1000000) + ($9 % 1000000) * interval '1 microsecond'), $10)";
 const SET_ACTIVITY: &str = "
 UPDATE candidates
 SET last_activity_at = to_timestamp($4::float8 / 1000000),
@@ -481,8 +482,8 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR SHARE";
 const MOVE_APPLICATION: &str = "
 UPDATE applications SET current_stage_id = $5,
-    stage_entered_at = to_timestamp($6::float8 / 1000000),
-    updated_at = to_timestamp($6::float8 / 1000000)
+    stage_entered_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond',
+    updated_at = to_timestamp($6::bigint / 1000000) + ($6 % 1000000) * interval '1 microsecond'
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND id = $4";
 
 pub(crate) async fn move_rows(
@@ -501,6 +502,31 @@ pub(crate) async fn move_rows(
         .bind(unit.as_uuid())
         .bind(ids)
         .fetch_all(tx.conn())
+        .await?)
+}
+
+/// The caller must hold the application locks before reading the latest transition timestamps.
+pub(crate) async fn latest_transition_micros(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    applications: &[Uuid],
+) -> Result<Option<i64>, DbError> {
+    const QUERY: &str = "
+SELECT (extract(epoch FROM max(latest.moved_at)) * 1000000)::bigint
+FROM unnest($4::uuid[]) AS affected(id)
+CROSS JOIN LATERAL (
+    SELECT moved_at FROM stage_transitions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+      AND application_id = affected.id
+    ORDER BY moved_at DESC LIMIT 1
+) latest";
+    Ok(sqlx::query_scalar(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(applications)
+        .fetch_one(tx.conn())
         .await?)
 }
 

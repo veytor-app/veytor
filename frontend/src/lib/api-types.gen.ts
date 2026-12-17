@@ -6224,7 +6224,7 @@ export interface operations {
                     "application/json": components["schemas"]["PipelineApplicationPage"];
                 };
             };
-            /** @description Malformed cursor. */
+            /** @description Malformed cursor or query. */
             400: {
                 headers: {
                     [name: string]: unknown;

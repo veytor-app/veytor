@@ -248,6 +248,26 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         assert_eq!(response.status, 422, "{}", response.text);
         assert_eq!(response.json()["errors"][0]["code"], code);
     }
+    for (automation, pointer) in [
+        (
+            json!({"type": "send_candidate_email", "subject": "Hello", "body": "Before\0after"}),
+            "/entry_automations/0/body",
+        ),
+        (
+            json!({"type": "notify_users", "user_ids": [pipeline.owner], "message": "Before\0after"}),
+            "/entry_automations/0/message",
+        ),
+    ] {
+        let response = pipeline
+            .call(
+                "PATCH",
+                &path,
+                Some(json!({"entry_automations": [automation]})),
+            )
+            .await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], pointer);
+    }
     let response = pipeline.call("PATCH", &path, Some(json!({
         "name": "Renamed Audit Canary",
         "entry_automations": [

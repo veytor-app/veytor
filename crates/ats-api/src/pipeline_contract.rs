@@ -205,8 +205,8 @@ pub struct PipelineFilters {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct GetPipelineBoard {
-    #[param(minimum = 1, maximum = 100, default = 50)]
-    pub limit_per_stage: Option<u8>,
+    #[param(value_type = Option<i32>, minimum = 1, maximum = 100, default = 50)]
+    pub limit_per_stage: Option<String>,
     #[serde(flatten)]
     #[param(ignore)]
     pub filters: PipelineFilters,
@@ -219,8 +219,8 @@ pub struct ListPipelineApplications {
     pub stage_id: Uuid,
     /// Opaque keyset cursor from the preceding page.
     pub cursor: Option<String>,
-    #[param(minimum = 1, maximum = 100, default = 50)]
-    pub limit: Option<u8>,
+    #[param(value_type = Option<i32>, minimum = 1, maximum = 100, default = 50)]
+    pub limit: Option<String>,
     #[serde(flatten)]
     #[param(ignore)]
     pub filters: PipelineFilters,
