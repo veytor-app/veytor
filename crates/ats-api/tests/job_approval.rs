@@ -37,7 +37,10 @@ struct Org {
 
 impl Org {
     async fn new() -> Self {
-        let app = AuthApp::new().await;
+        Self::on(AuthApp::new().await).await
+    }
+
+    async fn on(app: AuthApp) -> Self {
         common::assert_rls_applies(&app.pool).await;
         let (id, unit) = testing::create_organization(&app.pool, "acme").await;
         let owner_id =
@@ -326,7 +329,7 @@ async fn a_job_is_submitted_approved_and_opened_by_two_people() {
 #[tokio::test]
 async fn approval_rechecks_readiness_under_the_current_rules() {
     use ats_core::country_packs::{CountryPackRegistry, PayTransparencyRule, RangeRequired};
-    use ats_core::jobs::guardrail::{JobGuardrail, RuleSets};
+    use ats_core::jobs::guardrail::RuleSets;
     use ats_core::jobs::workflow::{self, Approver, Context, WorkflowError};
 
     let org = Org::new().await;
@@ -335,25 +338,20 @@ async fn approval_rechecks_readiness_under_the_current_rules() {
     assert_eq!(submitted.status, 200, "{}", submitted.text);
     let approval_id = serde_json::from_value(pending_id(&submitted.json())).unwrap();
 
-    let require_salary = |content: &ats_core::jobs::JobContent| {
-        let country = content.location.country;
-        let pack = CountryPackRegistry::for_country(country);
-        JobGuardrail::check_with(
-            content,
-            &RuleSets {
-                phrases: vec![CountryPackRegistry::baseline_job_rules(), pack.job_rules()],
-                pay: PayTransparencyRule {
-                    range_required: RangeRequired::Always,
-                    range_required_rule: Some("us.pay.range_required"),
-                    ..pack.pay_transparency(country)
-                },
-                rules_version: "test-require-salary",
-            },
-        )
+    let country = ats_core::country_packs::CountryCode::parse("US").unwrap();
+    let pack = CountryPackRegistry::for_country(country);
+    let rules = RuleSets {
+        phrases: vec![CountryPackRegistry::baseline_job_rules(), pack.job_rules()],
+        pay: PayTransparencyRule {
+            range_required: RangeRequired::Always,
+            range_required_rule: Some("us.pay.range_required"),
+            ..pack.pay_transparency(country)
+        },
+        rules_version: "test-require-salary",
     };
 
     let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
-    let error = workflow::approve(
+    let error = workflow::testing::approve_with_rules(
         &mut tx,
         &Context {
             unit: org.unit,
@@ -367,8 +365,7 @@ async fn approval_rechecks_readiness_under_the_current_rules() {
             user_id: org.owner_id,
             owner: true,
         },
-        None,
-        &require_salary,
+        &rules,
     )
     .await
     .unwrap_err();
@@ -744,10 +741,84 @@ async fn jobs_approve_is_in_the_role_matrix_users_read() {
     }
 }
 
+#[tokio::test]
+async fn staff_reads_keep_the_pending_approval_from_the_same_snapshot_as_the_job() {
+    use ats_core::jobs::workflow::{self, Context};
+    use ats_core::repo::candidates::CreatedBy;
+
+    let org = Org::new().await;
+    let job = org.ready_job(&org.owner, "Platform Engineer", 1).await;
+    for path in [job_uri(org.unit, &job), jobs_uri(org.unit)] {
+        let submitted = org.op(&org.owner, &job, "submit", None).await;
+        assert_eq!(submitted.status, 200, "{}", submitted.text);
+        let approval = pending_id(&submitted.json());
+        assert!(approval.is_string());
+
+        let mut writer = testing::tenant_tx(&org.app.pool, org.id).await;
+        // Let staff read the pending job, then pause the read at its openings.
+        testing::execute_plain(
+            &mut writer,
+            "LOCK TABLE job_openings IN ACCESS EXCLUSIVE MODE",
+        )
+        .await;
+        let pid = testing::backend_pid(&mut writer).await;
+        let router = org.app.router.clone();
+        let token = org.owner.clone();
+        let is_list = path == jobs_uri(org.unit);
+        let mut read = tokio::spawn(async move {
+            let response = call(&router, "GET", &path, &token, None).await;
+            (response.status, response.text)
+        });
+        testing::until_waiters_on_or_done(&org.app.pool, pid, 1, &mut read).await;
+
+        workflow::withdraw(
+            &mut writer,
+            &Context {
+                unit: org.unit,
+                by: CreatedBy::User(org.owner_id),
+                trace_id: None,
+                now: common::start_time(),
+            },
+            job_id(&job),
+        )
+        .await
+        .unwrap();
+        writer.commit().await.unwrap();
+
+        let (status, body) = read.await.unwrap();
+        assert_eq!(status, 200, "{body}");
+        let response: Value = serde_json::from_str(&body).unwrap();
+        let item = if is_list {
+            &response["items"][0]
+        } else {
+            &response
+        };
+        assert_eq!(item["status"], "pending_approval");
+        assert_eq!(pending_id(item), approval);
+        let current = org.get(&job).await;
+        assert_eq!(current["status"], "draft");
+        assert!(current["pending_approval"].is_null());
+    }
+}
+
 /// Spec §7.4, "Races": every transition is a conditional change of the current status.
 #[tokio::test]
 async fn racing_decisions_have_exactly_one_winner() {
-    let org = Org::new().await;
+    assert_racing_decisions(Org::new().await).await;
+}
+
+#[tokio::test]
+async fn racing_decisions_have_exactly_one_winner_with_a_repeatable_read_default() {
+    let app = AuthApp::with_repeatable_read(None).await;
+    let default: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "repeatable read");
+    assert_racing_decisions(Org::on(app).await).await;
+}
+
+async fn assert_racing_decisions(org: Org) {
     let manager_a = org
         .member("manager-a@example.com", BusinessUnitRole::HiringManager)
         .await;

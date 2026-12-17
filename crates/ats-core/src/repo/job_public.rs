@@ -45,6 +45,13 @@ ORDER BY j.opened_at DESC, j.id DESC
 LIMIT $4"
 );
 
+const ORGANIZATION_WITH_OPEN_JOBS: &str = "
+SELECT o.name
+FROM organizations o
+WHERE o.id = $1 AND EXISTS (
+    SELECT 1 FROM jobs j WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open'
+)";
+
 const GET_OPEN: &str = concat!(
     "SELECT ",
     summary_columns!(),
@@ -64,7 +71,7 @@ WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2"
 );
 
 /// The queries of this module, for the REL-01 test.
-pub const QUERIES: [&str; 2] = [LIST_OPEN, GET_OPEN];
+pub const QUERIES: [&str; 3] = [LIST_OPEN, GET_OPEN, ORGANIZATION_WITH_OPEN_JOBS];
 
 /// What the public list and page show of a job (spec §7.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +174,14 @@ pub async fn list_open(
         .fetch_all(tx.conn())
         .await?;
     rows.iter().map(read_summary).collect()
+}
+
+/// The public name of this organization, provided it still has at least one open job.
+pub async fn organization_with_open_jobs(tx: &mut PublicReadTx) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(ORGANIZATION_WITH_OPEN_JOBS))
+        .bind(tx.organization_id().as_uuid())
+        .fetch_optional(tx.conn())
+        .await?)
 }
 
 /// The open job `id` of the transaction's organization, or `None` for a job in any other

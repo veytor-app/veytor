@@ -1105,7 +1105,7 @@ pub async fn list_jobs(
         .as_deref()
         .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     // One more than the page, to know whether another page follows.
     let mut found = repo::jobs::list(
         &mut tx,
@@ -1167,7 +1167,7 @@ pub async fn get_job(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let job = repo::jobs::get(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;

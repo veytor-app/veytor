@@ -23,11 +23,19 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::OrganizationId;
 
-// Guarded operations read credentials again after acquiring the candidate lock. The
-// second statement must see transactions committed while the lock was unavailable.
+// Lock-based operations must see transactions committed while the lock was unavailable.
 async fn begin_read_committed(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+// Use one snapshot for read operations that assemble a response from several queries.
+async fn begin_read_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
     Ok(tx)
@@ -67,11 +75,14 @@ impl TenantTx {
         Self::bind_scope(pool.begin().await?, scope).await
     }
 
-    pub(crate) async fn begin_read_committed(
-        pool: &PgPool,
-        scope: &TenantScope,
-    ) -> Result<Self, DbError> {
+    /// Begins a write transaction whose queries see changes committed while it waited for a lock.
+    pub async fn begin_read_committed(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
         Self::bind_scope(begin_read_committed(pool).await?, scope).await
+    }
+
+    /// Begins a read-only transaction with one snapshot for the scope's organization.
+    pub async fn begin_read_snapshot(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_snapshot(pool).await?, scope).await
     }
 
     async fn bind_scope(
@@ -150,8 +161,8 @@ fn lock_timeout_setting(timeout: Duration) -> String {
 ///
 /// It is not a [`TenantTx`]: no [`TenantScope`] opens it, and no repository function of a
 /// tenant accepts it. Only the functions of `jobs::public` take it, so a public route reaches no
-/// other tenant data, even by mistake. PostgreSQL refuses every write in it
-/// (`SET TRANSACTION READ ONLY`), and row-level security applies as for any tenant transaction.
+/// other tenant data, even by mistake. PostgreSQL refuses writes in the read-only snapshot, and
+/// row-level security applies as for any tenant transaction.
 #[derive(Debug)]
 pub struct PublicReadTx {
     tx: Transaction<'static, Postgres>,
@@ -159,16 +170,12 @@ pub struct PublicReadTx {
 }
 
 impl PublicReadTx {
-    /// Begins a read-only transaction bound to `organization_id`. Its first statement makes it
-    /// read-only; only then does it set the organization.
+    /// Begins a read-only snapshot bound to `organization_id`.
     pub(crate) async fn begin(
         pool: &PgPool,
         organization_id: OrganizationId,
     ) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
-        sqlx::query("SET TRANSACTION READ ONLY")
-            .execute(&mut *tx)
-            .await?;
+        let mut tx = begin_read_snapshot(pool).await?;
         sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
             .bind(organization_id.to_string())
             .execute(&mut *tx)

@@ -23,7 +23,7 @@ use crate::country_packs::{CountryPackRegistry, Severity};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobApprovalId, JobId, UserId};
 use crate::jobs::drafts::JobIssue;
-use crate::jobs::guardrail::ComplianceReport;
+use crate::jobs::guardrail::{ComplianceReport, JobGuardrail};
 use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
@@ -38,17 +38,29 @@ mod repository;
 use repository::NewApproval;
 pub use repository::{JobApproval, UNIT_QUERIES, list, pending_of};
 
+/// Test support for simulating a rule set change between submission and decision.
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use super::*;
+
+    /// Runs approval with a changed guardrail rule set.
+    pub async fn approve_with_rules(
+        tx: &mut TenantTx,
+        ctx: &Context,
+        id: JobId,
+        approval_id: JobApprovalId,
+        approver: Approver,
+        rules: &crate::jobs::guardrail::RuleSets<'_>,
+    ) -> Result<Transition, WorkflowError> {
+        approve_with_check(tx, ctx, id, approval_id, approver, None, &|content| {
+            JobGuardrail::check_with(content, rules)
+        })
+        .await
+    }
+}
+
 /// The longest approver comment, in characters (spec §5.4).
 pub const MAX_COMMENT_CHARS: usize = 1_000;
-
-/// The guardrail a transition runs on the job's content: the running build's
-/// ([`default_check`]), or another rule set in a test.
-pub type Check<'a> = &'a (dyn Fn(&JobContent) -> ComplianceReport + Sync);
-
-/// The guardrail of the running build.
-pub fn default_check(content: &JobContent) -> ComplianceReport {
-    crate::jobs::guardrail::JobGuardrail::check(content)
-}
 
 /// Who makes a transition, where, and when.
 #[derive(Debug, Clone)]
@@ -321,12 +333,11 @@ pub async fn submit(
     tx: &mut TenantTx,
     ctx: &Context,
     id: JobId,
-    check: Check<'_>,
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Draft])?;
     let openings = repository::lock_openings(tx, ctx.unit, id).await?;
-    let report = check(&job.content);
+    let report = JobGuardrail::check(&job.content);
     let issues = readiness(&job, &openings, &report);
     if !issues.is_empty() {
         return Err(WorkflowError::NotReady(issues));
@@ -463,7 +474,27 @@ pub async fn approve(
     approval_id: JobApprovalId,
     approver: Approver,
     comment: Option<&str>,
-    check: Check<'_>,
+) -> Result<Transition, WorkflowError> {
+    approve_with_check(
+        tx,
+        ctx,
+        id,
+        approval_id,
+        approver,
+        comment,
+        &JobGuardrail::check,
+    )
+    .await
+}
+
+async fn approve_with_check(
+    tx: &mut TenantTx,
+    ctx: &Context,
+    id: JobId,
+    approval_id: JobApprovalId,
+    approver: Approver,
+    comment: Option<&str>,
+    check: &(dyn Fn(&JobContent) -> ComplianceReport + Sync),
 ) -> Result<Transition, WorkflowError> {
     let comment = validate_comment(comment, false)?;
     let (job, approval) = lock_pending_for_decision(tx, ctx, id, approval_id).await?;

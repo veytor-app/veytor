@@ -370,6 +370,48 @@ async fn an_unpublished_or_closed_job_disappears_at_once() {
 }
 
 #[tokio::test]
+async fn a_cursor_with_no_remaining_open_jobs_yields_an_empty_terminal_page() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let a = acme.open(&app, "First Engineer").await;
+    let b = acme.open(&app, "Second Engineer").await;
+    let list = "/v1/public/organizations/acme/jobs";
+    let first = public(&app, &format!("{list}?limit=1")).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let first = first.json();
+    let cursor = first["next_cursor"].as_str().expect("another page follows");
+    let (remaining, removed) = if first["items"][0]["id"] == id(&a) {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+
+    acme.transition(&app, removed, "unpublish", None).await;
+    let next = format!("{list}?limit=1&cursor={cursor}");
+    let terminal = public(&app, &next).await;
+    assert_eq!(terminal.status, 200, "{}", terminal.text);
+    assert_eq!(terminal.headers["cache-control"], "no-store");
+    assert_eq!(
+        terminal.json(),
+        json!({
+            "organization": first["organization"],
+            "items": [],
+            "next_cursor": null,
+        })
+    );
+
+    acme.transition(&app, remaining, "unpublish", None).await;
+    let empty = public(&app, &next).await;
+    let unknown = public(
+        &app,
+        &format!("/v1/public/organizations/unknown/jobs?limit=1&cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(empty.status, 404);
+    assert_eq!(shape(&empty), shape(&unknown));
+}
+
+#[tokio::test]
 async fn the_list_pages_newest_first_and_rejects_bad_parameters() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme").await;

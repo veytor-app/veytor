@@ -7,7 +7,7 @@
 //! [`PublicReadTx`](crate::tenancy::PublicReadTx), which only this module's functions accept.
 //! Every read selects only the public columns of `open` jobs.
 //!
-//! Every way of finding nothing is the same [`PublicError::NotFound`]: an unknown slug, another
+//! Missing organizations and jobs use the same [`PublicError::NotFound`]: an unknown slug, another
 //! organization's job ID, a job in any status but `open`, and an organization with no open job.
 
 use sqlx::PgPool;
@@ -145,7 +145,8 @@ fn summary(row: PublicSummaryRow) -> PublicJobSummary {
 }
 
 /// The open jobs of the organization with `slug`, newest `opened_at` first, one page.
-/// `NotFound` for an unknown slug and for an organization with no open job.
+/// `NotFound` for an unknown slug and for an organization with no open job. A cursor past
+/// the last open job returns an empty terminal page while the organization still has open jobs.
 pub async fn list_open(
     pool: &PgPool,
     slug: &str,
@@ -158,11 +159,13 @@ pub async fn list_open(
     let mut tx = PublicReadTx::begin(pool, organization_id).await?;
     // One more than the page, to know whether another page follows.
     let mut rows = job_public::list_open(&mut tx, page.after, limit + 1).await?;
+    let organization_name = match rows.first() {
+        Some(row) => Some(row.organization_name.clone()),
+        None if page.after.is_some() => job_public::organization_with_open_jobs(&mut tx).await?,
+        None => None,
+    };
     tx.commit().await?;
-    if rows.is_empty() {
-        return Err(PublicError::NotFound);
-    }
-    let organization_name = rows[0].organization_name.clone();
+    let organization_name = organization_name.ok_or(PublicError::NotFound)?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
     let next_cursor = more.then(|| {

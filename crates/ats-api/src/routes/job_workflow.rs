@@ -286,10 +286,10 @@ pub async fn submit_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
-    let done = workflow::submit(&mut tx, &ctx, id, &workflow::default_check)
+    let done = workflow::submit(&mut tx, &ctx, id)
         .await
         .map_err(conflict)?;
     respond(tx, &scope, done, "submit").await
@@ -323,7 +323,7 @@ pub async fn withdraw_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = workflow::withdraw(&mut tx, &ctx, id)
@@ -360,7 +360,7 @@ pub async fn unpublish_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = workflow::unpublish(&mut tx, &ctx, id)
@@ -397,7 +397,7 @@ pub async fn close_job(
     Path((_, raw_id)): Path<(String, String)>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = workflow::close(&mut tx, &ctx, id).await.map_err(conflict)?;
@@ -437,7 +437,7 @@ pub async fn approve_job(
     ApiJson(request): ApiJson<ApproveRequest>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
     let ctx = context(&state, &request_id, &scope);
@@ -448,7 +448,6 @@ pub async fn approve_job(
         JobApprovalId::from_uuid(request.approval_id),
         approver,
         request.comment.as_deref(),
-        &workflow::default_check,
     )
     .await
     .map_err(conflict)?;
@@ -486,7 +485,7 @@ pub async fn reject_job(
     ApiJson(request): ApiJson<RejectRequest>,
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_approve(&mut tx, &scope, id).await?;
     let approver = approver(&scope)?;
     let ctx = context(&state, &request_id, &scope);
@@ -571,7 +570,7 @@ pub async fn fill_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::fill(&mut tx, &ctx, id, opening)
@@ -611,7 +610,7 @@ pub async fn cancel_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::cancel(&mut tx, &ctx, id, opening)
@@ -651,7 +650,7 @@ pub async fn reopen_job_opening(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let opening = opening_id(&raw_opening)?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_write_committed().await?;
     require_manage(&mut tx, &scope, id).await?;
     let ctx = context(&state, &request_id, &scope);
     let done = openings::reopen(&mut tx, &ctx, id, opening)
