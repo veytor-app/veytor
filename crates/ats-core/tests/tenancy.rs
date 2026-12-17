@@ -115,6 +115,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "job_approvals",
             "job_openings",
             "jobs",
+            "key_notice_outcomes",
             "llm_credentials",
             "object_deletions",
             "organizations",

@@ -187,6 +187,7 @@ pub async fn portal_erasure(
         (status = 404, description = "Not Found: no such unit or candidate in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased without an erasure request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn staff_erasure(
@@ -198,7 +199,7 @@ pub async fn staff_erasure(
 ) -> Result<Json<ErasureBody>, ApiError> {
     let candidate_id = CandidateId::from_uuid(path_id(&raw_id)?);
     let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     repo::candidates::get(&mut tx, unit, candidate_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -222,9 +223,11 @@ pub async fn staff_erasure(
         .map_err(|error| match error {
             PrivacyError::NotFound => ApiError::NotFound,
             PrivacyError::Anonymized => ApiError::CandidateAnonymized,
-            PrivacyError::Database(error) => error.into(),
+            PrivacyError::Database(error) => {
+                crate::routes::team::database_error(error, state.lock_timeout)
+            }
         })?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
     tracing::info!(
         event = "privacy.erasure",
         status = receipt.status.as_str(),

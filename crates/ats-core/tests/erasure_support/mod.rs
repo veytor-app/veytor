@@ -54,6 +54,10 @@ pub struct Seeded {
     pub canary: String,
     /// In the phone number, which holds digits only.
     pub phone_canary: String,
+    /// The hexadecimal text of the tax ID digest the candidate holds (ADR 0010 section 2): after
+    /// erasure no digest of it is in any table. The candidate's LinkedIn profile URL holds
+    /// `canary` as its slug.
+    pub tax_id_digest_hex: String,
     pub session: PortalSessionId,
 }
 
@@ -122,6 +126,22 @@ impl World {
             &format!("+1{phone_canary}"),
         )
         .await;
+        // The other keys: a profile URL whose slug is the canary, and a tax ID digest.
+        system_execute_text(
+            &self.pool,
+            "UPDATE candidates SET linkedin_url = $2, tax_id_kind = 'cpf',
+                 tax_id_digest = sha256(convert_to($2, 'UTF8'))
+             WHERE id = $1",
+            id.as_uuid(),
+            &format!("https://www.linkedin.com/in/{canary}"),
+        )
+        .await;
+        let tax_id_digest_hex = {
+            use sha2::{Digest as _, Sha256};
+            hex::encode(Sha256::digest(
+                format!("https://www.linkedin.com/in/{canary}").as_bytes(),
+            ))
+        };
         let (session, _) = testing::insert_portal_session(
             &self.pool,
             self.org,
@@ -198,6 +218,7 @@ impl World {
             id,
             canary: canary.to_owned(),
             phone_canary,
+            tax_id_digest_hex,
             session,
         }
     }

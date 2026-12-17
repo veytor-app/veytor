@@ -78,7 +78,7 @@ async fn success_sends_the_snapshotted_request_and_returns_the_message_id() {
 async fn recorded_failures_map_by_status() {
     for (fixture, expected) in [
         ("invalid_key", EmailError::NotConfigured),
-        ("rate_limited", EmailError::Unavailable),
+        ("rate_limited", EmailError::Rejected { permanent: false }),
         ("validation_error", EmailError::Rejected { permanent: true }),
     ] {
         let mock = MockResend::start(Fixture::load(fixture)).await;
@@ -116,9 +116,9 @@ async fn other_statuses_map_by_class() {
     }
 }
 
-/// A Resend API that is not listening is `Unavailable`.
+/// A connection failure confirms that no request was submitted.
 #[tokio::test]
-async fn an_unreachable_api_is_unavailable() {
+async fn an_unreachable_api_definitively_rejects_the_send() {
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let port = reserved.local_addr().unwrap().port();
@@ -126,7 +126,7 @@ async fn an_unreachable_api_is_unavailable() {
     let sender = ResendSender::direct(&settings(format!("http://127.0.0.1:{port}")), from).unwrap();
     assert_eq!(
         sender.send(email()).await.unwrap_err(),
-        EmailError::Unavailable
+        EmailError::Rejected { permanent: false }
     );
     drop(reserved);
 }

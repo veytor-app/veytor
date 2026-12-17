@@ -103,6 +103,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             candidates::get_candidate,
             candidates::update_candidate
         ))
+        .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(

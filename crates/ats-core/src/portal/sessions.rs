@@ -3,7 +3,7 @@
 //! The browser holds the session token in the `__Host-talvoro_portal` cookie; the table stores
 //! only its SHA-256. A session belongs to one candidate, ends 2 hours after it was opened and
 //! after 30 minutes without use, both on the injectable clock. It ends at once if the candidate
-//! is anonymized or their email changes. [`authenticate`] is the system-scope lookup: it hands out the
+//! is anonymized or the key it proved changes. [`authenticate`] is the system-scope lookup: it hands out the
 //! [`PortalPrincipal`] and the tenant scope portal handlers open their transactions with.
 
 use jiff::Timestamp;
@@ -11,12 +11,14 @@ use sqlx::{PgPool, Row};
 
 use crate::ai::{Clock, clock};
 use crate::auth::sessions::SessionToken;
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
 use crate::portal::links::{expiries, timestamp};
 use crate::portal::{EXTEND_INTERVAL, PortalPrincipal};
 use crate::repo;
 use crate::repo::micros;
+use crate::repo::portal::binding_holds;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 const LOCK_CANDIDATE: &str = "\
@@ -35,8 +37,7 @@ SELECT s.id, s.evidence_message_id,
        (extract(epoch FROM s.last_seen_at) * 1000000)::bigint AS last_seen_at,
        (extract(epoch FROM s.idle_expires_at) * 1000000)::bigint AS idle_expires_at,
        (extract(epoch FROM s.absolute_expires_at) * 1000000)::bigint AS absolute_expires_at,
-       c.anonymized_at IS NOT NULL
-           OR s.email_sha256 IS DISTINCT FROM sha256(convert_to(c.email, 'UTF8')) AS invalid_binding
+       c.anonymized_at IS NOT NULL AS anonymized, s.proof_kind, s.proof_key_digest, c.email, c.phone
 FROM portal_sessions s
 JOIN candidates c
   ON c.organization_id = s.organization_id AND c.business_unit_id = s.business_unit_id
@@ -56,12 +57,13 @@ const PURGE: &str =
     "DELETE FROM portal_sessions WHERE idle_expires_at <= to_timestamp($1::float8 / 1000000)";
 
 /// System scope: the portal session of `token`, if it exists, has not expired, and its
-/// candidate still has the session's email address and has not been anonymized. Sessions
+/// candidate still holds the key the session proved and has not been anonymized. Sessions
 /// already expired are left for the purge job. A session found expired or with an invalid
 /// binding after locking the candidate is deleted. The idle expiry moves to `now` plus 30
 /// minutes (never past the absolute expiry) when the last extension is a minute old or more.
 pub async fn authenticate(
     pool: &PgPool,
+    keys: &DigestKeys,
     token: &SessionToken,
     clock: &dyn Clock,
 ) -> Result<Option<PortalPrincipal>, DbError> {
@@ -104,7 +106,8 @@ pub async fn authenticate(
     let last_seen_at = timestamp(&row, "last_seen_at")?;
     let idle_expires_at = timestamp(&row, "idle_expires_at")?;
     let absolute_expires_at = timestamp(&row, "absolute_expires_at")?;
-    let invalid_binding: bool = row.try_get("invalid_binding")?;
+    let anonymized: bool = row.try_get("anonymized")?;
+    let invalid_binding = anonymized || !binding_holds(keys, organization_id, &row)?;
     if now >= idle_expires_at || now >= absolute_expires_at || invalid_binding {
         sqlx::query(DELETE)
             .bind(session_id.as_uuid())
@@ -127,6 +130,7 @@ pub async fn authenticate(
     tx.commit().await?;
     Ok(Some(PortalPrincipal {
         scope: TenantScope::new(organization_id),
+        keys: keys.clone(),
         session_id,
         business_unit_id,
         candidate_id,

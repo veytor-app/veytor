@@ -108,7 +108,7 @@ pub fn lazy_pool(port: u16) -> PgPool {
 }
 
 pub fn state(pool: PgPool) -> AppState {
-    AppState::new(pool)
+    AppState::new(pool, ats_core::testing::digest_keys())
 }
 
 /// Captures formatted log output for assertions.
@@ -228,7 +228,7 @@ impl AuthApp {
         Self::build_on(TestDatabase::create().await, trusted_proxies, email).await
     }
 
-    /// An app on a database whose transactions default to repeatable read.
+    /// An app whose test role defaults to repeatable read only in its own database.
     pub async fn with_repeatable_read(email: Option<Arc<dyn EmailSender>>) -> Self {
         use sqlx::Connection;
         let test_db = TestDatabase::create().await;
@@ -237,7 +237,7 @@ impl AuthApp {
             .expect("connect to the test database");
         let name = test_db.name();
         sqlx::query(&format!(
-            r#"ALTER DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
+            r#"ALTER ROLE CURRENT_USER IN DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
         ))
         .execute(&mut connection)
         .await
@@ -303,6 +303,30 @@ impl AuthApp {
         )
     }
 
+    /// A router on this app's database with `masker` as the build's PII masker, as the
+    /// Enterprise binary composes its own (spec §9.1).
+    pub fn router_with_masker(
+        &self,
+        masker: Arc<dyn ats_core::extensions::pii::PiiMasker>,
+    ) -> Router {
+        let mut extensions = ats_core::extensions::Extensions::community();
+        extensions.pii_masker = masker;
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(extensions);
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
     /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
     /// sender and background tasks.
     pub fn router_on(&self, pool: &PgPool) -> Router {
@@ -348,6 +372,30 @@ impl AuthApp {
         .await
         .expect("bootstrap")
     }
+}
+
+/// Asserts isolation in the same transaction as the corresponding API or sweep write.
+pub async fn assert_candidate_write_isolation(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION assert_candidate_write_isolation() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE actual text;
+         BEGIN
+             SHOW transaction_isolation INTO actual;
+             IF actual <> 'read committed' THEN
+                 RAISE EXCEPTION 'expected read committed for %, got %', NEW.action, actual;
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER candidate_write_isolation BEFORE INSERT ON audit_logs
+             FOR EACH ROW WHEN (NEW.action IN (
+                 'candidate.contact_key_changed', 'erasure.completed', 'retention.anonymized'
+             ))
+             EXECUTE FUNCTION assert_candidate_write_isolation();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 pub fn auth_router(
@@ -402,7 +450,7 @@ fn router_with_gateway(
     background: BackgroundTasks,
     gateway: Option<ats_core::ai::LlmGateway>,
 ) -> Router {
-    let mut state = AppState::new(pool.clone())
+    let mut state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_clock(clock.clone())
         .with_passwords(passwords)
         .with_auth(AuthConfig {

@@ -8,6 +8,7 @@ use std::time::Duration;
 use ats_ee::compliance::EnterpriseExporter;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
+use ats_api::background::BackgroundTasks;
 use ats_core::ai::ManualClock;
 use ats_core::auth::OrgRole;
 use ats_core::email::RecordingEmailSender;
@@ -41,6 +42,7 @@ pub struct EnterpriseApp {
     pub router: Router,
     pub pool: PgPool,
     pub email: Arc<RecordingEmailSender>,
+    pub background: BackgroundTasks,
     pub clock: Arc<ManualClock>,
     pub organization: OrganizationId,
     pub unit: BusinessUnitId,
@@ -80,9 +82,10 @@ impl EnterpriseApp {
         let export_directory = tempfile::tempdir().unwrap();
         let extensions =
             Self::export_extensions(&export_directory, 64 * 1024 * 1024, Duration::from_secs(60));
-        let router = Self::configured_router(&pool, &email, &clock, extensions);
+        let (router, background) = Self::configured_router(&pool, &email, &clock, extensions);
         Self {
             router,
+            background,
             pool,
             email,
             clock,
@@ -126,7 +129,8 @@ impl EnterpriseApp {
     }
 
     pub fn set_extensions(&mut self, extensions: ats_core::extensions::Extensions) {
-        self.router = Self::configured_router(&self.pool, &self.email, &self.clock, extensions);
+        (self.router, self.background) =
+            Self::configured_router(&self.pool, &self.email, &self.clock, extensions);
     }
 
     fn configured_router(
@@ -134,8 +138,8 @@ impl EnterpriseApp {
         email: &Arc<RecordingEmailSender>,
         clock: &Arc<ManualClock>,
         extensions: ats_core::extensions::Extensions,
-    ) -> Router {
-        let state = AppState::new(pool.clone())
+    ) -> (Router, BackgroundTasks) {
+        let state = AppState::new(pool.clone(), testing::digest_keys())
             .with_extensions(extensions)
             .with_email(email.clone())
             .with_clock(clock.clone())
@@ -143,7 +147,8 @@ impl EnterpriseApp {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
             });
-        router(state, LayerConfig::default())
+        let background = state.background.clone();
+        (router(state, LayerConfig::default()), background)
     }
 
     /// A user of the organization with `role`, signed in. Returns its ID and session cookie.

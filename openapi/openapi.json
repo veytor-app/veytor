@@ -908,7 +908,7 @@
             "type": "string"
           },
           "email": {
-            "description": "`null` once anonymized, or when masked for the caller (listed in `masked_fields`).",
+            "description": "`null` when not given, once anonymized, or when masked for the caller (listed in\n`masked_fields`).",
             "type": [
               "string",
               "null"
@@ -930,11 +930,18 @@
             "format": "date-time",
             "type": "string"
           },
+          "linkedin_url": {
+            "description": "The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once\nanonymized, or when masked for the caller (listed in `masked_fields`). Veytor never\nrequests it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
           },
           "masked_fields": {
-            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email` and `phone` here and a `full_name` shortened to the given name and the last\nname's initial.",
+            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the\ngiven name and the last name's initial.",
             "items": {
               "type": "string"
             },
@@ -947,10 +954,32 @@
               "null"
             ]
           },
+          "privacy_notice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PrivacyNoticeBody",
+                "description": "The state of the privacy notice the candidate is owed because their data was not collected\nfrom them (GDPR art. 14, LGPD art. 9); `null` for a candidate who is not owed one."
+              }
+            ]
+          },
           "retention_until": {
             "description": "When the candidate's data is due for anonymization: the effective privacy profile's\nretention after the last activity, or its legal hold when that is longer.",
             "format": "date-time",
             "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdOnFile",
+                "description": "The person tax ID on file: its kind, never its value. `null` when none is on file, once\nanonymized, or when masked for the caller (listed in `masked_fields`)."
+              }
+            ]
           }
         },
         "required": [
@@ -2626,12 +2655,22 @@
             ]
           },
           "email": {
-            "description": "A valid address; stored lowercased. Unique in the business unit among candidates who are\nnot anonymized.",
-            "type": "string"
+            "description": "A valid address; stored lowercased. Unique in the business unit among candidates who are\nnot anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and\n`linkedin_url`; with none the request is `422 candidate.identity_required`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "description": "1 to 200 characters after trimming.",
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its\ncanonical form and unique in the business unit among candidates who are not anonymized.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "oneOf": [
@@ -2645,16 +2684,33 @@
             ]
           },
           "phone": {
-            "description": "E.164, such as `+14155550123`.",
+            "description": "A phone number. Stored in E.164, such as `+14155550123`; a national number is read in\n`phone_country_code`, else `country_code`, else the unit's country. Unique in the\nbusiness unit among candidates who are not anonymized.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "phone_country_code": {
+            "description": "The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdRequest",
+                "description": "A person tax ID. Unique in the business unit among candidates who are not anonymized."
+              }
+            ]
           }
         },
         "required": [
-          "full_name",
-          "email"
+          "full_name"
         ],
         "type": "object"
       },
@@ -3515,7 +3571,11 @@
             "type": "string"
           },
           "email": {
-            "type": "string"
+            "description": "`null` for a candidate who holds no email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
@@ -3527,6 +3587,13 @@
           "last_activity_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "The canonical profile URL, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "type": "string"
@@ -3540,13 +3607,23 @@
           "retention_until": {
             "format": "date-time",
             "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportTaxId",
+                "description": "Which kind of person tax ID is on file, never its value; `null` when none is."
+              }
+            ]
           }
         },
         "required": [
           "id",
           "business_unit_id",
           "full_name",
-          "email",
           "locale",
           "created_at",
           "last_activity_at",
@@ -3847,6 +3924,23 @@
           "from_stage",
           "to_stage",
           "moved_at"
+        ],
+        "type": "object"
+      },
+      "ExportTaxId": {
+        "properties": {
+          "kind": {
+            "description": "The kind of the country pack, such as `cpf`.",
+            "type": "string"
+          },
+          "on_file": {
+            "description": "Always `true`: the value is never stored.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on_file"
         ],
         "type": "object"
       },
@@ -4388,6 +4482,25 @@
           "filled"
         ],
         "type": "string"
+      },
+      "KeyConflict": {
+        "description": "One key of a write that another candidate holds (ADR 0010 section 3).",
+        "properties": {
+          "candidate_id": {
+            "description": "The candidate that holds the key.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "`email`, `phone`, `tax_id` or `linkedin_url`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "candidate_id"
+        ],
+        "type": "object"
       },
       "KnockoutQuestionBody": {
         "description": "A yes-or-no question asked when a candidate applies.",
@@ -5676,7 +5789,11 @@
         "description": "The candidate's own record.",
         "properties": {
           "email": {
-            "type": "string"
+            "description": "`null` for a candidate who holds no email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
@@ -5687,7 +5804,6 @@
         },
         "required": [
           "full_name",
-          "email",
           "locale"
         ],
         "type": "object"
@@ -5779,8 +5895,11 @@
         "description": "A magic link request.",
         "properties": {
           "email": {
-            "description": "Compared case-insensitively after trimming.",
-            "type": "string"
+            "description": "Compared case-insensitively after trimming. A magic link goes to an email address, so a\nrequest without one is answered like an address no candidate holds: `202`, nothing sent.\nA candidate without an email signs in with a one-time code to their phone instead.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "organization_slug": {
             "description": "The organization's slug, from the portal's address.",
@@ -5788,8 +5907,7 @@
           }
         },
         "required": [
-          "organization_slug",
-          "email"
+          "organization_slug"
         ],
         "type": "object"
       },
@@ -5972,6 +6090,47 @@
         ],
         "type": "string"
       },
+      "PrivacyNoticeBody": {
+        "description": "The privacy notice of a candidate: whether it was given, and whether it is overdue.",
+        "properties": {
+          "at": {
+            "description": "When the notice was sent, or the date staff recorded that it was given.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_at": {
+            "description": "The legal deadline: the candidate's creation plus 30 days. A correction never moves it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or\n`channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overdue": {
+            "description": "Whether the person is still owed the notice and its deadline has come. A notice reopened\nafter its deadline is overdue at once and stays overdue until the replacement is accepted.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`pending` (an email not yet accepted by the provider, or a notice reopened by a correction\nof the address it went to), `sent`, `ambiguous` (a send that may or may not have reached\nthe person: give the notice another way), `undelivered`, or `recorded` (staff gave it\noutside Veytor).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "overdue"
+        ],
+        "type": "object"
+      },
       "PrivacyRequest": {
         "properties": {
           "ai_audit_entry_id": {
@@ -6071,6 +6230,13 @@
             "description": "The readiness check results. Only on `not-ready`.",
             "items": {
               "$ref": "#/components/schemas/Check"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "description": "The keys of the request that another candidate holds, each with that candidate, for the\nkeys the caller may see; empty when it may see none. Only on `candidate-key-held`.",
+            "items": {
+              "$ref": "#/components/schemas/KeyConflict"
             },
             "type": "array"
           },
@@ -6574,6 +6740,25 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "RecordPrivacyNotice": {
+        "additionalProperties": false,
+        "description": "How and when staff gave an outstanding privacy notice outside Veytor.",
+        "properties": {
+          "given_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "example": "letter",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_via",
+          "given_on"
         ],
         "type": "object"
       },
@@ -7335,6 +7520,43 @@
         ],
         "type": "object"
       },
+      "TaxIdOnFile": {
+        "description": "A person tax ID that is on file. The value itself is never stored.",
+        "properties": {
+          "kind": {
+            "description": "The kind of the country pack, such as `cpf`.",
+            "type": "string"
+          },
+          "on_file": {
+            "description": "Always `true`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on_file"
+        ],
+        "type": "object"
+      },
+      "TaxIdRequest": {
+        "additionalProperties": false,
+        "description": "A tax ID to validate and keep as a keyed digest.",
+        "properties": {
+          "kind": {
+            "description": "A person tax ID kind of the country pack of the candidate's country (else the unit's),\nsuch as `cpf`.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The number, in any usual spelling. Validated by the pack, checksum included, and never\nstored or returned.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "type": "object"
+      },
       "UpdateBusinessUnit": {
         "additionalProperties": false,
         "description": "Changes to a business unit. Every member is optional; a missing member keeps its value.",
@@ -7388,7 +7610,7 @@
       },
       "UpdateCandidate": {
         "additionalProperties": false,
-        "description": "Changes to a candidate. Every member is optional; a missing member keeps its value.",
+        "description": "Changes to a candidate. Every member is optional; a missing member keeps its value, and\n`null` clears a key while another remains (`422 candidate.identity_required` otherwise).",
         "properties": {
           "country_code": {
             "description": "`null` removes the country of residence.",
@@ -7398,10 +7620,21 @@
             ]
           },
           "email": {
-            "type": "string"
+            "description": "`null` removes the email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "`null` removes the profile URL.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
@@ -7411,6 +7644,21 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "phone_country_code": {
+            "description": "The country a national `phone` of this request is read in. Not stored.",
+            "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdRequest",
+                "description": "`null` removes the tax ID. A missing member keeps the one on file."
+              }
             ]
           }
         },
@@ -9507,7 +9755,7 @@
         ]
       },
       "post": {
-        "description": "Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy\nprofile of the unit's country and the candidate's `country_code`.",
+        "description": "Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:\n`email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates\nwho are not anonymized. `retention_until` comes from the effective privacy profile of the\nunit's country and the candidate's `country_code`.",
         "operationId": "createCandidate",
         "parameters": [
           {
@@ -9580,7 +9828,7 @@
                 }
               }
             },
-            "description": "Conflict: a candidate of this unit who is not anonymized has this email."
+            "description": "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed."
           },
           "422": {
             "content": {
@@ -9590,7 +9838,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -9601,6 +9849,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Create a candidate.",
@@ -9776,7 +10034,7 @@
                 }
               }
             },
-            "description": "Conflict: another candidate of this unit who is not anonymized has this email."
+            "description": "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed."
           },
           "410": {
             "content": {
@@ -9807,6 +10065,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Update a candidate.",
@@ -10002,6 +10270,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Erase a candidate's personal data.",
@@ -10108,6 +10386,139 @@
         "summary": "Generate the same candidate data export for authorized staff.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice": {
+      "post": {
+        "operationId": "recordCandidatePrivacyNotice",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordPrivacyNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateBody"
+                }
+              }
+            },
+            "description": "The candidate with the recorded notice."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks candidates.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate already received the notice or is not owed one."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid date or delivery method."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Record an outstanding privacy notice. Requires `candidates.manage` in the unit.",
+        "tags": [
+          "candidates"
         ]
       }
     },

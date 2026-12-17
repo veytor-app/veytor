@@ -28,12 +28,14 @@ pub mod job_workflow {
 pub mod jobs;
 pub mod llm_credentials;
 pub mod memberships;
+pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
 pub mod password_resets;
 pub mod pipeline;
 pub mod portal;
 pub mod privacy_consents;
+pub mod privacy_notice;
 pub mod privacy_requests;
 pub mod reports;
 pub mod sessions;
