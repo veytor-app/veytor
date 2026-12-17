@@ -569,6 +569,20 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let public_key_id = "api_keys.key_id";
     // The pipeline migration restricts this localization key to the six default stages.
     let default_stage_key = "pipeline_stages.default_key";
+    // The notice outbox's key kind is restricted to a contact channel.
+    let notice_key_kind = "key_notice_outcomes.key_kind";
+    let allowed_notice_kinds: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'key_notice_outcomes'::regclass
+           AND conname = 'key_notice_outcomes_key_kind_check' AND convalidated",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        allowed_notice_kinds,
+        "CHECK ((key_kind = ANY (ARRAY['email'::text, 'phone'::text])))"
+    );
     let key_columns: Vec<&String> = key_columns
         .iter()
         .filter(|column| {
@@ -577,6 +591,7 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
                 && !object_keys.contains(&column.as_str())
                 && column.as_str() != public_key_id
                 && column.as_str() != default_stage_key
+                && column.as_str() != notice_key_kind
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");

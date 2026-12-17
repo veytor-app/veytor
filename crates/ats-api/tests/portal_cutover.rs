@@ -443,6 +443,7 @@ async fn the_cutover_with_the_deployed_role_split_revokes_legacy_credentials() {
     // The new API, as the API role, with startup migrations disabled.
     let mut config = ApiConfig::from_lookup(|name| match name {
         "DATABASE_URL" => Some(api.url(&test_db)),
+        "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
         "PUBLIC_ORIGIN" => Some(ORIGIN.to_owned()),
         "EMAIL_BACKEND" => Some("smtp".to_owned()),
