@@ -1,0 +1,311 @@
+import type { Locator, Page } from "@playwright/test";
+
+import type { components } from "../src/lib/api-types.gen";
+import type { AppDriver } from "./support/app-test";
+import { expect, test } from "./support/app-test";
+import { type CreatedUser, OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+
+type Schema = components["schemas"];
+
+async function choose(page: Page, trigger: string, option: string) {
+  await page.getByTestId(trigger).click();
+  await page.getByTestId(option).click();
+}
+
+async function drag(page: Page, handle: Locator, target: Locator) {
+  await handle.scrollIntoViewIfNeeded();
+  const start = await handle.boundingBox();
+  const end = await target.boundingBox();
+  if (!start || !end) throw new Error("Pipeline drag target or handle is missing.");
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2 - 12, start.y + start.height / 2, { steps: 2 });
+  await page.mouse.move(end.x + 16, end.y + 16, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function openJob(app: AppDriver, unit: string, recruiter: CreatedUser, approver: CreatedUser) {
+  const { page } = app;
+  const origin = app.monitor.appOrigin;
+  const headers = { Origin: origin };
+  const jobs = new URL(`v1/business-units/${unit}/jobs`, app.monitor.apiBase).toString();
+  await signInAs(page, origin, recruiter);
+  app.signedIn();
+  const draft = {
+    title: "Pipeline test role",
+    contract_type: "clt",
+    location_city: "Campinas",
+    location_subdivision_code: "BR-SP",
+    description: "Build reliable software for the recruiting team.",
+    requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
+  } satisfies Schema["CreateJob"];
+  const created = await page.request.post(jobs, { headers, data: draft });
+  expect(created.status(), "create pipeline job").toBe(201);
+  const { id }: Schema["JobBody"] = await created.json();
+  const url = `${jobs}/${id}`;
+  const submitted = await page.request.post(`${url}/submit`, { headers });
+  expect(submitted.status(), "submit the ready job").toBe(200);
+  const submittedJob: Schema["JobBody"] = await submitted.json();
+  const approvalId = submittedJob.pending_approval?.id;
+  expect(approvalId, "approval ID").toBeTruthy();
+  await signInAs(page, origin, approver);
+  const approval = await page.request.post(`${url}/approve`, { headers, data: { approval_id: approvalId } });
+  expect(approval.status(), "approve the pipeline job").toBe(200);
+  await signInAs(page, origin, recruiter);
+  const stageResponse = await page.request.get(`${url}/stages`);
+  expect(stageResponse.status()).toBe(200);
+  const pipeline: Schema["PipelineStages"] = await stageResponse.json();
+  const stage = (key: Schema["PipelineStageDefaultKey"]) => {
+    const match = pipeline.items.find((item) => item.default_key === key);
+    if (!match) throw new Error(`Job has no ${key} stage.`);
+    return match.id;
+  };
+  return { id, url, path: `/jobs/${id}/pipeline`, stage };
+}
+
+test("recruiters intake and move applications, manage stages, and reconcile stale moves", async ({
+  app,
+  page,
+  browser,
+  account,
+  appLocale,
+  appTheme,
+}, info) => {
+  test.setTimeout(180_000);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const second = await browser.newContext({ baseURL: app.monitor.appOrigin, colorScheme: appTheme });
+  try {
+    const unit = await owner.createUnit(`Pipeline ${randomUUID().slice(0, 8)}`);
+    const recruiter = await owner.createUser("pipeline-recruiter", "member", [
+      { business_unit_id: unit, role: "recruiter" },
+    ]);
+    const peer = await owner.createUser("pipeline-peer", "member", [{ business_unit_id: unit, role: "recruiter" }]);
+    const approver = await owner.createUser("pipeline-manager", "member", [
+      { business_unit_id: unit, role: "hiring_manager" },
+    ]);
+    const interviewer = await owner.createUser("pipeline-interviewer", "member", [
+      { business_unit_id: unit, role: "interviewer" },
+    ]);
+    const candidate = await owner.createCandidate(unit, {
+      fullName: "Jordan Example",
+      email: uniqueEmail(account, "pipeline-candidate"),
+      locale: appLocale,
+    });
+    const job = await openJob(app, unit, recruiter, approver);
+    const applied = page.getByTestId(`pipeline-column-${job.stage("applied")}`);
+    const screening = page.getByTestId(`pipeline-column-${job.stage("screening")}`);
+    const card = (id: string) => page.getByTestId(`pipeline-card-${id}`);
+    const moveTo = async (surface: Page, id: string, to: string) => {
+      await choose(surface, `pipeline-move-${id}`, `pipeline-move-${id}-${to}`);
+    };
+
+    await app.open("/pipeline");
+    await page.getByTestId(`pipeline-job-${job.id}`).click();
+    await expect(page).toHaveURL(job.path);
+    await expect(applied.getByRole("heading")).toHaveText(app.t("pipeline.stages.applied"));
+    await page.getByTestId("pipeline-add-candidate").click();
+    await choose(page, "pipeline-candidate-select", `pipeline-candidate-option-${candidate}`);
+    await page.getByTestId("pipeline-intake-submit").click();
+    await expect(applied.getByText("Jordan Example", { exact: true })).toBeVisible();
+
+    await page.getByTestId("pipeline-add-candidate").click();
+    await page.getByTestId("pipeline-create-candidate").click();
+    await page.getByTestId("field-candidate-full-name").fill("Morgan Example");
+    await page.getByTestId("field-candidate-email").fill(uniqueEmail(account, "pipeline-new"));
+    await page.getByTestId("candidate-create-submit").click();
+    await expect(applied.getByText("Morgan Example", { exact: true })).toBeVisible();
+
+    const boardResponse = await page.request.get(`${job.url}/pipeline`);
+    expect(boardResponse.status()).toBe(200);
+    const initial: Schema["PipelineBoard"] = await boardResponse.json();
+    const first = initial.stages.flatMap((column) => column.items).find((item) => item.candidate.id === candidate);
+    const next = initial.stages
+      .flatMap((column) => column.items)
+      .find((item) => item.candidate.full_name === "Morgan Example");
+    if (!first || !next) throw new Error("Intake did not create both applications.");
+    await drag(page, page.getByTestId(`drag-${first.id}`), screening);
+    await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
+    await page.getByTestId(`drag-${next.id}`).focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Space");
+    await expect(screening.getByTestId(`pipeline-card-${next.id}`)).toBeVisible();
+    await expect(page.getByTestId(`drag-${next.id}`)).not.toHaveAttribute("aria-disabled", "true");
+    await page.reload();
+    for (const item of [first, next]) {
+      await expect(screening.getByTestId(`pipeline-card-${item.id}`)).toBeVisible();
+      await page.getByTestId(`application-open-${item.id}`).click();
+      await expect(page.getByTestId("pipeline-history-entry")).toHaveCount(2);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("pipeline-application-sheet")).toBeHidden();
+    }
+
+    await page.getByTestId("pipeline-stage-settings").click();
+    await page.getByTestId("pipeline-stage-add").click();
+    await page.getByTestId("pipeline-stage-name").fill("Technical test");
+    await choose(page, "pipeline-stage-after", `pipeline-stage-after-${job.stage("screening")}`);
+    await page.getByTestId("pipeline-stage-save").click();
+    const stages = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/);
+    const added = stages.filter({ hasText: "Technical test" });
+    await expect(added).toBeVisible();
+    await added.getByTestId(/^pipeline-stage-rename-/).click();
+    await page.getByTestId("pipeline-stage-name").fill("Technical exercise");
+    await page.getByTestId("pipeline-stage-save").click();
+    await expect(stages.nth(2)).toContainText("Technical exercise");
+    await page.getByTestId("pipeline-settings-back").click();
+    await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
+    await page.screenshot({ path: info.outputPath("pipeline-board.png") });
+
+    const other = await second.newPage();
+    await signInAs(other, app.monitor.appOrigin, peer);
+    await other.goto(job.path);
+    await expect(
+      other.getByTestId(`pipeline-column-${job.stage("screening")}`).getByTestId(`pipeline-card-${first.id}`),
+    ).toBeVisible();
+    for (const item of [first, next]) await card(item.id).getByTestId(`pipeline-select-${item.id}`).click();
+    await choose(page, "pipeline-bulk-move", `pipeline-bulk-to-${job.stage("rejected")}`);
+    const rejected = page.getByTestId(`pipeline-column-${job.stage("rejected")}`);
+    await expect(rejected.getByTestId(/^pipeline-card-/)).toHaveCount(2);
+    await expect(page.getByTestId("pipeline-bulk-move")).toHaveCount(0);
+
+    const conflict = other.waitForResponse((response) =>
+      response.url().endsWith(`/applications/${first.id}/move-stage`),
+    );
+    await moveTo(other, first.id, job.stage("interview"));
+    expect((await conflict).status()).toBe(409);
+    await expect(other.getByTestId("pipeline-move-error")).toContainText(app.t("pipeline.error.stageConflict"));
+    await expect(
+      other.getByTestId(`pipeline-column-${job.stage("rejected")}`).getByTestId(`pipeline-card-${first.id}`),
+    ).toBeVisible();
+
+    await app.open(`/candidates/${candidate}`);
+    await expect(page.getByTestId(`candidate-application-${first.id}`)).toBeVisible();
+    await page.getByTestId("candidate-add-to-job").click();
+    await choose(page, "pipeline-open-job-select", `pipeline-open-job-${job.id}`);
+    app.monitor.expectErrorResponse({ url: `${job.url}/applications`, status: 409 });
+    await page.getByTestId("candidate-add-to-job-submit").click();
+    await page.getByTestId("pipeline-existing-application").click();
+    await expect(page.getByTestId("pipeline-application-sheet")).toBeVisible();
+
+    await signInAs(page, app.monitor.appOrigin, interviewer);
+    await app.open(`/jobs/${job.id}`);
+    await expect(page.getByTestId("job-pipeline-link")).toHaveCount(0);
+    await expect(page.getByTestId("nav-pipeline")).toHaveCount(0);
+    await page.goto(job.path);
+    await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  } finally {
+    await second.close();
+    await owner.dispose();
+  }
+});
+
+function seedVolume(organization: string, unit: string, job: string, stage: string, user: string) {
+  // The input IDs come from the isolated test tenant's API. psql variables quote them as literals.
+  const database = process.env.DATABASE_URL;
+  if (!database) throw new Error("Pipeline volume E2E requires a dedicated test database.");
+  const parsed = new URL(database);
+  execFileSync(
+    "psql",
+    [
+      "-X",
+      "-q",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-v",
+      `organization=${organization}`,
+      "-v",
+      `unit=${unit}`,
+      "-v",
+      `job=${job}`,
+      "-v",
+      `stage=${stage}`,
+      "-v",
+      `actor=${user}`,
+    ],
+    {
+      env: {
+        ...process.env,
+        PGHOST: parsed.hostname,
+        PGPORT: parsed.port || "5432",
+        PGDATABASE: parsed.pathname.slice(1),
+        PGUSER: decodeURIComponent(parsed.username),
+        PGPASSWORD: decodeURIComponent(parsed.password),
+      },
+      input: `
+      BEGIN;
+      SELECT set_config('talvoro.organization_id', :'organization', true);
+      WITH rows AS (
+        SELECT gen_random_uuid() AS id, n, timestamptz '2026-01-01 00:00:00+00' + n * interval '1 second' AS entered
+        FROM generate_series(1, 2000) AS n
+      ), made AS (
+        INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email, created_by,
+          last_activity_at, retention_until, created_at)
+        SELECT id, :'organization', :'unit', 'Volume Candidate ' || n,
+          'volume-' || n || '@example.test', jsonb_build_object('kind', 'user', 'id', :'actor'::uuid),
+          entered, now() + interval '1 year', entered FROM rows
+        RETURNING id, created_at
+      )
+      INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id,
+        current_stage_id, stage_entered_at, source, created_by, created_at, updated_at)
+      SELECT gen_random_uuid(), :'organization', :'unit', :'job', id, :'stage', created_at, 'staff',
+        jsonb_build_object('kind', 'user', 'id', :'actor'::uuid), created_at, created_at FROM made;
+      COMMIT;
+    `,
+      stdio: ["pipe", "ignore", "pipe"],
+    },
+  );
+}
+
+test("scrolls and keyboard-navigates a 2,000-application column within the card-node limit", async ({
+  app,
+  page,
+  account,
+}) => {
+  test.setTimeout(150_000);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    const unit = await owner.createUnit(`Volume ${randomUUID().slice(0, 8)}`);
+    const recruiter = await owner.createUser("volume-recruiter", "member", [
+      { business_unit_id: unit, role: "recruiter" },
+    ]);
+    const approver = await owner.createUser("volume-manager", "member", [
+      { business_unit_id: unit, role: "hiring_manager" },
+    ]);
+    const job = await openJob(app, unit, recruiter, approver);
+    const response = await page.request.get(app.monitor.sessionUrl());
+    expect(response.status()).toBe(200);
+    const me: Schema["Me"] = await response.json();
+    seedVolume(me.organization.id, unit, job.id, job.stage("applied"), recruiter.id);
+
+    await app.open(job.path);
+    const applied = job.stage("applied");
+    const column = page.getByTestId(`pipeline-column-${applied}`);
+    const scroll = page.getByTestId(`pipeline-scroll-${applied}`);
+    const cards = column.getByTestId(/^pipeline-card-/);
+    const controls = column.getByTestId(/^application-open-/);
+    await expect(controls.first()).toBeVisible();
+    const initial = await cards.count();
+    expect(initial).toBeLessThanOrEqual(40);
+    await controls.first().focus();
+    for (let index = 0; index < initial; index++) await page.keyboard.press("ArrowDown");
+    await expect(column.getByRole("button", { name: `Volume Candidate ${initial + 1}`, exact: true })).toBeFocused();
+
+    for (let index = 1; index <= 40; index++) {
+      if (index > 1)
+        await expect.poll(() => scroll.evaluate((node) => node.scrollHeight)).toBeGreaterThanOrEqual(index * 50 * 88);
+      await scroll.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      await expect(column.getByText(`Volume Candidate ${index * 50}`, { exact: true })).toBeVisible();
+      expect(await cards.count()).toBeLessThanOrEqual(40);
+    }
+    const last = cards.filter({ hasText: "Volume Candidate 2000" });
+    const screening = page.getByTestId(`pipeline-column-${job.stage("screening")}`);
+    await drag(page, last.getByTestId(/^drag-/), screening);
+    await expect(screening.getByText("Volume Candidate 2000", { exact: true })).toBeVisible();
+  } finally {
+    await owner.dispose();
+  }
+});

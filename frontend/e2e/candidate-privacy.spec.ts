@@ -164,6 +164,7 @@ test.describe("Staff candidate and privacy pages", () => {
         await expect(page).toHaveURL(new RegExp(`/candidates/${UUID.source}$`));
         candidateId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
         calls.add(`v1/business-units/${unitId}/candidates/${candidateId}`);
+        calls.add(`v1/business-units/${unitId}/candidates/${candidateId}/applications`);
 
         // AC 1: the candidate's page with their details, consent status, requests, and AI evaluations.
         const root = page.getByTestId("page-candidate");

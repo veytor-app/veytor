@@ -15,7 +15,13 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
-import { CANDIDATE_LOCALES, type CandidateField, candidateFieldErrors, createCandidate } from "@/lib/candidates";
+import {
+  CANDIDATE_LOCALES,
+  type Candidate,
+  type CandidateField,
+  candidateFieldErrors,
+  createCandidate,
+} from "@/lib/candidates";
 import { fieldErrorKey } from "@/lib/server-errors";
 
 /** E.164: a plus sign and 8 to 15 digits, the first not zero (spec §5.1). */
@@ -49,6 +55,7 @@ export type CreateCandidateDialogProps = {
   businessUnitId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: ((candidate: Candidate) => void) | undefined;
 };
 
 /**
@@ -56,15 +63,29 @@ export type CreateCandidateDialogProps = {
  * emails and notices. Creating the candidate emails them the privacy notice with a portal link, so
  * the dialog says so. It opens the new candidate's page.
  */
-export function CreateCandidateDialog({ businessUnitId, open, onOpenChange }: CreateCandidateDialogProps) {
+export function CreateCandidateDialog({ businessUnitId, open, onOpenChange, onCreated }: CreateCandidateDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open ? <CreateCandidateForm businessUnitId={businessUnitId} onCancel={() => onOpenChange(false)} /> : null}
+      {open ? (
+        <CreateCandidateForm
+          businessUnitId={businessUnitId}
+          onCreated={onCreated}
+          onCancel={() => onOpenChange(false)}
+        />
+      ) : null}
     </Dialog>
   );
 }
 
-function CreateCandidateForm({ businessUnitId, onCancel }: { businessUnitId: string; onCancel: () => void }) {
+function CreateCandidateForm({
+  businessUnitId,
+  onCancel,
+  onCreated,
+}: {
+  businessUnitId: string;
+  onCancel: () => void;
+  onCreated?: ((candidate: Candidate) => void) | undefined;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -85,7 +106,10 @@ function CreateCandidateForm({ businessUnitId, onCancel }: { businessUnitId: str
         phone: values.phone === "" ? null : values.phone,
         locale: values.locale,
       }),
-    onSuccess: (candidate) => void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } }),
+    onSuccess: (candidate) => {
+      if (onCreated) onCreated(candidate);
+      else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });
+    },
     onError: (error) => {
       if (!isApiError(error)) {
         return;

@@ -117,7 +117,7 @@ function card(applicationId: string, candidateId: string, stageId: string, enter
 }
 
 /** One independent scenario. IDs, dates, and responses repeat for the same requests. */
-export function pipelineFixture() {
+export function pipelineFixture(applicationCount = 1) {
   let sequence = 20;
   const nextId = () => id(sequence++);
   let clock = Date.parse(initialTime);
@@ -134,6 +134,11 @@ export function pipelineFixture() {
   const applications = new Map<string, Application>([
     [application.id, { ...application, history: [transition(null, ids.applied, null, initialTime)] }],
   ]);
+  for (let index = 1; index < applicationCount; index++) {
+    const item = card(id(10_000 + index), id(20_000 + index), ids.applied, tick());
+    item.candidate.full_name = `Candidate ${index + 1}`;
+    applications.set(item.id, { ...item, history: [transition(null, ids.applied, null, item.created_at)] });
+  }
 
   function transition(from: string | null, to: string, bulkMove: string | null, movedAt: string): Transition {
     return {
@@ -356,8 +361,7 @@ export function pipelineFixture() {
 }
 
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
-export async function usePipelineFixture(page: Page) {
-  const fetchPipeline = pipelineFixture();
+export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
     /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage)?|candidates\/[^/]+\/applications)$/;
   await page.route(

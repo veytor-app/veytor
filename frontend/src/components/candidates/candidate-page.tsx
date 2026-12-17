@@ -7,6 +7,7 @@ import { ArrowLeft, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
+import { CandidateApplicationsSection } from "@/components/pipeline/intake";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "@/components/privacy/portal-format";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
@@ -103,6 +104,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
             <ConsentSummary consents={candidate.data.consents} testIdPrefix="candidate-consent" detailed />
           </Card>
         </div>
+        <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <PrivacyRequestsSection unit={unit} candidate={candidate.data} />
         <AiEvaluationsSection unit={unit} candidate={candidate.data} />
       </div>
