@@ -321,6 +321,29 @@
   },
   "jobs": {
     "workflow": {
+      "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
+      "openingNumber": "Posição {{number}}",
+      "startDate": "Data prevista de início",
+      "rules": {
+        "us": {
+          "pay": {
+            "range_required": "Adicione uma faixa salarial."
+          },
+          "location": {
+            "subdivision_required": "Escolha um estado para o local de trabalho."
+          }
+        },
+        "eu": {
+          "pay": {
+            "range_required": "Adicione uma faixa salarial."
+          }
+        },
+        "br": {
+          "pay": {
+            "range_recommended": "Considere incluir uma faixa salarial."
+          }
+        }
+      },
       "title": "Fluxo de publicação",
       "compliance": "Constatações de conformidade",
       "noFindings": "Nenhuma constatação na vaga salva.",

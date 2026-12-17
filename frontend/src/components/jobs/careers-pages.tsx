@@ -7,7 +7,12 @@ import { useTranslation } from "react-i18next";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
-import { careersQueryOptions, type PublicJobSummary, publicJobQueryOptions } from "@/lib/jobs/careers";
+import {
+  careersCountriesQueryOptions,
+  careersQueryOptions,
+  type PublicJobSummary,
+  publicJobQueryOptions,
+} from "@/lib/jobs/careers";
 
 import { useJobLabels } from "./job-labels";
 import { JobLocation } from "./job-location";
@@ -126,6 +131,8 @@ export function CareersJob({ organizationSlug, jobId }: { organizationSlug: stri
 function JobMetadata({ job }: { job: PublicJobSummary }) {
   const labels = useJobLabels();
   const salary = labels.salary(job.salary);
+  const countries = useQuery(careersCountriesQueryOptions());
+  const pack = countries.data?.find(({ code }) => code === job.location.country_code)?.pack_id;
   return (
     <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
       <span className="break-words" {...USER_CONTENT}>
@@ -133,9 +140,9 @@ function JobMetadata({ job }: { job: PublicJobSummary }) {
       </span>
       <JobLocation location={job.location} testId={`careers-location-${job.id}`} />
       <span>{labels.workplaceType(job.workplace_type)}</span>
-      {job.contract_type ? (
-        <span>
-          {labels.contractType(job.location.country_code.toLowerCase(), job.contract_type.id, job.contract_type.label)}
+      {job.contract_type && !countries.isPending ? (
+        <span data-testid="careers-contract-type">
+          {labels.contractType(pack ?? "", job.contract_type.id, job.contract_type.label)}
         </span>
       ) : null}
       {salary ? (

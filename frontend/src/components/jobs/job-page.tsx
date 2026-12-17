@@ -99,9 +99,11 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
         description={
           editable
             ? t("jobs.editor.description")
-            : canManage
-              ? t("jobs.editor.readOnlyNotDraft")
-              : t("jobs.editor.readOnlyNoPermission")
+            : job.data.status === "pending_approval" && hasUnitPermission(me, unit.id, "jobs.approve")
+              ? t("jobs.workflow.reviewDescription")
+              : canManage
+                ? t("jobs.editor.readOnlyNotDraft")
+                : t("jobs.editor.readOnlyNoPermission")
         }
       />
       {editable ? (

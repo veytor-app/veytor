@@ -103,23 +103,27 @@ export function JobDetails({ job, openingActions }: { job: Job; openingActions?:
               className="flex flex-wrap items-center gap-3 border-b py-2 text-sm last:border-b-0"
               data-testid={`job-details-opening-${index}`}
             >
-              <span className="text-muted-foreground">
-                {t("jobs.editor.openings.targetStartDate", { number: String(index + 1) })}
-              </span>
-              <span className="font-medium" data-testid={`job-opening-status-${index}`}>
-                {t(`jobs.workflow.openingStatuses.${opening.status}`)}
-              </span>
-              {opening.target_start_date ? (
-                <span
-                  className="font-mono tabular-nums"
-                  data-testid={`job-details-opening-${index}-date`}
-                  {...USER_CONTENT}
-                >
-                  {opening.target_start_date}
-                </span>
-              ) : (
-                <NotSet />
-              )}
+              <div className="grid gap-1">
+                <span className="font-medium">{t("jobs.workflow.openingNumber", { number: String(index + 1) })}</span>
+                <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                  <span data-testid={`job-opening-status-${index}`}>
+                    {t(`jobs.workflow.openingStatuses.${opening.status}`)}
+                  </span>
+                  {opening.target_start_date ? (
+                    <span>
+                      {t("jobs.workflow.startDate")}{" "}
+                      <time
+                        dateTime={opening.target_start_date}
+                        className="font-mono tabular-nums"
+                        data-testid={`job-details-opening-${index}-date`}
+                        {...USER_CONTENT}
+                      >
+                        {opening.target_start_date}
+                      </time>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
               {openingActions ? (
                 <div className="flex flex-wrap gap-2 sm:ms-auto">
                   <OpeningActions job={job} opening={opening} index={index} actions={openingActions} />

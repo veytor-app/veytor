@@ -40,7 +40,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
     ]);
     const title = `Support Engineer ${randomUUID().slice(0, 8)}`;
     const description =
-      "Support our customers. <strong>Plain text</strong>\n\n- Diagnose issues\n- Improve documentation";
+      "Support companies younger than 10 years. <strong>Plain text</strong>\n\n- Diagnose issues\n- Improve documentation";
     await signInAs(page, origin, recruiter);
     app.signedIn();
     await app.open("/jobs");
@@ -57,6 +57,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await surface.evaluate(() => document.fonts.ready.then(() => undefined));
       for (const width of [1440, 1024, 768, 390]) {
         await surface.setViewportSize({ width, height: 1000 });
+        await surface.evaluate(() => window.scrollTo(0, 0));
         await surface.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`), fullPage: true });
       }
       if (original) await surface.setViewportSize(original);
@@ -73,6 +74,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(page.getByTestId("job-save-status")).toBeVisible();
       const blocks = page.getByTestId("job-findings-block");
       await expect(blocks.getByRole("listitem")).toHaveCount(2);
+      await expect(blocks).toContainText(app.t("jobs.workflow.rules.us.pay.range_required"));
       await expect(page.getByTestId("job-submit")).toBeDisabled();
       await captureLayouts(page, "editor");
       await blocks.getByRole("button", { name: /men only/ }).click();
@@ -117,6 +119,7 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await app.open(jobPath);
       await expect(page.getByTestId("job-withdraw")).toHaveCount(0);
       await expect(page.getByTestId("job-approval-headcount")).toHaveText("1");
+      await expect(page.getByTestId("job-findings-warn")).toContainText("younger than 10");
       await captureLayouts(page, "approval");
       const rejection = "Clarify which customers the team supports.";
       await page.getByTestId("job-reject").click();
@@ -153,6 +156,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
       await expect(publicPage).toHaveURL(new URL(publicJob, origin).toString());
       await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(
         app.t("jobs.salaryPerPeriod.year", { amount: pay }),
+      );
+      await expect(publicPage.getByTestId("careers-contract-type")).toHaveText(
+        app.t("jobs.contractTypes.us.full_time"),
       );
       const content = publicPage.getByTestId("careers-description");
       await expect(content).toHaveAttribute("lang", "en-US");

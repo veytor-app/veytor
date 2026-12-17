@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,12 @@ function revealFinding(trigger: HTMLElement, targetId: string, { excerpt, start,
   }
 }
 
+export function complianceFindingLabel(t: TFunction, finding: ComplianceFinding): string {
+  return t(`jobs.workflow.rules.${finding.rule_id}`, {
+    defaultValue: t(`jobs.workflow.categories.${finding.category}`),
+  });
+}
+
 export function JobCompliance({ job, editable }: { job: Job; editable: boolean }) {
   const { t } = useTranslation();
   return (
@@ -90,7 +97,7 @@ export function JobCompliance({ job, editable }: { job: Job; editable: boolean }
                         data-testid={`job-finding-${severity}-${index}`}
                       >
                         <div className="min-w-0 text-sm">
-                          <p className="font-medium">{t(`jobs.workflow.categories.${finding.category}`)}</p>
+                          <p className="font-medium">{complianceFindingLabel(t, finding)}</p>
                           <p className="text-muted-foreground break-words" lang="en-US" {...USER_CONTENT}>
                             {finding.legal_reference}
                           </p>

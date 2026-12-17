@@ -24,7 +24,7 @@ import { fieldErrorKey } from "@/lib/server-errors";
 import type { Me } from "@/lib/session";
 
 import { EditorSection } from "./form-controls";
-import { JobCompliance } from "./job-compliance";
+import { complianceFindingLabel, JobCompliance } from "./job-compliance";
 import { useJobLabels } from "./job-labels";
 import { USER_CONTENT } from "./user-content";
 
@@ -260,11 +260,7 @@ function WorkflowError({ error, job }: { error: unknown; job: Job }) {
             const finding = job.compliance.findings.find(
               (candidate) => candidate.code === code && candidate.pointer === pointer,
             );
-            return (
-              <li key={key}>
-                {finding ? t(`jobs.workflow.categories.${finding.category}`) : t(fieldErrorKey(i18n, code))}
-              </li>
-            );
+            return <li key={key}>{finding ? complianceFindingLabel(t, finding) : t(fieldErrorKey(i18n, code))}</li>;
           })}
         </ul>
       </div>

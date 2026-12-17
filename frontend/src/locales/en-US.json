@@ -321,6 +321,29 @@
   },
   "jobs": {
     "workflow": {
+      "reviewDescription": "Review the submitted headcount, pay, and compliance findings.",
+      "openingNumber": "Opening {{number}}",
+      "startDate": "Target start date",
+      "rules": {
+        "us": {
+          "pay": {
+            "range_required": "Add a salary range."
+          },
+          "location": {
+            "subdivision_required": "Choose a state for the work location."
+          }
+        },
+        "eu": {
+          "pay": {
+            "range_required": "Add a salary range."
+          }
+        },
+        "br": {
+          "pay": {
+            "range_recommended": "Consider including a salary range."
+          }
+        }
+      },
       "title": "Publication workflow",
       "compliance": "Compliance findings",
       "noFindings": "No findings in the saved job.",

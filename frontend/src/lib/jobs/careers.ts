@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { createApiClient } from "../api-client";
 import type { components } from "../api-types.gen";
+import { countriesQueryOptions } from "../business-units";
 
 export type PublicJobSummary = components["schemas"]["PublicJobSummaryBody"];
 export type PublicJob = components["schemas"]["PublicJobBody"];
@@ -12,6 +13,8 @@ const publicClient = createApiClient({
   baseUrl: import.meta.env.VITE_API_BASE_URL,
   fetch: (request) => fetch(request, { credentials: "omit", cache: "no-store" }),
 });
+
+export const careersCountriesQueryOptions = () => countriesQueryOptions(publicClient);
 
 const JOBS_PATH = "/v1/public/organizations/{organization_slug}/jobs";
 const publicCache = { gcTime: 0, staleTime: 0 } as const;

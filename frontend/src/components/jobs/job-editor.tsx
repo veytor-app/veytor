@@ -155,14 +155,16 @@ export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, wo
           {aiApplied ? t("jobs.architect.applied") : ""}
         </p>
         {workflow(mutation.isPending || form.formState.isDirty)}
-        <BasicsSection />
-        <LocationSection />
-        <SalarySection />
-        <DescriptionSection />
-        <OpeningsSection />
-        <CriteriaSection />
-        <KnockoutSection />
-        <ScorecardSection />
+        <fieldset disabled={transitioning} className="flex min-w-0 flex-col gap-6">
+          <BasicsSection />
+          <LocationSection />
+          <SalarySection />
+          <DescriptionSection />
+          <OpeningsSection />
+          <CriteriaSection />
+          <KnockoutSection />
+          <ScorecardSection />
+        </fieldset>
 
         <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t py-4">
           {generalError ? (
