@@ -6,7 +6,7 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, apiClient, isApiError, NETWORK_ERROR_TYPE } from "./api-client";
+import { type ApiClient, apiClient, INVALID_RESPONSE_TYPE, isApiError, NETWORK_ERROR_TYPE } from "./api-client";
 import type { components } from "./api-types.gen";
 
 export type ApiKey = components["schemas"]["ApiKeyBody"];
@@ -115,8 +115,24 @@ export function isCreateOutcomeUnknown(error: unknown): error is ApiKeyCreateOut
   return error instanceof ApiKeyCreateOutcomeUnknownError;
 }
 
+/**
+ * Whether the server refused the write for certain: a 4xx, or a 503 that carries `Retry-After`
+ * (the documented lock timeout before anything commits; the header survives a cut body). Any
+ * other 5xx may follow a commit whose acknowledgment was lost, so it is not a rejection.
+ */
 function isKnownRejection(error: unknown): boolean {
-  return isApiError(error) && error.status >= 400;
+  if (!isApiError(error)) {
+    return false;
+  }
+  if (error.status >= 400 && error.status < 500) {
+    return true;
+  }
+  return error.status === 503 && error.retryAfterSeconds !== undefined;
+}
+
+/** A 2xx answer whose body is not valid JSON of the expected type: the key may exist, unseen. */
+function isUnusableSuccess(error: unknown): boolean {
+  return isApiError(error) && error.type === INVALID_RESPONSE_TYPE && error.status >= 200 && error.status < 300;
 }
 
 /**
@@ -150,13 +166,22 @@ export async function createApiKey(
     if (isKnownRejection(error)) {
       throw error;
     }
-    if (controller.signal.aborted || (isApiError(error) && error.type === NETWORK_ERROR_TYPE)) {
+    if (
+      controller.signal.aborted ||
+      isUnusableSuccess(error) ||
+      (isApiError(error) && (error.type === NETWORK_ERROR_TYPE || error.status >= 500))
+    ) {
       void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
       throw new ApiKeyCreateOutcomeUnknownError("API key create outcome unknown", { cause: error });
     }
     throw error;
   } finally {
     clearTimeout(timer);
+  }
+  if (typeof created?.key !== "string" || created.key === "") {
+    // A 2xx with an empty body: the server created the key, but no one saw its value.
+    void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);
+    throw new ApiKeyCreateOutcomeUnknownError("API key create outcome unknown");
   }
   onCreatedKey(created.key);
   void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }).catch(() => undefined);

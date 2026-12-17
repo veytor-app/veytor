@@ -918,16 +918,19 @@ export interface paths {
         /**
          * List pending invitations.
          * @description Invitations that are neither accepted nor revoked, newest first, including expired ones.
-         *     Needs `users.manage`.
+         *     Needs `users.manage`, which an organization-wide `admin` API key holds.
          */
         get: operations["listInvitations"];
         put?: never;
         /**
          * Invite a person.
          * @description Sends an email with a link that is valid for 7 days. A pending invitation to the same address
-         *     is replaced. Needs `users.manage`, and `owners.manage` to invite an owner or to replace an
-         *     owner's invitation. Every business unit
-         *     is looked up in the caller's organization first: a unit of another organization is `404`.
+         *     is replaced once the email is sent: nothing is stored before it, so a failed send leaves
+         *     every invitation as it was. Needs `users.manage`, and `owners.manage` to invite an owner or to
+         *     replace an owner's invitation. Every business unit is looked up in the caller's organization
+         *     first: a unit of another organization is `404`. At most 100 business unit roles, one per unit.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["createInvitation"];
         delete?: never;
@@ -994,6 +997,8 @@ export interface paths {
          * Revoke an invitation.
          * @description Its link stops working at once. Needs `users.manage`, and `owners.manage` for an owner
          *     invitation.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         delete: operations["revokeInvitation"];
         options?: never;
@@ -1012,8 +1017,11 @@ export interface paths {
         put?: never;
         /**
          * Resend an invitation.
-         * @description Sends a new link, valid for 7 days from now; the previous link stops working. Needs
-         *     `users.manage`, and `owners.manage` for an owner invitation.
+         * @description Sends a new link, valid for 7 days from now; the previous link stops working once the new one
+         *     is stored, and keeps working if the send fails. Needs `users.manage`, and `owners.manage` for
+         *     an owner invitation.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["resendInvitation"];
         delete?: never;
@@ -1464,6 +1472,8 @@ export interface paths {
          * @description The display name and the organization role. Needs `users.manage`, and `owners.manage` when
          *     the user is or becomes an owner. Promoting a member to `admin` or `owner` removes their
          *     memberships; demoting to `member` leaves them with none until they are set.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -1482,6 +1492,8 @@ export interface paths {
          * @description The user can no longer sign in, and every session of theirs ends before the response is
          *     sent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,
          *     and the last active owner stays.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -1502,7 +1514,9 @@ export interface paths {
          * Replace a user's memberships.
          * @description The body is the complete new set: one role per business unit. Only `member` users have
          *     memberships. Needs `users.manage`. Every business unit is looked up in the caller's
-         *     organization first: a unit of another organization is `404`.
+         *     organization first: a unit of another organization is `404`. At most 100 entries, one per unit.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         put: operations["replaceUserMemberships"];
         post?: never;
@@ -1525,6 +1539,8 @@ export interface paths {
          * Reactivate a user.
          * @description The user can sign in again with their password. Needs `users.manage`, and `owners.manage`
          *     for an owner.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["reactivateUser"];
         delete?: never;
@@ -6701,7 +6717,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationList"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6752,7 +6768,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6761,7 +6777,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; an API key invites a `member` only and never replaces a pending `owner` or `admin` invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6779,7 +6795,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a user of this organization already has this email address. */
+            /** @description Conflict: a user of this organization already has this email address, or an overlapping request for the same address committed first. Repeat the operation. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6788,7 +6804,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `email.invalid`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `email.invalid`, `memberships.too_many`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6815,7 +6831,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: email sending is not configured. Nothing was stored. */
+            /** @description Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). Nothing was stored. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -6904,6 +6920,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed and the invitation still works. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     lookUpInvitation: {
@@ -6985,7 +7010,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6994,7 +7019,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7014,6 +7039,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7044,7 +7078,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7053,7 +7087,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7064,6 +7098,15 @@ export interface operations {
             };
             /** @description Not Found: no pending invitation with this ID in the caller's organization. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7089,7 +7132,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: email sending is not configured. The previous link still works. */
+            /** @description Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -8428,7 +8471,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8482,7 +8525,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8491,7 +8534,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8536,6 +8579,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     deactivateUser: {
@@ -8559,7 +8611,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8568,7 +8620,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8604,6 +8656,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     replaceUserMemberships: {
@@ -8631,7 +8692,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8640,7 +8701,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin (checked before the `422`); Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8658,7 +8719,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or the body is not an array of memberships. */
+            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8669,6 +8730,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8699,7 +8769,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8708,7 +8778,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8728,6 +8798,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -137,6 +137,32 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(page.getByTestId("job-architect-generate")).toBeDisabled();
       });
 
+      await test.step("closing the panel aborts the request and drops its answer", async () => {
+        let release: () => void = () => undefined;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const held = page.waitForRequest((request) => request.url() === architectUrl && request.method() === "POST");
+        await page.route(
+          architectUrl,
+          async (route) => {
+            await released;
+            await route.continue().catch(() => undefined);
+          },
+          { times: 1 },
+        );
+        await page.getByTestId("field-job-architect-brief").fill(BRIEF);
+        await page.getByTestId("job-architect-generate").click();
+        const request = await held;
+        const canceled = page.waitForEvent("requestfailed", (failed) => failed === request);
+        await page.keyboard.press("Escape");
+        release();
+        await canceled;
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-proposal")).toHaveCount(0);
+      });
+
       await test.step("the proposal comes in the job's language, next to the current values, with the AI notice", async () => {
         expect(await generate(app, architectUrl)).toBe(200);
         const proposal = page.getByTestId("job-architect-proposal");
@@ -154,9 +180,6 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
           app.t("jobs.architect.generation", { provider: "fake", model: "fake-model" }),
         );
         await app.expectGlobalCriteria("jobs.editor.pageTitle", { apiRequests });
-        await screenshot(page, `job-architect-proposal-${testInfo.project.name}.png`, (name) =>
-          testInfo.outputPath(name),
-        );
       });
 
       await test.step("applying only the title changes only the title, and nothing is saved yet", async () => {
@@ -223,6 +246,49 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         }
         await expect(page.getByTestId("job-criteria-total")).toHaveText("100");
         await app.expectGlobalCriteria("jobs.editor.pageTitle", { apiRequests });
+      });
+
+      await test.step("the Current column follows edits made while the panel was closed", async () => {
+        await page.getByTestId("job-architect-open").click();
+        expect(await generate(app, architectUrl)).toBe(200);
+        await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+        await page.getByTestId("field-job-title").fill("Edited while closed");
+        await page.getByTestId("field-job-criterion-0-must-have").click();
+        await page.getByTestId("field-job-criterion-0-description").fill("Edited requirement");
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-part-title-current")).toContainText("Edited while closed");
+        const current = page.getByTestId("job-architect-part-criteria-current");
+        await expect(current.getByTestId("job-architect-must-have")).toHaveCount(1);
+        await expect(current.getByTestId("job-architect-item-note").first()).toHaveText("Edited requirement");
+        const criteria = page.getByTestId("job-architect-part-criteria-proposed");
+        await expect(criteria.getByTestId("job-architect-must-have")).toHaveCount(2);
+        await expect(criteria.getByTestId("job-architect-item-note").first()).not.toBeEmpty();
+        const scorecard = page.getByTestId("job-architect-part-scorecard-proposed");
+        await expect(scorecard.getByTestId("job-architect-item-link").first()).toHaveText(
+          app.t("jobs.architect.link", { name: fixture.criteria[0]?.name ?? "" }),
+        );
+        const viewport = page.viewportSize();
+        if (!viewport) throw new Error("The comparison screenshots require a configured viewport.");
+        for (const width of [1440, 1024, 768, 390]) {
+          await page.setViewportSize({ ...viewport, width });
+          await criteria.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: testInfo.outputPath(`job-architect-proposal-${width}.png`) });
+        }
+        await page.setViewportSize(viewport);
+      });
+
+      await test.step("a change to pay marks the report stale and disables Apply", async () => {
+        await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+        await page.getByTestId("field-job-salary-min").fill("1234");
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-unsaved-warning")).toHaveText(
+          app.t("jobs.architect.unsavedContext"),
+        );
+        await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
+        expect(await generate(app, architectUrl)).toBe(200);
+        await expect(page.getByTestId("job-architect-stale")).toBeVisible();
       });
     } finally {
       await owner.archiveUnit(unitId);

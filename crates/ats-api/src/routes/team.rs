@@ -11,16 +11,19 @@
 //! 4. validation (`422 validation-failed`);
 //! 5. the organization's invariants (`409 conflict`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::{BusinessUnitRole, NotGrantable};
+use ats_core::auth::team::{Actor, CallerError};
+use ats_core::db::DbError;
 use ats_core::extensions::Edition;
-use ats_core::ids::BusinessUnitId;
+use ats_core::ids::{ApiKeyId, BusinessUnitId, UserId};
 use ats_core::repo;
 use ats_core::repo::business_units::BusinessUnit;
 use ats_core::tenancy::TenantTx;
 use serde::{Deserialize, Serialize};
+use tracing::field::{DisplayValue, display};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -58,18 +61,60 @@ pub struct ResolvedMemberships {
     items: Vec<(BusinessUnit, BusinessUnitRole)>,
 }
 
-/// Step 1: loads the unit of every requested membership in the caller's organization. A unit
-/// of another organization, or an unknown one, is `404`.
+/// The most business unit roles one request may carry (spec §7.5, bounded work under the
+/// locks): the OpenAPI document states it as `maxItems`.
+pub const MAX_MEMBERSHIPS: usize = 100;
+
+/// Checks the size and shape of a requested membership list before any transaction, with no
+/// lock (ADR 0007 §2 step 1): at most [`MAX_MEMBERSHIPS`] entries and no unit twice, else
+/// `422`. `pointer` is the JSON Pointer of the list in the request body.
+pub fn check_membership_list(requested: &[MembershipBody], pointer: &str) -> Result<(), ApiError> {
+    if requested.len() > MAX_MEMBERSHIPS {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            pointer,
+            "memberships.too_many",
+            format!("A request carries at most {MAX_MEMBERSHIPS} business unit roles."),
+        )]));
+    }
+    let mut seen = HashSet::with_capacity(requested.len());
+    let duplicates: Vec<FieldError> = requested
+        .iter()
+        .enumerate()
+        .filter(|(_, membership)| !seen.insert(membership.business_unit_id))
+        .map(|(index, _)| {
+            FieldError::with_code(
+                format!("{pointer}/{index}/business_unit_id"),
+                "memberships.duplicate_unit",
+                "A person has one role per business unit; this unit is listed twice.",
+            )
+        })
+        .collect();
+    if duplicates.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(duplicates))
+    }
+}
+
+/// Step 1: loads the units of every requested membership in the caller's organization with one
+/// query, whatever the length of the list. A unit of another organization, or an unknown one,
+/// is `404`.
 pub async fn resolve_memberships(
     tx: &mut TenantTx,
     requested: &[MembershipBody],
 ) -> Result<ResolvedMemberships, ApiError> {
+    let ids: Vec<BusinessUnitId> = requested
+        .iter()
+        .map(|membership| BusinessUnitId::from_uuid(membership.business_unit_id))
+        .collect();
+    let units: HashMap<BusinessUnitId, BusinessUnit> = repo::business_units::get_many(tx, &ids)
+        .await?
+        .into_iter()
+        .map(|unit| (unit.id, unit))
+        .collect();
     let mut items = Vec::with_capacity(requested.len());
-    for membership in requested {
-        let unit =
-            repo::business_units::get(tx, BusinessUnitId::from_uuid(membership.business_unit_id))
-                .await?
-                .ok_or(ApiError::NotFound)?;
+    for (membership, id) in requested.iter().zip(ids) {
+        let unit = units.get(&id).cloned().ok_or(ApiError::NotFound)?;
         items.push((unit, unit_role(membership.role)));
     }
     Ok(ResolvedMemberships { items })
@@ -163,4 +208,64 @@ pub fn invalid_field(
 /// A path ID that is not a UUID names nothing: `404`, like an ID of another organization.
 pub fn path_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::NotFound)
+}
+
+/// The conflict of a request that lost against another write of the same address or invitation.
+pub const OVERLAP: &str =
+    "Another request for this address or invitation committed first; repeat the operation.";
+
+/// Maps a failed guarded step to its answer: a lost credential is `401`, a lock that was not
+/// granted in time is the retryable `503`.
+pub fn caller_error(error: CallerError, lock_timeout: std::time::Duration) -> ApiError {
+    match error {
+        CallerError::Unauthenticated => ApiError::Unauthenticated,
+        CallerError::Db(error) => database_error(error, lock_timeout),
+    }
+}
+
+/// `503` with `Retry-After` for a lock timeout (ADR 0007 §1); anything else as usual.
+pub fn database_error(error: DbError, lock_timeout: std::time::Duration) -> ApiError {
+    match error {
+        DbError::LockTimeout => ApiError::lock_timeout(lock_timeout),
+        other => other.into(),
+    }
+}
+
+/// Whether the request's credential was accepted by the time `result` was produced, so its use
+/// (or its session's activity) is recorded: a refusal that comes after the credential check
+/// still counts, a `401`, a lock timeout, and a failure of the server or of the email provider
+/// do not (ADR 0007 §1).
+pub fn credential_accepted<T>(result: &Result<T, ApiError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(error) => matches!(
+            error,
+            ApiError::Forbidden
+                | ApiError::NotFound
+                | ApiError::Conflict { .. }
+                | ApiError::Validation(_)
+                | ApiError::EnterpriseFeature
+        ),
+    }
+}
+
+/// The actor of a security event, as the fields it carries (spec §4, §7.5): a user session
+/// names `user_id`, and a request an API key authenticates names `api_key_id` and no user, never
+/// the key's creator.
+pub struct ActorFields {
+    pub user_id: Option<DisplayValue<UserId>>,
+    pub api_key_id: Option<DisplayValue<ApiKeyId>>,
+}
+
+pub fn actor_fields(actor: Actor) -> ActorFields {
+    match actor {
+        Actor::User(id) => ActorFields {
+            user_id: Some(display(id)),
+            api_key_id: None,
+        },
+        Actor::ApiKey(id) => ActorFields {
+            user_id: None,
+            api_key_id: Some(display(id)),
+        },
+    }
 }

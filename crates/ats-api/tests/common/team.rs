@@ -173,3 +173,275 @@ pub fn error_codes(response: &TestResponse) -> Vec<String> {
         .map(|error| error["code"].as_str().unwrap_or("-").to_owned())
         .collect()
 }
+
+// ---------------------------------------------------------------------------------------------
+// An email double that holds chosen sends (spec S8a item 14).
+
+/// One message the double received, in the order it arrived.
+#[derive(Debug, Clone)]
+pub struct Received {
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+    pub idempotency_key: String,
+}
+
+impl Received {
+    /// The invitation token of this message's link.
+    pub fn token(&self) -> String {
+        link_token(&self.text, ats_core::auth::invitations::ACCEPT_PATH)
+    }
+}
+
+/// What the test decides for a held send.
+enum Release {
+    Deliver,
+    Fail,
+}
+
+struct Hold {
+    held: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<Release>,
+}
+
+/// The test's side of a held send.
+pub struct HeldSend {
+    held: Option<tokio::sync::oneshot::Receiver<()>>,
+    release: tokio::sync::oneshot::Sender<Release>,
+}
+
+impl HeldSend {
+    /// Returns once the double holds the send: a signal, never a sleep.
+    pub async fn held(&mut self) {
+        if let Some(held) = self.held.take() {
+            held.await.expect("the double holds the send");
+        }
+    }
+
+    /// Delivers the held send, as a provider that accepts it.
+    pub fn deliver(self) {
+        let _ = self.release.send(Release::Deliver);
+    }
+
+    /// Fails the held send, as an unavailable provider.
+    pub fn fail(self) {
+        let _ = self.release.send(Release::Fail);
+    }
+}
+
+/// Records every send it receives, holds the next sends the test names until the test releases
+/// them, and delivers every other send at once. `fail_all` makes it an unavailable provider.
+#[derive(Default)]
+pub struct HoldingSender {
+    inner: RecordingEmailSender,
+    received: Mutex<Vec<Received>>,
+    holds: Mutex<std::collections::VecDeque<Hold>>,
+    failing: std::sync::atomic::AtomicBool,
+}
+
+impl HoldingSender {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Holds the next send that has not yet been given a hold.
+    pub fn hold_next(&self) -> HeldSend {
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        self.holds.lock().unwrap().push_back(Hold {
+            held: held_tx,
+            release: release_rx,
+        });
+        HeldSend {
+            held: Some(held_rx),
+            release: release_tx,
+        }
+    }
+
+    /// Every send received so far, held or not, delivered or not.
+    pub fn received(&self) -> Vec<Received> {
+        self.received.lock().unwrap().clone()
+    }
+
+    /// Makes every later send fail as an unavailable provider.
+    pub fn fail_all(&self, failing: bool) {
+        self.failing
+            .store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl EmailSender for HoldingSender {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.received.lock().unwrap().push(Received {
+                to: email.to()[0].address().to_owned(),
+                subject: email.subject().to_owned(),
+                text: email.text_body().to_owned(),
+                idempotency_key: email.idempotency_key().as_str().to_owned(),
+            });
+            let hold = self.holds.lock().unwrap().pop_front();
+            if let Some(hold) = hold {
+                let _ = hold.held.send(());
+                match hold.release.await {
+                    Ok(Release::Deliver) => {}
+                    Ok(Release::Fail) | Err(_) => return Err(EmailError::Unavailable),
+                }
+            } else if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(EmailError::Unavailable);
+            }
+            self.inner.send(email).await
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A database proxy that loses the acknowledgment of one `COMMIT` (spec S8a item 14 (g)).
+
+/// A proxy between a pool and the database. It listens on a loopback TCP port of its own and
+/// reaches the database as the test environment does: by a Unix socket, or by host and port when
+/// the database URL names a TCP host (as CI's does). While it is armed, the first `COMMIT` it sees
+/// is forwarded and applied, and the connection is then dropped before the acknowledgment reaches
+/// the client: the requester gets no success body for a write that committed.
+pub struct CommitFault {
+    pub router: axum::Router,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    accept: tokio::task::JoinHandle<()>,
+}
+
+/// `url` with its host replaced by the proxy's loopback address and its query dropped.
+fn through_url(url: &str, port: u16) -> String {
+    let without_query = url.split_once('?').map_or(url, |(base, _)| base);
+    let (scheme, rest) = without_query.split_once("://").expect("a postgres:// URL");
+    let (userinfo, rest) = rest
+        .rsplit_once('@')
+        .map_or(("", rest), |(user, rest)| (user, rest));
+    let database = rest.split_once('/').map_or("", |(_, database)| database);
+    let at = if userinfo.is_empty() { "" } else { "@" };
+    format!("{scheme}://{userinfo}{at}127.0.0.1:{port}/{database}")
+}
+
+/// Where the proxy connects: the database the test environment uses.
+#[derive(Clone)]
+enum Upstream {
+    Unix(std::path::PathBuf),
+    Tcp(String, u16),
+}
+
+impl CommitFault {
+    /// Starts a proxy to the database of `app` and a router of `app`'s on a pool behind it. The
+    /// proxy listens on `127.0.0.1` with a port the system picks, whatever the upstream is, so a
+    /// long `TMPDIR` cannot break a socket path either.
+    pub async fn start(app: &AuthApp) -> Self {
+        use sqlx::postgres::{PgPoolOptions, PgSslMode};
+        let target = app.test_db.connect_options();
+        let port = target.get_port();
+        let socket_directory = target.get_socket().cloned().or_else(|| {
+            let host = target.get_host();
+            host.starts_with('/').then(|| host.into())
+        });
+        let upstream = match socket_directory {
+            Some(directory) => Upstream::Unix(directory.join(format!(".s.PGSQL.{port}"))),
+            None => Upstream::Tcp(target.get_host().to_owned(), port),
+        };
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind the proxy");
+        let proxy_port = listener.local_addr().expect("the proxy address").port();
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let accept = tokio::spawn({
+            let armed = armed.clone();
+            async move {
+                loop {
+                    let Ok((client, _)) = listener.accept().await else {
+                        return;
+                    };
+                    // One failed upstream connect refuses that client only.
+                    match &upstream {
+                        Upstream::Unix(path) => {
+                            if let Ok(stream) = tokio::net::UnixStream::connect(path).await {
+                                tokio::spawn(relay(client, stream, armed.clone()));
+                            }
+                        }
+                        Upstream::Tcp(host, port) => {
+                            if let Ok(stream) =
+                                tokio::net::TcpStream::connect((host.as_str(), *port)).await
+                            {
+                                tokio::spawn(relay(client, stream, armed.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        // The proxy reads the protocol, so the connection through it is not encrypted. The URL
+        // keeps the credentials and the database; only the host, the port and the query change.
+        let through: sqlx::postgres::PgConnectOptions = through_url(&app.test_db.url(), proxy_port)
+            .parse::<sqlx::postgres::PgConnectOptions>()
+            .expect("a URL for the proxy")
+            .ssl_mode(PgSslMode::Disable);
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(through)
+            .await
+            .expect("connect through the proxy");
+        Self {
+            router: app.router_on(&pool),
+            armed,
+            accept,
+        }
+    }
+
+    /// Loses the acknowledgment of the next `COMMIT`.
+    pub fn arm(&self) {
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the fault has been used (it disarms itself).
+    pub fn spent(&self) -> bool {
+        !self.armed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for CommitFault {
+    fn drop(&mut self) {
+        self.accept.abort();
+    }
+}
+
+async fn relay<C, U>(mut client: C, mut upstream: U, armed: Arc<std::sync::atomic::AtomicBool>)
+where
+    C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // A simple query `COMMIT`: `Q`, the length 11, the text, and its terminator.
+    const COMMIT: &[u8] = b"Q\0\0\0\x0bCOMMIT\0";
+    let mut from_client = vec![0_u8; 16 * 1024];
+    let mut from_server = vec![0_u8; 16 * 1024];
+    loop {
+        tokio::select! {
+            read = client.read(&mut from_client) => {
+                let Ok(n) = read else { return };
+                if n == 0 { return }
+                let chunk = &from_client[..n];
+                let hit = chunk.windows(COMMIT.len()).any(|window| window == COMMIT)
+                    && armed
+                        .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok();
+                if upstream.write_all(chunk).await.is_err() { return }
+                if hit {
+                    // The database applies the commit and answers; the answer is dropped with
+                    // both connections.
+                    let _ = upstream.read(&mut from_server).await;
+                    return;
+                }
+            }
+            read = upstream.read(&mut from_server) => {
+                let Ok(n) = read else { return };
+                if n == 0 { return }
+                if client.write_all(&from_server[..n]).await.is_err() { return }
+            }
+        }
+    }
+}

@@ -1557,6 +1557,7 @@
             "items": {
               "$ref": "#/components/schemas/MembershipBody"
             },
+            "maxItems": 100,
             "type": "array"
           },
           "org_role": {
@@ -9230,7 +9231,7 @@
     },
     "/v1/invitations": {
       "get": {
-        "description": "Invitations that are neither accepted nor revoked, newest first, including expired ones.\nNeeds `users.manage`.",
+        "description": "Invitations that are neither accepted nor revoked, newest first, including expired ones.\nNeeds `users.manage`, which an organization-wide `admin` API key holds.",
         "operationId": "listInvitations",
         "responses": {
           "200": {
@@ -9251,7 +9252,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9280,7 +9281,7 @@
         ]
       },
       "post": {
-        "description": "Sends an email with a link that is valid for 7 days. A pending invitation to the same address\nis replaced. Needs `users.manage`, and `owners.manage` to invite an owner or to replace an\nowner's invitation. Every business unit\nis looked up in the caller's organization first: a unit of another organization is `404`.",
+        "description": "Sends an email with a link that is valid for 7 days. A pending invitation to the same address\nis replaced once the email is sent: nothing is stored before it, so a failed send leaves\nevery invitation as it was. Needs `users.manage`, and `owners.manage` to invite an owner or to\nreplace an owner's invitation. Every business unit is looked up in the caller's organization\nfirst: a unit of another organization is `404`. At most 100 business unit roles, one per unit.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "createInvitation",
         "requestBody": {
           "content": {
@@ -9311,7 +9312,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9321,7 +9322,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; an API key invites a `member` only and never replaces a pending `owner` or `admin` invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -9341,7 +9342,7 @@
                 }
               }
             },
-            "description": "Conflict: a user of this organization already has this email address."
+            "description": "Conflict: a user of this organization already has this email address, or an overlapping request for the same address committed first. Repeat the operation."
           },
           "422": {
             "content": {
@@ -9351,7 +9352,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `email.invalid`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `email.invalid`, `memberships.too_many`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -9381,7 +9382,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: email sending is not configured. Nothing was stored."
+            "description": "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). Nothing was stored."
           }
         },
         "summary": "Invite a person.",
@@ -9482,6 +9483,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed and the invitation still works."
           }
         },
         "summary": "Accept an invitation.",
@@ -9564,7 +9575,7 @@
     },
     "/v1/invitations/{invitation_id}": {
       "delete": {
-        "description": "Its link stops working at once. Needs `users.manage`, and `owners.manage` for an owner\ninvitation.",
+        "description": "Its link stops working at once. Needs `users.manage`, and `owners.manage` for an owner\ninvitation.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "revokeInvitation",
         "parameters": [
           {
@@ -9590,7 +9601,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9600,7 +9611,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -9621,6 +9632,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed."
           }
         },
         "summary": "Revoke an invitation.",
@@ -9631,7 +9652,7 @@
     },
     "/v1/invitations/{invitation_id}/resend": {
       "post": {
-        "description": "Sends a new link, valid for 7 days from now; the previous link stops working. Needs\n`users.manage`, and `owners.manage` for an owner invitation.",
+        "description": "Sends a new link, valid for 7 days from now; the previous link stops working once the new one\nis stored, and keeps working if the send fails. Needs `users.manage`, and `owners.manage` for\nan owner invitation.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "resendInvitation",
         "parameters": [
           {
@@ -9664,7 +9685,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -9674,7 +9695,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -9685,6 +9706,16 @@
               }
             },
             "description": "Not Found: no pending invitation with this ID in the caller's organization."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed."
           },
           "500": {
             "content": {
@@ -9714,7 +9745,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: email sending is not configured. The previous link still works."
+            "description": "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works."
           }
         },
         "summary": "Resend an invitation.",
@@ -11358,7 +11389,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -11389,7 +11420,7 @@
     },
     "/v1/users/{user_id}": {
       "patch": {
-        "description": "The display name and the organization role. Needs `users.manage`, and `owners.manage` when\nthe user is or becomes an owner. Promoting a member to `admin` or `owner` removes their\nmemberships; demoting to `member` leaves them with none until they are set.",
+        "description": "The display name and the organization role. Needs `users.manage`, and `owners.manage` when\nthe user is or becomes an owner. Promoting a member to `admin` or `owner` removes their\nmemberships; demoting to `member` leaves them with none until they are set.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "updateUser",
         "parameters": [
           {
@@ -11432,7 +11463,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -11442,7 +11473,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -11483,6 +11514,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed."
           }
         },
         "summary": "Change a user.",
@@ -11493,7 +11534,7 @@
     },
     "/v1/users/{user_id}/deactivate": {
       "post": {
-        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays.",
+        "description": "The user can no longer sign in, and every session of theirs ends before the response is\nsent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,\nand the last active owner stays.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "deactivateUser",
         "parameters": [
           {
@@ -11526,7 +11567,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -11536,7 +11577,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -11567,6 +11608,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed."
           }
         },
         "summary": "Deactivate a user.",
@@ -11577,7 +11628,7 @@
     },
     "/v1/users/{user_id}/memberships": {
       "put": {
-        "description": "The body is the complete new set: one role per business unit. Only `member` users have\nmemberships. Needs `users.manage`. Every business unit is looked up in the caller's\norganization first: a unit of another organization is `404`.",
+        "description": "The body is the complete new set: one role per business unit. Only `member` users have\nmemberships. Needs `users.manage`. Every business unit is looked up in the caller's\norganization first: a unit of another organization is `404`. At most 100 entries, one per unit.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "replaceUserMemberships",
         "parameters": [
           {
@@ -11598,6 +11649,7 @@
                 "items": {
                   "$ref": "#/components/schemas/MembershipBody"
                 },
+                "maxItems": 100,
                 "type": "array"
               }
             }
@@ -11623,7 +11675,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -11633,7 +11685,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin (checked before the `422`); Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -11653,7 +11705,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or the body is not an array of memberships."
+            "description": "Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships."
           },
           "500": {
             "content": {
@@ -11664,6 +11716,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed."
           }
         },
         "summary": "Replace a user's memberships.",
@@ -11674,7 +11736,7 @@
     },
     "/v1/users/{user_id}/reactivate": {
       "post": {
-        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner.",
+        "description": "The user can sign in again with their password. Needs `users.manage`, and `owners.manage`\nfor an owner.\n\nOnly a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).",
         "operationId": "reactivateUser",
         "parameters": [
           {
@@ -11707,7 +11769,7 @@
                 }
               }
             },
-            "description": "Unauthenticated: no session, or it expired or ended."
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
           },
           "403": {
             "content": {
@@ -11717,7 +11779,7 @@
                 }
               }
             },
-            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "404": {
             "content": {
@@ -11738,6 +11800,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed."
           }
         },
         "summary": "Reactivate a user.",

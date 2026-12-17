@@ -238,6 +238,38 @@ async fn the_team_queries_filter_on_the_organization_and_the_unit() {
             .await
             .unwrap()
     );
+    // The observed-version statements and the newest-row read of S8a3 stay inside the
+    // organization too.
+    assert!(
+        repo::invitations::newest_for_address(&mut tx, "new@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        repo::invitations::resend_observed(
+            &mut tx,
+            b_invitation,
+            b_token.hash(),
+            [7; 32],
+            now(),
+            now()
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        !repo::invitations::revoke_observed(&mut tx, b_invitation, b_token.hash(), now())
+            .await
+            .unwrap()
+    );
+    assert!(
+        repo::business_units::get_many(&mut tx, &[b1])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let memberships = BTreeMap::from([(a1, BusinessUnitRole::Interviewer)]);
     let created = repo::invitations::create(
         &mut tx,
@@ -293,4 +325,74 @@ async fn the_team_queries_filter_on_the_organization_and_the_unit() {
     for query in repo::users::UNIT_QUERIES {
         assert!(ran.contains(query), "not exercised by this test:\n{query}");
     }
+}
+
+/// ADR 0007 §2 step 3, spec §7.5 (s): a resend `UPDATE` or a replacement revoke that carries an
+/// observed token hash which is no longer the stored one changes no row, so it is a conflict and
+/// never a success; the newest row of an address is found whatever its status.
+#[tokio::test]
+async fn an_observed_version_that_changed_matches_no_row() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let (org, unit) = testing::create_organization(&pool, "observed").await;
+    let owner =
+        testing::insert_user(&pool, org, "owner@example.com", OrgRole::Owner, Some("x")).await;
+    let (id, token) = testing::insert_invitation(
+        &pool,
+        org,
+        owner,
+        "invitee@example.com",
+        OrgRole::Member,
+        &[(unit, BusinessUnitRole::Recruiter)],
+        now(),
+    )
+    .await;
+    let later: Timestamp = "2026-12-01T10:00:01Z".parse().unwrap();
+    let expires = ats_core::auth::invitations::expiry(later);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let newest = repo::invitations::newest_for_address(&mut tx, "invitee@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(newest.id, id);
+    assert!(newest.is_pending());
+    assert_eq!(newest.token_hash, token.hash());
+
+    // Another writer's resend committed: the observed hash no longer matches.
+    let resent =
+        repo::invitations::resend_observed(&mut tx, id, token.hash(), [1; 32], later, expires)
+            .await
+            .unwrap();
+    assert!(resent.is_some());
+    assert!(
+        repo::invitations::resend_observed(&mut tx, id, token.hash(), [2; 32], later, expires)
+            .await
+            .unwrap()
+            .is_none(),
+        "a resend of a stale version changes no row"
+    );
+    assert!(
+        !repo::invitations::revoke_observed(&mut tx, id, token.hash(), later)
+            .await
+            .unwrap(),
+        "a revoke of a stale version changes no row"
+    );
+    assert!(
+        repo::invitations::revoke_observed(&mut tx, id, [1; 32], later)
+            .await
+            .unwrap()
+    );
+    // Revoked: still the newest row of the address, no longer pending, and never resent.
+    let newest = repo::invitations::newest_for_address(&mut tx, "invitee@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!newest.is_pending());
+    assert!(
+        repo::invitations::resend_observed(&mut tx, id, [1; 32], [3; 32], later, expires)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    tx.commit().await.unwrap();
 }

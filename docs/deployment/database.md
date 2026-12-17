@@ -2000,6 +2000,32 @@ existed at the backup, so candidates who signed in after the cutover request a n
 stay on the new schema, deploy a fixed forward release instead. Candidates request a new
 magic link either way; no credential issued before the cutover works after it.
 
+## Team writes and invitation email: supported deployment, lock timeout, and cutover
+
+API keys and invitations write under one lock per organization (`organizations` row, `FOR NO KEY
+UPDATE`). A write that takes it re-reads its caller, and an invitation email is sent between two
+short transactions, never while the lock is held (ADR 0007). Three rules follow for a deployment.
+
+- **Supported topology.** One PostgreSQL primary per Veytor deployment, and one database on it.
+  No writable clone of the primary exists; keeping it that way is your duty. The API connects to
+  PostgreSQL directly: no session-affine or transaction-pooling proxy sits between them, because
+  the guarded transactions rely on `SET TRANSACTION` and `SET LOCAL` of one connection.
+- **`VEYTOR_DB_LOCK_TIMEOUT_MS`** (default `2000`) bounds every lock wait of those writes. A
+  request that does not get a lock in time rolls back, stores nothing, and answers a retryable
+  `503` with a `Retry-After` of the timeout rounded up to whole seconds. Raise it only when the
+  team and key writes of one organization queue behind each other for longer than that.
+- **`VEYTOR_EMAIL_SEND_DEADLINE_SECS`** (default `30`, at least `1`) bounds the whole send of one
+  invitation email, retries included. The send runs with no transaction open and no lock held, so
+  this wait never blocks another team write. A send that is not done in time answers `502
+  upstream-failed` and stores nothing.
+- **Cutover: stop, then start.** A release that contains the invitation changes (ATS-001 S8a3)
+  is deployed stop-then-start: every old API process has exited before a process of the new
+  release accepts invitation writes. The previous release resent invitations without the
+  organization lock and without the version check of the new one, so an old and a new process
+  must never serve invitation writes together. A rolling deploy of this release is not supported.
+  The release adds one migration, a plain index on `invitations (organization_id, email,
+  created_at DESC)`; it stays applied if you roll back, and the previous binary does not embed it.
+
 ## Connections
 
 One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of

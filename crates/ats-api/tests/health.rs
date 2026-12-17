@@ -68,12 +68,15 @@ async fn readyz_passes_on_a_migrated_database() {
 async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous_schema() {
     let test_db = TestDatabase::create().await;
     let pool = db::connect(&test_db.settings()).await.expect("connect");
+    // The upgrade starts after the invitation address-history index on main.
+    const PREVIOUS_SCHEMA_VERSION: i64 = 20261222000000;
     let previous = sqlx::migrate::Migrator {
         migrations: Cow::Owned(
             db::MIGRATOR
                 .iter()
                 .filter(|migration| {
-                    migration.version <= 20261221000000 && migration.description != "job approvals"
+                    migration.version <= PREVIOUS_SCHEMA_VERSION
+                        && migration.description != "job approvals"
                 })
                 .cloned()
                 .collect(),
@@ -86,7 +89,7 @@ async fn readyz_requires_the_approval_migration_when_upgrading_from_the_previous
         .expect("apply previous migrations");
     assert_eq!(
         db::latest_applied_version(&pool).await.unwrap(),
-        Some(20261221000000)
+        Some(PREVIOUS_SCHEMA_VERSION)
     );
     let router = app::router(AppState::new(pool.clone()), LayerConfig::default());
 

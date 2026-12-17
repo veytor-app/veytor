@@ -280,14 +280,36 @@ describe("identity change", () => {
     stop();
   });
 
-  it("ignores a sign-in after a sign-out and the first answer", () => {
+  it("ignores the first answer, and a sign-in after a signed-out state", () => {
     const client = queryClient();
     const stop = watchSessionIdentity(client);
     const before = getIdentityEpoch();
     client.setQueryData(SESSION_QUERY_KEY, ME);
-    client.setQueryData(SESSION_QUERY_KEY, null);
-    client.setQueryData(SESSION_QUERY_KEY, OTHER);
     expect(getIdentityEpoch()).toBe(before);
+    client.setQueryData(SESSION_QUERY_KEY, null);
+    expect(getIdentityEpoch()).toBe(before + 1);
+    client.setQueryData(SESSION_QUERY_KEY, OTHER);
+    expect(getIdentityEpoch()).toBe(before + 1);
+    stop();
+  });
+
+  it("advances the epoch and clears user-scoped data when a staff session ends", () => {
+    const client = queryClient();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    client.setQueryData(["api-keys"], ["key of Acme"]);
+    const stop = watchSessionIdentity(client);
+    const listener = vi.fn();
+    const unsubscribe = subscribeIdentityEpoch(listener);
+    const before = getIdentityEpoch();
+    const sameIdentity = bindToIdentity();
+
+    client.setQueryData(SESSION_QUERY_KEY, null);
+
+    expect(getIdentityEpoch()).toBe(before + 1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(["api-keys"])).toBeUndefined();
+    expect(sameIdentity(() => "written")).toBeUndefined();
+    unsubscribe();
     stop();
   });
 });
