@@ -13,10 +13,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { isApiError } from "@/lib/api-client";
+import { type ApiError, isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
 import { CANDIDATE_LOCALES, type CandidateField, candidateFieldErrors, createCandidate } from "@/lib/candidates";
 import { fieldErrorKey } from "@/lib/server-errors";
+
+function isEmailConflict(error: ApiError): boolean {
+  return (
+    error.type === CONFLICT_TYPE ||
+    (error.type === "urn:talvoro:problem:candidate-key-held" &&
+      error.conflicts?.some((conflict) => conflict.key === "email") === true)
+  );
+}
 
 /** E.164: a plus sign and 8 to 15 digits, the first not zero (spec §5.1). */
 const E164 = /^\+[1-9]\d{7,14}$/;
@@ -90,7 +98,7 @@ function CreateCandidateForm({ businessUnitId, onCancel }: { businessUnitId: str
       if (!isApiError(error)) {
         return;
       }
-      if (error.type === CONFLICT_TYPE) {
+      if (isEmailConflict(error)) {
         form.setError("email", { type: "server", message: "candidates.create.emailTaken" satisfies ParseKeys });
         form.setFocus("email");
         return;
@@ -112,10 +120,7 @@ function CreateCandidateForm({ businessUnitId, onCancel }: { businessUnitId: str
   };
   const generalError =
     mutation.isError &&
-    !(
-      isApiError(mutation.error) &&
-      (mutation.error.type === CONFLICT_TYPE || candidateFieldErrors(mutation.error).length)
-    )
+    !(isApiError(mutation.error) && (isEmailConflict(mutation.error) || candidateFieldErrors(mutation.error).length))
       ? t("candidates.create.failed")
       : null;
 

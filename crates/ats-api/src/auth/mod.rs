@@ -280,6 +280,11 @@ impl AuthContext {
         Ok(TenantTx::begin_read_snapshot(&self.pool, self.credential.scope()).await?)
     }
 
+    /// One writable snapshot for an export and its audit entry.
+    pub(crate) async fn tenant_write_snapshot(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_repeatable_read(&self.pool, self.credential.scope()).await?)
+    }
+
     /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
     /// every lock wait bounded by `lock_timeout`.
     pub async fn guarded_tx(

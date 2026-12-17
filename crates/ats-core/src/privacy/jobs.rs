@@ -6,7 +6,7 @@
 //! [`ENQUEUE_DUE_DELETIONS_JOB`]. Every payload holds IDs only, and every step error has fixed
 //! text (Underway logs it with its `Display`).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -15,19 +15,86 @@ use uuid::Uuid;
 
 use crate::ai::Clock;
 use crate::db::DbError;
-use crate::ids::OrganizationId;
+use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::erasure::Erasure;
-use crate::privacy::sweep;
+use crate::privacy::{key_notices, notice, sweep};
 use crate::repo;
 use crate::repo::object_deletions::{Claimant, DueClock};
 use crate::storage::ObjectStore;
 use crate::tenancy::{TenantScope, TenantTx};
 
+/// Delivers one fenced candidate privacy notice attempt.
+pub const DELIVER_NOTICE_JOB: &str = "privacy.deliver_notice";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct DeliverNotice {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub candidate_id: Uuid,
+    pub attempt_id: Uuid,
+}
+
+pub type DeliverNoticeJob = Job<DeliverNotice, ()>;
+
+/// Registers the durable queue used by candidate writes.
+pub async fn deliver_notice_job(
+    dispatcher: notice::Dispatcher,
+) -> Result<DeliverNoticeJob, underway::job::Error> {
+    let pool = dispatcher.pool.clone();
+    Job::builder()
+        .step(move |_cx, input: DeliverNotice| {
+            let dispatcher = dispatcher.clone();
+            async move {
+                dispatcher
+                    .dispatch(
+                        OrganizationId::from_uuid(input.organization_id),
+                        BusinessUnitId::from_uuid(input.business_unit_id),
+                        CandidateId::from_uuid(input.candidate_id),
+                        Some(input.attempt_id),
+                        None,
+                    )
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "dispatching the privacy notice failed".to_owned(),
+                        )
+                    })?;
+                To::done()
+            }
+        })
+        .name(DELIVER_NOTICE_JOB)
+        .pool(pool)
+        .build()
+        .await
+}
+
+/// Records the task in the same transaction that created its attempt.
+pub async fn enqueue_notice(
+    job: &DeliverNoticeJob,
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    attempt: Uuid,
+) -> Result<(), DbError> {
+    let input = DeliverNotice {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: unit.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+        attempt_id: attempt,
+    };
+    job.enqueue_using(tx.conn(), &input)
+        .await
+        .map_err(|error| DbError::Query(Box::new(error)))?;
+    Ok(())
+}
+
 /// Deletes the stored objects an erasure queued in `object_deletions`.
 pub const DELETE_OBJECTS_JOB: &str = "privacy.delete_objects";
 /// Sweeps one organization: consent expiry, scheduled erasures, retention, the outbox.
 pub const SWEEP_ORGANIZATION_JOB: &str = "privacy.sweep_organization";
-/// The daily job that enqueues one [`SWEEP_ORGANIZATION_JOB`] per organization with due work.
+/// Recovers the audit outcomes of an organization's contact-key emails.
+pub const RECOVER_KEY_NOTICES_JOB: &str = "privacy.recover_key_notices";
+/// The daily job that enqueues organization sweeps and contact-key audit recovery.
 pub const RETENTION_SWEEP_JOB: &str = "privacy.retention_sweep";
 /// When [`RETENTION_SWEEP_JOB`] runs unless `RETENTION_SWEEP_SCHEDULE` says otherwise: 03:00 UTC.
 pub const DEFAULT_RETENTION_SWEEP_SCHEDULE: &str = "0 3 * * *";
@@ -54,6 +121,12 @@ pub struct SweepOrganization {
     pub organization_id: Uuid,
 }
 
+/// Input of [`RECOVER_KEY_NOTICES_JOB`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverKeyNotices {
+    pub organization_id: Uuid,
+}
+
 /// Input of [`DELETE_DUE_OBJECTS_JOB`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteDueObjects {
@@ -71,6 +144,7 @@ pub struct RetentionSweep {}
 pub type DeleteObjectsJob = Job<DeleteObjects, ()>;
 pub type SweepOrganizationJob = Job<SweepOrganization, ()>;
 pub type RetentionSweepJob = Job<RetentionSweep, ()>;
+pub type RecoverKeyNoticesJob = Job<RecoverKeyNotices, ()>;
 pub type DeleteDueObjectsJob = Job<DeleteDueObjects, ()>;
 pub type EnqueueDueDeletionsJob = Job<EnqueueDueDeletions, ()>;
 
@@ -215,21 +289,28 @@ pub async fn delete_objects_job(
 pub async fn sweep_organization_job(
     erasure: Erasure,
     clock: Arc<dyn Clock>,
+    dispatcher: Option<notice::Dispatcher>,
 ) -> Result<SweepOrganizationJob, underway::job::Error> {
     let pool = erasure.pool().clone();
     Job::builder()
         .step(move |_cx, input: SweepOrganization| {
-            let (erasure, clock) = (erasure.clone(), clock.clone());
+            let (erasure, clock, dispatcher) = (erasure.clone(), clock.clone(), dispatcher.clone());
             async move {
-                sweep::sweep_organization(
-                    &erasure,
-                    OrganizationId::from_uuid(input.organization_id),
-                    clock.now(),
-                )
-                .await
-                .map_err(|_| {
-                    underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
-                })?;
+                let organization = OrganizationId::from_uuid(input.organization_id);
+                sweep::sweep_organization(&erasure, organization, clock.now())
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
+                    })?;
+                if let Some(dispatcher) = dispatcher {
+                    notice::sweep(&dispatcher, organization)
+                        .await
+                        .map_err(|_| {
+                            underway::task::Error::Retryable(
+                                "sweeping privacy notices failed".to_owned(),
+                            )
+                        })?;
+                }
                 To::done()
             }
         })
@@ -239,21 +320,75 @@ pub async fn sweep_organization_job(
         .await
 }
 
-/// Builds [`RETENTION_SWEEP_JOB`]: lists the organizations with due work at the clock's time and
-/// enqueues one `sweep` per organization, so one organization's failure never blocks another.
+/// Builds the worker that recovers contact-key audit outcomes without an email sender.
+pub async fn recover_key_notices_job(
+    pool: PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<Arc<RecoverKeyNoticesJob>, underway::job::Error> {
+    let step_pool = pool.clone();
+    // A continuation enqueues on this same job. The weak reference avoids a cycle.
+    let job_ref = Arc::new(OnceLock::<Weak<RecoverKeyNoticesJob>>::new());
+    let continuation = job_ref.clone();
+    let job = Arc::new(
+        Job::builder()
+            .step(move |_cx, input: RecoverKeyNotices| {
+                let (pool, clock, continuation) =
+                    (step_pool.clone(), clock.clone(), continuation.clone());
+                async move {
+                    let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
+                    let full_batch = key_notices::recover_batch(&pool, &scope, clock.now())
+                        .await
+                        .map_err(|_| {
+                            underway::task::Error::Retryable(
+                                "recovering contact-key notice audits failed".to_owned(),
+                            )
+                        })?;
+                    if full_batch {
+                        let enqueue_failed = || {
+                            underway::task::Error::Retryable(
+                                "enqueueing contact-key notice audit recovery failed".to_owned(),
+                            )
+                        };
+                        let job = continuation
+                            .get()
+                            .and_then(Weak::upgrade)
+                            .ok_or_else(enqueue_failed)?;
+                        job.enqueue(&input).await.map_err(|_| enqueue_failed())?;
+                    }
+                    To::done()
+                }
+            })
+            .name(RECOVER_KEY_NOTICES_JOB)
+            .pool(pool)
+            .build()
+            .await?,
+    );
+    job_ref
+        .set(Arc::downgrade(&job))
+        .expect("new job reference");
+    Ok(job)
+}
+
+/// Builds the daily job. Statutory work and audit recovery select and enqueue their organizations
+/// independently so a failure scheduling either queue does not skip the other one.
 pub async fn retention_sweep_job(
     pool: PgPool,
     sweep: SweepOrganizationJob,
+    recover_key_notices: Arc<RecoverKeyNoticesJob>,
     clock: Arc<dyn Clock>,
 ) -> Result<RetentionSweepJob, underway::job::Error> {
     let step_pool = pool.clone();
     Job::builder()
         .step(move |_cx, RetentionSweep {}| {
             let (pool, sweep, clock) = (step_pool.clone(), sweep.clone(), clock.clone());
+            let recovery = recover_key_notices.clone();
             async move {
-                enqueue_due_sweeps(&pool, &sweep, clock.as_ref())
-                    .await
+                let sweep_result = enqueue_due_sweeps(&pool, &sweep, clock.as_ref()).await;
+                let recovery_result =
+                    enqueue_due_key_notice_audits(&pool, &recovery, clock.as_ref()).await;
+                sweep_result
                     .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                recovery_result?;
                 To::done()
             }
         })
@@ -261,6 +396,31 @@ pub async fn retention_sweep_job(
         .pool(pool)
         .build()
         .await
+}
+
+async fn enqueue_due_key_notice_audits(
+    pool: &PgPool,
+    recovery: &RecoverKeyNoticesJob,
+    clock: &dyn Clock,
+) -> underway::task::Result<()> {
+    let due = key_notices::organizations_due(pool, clock.now())
+        .await
+        .map_err(|_| {
+            underway::task::Error::Retryable(
+                "listing organizations with due contact-key notice audits failed".to_owned(),
+            )
+        })?;
+    for organization_id in due {
+        recovery
+            .enqueue(&RecoverKeyNotices { organization_id })
+            .await
+            .map_err(|_| {
+                underway::task::Error::Retryable(
+                    "enqueueing contact-key notice audit recovery failed".to_owned(),
+                )
+            })?;
+    }
+    Ok(())
 }
 
 /// Enqueues one `sweep` job per organization with due work at the clock's time. Returns how many.

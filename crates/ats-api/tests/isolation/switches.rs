@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 59] = [
+pub const SWITCH_STEPS: [(&str, &str); 60] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -77,6 +77,10 @@ pub const SWITCH_STEPS: [(&str, &str); 59] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
     (
@@ -457,7 +461,7 @@ impl SwitchApp {
             .fetch_one(&pool)
             .await
             .expect("record the single connection's backend");
-        let mut state = ats_api::app::AppState::new(pool.clone())
+        let mut state = ats_api::app::AppState::new(pool.clone(), ats_core::testing::digest_keys())
             .with_clock(app.clock.clone())
             .with_passwords(app.passwords.clone())
             .with_auth(ats_api::app::AuthConfig {
@@ -878,6 +882,14 @@ async fn switch(
             Some(json!({ "full_name": "Switched Candidate" })),
             200,
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => (
+            Auth::Staff,
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+            200,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs") => (
             Auth::Staff,
             Some(json!({ "title": "Switch job", "location_country_code": "US" })),
@@ -1202,7 +1214,34 @@ async fn switch(
     } else {
         caller.opening.clone()
     };
-    let uri = caller.uri(path);
+    let notice_candidate = if path.ends_with("/privacy-notice") {
+        let created = common::call(
+            &app.router,
+            "POST",
+            &format!("/v1/business-units/{}/candidates", caller.unit()),
+            &caller.token,
+            Some(json!({
+                "full_name": "Candidate With an Outstanding Notice",
+                "linkedin_url": format!("https://www.linkedin.com/in/notice-switch-{n}-{}", caller.index),
+            })),
+        ).await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let id = created.json()["id"]
+            .as_str()
+            .expect("a candidate ID")
+            .to_owned();
+        caller.created.insert(id.clone());
+        Some(id)
+    } else {
+        None
+    };
+    let uri = match &notice_candidate {
+        Some(id) => format!(
+            "/v1/business-units/{}/candidates/{id}/privacy-notice",
+            caller.unit()
+        ),
+        None => caller.uri(path),
+    };
     let peer = next_peer();
     let method_name = method.to_uppercase();
     let request = match auth {
@@ -1308,6 +1347,15 @@ async fn switch(
             let candidate = Caller::id(&caller.candidate, "candidate");
             assert_eq!(json["id"], candidate.as_str(), "{what}");
             assert_eq!(json["full_name"], "Switched Candidate", "{what}");
+            stored = Some(("candidates", "id", candidate));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => {
+            let candidate = Caller::id(&notice_candidate, "candidate with an outstanding notice");
+            assert_eq!(json["id"], candidate.as_str(), "{what}");
+            assert_eq!(json["privacy_notice"]["status"], "recorded", "{what}");
             stored = Some(("candidates", "id", candidate));
         }
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
@@ -1755,6 +1803,21 @@ async fn switch(
             )
             .await;
             assert_eq!(row["full_name"], "Switched Candidate", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "candidates",
+                "id",
+                &Caller::id(&notice_candidate, "candidate with an outstanding notice"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["privacy_notice_status"], "recorded", "{what}");
+            assert_eq!(row["privacy_notice_outcome"], "letter", "{what}");
         }
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
             let candidate = Caller::id(&caller.candidate, "candidate");

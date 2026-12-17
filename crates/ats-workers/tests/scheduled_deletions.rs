@@ -144,7 +144,7 @@ impl World {
                 clock: self.clock.clone(),
                 storage: Some(self.store.clone()),
                 deletions_due: self.due_clock(),
-                ..WorkerSettings::new()
+                ..WorkerSettings::new(testing::digest_keys())
             },
         )
         .await

@@ -29,7 +29,7 @@ async fn router_with_pool(app: &AuthApp, connections: u32) -> (Router, PgPool) {
         .connect_with((*app.pool.connect_options()).clone())
         .await
         .expect("connect the small pool");
-    let state = AppState::new(pool.clone())
+    let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),

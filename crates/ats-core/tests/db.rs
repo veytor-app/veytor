@@ -221,29 +221,56 @@ async fn migrating_existing_portal_credentials_revokes_them_and_accepts_new_link
     assert!(testing::snapshot(&pool, "portal_links").await.is_empty());
     assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
     assert!(
-        portal::sessions::authenticate(&pool, &session, &clock)
+        portal::sessions::authenticate(&pool, &ats_core::testing::digest_keys(), &session, &clock)
             .await
             .unwrap()
             .is_none()
     );
     assert!(matches!(
-        portal::links::redeem(&pool, &link, &clock, None).await,
+        portal::links::redeem(
+            &pool,
+            &ats_core::testing::digest_keys(),
+            &link,
+            &clock,
+            None
+        )
+        .await,
         Err(portal::links::RedeemError::InvalidToken)
     ));
 
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let fresh = portal::links::create_for_candidate(&mut tx, unit, candidate, now, "example.com")
-        .await
-        .unwrap();
+    let fresh = portal::links::create_for_candidate(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit,
+        candidate,
+        Some("corrected@example.com"),
+        now,
+        "example.com",
+    )
+    .await
+    .unwrap()
+    .expect("a candidate with an email gets a link");
     tx.commit().await.unwrap();
-    let opened = portal::links::redeem(&pool, &fresh.token, &clock, None)
-        .await
-        .unwrap();
+    let opened = portal::links::redeem(
+        &pool,
+        &ats_core::testing::digest_keys(),
+        &fresh.token,
+        &clock,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(opened.principal.candidate_id, candidate);
-    let principal = portal::sessions::authenticate(&pool, &opened.token, &clock)
-        .await
-        .unwrap()
-        .expect("the session opened after the migration authenticates");
+    let principal = portal::sessions::authenticate(
+        &pool,
+        &ats_core::testing::digest_keys(),
+        &opened.token,
+        &clock,
+    )
+    .await
+    .unwrap()
+    .expect("the session opened after the migration authenticates");
     assert_eq!(principal.candidate_id, candidate);
     pool.close().await;
 }
@@ -320,65 +347,130 @@ async fn portal_credentials_after_a_stop_then_start_upgrade() {
         session,
     } = legacy;
     assert!(matches!(
-        portal::links::redeem(&new_api, &link, &clock, None).await,
+        portal::links::redeem(
+            &new_api,
+            &ats_core::testing::digest_keys(),
+            &link,
+            &clock,
+            None
+        )
+        .await,
         Err(portal::links::RedeemError::InvalidToken)
     ));
     assert!(
-        portal::sessions::authenticate(&new_api, &session, &clock)
-            .await
-            .unwrap()
-            .is_none()
+        portal::sessions::authenticate(
+            &new_api,
+            &ats_core::testing::digest_keys(),
+            &session,
+            &clock
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
 
     let mut tx = testing::tenant_tx(&new_api, org).await;
-    let sign_in = portal::links::create_for_candidate(&mut tx, unit, candidate, now, "example.com")
-        .await
-        .unwrap();
-    let pending = portal::links::create_for_candidate(&mut tx, unit, candidate, now, "example.com")
-        .await
-        .unwrap();
+    let sign_in = portal::links::create_for_candidate(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit,
+        candidate,
+        Some("corrected@example.com"),
+        now,
+        "example.com",
+    )
+    .await
+    .unwrap()
+    .expect("a candidate with an email gets a link");
+    let pending = portal::links::create_for_candidate(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit,
+        candidate,
+        Some("corrected@example.com"),
+        now,
+        "example.com",
+    )
+    .await
+    .unwrap()
+    .expect("a candidate with an email gets a link");
     tx.commit().await.unwrap();
-    let opened = portal::links::redeem(&new_api, &sign_in.token, &clock, None)
-        .await
-        .unwrap();
+    let opened = portal::links::redeem(
+        &new_api,
+        &ats_core::testing::digest_keys(),
+        &sign_in.token,
+        &clock,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(opened.principal.candidate_id, candidate);
     assert!(
-        portal::sessions::authenticate(&new_api, &opened.token, &clock)
-            .await
-            .unwrap()
-            .is_some()
+        portal::sessions::authenticate(
+            &new_api,
+            &ats_core::testing::digest_keys(),
+            &opened.token,
+            &clock
+        )
+        .await
+        .unwrap()
+        .is_some()
     );
 
     let corrected_email = "current@example.com";
-    let corrected = validate(CandidateDraft {
-        full_name: "Ana Example".to_owned(),
-        email: corrected_email.to_owned(),
-        phone: None,
-        country_code: None,
-        locale: None,
-    })
+    let corrected = validate(
+        CandidateDraft {
+            full_name: "Ana Example".to_owned(),
+            email: Some(corrected_email.to_owned()),
+            phone: None,
+            phone_country_code: None,
+            tax_id: None,
+            linkedin_url: None,
+            country_code: None,
+            locale: None,
+        },
+        &ats_core::candidates::ValidationContext {
+            organization: org,
+            unit_country: ats_core::country_packs::CountryCode::parse("US").unwrap(),
+            keys: &ats_core::testing::digest_keys(),
+        },
+    )
     .unwrap();
     let mut tx = testing::tenant_tx(&new_api, org).await;
     let updated = repo::candidates::update(&mut tx, unit, candidate, &corrected, now, now)
         .await
         .unwrap()
-        .expect("the email correction succeeds");
+        .expect("the email correction succeeds")
+        .0;
     assert_eq!(updated.email.as_deref(), Some(corrected_email));
     tx.commit().await.unwrap();
 
     assert!(matches!(
-        portal::links::redeem(&new_api, &pending.token, &clock, None).await,
+        portal::links::redeem(
+            &new_api,
+            &ats_core::testing::digest_keys(),
+            &pending.token,
+            &clock,
+            None
+        )
+        .await,
         Err(portal::links::RedeemError::InvalidToken)
     ));
     assert!(
-        portal::sessions::authenticate(&new_api, &opened.token, &clock)
-            .await
-            .unwrap()
-            .is_none()
+        portal::sessions::authenticate(
+            &new_api,
+            &ats_core::testing::digest_keys(),
+            &opened.token,
+            &clock
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
 
     let LinkRequest::Prepared(links) = portal::links::request(
         &new_api,
+        &ats_core::testing::digest_keys(),
         "portal-migration",
         corrected_email,
         now,
@@ -391,13 +483,24 @@ async fn portal_credentials_after_a_stop_then_start_upgrade() {
     let [fresh] = links.as_slice() else {
         panic!("the corrected address has one matching candidate");
     };
-    let opened = portal::links::redeem(&new_api, &fresh.token, &clock, None)
-        .await
-        .unwrap();
-    let principal = portal::sessions::authenticate(&new_api, &opened.token, &clock)
-        .await
-        .unwrap()
-        .expect("sign-in works after the email correction");
+    let opened = portal::links::redeem(
+        &new_api,
+        &ats_core::testing::digest_keys(),
+        &fresh.token,
+        &clock,
+        None,
+    )
+    .await
+    .unwrap();
+    let principal = portal::sessions::authenticate(
+        &new_api,
+        &ats_core::testing::digest_keys(),
+        &opened.token,
+        &clock,
+    )
+    .await
+    .unwrap()
+    .expect("sign-in works after the email correction");
     assert_eq!(principal.candidate_id, candidate);
     new_api.close().await;
 }
@@ -467,21 +570,41 @@ async fn guarded_portal_operations_use_read_committed_with_a_repeatable_read_rol
     )
     .await;
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let link = portal::links::create_for_candidate(&mut tx, unit, candidate, now, "example.com")
-        .await
-        .unwrap();
+    let link = portal::links::create_for_candidate(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit,
+        candidate,
+        Some("ana@example.com"),
+        now,
+        "example.com",
+    )
+    .await
+    .unwrap()
+    .expect("a candidate with an email gets a link");
     tx.commit().await.unwrap();
 
     let clock = ManualClock::new(now);
-    let opened = portal::links::redeem(&pool, &link.token, &clock, None)
-        .await
-        .expect("link redemption runs at read committed");
+    let opened = portal::links::redeem(
+        &pool,
+        &ats_core::testing::digest_keys(),
+        &link.token,
+        &clock,
+        None,
+    )
+    .await
+    .expect("link redemption runs at read committed");
     // Move the clock past the extension interval to exercise the session update.
     clock.advance(portal::EXTEND_INTERVAL + Duration::from_secs(1));
-    let principal = portal::sessions::authenticate(&pool, &opened.token, &clock)
-        .await
-        .expect("session authentication runs at read committed")
-        .expect("the session is current");
+    let principal = portal::sessions::authenticate(
+        &pool,
+        &ats_core::testing::digest_keys(),
+        &opened.token,
+        &clock,
+    )
+    .await
+    .expect("session authentication runs at read committed")
+    .expect("the session is current");
     let mut tx = principal
         .begin(&pool, portal::PortalAccess::Write, &clock)
         .await

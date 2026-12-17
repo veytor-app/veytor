@@ -34,6 +34,8 @@ async fn trail(app: &AuthApp, token: &str, query: &str) -> common::TestResponse 
 async fn act(app: &AuthApp, sender: &RecordingEmailSender, acme: &Org) -> String {
     let tick = || app.clock.advance(Duration::from_secs(1));
     let email = format!("trail-{}@example.com", uuid::Uuid::new_v4().simple());
+    // One phone per candidate: a phone is unique in its business unit.
+    let phone = format!("+55119{:08}", uuid::Uuid::new_v4().as_u128() % 100_000_000);
     let created = create_candidate(
         app,
         &acme.owner_token,
@@ -49,10 +51,11 @@ async fn act(app: &AuthApp, sender: &RecordingEmailSender, acme: &Org) -> String
         "PATCH",
         &format!("/v1/business-units/{}/candidates/{id}", acme.unit),
         &acme.owner_token,
-        Some(json!({ "full_name": "Ana Souza Lima", "phone": "+5511912345678" })),
+        Some(json!({ "full_name": "Ana Souza Lima", "phone": phone })),
     )
     .await;
     assert_eq!(updated.status, 200, "{}", updated.text);
+    app.background.idle().await;
     tick();
     let link = request_link(app, &acme.slug, &email, "198.51.100.7").await;
     assert_eq!(link.status, 202);
@@ -99,18 +102,36 @@ async fn every_action_of_the_slice_writes_one_row_listed_newest_first() {
     // Newest first. Creating a candidate and emailing its privacy notice happen at the same
     // time, so the order of those two follows their IDs.
     assert_eq!(
-        actions[..5],
+        actions[..4],
         [
             "consent.withdrawn",
             "consent.granted",
             "portal.signed_in",
             "portal.link_sent",
-            "candidate.updated",
         ]
     );
-    let mut oldest = actions[5..].to_vec();
+    // The update changed fields, added a phone, and emailed the holder at the same clock instant.
+    let mut update_rows = actions[4..7].to_vec();
+    update_rows.sort_unstable();
+    assert_eq!(
+        update_rows,
+        [
+            "candidate.contact_key_changed",
+            "candidate.updated",
+            "key_notice.sent"
+        ]
+    );
+    let mut oldest = actions[7..].to_vec();
     oldest.sort_unstable();
-    assert_eq!(oldest, ["candidate.created", "portal.link_sent"]);
+    assert_eq!(
+        oldest,
+        [
+            "candidate.contact_key_changed",
+            "candidate.created",
+            "portal.link_sent",
+            "privacy_notice.sent"
+        ]
+    );
     let times: Vec<&str> = items
         .iter()
         .map(|item| item["occurred_at"].as_str().unwrap())
@@ -141,6 +162,10 @@ async fn every_action_of_the_slice_writes_one_row_listed_newest_first() {
         json!({ "fields": ["full_name", "phone"] })
     );
     assert_eq!(by_action("candidate.created")["details"], json!({}));
+    assert_eq!(
+        by_action("key_notice.sent")["details"],
+        json!({ "key": "phone", "channel": "email" })
+    );
     let reasons: BTreeSet<&str> = items
         .iter()
         .filter(|item| item["action"] == "portal.link_sent")
@@ -183,7 +208,9 @@ async fn the_trail_filters_and_pages() {
             .collect()
     };
     let all = ids(&trail(&app, &acme.owner_token, "").await);
-    assert_eq!(all.len(), 14);
+    // Per candidate: created, two contact key changes (email, phone), updated, two links, the
+    // privacy notice sent, the key change notice sent, signed in, granted, withdrawn.
+    assert_eq!(all.len(), 22);
 
     let about_first = trail(
         &app,
@@ -191,7 +218,7 @@ async fn the_trail_filters_and_pages() {
         &format!("?subject_kind=candidate&subject_id={first}"),
     )
     .await;
-    assert_eq!(ids(&about_first).len(), 7);
+    assert_eq!(ids(&about_first).len(), 11);
     assert!(
         about_first.json()["items"]
             .as_array()
