@@ -160,6 +160,7 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await canceled;
         await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
         await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-panel")).toBeVisible();
         await expect(page.getByTestId("job-architect-proposal")).toHaveCount(0);
       });
 
@@ -256,6 +257,8 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await page.getByTestId("field-job-title").fill("Edited while closed");
         await page.getByTestId("field-job-criterion-0-must-have").click();
         await page.getByTestId("field-job-criterion-0-description").fill("Edited requirement");
+        await page.getByTestId("field-job-knockout-0-answer").click();
+        await page.getByTestId("job-knockout-0-answer-option-yes").click();
         await page.getByTestId("job-architect-open").click();
         await expect(page.getByTestId("job-architect-part-title-current")).toContainText("Edited while closed");
         const current = page.getByTestId("job-architect-part-criteria-current");
@@ -268,14 +271,55 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(scorecard.getByTestId("job-architect-item-link").first()).toHaveText(
           app.t("jobs.architect.link", { name: fixture.criteria[0]?.name ?? "" }),
         );
+        const knockout = page.getByTestId("job-architect-part-knockout");
+        const currentQuestion = knockout
+          .getByTestId("job-architect-part-knockout-current")
+          .getByRole("listitem")
+          .first();
+        const proposedQuestion = knockout
+          .getByTestId("job-architect-part-knockout-proposed")
+          .getByRole("listitem")
+          .first();
+        await expect(currentQuestion).toContainText(fixture.knockout[0] ?? "");
+        await expect(proposedQuestion).toContainText(fixture.knockout[0] ?? "");
+        await expect(currentQuestion.getByText(app.t("jobs.disqualifyingAnswers.yes"), { exact: true })).toBeVisible();
+        await expect(proposedQuestion.getByText(app.t("jobs.disqualifyingAnswers.no"), { exact: true })).toBeVisible();
         const viewport = page.viewportSize();
         if (!viewport) throw new Error("The comparison screenshots require a configured viewport.");
         for (const width of [1440, 1024, 768, 390]) {
           await page.setViewportSize({ ...viewport, width });
           await criteria.scrollIntoViewIfNeeded();
           await page.screenshot({ path: testInfo.outputPath(`job-architect-proposal-${width}.png`) });
+          await knockout.evaluate((element) => element.scrollIntoView({ block: "center" }));
+          await page.screenshot({ path: testInfo.outputPath(`job-architect-knockout-${width}.png`) });
         }
         await page.setViewportSize(viewport);
+      });
+
+      await test.step("an unsaved workplace change marks the report stale and disables Apply", async () => {
+        await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+        await page.getByTestId("field-job-workplace-type").click();
+        await page.getByTestId("job-workplace-type-option-remote").click();
+        await page.getByTestId("job-architect-open").click();
+        await expect(page.getByTestId("job-architect-unsaved-warning")).toHaveText(
+          app.t("jobs.architect.unsavedContext"),
+        );
+        const stale = page.getByTestId("job-architect-stale");
+        await expect(stale).toBeVisible();
+        await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
+        await stale.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        await page.screenshot({
+          path: testInfo.outputPath("job-architect-workplace-stale.png"),
+          animations: "disabled",
+        });
+        await page.getByTestId("job-architect-cancel").click();
+        await expect(page.getByTestId("job-architect-panel")).toHaveCount(0);
+        await page.getByTestId("field-job-workplace-type").click();
+        await page.getByTestId("job-workplace-type-option-onsite").click();
+        await page.getByTestId("job-architect-open").click();
+        await expect(stale).toHaveCount(0);
+        await expect(page.getByTestId("job-architect-apply")).toBeEnabled();
       });
 
       await test.step("a change to pay marks the report stale and disables Apply", async () => {

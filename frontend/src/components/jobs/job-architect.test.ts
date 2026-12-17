@@ -87,9 +87,36 @@ describe("attribute links when only one of criteria and scorecard is applied", (
 });
 
 describe("contextKey", () => {
-  const base = { language: "en-US", location_country_code: "US", salary_min: "1" } as unknown as JobFormValues;
-  it("changes with any field the API reads from the saved job", () => {
-    expect(contextKey(base)).not.toBe(contextKey({ ...base, salary_min: "2" }));
+  const base = {
+    language: "en-US",
+    workplace_type: "onsite",
+    contract_type: "full_time",
+    location_country_code: "US",
+    location_subdivision_code: "US-CO",
+    location_city: "Denver",
+    salary_min: "80000",
+    salary_max: "100000",
+    currency: "USD",
+    salary_period: "year",
+  } satisfies Partial<JobFormValues>;
+  const changes = {
+    language: "pt-BR",
+    workplace_type: "remote",
+    contract_type: "part_time",
+    location_country_code: "BR",
+    location_subdivision_code: "US-NY",
+    location_city: "Boulder",
+    salary_min: "85000",
+    salary_max: "110000",
+    currency: "BRL",
+    salary_period: "month",
+  } satisfies Pick<JobFormValues, keyof typeof base>;
+
+  it.each(Object.entries(changes))("changes when %s changes", (field, value) => {
+    expect(contextKey({ ...base, [field]: value })).not.toBe(contextKey(base));
+  });
+
+  it("matches when the context is unchanged", () => {
     expect(contextKey(base)).toBe(contextKey({ ...base }));
   });
 });

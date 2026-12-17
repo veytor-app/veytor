@@ -600,8 +600,8 @@
       "link": "Avalia: {{name}}",
       "noLink": "Não avalia nenhum critério",
       "clearedLinks": "Esta aplicação remove o vínculo com o critério de: {{names}}.",
-      "unsavedContext": "Idioma, país, local ou remuneração têm alterações não salvas. A proposta é gerada com base na vaga salva: salve primeiro e depois gere.",
-      "stale": "Idioma, país, local ou remuneração diferem da vaga com a qual esta proposta foi gerada e verificada. Salve a vaga, se preciso, e gere novamente antes de aplicar."
+      "unsavedContext": "Alguns dados da vaga têm alterações não salvas. A proposta usa os dados da vaga salva. Salve as alterações antes de gerar.",
+      "stale": "Alguns dados da vaga diferem dos usados para gerar e verificar esta proposta. Salve a vaga, se necessário, e gere novamente antes de aplicar."
     }
   },
   "candidates": {
