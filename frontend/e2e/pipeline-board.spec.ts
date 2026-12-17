@@ -127,7 +127,10 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     if (!first || !next) throw new Error("Intake did not create both applications.");
     await drag(page, page.getByTestId(`drag-${first.id}`), screening);
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
-    await page.getByTestId(`drag-${next.id}`).focus();
+    const keyboardHandle = page.getByTestId(`drag-${next.id}`);
+    await expect(keyboardHandle).toBeEnabled();
+    await keyboardHandle.focus();
+    await expect(keyboardHandle).toBeFocused();
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Space");
@@ -147,13 +150,14 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await page.getByTestId("pipeline-stage-name").fill("Technical test");
     await choose(page, "pipeline-stage-after", `pipeline-stage-after-${job.stage("screening")}`);
     await page.getByTestId("pipeline-stage-save").click();
-    const stages = page.getByTestId(/^pipeline-stage-[0-9a-f-]+$/);
+    const stages = page.getByRole("listitem").filter({ has: page.getByTestId(/^pipeline-stage-rename-/) });
     const added = stages.filter({ hasText: "Technical test" });
     await expect(added).toBeVisible();
     await added.getByTestId(/^pipeline-stage-rename-/).click();
     await page.getByTestId("pipeline-stage-name").fill("Technical exercise");
     await page.getByTestId("pipeline-stage-save").click();
-    await expect(stages.nth(2)).toContainText("Technical exercise");
+    await expect(stages.nth(1).getByRole("heading")).toHaveText(app.t("pipeline.stages.screening"));
+    await expect(stages.nth(2).getByRole("heading")).toHaveText("Technical exercise");
     await page.getByTestId("pipeline-settings-back").click();
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
     await page.screenshot({ path: info.outputPath("pipeline-board.png") });
