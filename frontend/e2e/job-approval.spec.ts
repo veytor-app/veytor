@@ -179,7 +179,11 @@ test("a compliant Colorado job goes live only after approval and disappears when
               type: "urn:talvoro:problem:job-not-ready",
               title: "Job not ready",
               status: 422,
-              errors: [missingRule, refreshedRule],
+              errors: [missingRule, refreshedRule].map(({ pointer, code }) => ({
+                pointer,
+                code,
+                message: "The text breaks a legal guardrail rule.",
+              })),
             },
           }),
         { times: 1 },

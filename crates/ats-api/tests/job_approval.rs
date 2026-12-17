@@ -777,6 +777,7 @@ async fn withdrawal_can_target_an_approval_and_preserves_empty_requests() {
         json!({}),
         json!({ "approval_id": null }),
         json!({ "approval_id": "not-a-uuid" }),
+        json!([current_approval]),
     ] {
         let response = org.op(&org.owner, &job, "withdraw", Some(invalid)).await;
         assert_problem(&response, 422, "validation-failed");

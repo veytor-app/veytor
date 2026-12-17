@@ -276,7 +276,7 @@ S3 adds `jobs.approve` to the role matrix in `ats-core`, the multi-tenant spec's
 | Operation | Permission | Request | From → to | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST …/jobs/{job_id}/submit` | `jobs.manage` | — | `draft` → `pending_approval` | `422 job-not-ready`, `409 job-state-conflict` |
-| `POST …/jobs/{job_id}/withdraw` | `jobs.manage` | Optional `{ approval_id }` | `pending_approval` → `draft` | `409 job-state-conflict` if the job is no longer pending or the ID does not match, `422 validation-failed` for an invalid request body |
+| `POST …/jobs/{job_id}/withdraw` | `jobs.manage` | Optional `{ approval_id }` | `pending_approval` → `draft` | `409 job-state-conflict` if the job is no longer pending or the ID does not match, `422 validation-failed` if the supplied JSON has no valid approval ID |
 | `POST …/jobs/{job_id}/approve` | `jobs.approve` | `{ approval_id, comment? }` | `pending_approval` → `open` | `403 self-approval-not-allowed`, `409` (not pending, or `approval_id` is not the pending one), `422 job-not-ready` |
 | `POST …/jobs/{job_id}/reject` | `jobs.approve` | `{ approval_id, comment }` | `pending_approval` → `draft` | `409`, `422` (comment missing) |
 | `POST …/jobs/{job_id}/unpublish` | `jobs.manage` | — | `open` → `draft` | `409` |

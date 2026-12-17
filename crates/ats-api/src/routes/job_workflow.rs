@@ -41,11 +41,34 @@ use crate::routes::jobs::{
 
 /// Withdraw the submission the caller saw.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct WithdrawRequest {
     /// The pending approval, as `pending_approval.id` of the job names it.
     #[schema(value_type = String, format = "uuid")]
     pub approval_id: Uuid,
+}
+
+impl<'de> Deserialize<'de> for WithdrawRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = WithdrawRequest;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object with an approval ID")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                WithdrawRequest::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(Object)
+    }
 }
 
 /// The decision on a pending submission.
