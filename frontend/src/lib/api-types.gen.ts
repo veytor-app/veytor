@@ -980,6 +980,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/compliance-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export a compliance pack.
+         * @description Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin
+         *     users can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,
+         *     `notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.
+         *
+         *     - `dpo`: the privacy request register with deadline adherence, the consent ledger totals per
+         *       purpose and notice version, the erasures and retention anonymizations, and the retention
+         *       setting of every unit.
+         *     - `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its
+         *       head, the inventory of features, providers, and models, the share of AI evaluations with a
+         *       human review request and their outcomes, and the AI notice versions shown. It runs a chain
+         *       verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5
+         *       runs per organization per hour. The `input_digest` of an entry is comparison only.
+         *
+         *     The response has a fixed download deadline. A download interrupted by the deadline is
+         *     incomplete. Retry the request to obtain a complete document.
+         *
+         *     Enterprise only: the Community build answers `403` with the `enterprise-feature` type.
+         */
+        post: operations["createComplianceExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/countries": {
         parameters: {
             query?: never;
@@ -1740,6 +1776,10 @@ export interface components {
             /** @description `true` when every entry and the head check out. */
             verified: boolean;
         };
+        AiAuditLog: {
+            entries: components["schemas"]["ComplianceAiAuditEntry"][];
+            entries_total: number;
+        };
         /**
          * @description One entry of the AI audit log. It holds no personal data: the evaluation itself is kept apart
          *     and erased with the candidate.
@@ -2133,6 +2173,11 @@ export interface components {
          * @enum {string}
          */
         CandidateLocale: "en-US" | "pt-BR";
+        ChainHead: {
+            /** Format: int64 */
+            chain_seq: number;
+            row_hash: string;
+        };
         /** @description The chain head: the organization's last entry. */
         ChainHeadBody: {
             /**
@@ -2143,6 +2188,17 @@ export interface components {
             /** @description 64 lowercase hex digits; 32 zero bytes before the first entry. */
             row_hash: string;
         };
+        ChainVerification: {
+            broken_reason: string | null;
+            /** Format: int64 */
+            entries: number;
+            /** Format: int64 */
+            erased_entries: number;
+            /** Format: uuid */
+            first_broken_entry_id: string | null;
+            head: components["schemas"]["ChainHead"];
+            verified: boolean;
+        };
         /** @description One readiness check result. It never carries the failure's cause. */
         Check: {
             /** @description The dependency checked: `database`, `migrations`, or `storage` (when configured). */
@@ -2151,6 +2207,38 @@ export interface components {
         };
         /** @enum {string} */
         CheckStatus: "pass" | "fail";
+        ComplianceAiAuditEntry: {
+            /** Format: uuid */
+            business_unit_id: string;
+            /** Format: uuid */
+            candidate_id: string;
+            /** Format: int64 */
+            chain_seq: number;
+            /** Format: int32 */
+            chain_version: number;
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** @description A keyed digest for comparison only. The verifier cannot recompute it from stored data. */
+            input_digest_comparison_only: string;
+            llm_purpose: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            payload_digest: string;
+            payload_erased: boolean;
+            prev_hash: string;
+            prompt_version: string;
+            provider: string;
+            purpose: string | null;
+            request_id: string | null;
+            row_hash: string;
+            /** Format: uuid */
+            usage_record_id: string;
+            weights: components["schemas"]["CriterionWeight"][];
+        };
         /**
          * @description The legal guardrail's findings on the job's current content, computed on every read with the
          *     rules of the running build.
@@ -2166,6 +2254,28 @@ export interface components {
             /** @description The guardrail rule set the findings come from, such as `jr1-0123456789abcdef`. */
             rules_version: string;
         };
+        /** @description What to export. */
+        ComplianceExportBody: {
+            /**
+             * Format: uuid
+             * @description Only this business unit. Absent: the whole organization.
+             */
+            business_unit_id?: string | null;
+            /**
+             * Format: date-time
+             * @description The start of the period, inclusive (RFC 3339).
+             */
+            from: string;
+            /** @description `dpo` or `eu_ai_act`. Any other value, `fcra` included, is `422`. */
+            pack: string;
+            /**
+             * Format: date-time
+             * @description The end of the period, exclusive (RFC 3339). Must be after `from`.
+             */
+            to: string;
+        };
+        /** @description A complete compliance pack. The `pack` field identifies the document shape. */
+        ComplianceExportDocument: components["schemas"]["DpoDocument"] | components["schemas"]["EuAiActDocument"];
         /**
          * @description What the candidate did, as the ledger recorded it.
          * @enum {string}
@@ -2235,6 +2345,18 @@ export interface components {
             ai_scoring: components["schemas"]["ConsentStateBody"];
             interview_recording: components["schemas"]["ConsentStateBody"];
             talent_pool: components["schemas"]["ConsentStateBody"];
+        };
+        ConsentTotals: {
+            /** Format: int64 */
+            expired: number;
+            /** Format: int64 */
+            granted: number;
+            notice_pack_id: string;
+            /** Format: int32 */
+            notice_version: number;
+            purpose: string;
+            /** Format: int64 */
+            withdrawn: number;
         };
         /** @description A contract type of a country pack. */
         ContractTypeInfo: {
@@ -2481,6 +2603,24 @@ export interface components {
              */
             weight: number;
         };
+        CriterionWeight: {
+            name: string;
+            /** Format: int32 */
+            weight: number;
+        };
+        DeadlineAdherence: {
+            kind: string;
+            /** Format: int64 */
+            resolved_late: number;
+            /** Format: int64 */
+            resolved_on_time: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unresolved_overdue: number;
+            /** Format: int64 */
+            unresolved_within_deadline: number;
+        };
         /**
          * @description The answer to a knockout question that does not meet the requirement.
          * @enum {string}
@@ -2491,6 +2631,15 @@ export interface components {
          * @enum {string}
          */
         DistanceUnitName: "km" | "mi";
+        DpoDocument: components["schemas"]["ExportMetadata"] & {
+            consent_ledger: components["schemas"]["ConsentTotals"][];
+            erasures: components["schemas"]["ErasureReport"];
+            pack: components["schemas"]["DpoPack"];
+            privacy_requests: components["schemas"]["PrivacyRequestReport"];
+            retention_settings: components["schemas"]["RetentionSetting"][];
+        };
+        /** @enum {string} */
+        DpoPack: "dpo";
         /**
          * @description The build's edition.
          * @enum {string}
@@ -2515,6 +2664,30 @@ export interface components {
             request_id: string;
             status: components["schemas"]["ErasureStatusBody"];
         };
+        ErasureCount: {
+            action: string;
+            /** Format: int64 */
+            total: number;
+        };
+        ErasureEvent: {
+            action: string;
+            /** Format: uuid */
+            audit_entry_id: string;
+            /** Format: uuid */
+            business_unit_id: string | null;
+            /** Format: uuid */
+            candidate_id: string | null;
+            /** Format: int64 */
+            objects: number;
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: uuid */
+            request_id: string | null;
+        };
+        ErasureReport: {
+            counts: components["schemas"]["ErasureCount"][];
+            events: components["schemas"]["ErasureEvent"][];
+        };
         /** @description The confirmation every erasure needs: erasure cannot be undone. */
         ErasureRequest: {
             /** @description Must be `true`. */
@@ -2525,6 +2698,16 @@ export interface components {
          * @enum {string}
          */
         ErasureStatusBody: "completed" | "scheduled";
+        EuAiActDocument: components["schemas"]["ExportMetadata"] & {
+            ai_audit_log: components["schemas"]["AiAuditLog"];
+            ai_notice_versions: components["schemas"]["ConsentTotals"][];
+            chain_verification: components["schemas"]["ChainVerification"];
+            human_review: components["schemas"]["HumanReviewReport"];
+            inventory: components["schemas"]["InventoryItem"][];
+            pack: components["schemas"]["EuAiActPack"];
+        };
+        /** @enum {string} */
+        EuAiActPack: "eu_ai_act";
         ExportApplication: {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
@@ -2584,12 +2767,28 @@ export interface components {
             /** @description Signed URL valid for one hour. */
             url: string;
         };
+        ExportMetadata: {
+            /** Format: int32 */
+            format_version: number;
+            /** Format: date-time */
+            generated_at: string;
+            notes: string[];
+            period: components["schemas"]["ExportPeriod"];
+        };
         ExportNoticeIdentity: {
             locale: string;
             pack: string;
             sha256: string;
             /** Format: int32 */
             version: number;
+        };
+        ExportPeriod: {
+            /** Format: uuid */
+            business_unit_id: string | null;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
         };
         ExportRequest: {
             /** Format: uuid */
@@ -2686,6 +2885,28 @@ export interface components {
              * @description Every opening, whatever its status.
              */
             total: number;
+        };
+        HumanReviewReport: {
+            /** Format: int64 */
+            evaluations: number;
+            outcomes: components["schemas"]["ReviewOutcome"][];
+            /** Format: int32 */
+            share_basis_points: number;
+            /** Format: int64 */
+            with_review_request: number;
+        };
+        InventoryItem: {
+            /** Format: int64 */
+            evaluations: number;
+            feature: string;
+            /** Format: date-time */
+            first_used: string;
+            /** Format: date-time */
+            last_used: string;
+            llm_purpose: string;
+            model: string;
+            prompt_version: string;
+            provider: string;
         };
         /** @description An invitation to join the caller's organization. Never the token. */
         InvitationBody: {
@@ -3352,6 +3573,31 @@ export interface components {
          * @enum {string}
          */
         PrincipalKind: "user" | "api_key";
+        PrivacyRequest: {
+            /** Format: uuid */
+            ai_audit_entry_id: string | null;
+            /** Format: uuid */
+            business_unit_id: string;
+            /** Format: uuid */
+            candidate_id: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            deadline_status: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            requested_by: string;
+            resolution: string | null;
+            status: string;
+        };
+        PrivacyRequestReport: {
+            deadline_adherence: components["schemas"]["DeadlineAdherence"][];
+            register: components["schemas"]["PrivacyRequest"][];
+        };
         /**
          * @description An RFC 7807 Problem Details body: the body of every error response
          *     (`application/problem+json`).
@@ -3577,8 +3823,32 @@ export interface components {
              */
             min_days: number;
         };
+        RetentionSetting: {
+            archived: boolean;
+            /** Format: uuid */
+            business_unit_id: string;
+            country_code: string;
+            /** Format: int32 */
+            effective_days: number;
+            /** Format: int32 */
+            legal_hold_days: number;
+            /** Format: int32 */
+            own_days: number | null;
+            /** Format: int32 */
+            pack_default_days: number;
+            /** Format: int32 */
+            pack_max_days: number;
+            /** Format: int32 */
+            pack_min_days: number;
+        };
         /** @enum {string} */
         ReviewKind: "human_review" | "dispute";
+        ReviewOutcome: {
+            resolution: string | null;
+            status: string;
+            /** Format: int64 */
+            total: number;
+        };
         /** @enum {string} */
         ReviewResolution: "confirmed" | "changed" | "not_applicable";
         /** @description Response deadlines per right, in calendar days. */
@@ -7879,6 +8149,95 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createComplianceExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceExportBody"];
+            };
+        };
+        responses: {
+            /** @description The pack as a JSON document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceExportDocument"];
+                };
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: `business_unit_id` is not a unit of the organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not a valid RFC 3339 period. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

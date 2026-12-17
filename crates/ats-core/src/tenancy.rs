@@ -75,6 +75,18 @@ impl TenantTx {
         Self::bind_scope(pool.begin().await?, scope).await
     }
 
+    /// Begins a tenant transaction whose reads share a single PostgreSQL snapshot.
+    pub async fn begin_repeatable_read(
+        pool: &PgPool,
+        scope: &TenantScope,
+    ) -> Result<Self, DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        Self::bind_scope(tx, scope).await
+    }
+
     /// Begins a write transaction whose queries see changes committed while it waited for a lock.
     pub async fn begin_read_committed(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
         Self::bind_scope(begin_read_committed(pool).await?, scope).await

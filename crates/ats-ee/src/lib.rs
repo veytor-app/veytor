@@ -3,18 +3,20 @@
 //! The `veytor-ee` binary composes these modules with the Community crates. No Community crate
 //! depends on this one (ADR 0003 §5).
 
+pub mod compliance;
 pub mod pii;
 
 use std::sync::Arc;
 
 use ats_core::extensions::{Edition, Extensions};
 
-/// The Enterprise [`Extensions`]: the external-client PII masker (spec §9.1). SSO joins it in
-/// its slice.
+/// The Enterprise [`Extensions`]: the external-client PII masker (spec §9.1) and the compliance
+/// export packs (spec §7.9). SSO joins it in its slice.
 pub fn extensions() -> Extensions {
     Extensions {
         edition: Edition::Enterprise,
         pii_masker: Arc::new(pii::ExternalClientMasker),
+        compliance_exporter: Arc::new(compliance::EnterpriseExporter::from_env()),
     }
 }
 

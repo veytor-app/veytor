@@ -26,8 +26,9 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    countries, erasure, files, invitations, job_workflow, jobs, llm_credentials, organization,
-    password_reset, portal, privacy_requests, public_jobs, roles, users,
+    compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
+    llm_credentials, organization, password_reset, portal, privacy_requests, public_jobs, roles,
+    users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -143,6 +144,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(audit_logs::list_audit_logs))
         .routes(routes!(ai_audit_logs::list_ai_audit_logs))
         .routes(routes!(ai_audit_logs::verify_ai_audit_logs))
+        .routes(routes!(compliance_exports::create_compliance_export))
         .routes(routes!(privacy_requests::create_portal_request))
         .routes(routes!(privacy_requests::get_portal_request))
         .routes(routes!(privacy_requests::list_unit_requests))

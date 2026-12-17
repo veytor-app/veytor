@@ -174,7 +174,11 @@ pub const SWITCH_STEPS: [(&str, &str); 53] = [
 
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
-pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[];
+pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[(
+    "post",
+    "/v1/compliance-exports",
+    "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
+)];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
 const PASSWORDS: [&str; 3] = [

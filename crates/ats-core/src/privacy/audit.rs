@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::country_packs::Purpose;
+use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
     JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
@@ -30,6 +31,7 @@ pub enum AuditAction {
     PortalLinkSent,
     PortalSignedIn,
     ExportGenerated,
+    ComplianceExportGenerated,
     PrivacyRequestCreated,
     PrivacyRequestResolved,
     ErasureScheduled,
@@ -66,7 +68,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::ConsentGranted,
@@ -75,6 +77,7 @@ impl AuditAction {
         Self::PortalLinkSent,
         Self::PortalSignedIn,
         Self::ExportGenerated,
+        Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
         Self::PrivacyRequestResolved,
         Self::ErasureScheduled,
@@ -109,6 +112,7 @@ impl AuditAction {
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportGenerated => "export.generated",
+            Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
             Self::PrivacyRequestResolved => "privacy_request.resolved",
             Self::ErasureScheduled => "erasure.scheduled",
@@ -401,6 +405,12 @@ pub enum AuditEvent {
     ExportGenerated {
         request_id: Uuid,
     },
+    /// A generated compliance pack, identified by its kind and requested time window.
+    ComplianceExportGenerated {
+        pack: Pack,
+        from: Timestamp,
+        to: Timestamp,
+    },
     PrivacyRequestCreated {
         request_id: Uuid,
     },
@@ -458,6 +468,7 @@ impl AuditEvent {
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
+            Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
             Self::PrivacyRequestCreated { .. } => AuditAction::PrivacyRequestCreated,
             Self::PrivacyRequestResolved { .. } => AuditAction::PrivacyRequestResolved,
             Self::ErasureScheduled { .. } => AuditAction::ErasureScheduled,
@@ -587,6 +598,11 @@ impl AuditEvent {
                 "first_broken_entry_id": first_broken_entry_id,
             }),
             Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ComplianceExportGenerated { pack, from, to } => json!({
+                "pack": pack.as_str(),
+                "from": from.to_string(),
+                "to": to.to_string(),
+            }),
             Self::PrivacyRequestCreated { request_id } => json!({ "request_id": request_id }),
             Self::PrivacyRequestResolved { request_id } => json!({ "request_id": request_id }),
             Self::ConsentExpired {
@@ -763,6 +779,7 @@ mod tests {
         fn details_hold_ids_and_closed_values_only(
             version in 1u32..1000,
             purpose in prop::sample::select(Purpose::ALL.to_vec()),
+            pack in prop::sample::select(Pack::ALL.to_vec()),
         ) {
             let events = [
                 AuditEvent::CandidateCreated,
@@ -779,12 +796,18 @@ mod tests {
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ComplianceExportGenerated {
+                    pack,
+                    from: Timestamp::UNIX_EPOCH,
+                    to: Timestamp::from_second(i64::from(version)).unwrap(),
+                },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
+                    || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
                     || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice"].contains(&text)
             };
