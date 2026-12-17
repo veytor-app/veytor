@@ -252,6 +252,56 @@ describe("api keys queries and writes", () => {
     ).not.toContain("tlv_");
   });
 
+  const createBody: CreateApiKey = { name: "CI", grant: { role: "admin" }, expires_at: null };
+
+  async function createAgainst(response: () => Response) {
+    const client = createApiClient({ origin: "http://localhost", fetch: () => Promise.resolve(response()) });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(API_KEYS_QUERY_KEY, []);
+    let handed = false;
+    const failure = await createApiKey(
+      queryClient,
+      createBody,
+      () => {
+        handed = true;
+      },
+      client,
+    ).catch((error: unknown) => error);
+    return { failure, handed, queryClient };
+  }
+
+  it("reports an unknown outcome when a 2xx answer has an empty body", async () => {
+    const { failure, handed, queryClient } = await createAgainst(() => new Response("", { status: 201 }));
+    expect(isCreateOutcomeUnknown(failure)).toBe(true);
+    expect(handed).toBe(false);
+    expect(queryClient.getQueryState(API_KEYS_QUERY_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("reports an unknown outcome when a 2xx answer is not valid JSON", async () => {
+    const { failure, handed, queryClient } = await createAgainst(
+      () => new Response("{not json", { status: 201, headers: { "content-type": "application/json" } }),
+    );
+    expect(isCreateOutcomeUnknown(failure)).toBe(true);
+    expect(handed).toBe(false);
+    expect(queryClient.getQueryState(API_KEYS_QUERY_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("reports an unknown outcome for a 5xx without Retry-After, and keeps a 503 with it as a rejection", async () => {
+    const problem = { "content-type": "application/problem+json" };
+    for (const status of [500, 502, 503, 504]) {
+      const { failure, queryClient } = await createAgainst(() => new Response("{}", { status, headers: problem }));
+      expect(isCreateOutcomeUnknown(failure)).toBe(true);
+      expect(queryClient.getQueryState(API_KEYS_QUERY_KEY)?.isInvalidated).toBe(true);
+    }
+    const locked = await createAgainst(
+      () => new Response("{}", { status: 503, headers: { ...problem, "retry-after": "7" } }),
+    );
+    expect(isCreateOutcomeUnknown(locked.failure)).toBe(false);
+    expect(locked.failure).toMatchObject({ status: 503, retryAfterSeconds: 7 });
+    const refused = await createAgainst(() => new Response("{}", { status: 422, headers: problem }));
+    expect(isCreateOutcomeUnknown(refused.failure)).toBe(false);
+  });
+
   it("never puts the full key in the mutation cache, after success or after the observer goes away", async () => {
     const fullKey = "tlv_aaaaaaaaaaaaaaaa_supersecretfullkeyvalue";
     const created = { api_key: storedKey(), key: fullKey };
