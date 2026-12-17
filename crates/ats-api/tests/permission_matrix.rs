@@ -35,6 +35,11 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// A permission in the unit of the path whose operation changes a job's status (job
+    /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
+    /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
+    /// workflow tests cover. Each request gets a fresh draft job.
+    UnitTransition(UnitPermission),
     /// An organization permission behind the business unit scope.
     StaffExport,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
@@ -196,6 +201,89 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
+        ),
+        // Job requisitions spec §7.4 and §7.5, on a fresh draft job `{jx}` with its opening `{ox}`.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/submit",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/withdraw",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/approve",
+            Some(json!({ "approval_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/reject",
+            Some(json!({
+                "approval_id": "00000000-0000-4000-8000-000000000000",
+                "comment": "Not now."
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/unpublish",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/close",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/approvals",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/fill",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/cancel",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/reopen",
+            None,
+        ),
+        // Job requisitions spec §7.6: public, no credential.
+        ("get", "/v1/public/organizations/{organization_slug}/jobs") => {
+            (Nothing, "GET", "/v1/public/organizations/nobody/jobs", None)
+        }
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}",
+            None,
         ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
@@ -567,7 +655,24 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
 
     for (i, (method, path)) in documented_operations().into_iter().enumerate() {
         let (needs, verb, uri, body) = requirement(method, &path).expect("a requirement");
+        // An operation that changes a job's status gets a fresh draft job of its own.
+        let (fresh_job, fresh_opening) = if uri.contains("{jx}") {
+            let (job, opening) = ats_core::jobs::testing::insert_job(
+                &app.pool,
+                tenant.id,
+                unit.id,
+                tenant.users[0].id,
+                "Matrix Transition Job",
+                common::start_time(),
+            )
+            .await;
+            (job.to_string(), opening.to_string())
+        } else {
+            (String::new(), String::new())
+        };
         let uri = uri
+            .replace("{jx}", &fresh_job)
+            .replace("{ox}", &fresh_opening)
             .replace("{u}", &unit.id.to_string())
             .replace("{j}", &job.to_string())
             .replace("{c}", &candidate.to_string())
@@ -636,6 +741,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                         };
                         assert_eq!(response.status, expected, "{what}");
                     }
+                }
+            }
+            Requirement::UnitTransition(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
             Requirement::StaffErasure => {

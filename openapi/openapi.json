@@ -341,6 +341,173 @@
         ],
         "type": "string"
       },
+      "ApprovalBody": {
+        "description": "One submission of a job for approval, and how it ended.",
+        "properties": {
+          "comment": {
+            "description": "The approver's reason; required to reject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreatedByBody",
+                "description": "A `withdrawn` decision may name an API key; an approval or rejection names a user."
+              }
+            ]
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalDecisionName",
+                "description": "`null` while the approval is pending."
+              }
+            ]
+          },
+          "headcount": {
+            "description": "The openings that were not cancelled at submission.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rules_version": {
+            "description": "The guardrail rule set version at submission.",
+            "type": "string"
+          },
+          "salary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalSalaryBody"
+              }
+            ]
+          },
+          "self_approved": {
+            "description": "An organization owner approved their own submission.",
+            "type": "boolean"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted_by": {
+            "$ref": "#/components/schemas/CreatedByBody"
+          },
+          "warning_rule_ids": {
+            "description": "The `warn` findings the approver saw.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "submitted_by",
+          "submitted_at",
+          "headcount",
+          "rules_version",
+          "warning_rule_ids",
+          "self_approved"
+        ],
+        "type": "object"
+      },
+      "ApprovalDecisionName": {
+        "description": "How a submission ended: `approved`, `rejected`, or `withdrawn`.",
+        "enum": [
+          "approved",
+          "rejected",
+          "withdrawn"
+        ],
+        "type": "string"
+      },
+      "ApprovalList": {
+        "description": "A job's approvals.",
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ApprovalSalaryBody": {
+        "description": "The pay that was submitted for approval.",
+        "properties": {
+          "currency": {
+            "description": "ISO 4217, such as `BRL`.",
+            "type": "string"
+          },
+          "max_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "min_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "$ref": "#/components/schemas/SalaryPeriodName"
+          }
+        },
+        "required": [
+          "min_cents",
+          "max_cents",
+          "currency",
+          "period"
+        ],
+        "type": "object"
+      },
+      "ApproveRequest": {
+        "additionalProperties": false,
+        "description": "The decision on a pending submission.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "The approver's reason, at most 1,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "approval_id"
+        ],
+        "type": "object"
+      },
       "ArchitectBody": {
         "description": "The answer of the AI Job Architect operation (spec §7.7).",
         "properties": {
@@ -4406,6 +4573,182 @@
         ],
         "type": "object"
       },
+      "PublicBusinessUnitBody": {
+        "description": "The business unit that opens a job, by its public display name only.",
+        "properties": {
+          "display_name": {
+            "description": "The unit's `branding_config.display_name`, else the organization's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "PublicContractTypeBody": {
+        "description": "A contract type of the job's pack.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "description": "The `en-US` label.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "PublicJobBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicJobSummaryBody"
+          },
+          {
+            "properties": {
+              "description": {
+                "description": "Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.\nNever HTML.",
+                "type": "string"
+              },
+              "requirements": {
+                "items": {
+                  "$ref": "#/components/schemas/PublicRequirementBody"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "description",
+              "requirements"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A job's public page."
+      },
+      "PublicJobListBody": {
+        "description": "A page of an organization's open jobs.",
+        "properties": {
+          "items": {
+            "description": "Newest `opened_at` first.",
+            "items": {
+              "$ref": "#/components/schemas/PublicJobSummaryBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "$ref": "#/components/schemas/PublicOrganizationBody"
+          }
+        },
+        "required": [
+          "organization",
+          "items"
+        ],
+        "type": "object"
+      },
+      "PublicJobSummaryBody": {
+        "description": "A job in the public list.",
+        "properties": {
+          "business_unit": {
+            "$ref": "#/components/schemas/PublicBusinessUnitBody"
+          },
+          "contract_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PublicContractTypeBody"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationBody"
+          },
+          "opened_at": {
+            "description": "When the job was approved.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "salary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryBody",
+                "description": "`null` when no salary is stated."
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "workplace_type": {
+            "$ref": "#/components/schemas/WorkplaceTypeName"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "language",
+          "business_unit",
+          "location",
+          "workplace_type",
+          "opened_at"
+        ],
+        "type": "object"
+      },
+      "PublicOrganizationBody": {
+        "description": "The organization a public page belongs to.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PublicRequirementBody": {
+        "description": "A requirement of a job: no ID and no weight.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "must_have": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "must_have"
+        ],
+        "type": "object"
+      },
       "PurposeBody": {
         "description": "A consent purpose.",
         "enum": [
@@ -4520,6 +4863,26 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "RejectRequest": {
+        "additionalProperties": false,
+        "description": "The rejection of a pending submission.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "Why the job is rejected: 1 to 1,000 characters, visible in the approvals list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "comment"
         ],
         "type": "object"
       },
@@ -7800,6 +8163,204 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
+      "get": {
+        "description": "Needs `jobs.read` in the unit. Every submission of the job, newest first, with who asked, who\ndecided, and the approver's comment.",
+        "operationId": "listJobApprovals",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalList"
+                }
+              }
+            },
+            "description": "The job's approvals, newest first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.read` in it."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List a job's approvals.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve": {
+      "post": {
+        "description": "Needs `jobs.approve` in the unit; an API key never holds it. Runs the readiness check and the\nguardrail again, then opens the job. The user who submitted the job gets `403\nself-approval-not-allowed`, except an organization owner, whose own approval is recorded as\n`self_approved`. Of two concurrent decisions exactly one succeeds; the other gets `409`.",
+        "operationId": "approveJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change: `open`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or the approver is the user who submitted the job (`self-approval-not-allowed`); or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Approve a submission.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
       "post": {
         "description": "Needs `jobs.manage` in the unit, and the job must be a `draft`. The brief and the job's\nfields go to the LLM gateway as delimited untrusted input; the proposal comes back in the\njob's language with normalized weights and its guardrail report. Nothing is stored on the\njob. Every call the gateway was reached for writes one `job.ai_draft_generated` audit row\nwithout the brief or proposal text (ADR 0005 §3).",
@@ -7944,6 +8505,100 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/close": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `draft` or `open` job to `closed`, which is final;\nevery `open` opening becomes `cancelled`.",
+        "operationId": "closeJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Close a job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
       "put": {
         "description": "Needs `jobs.manage` in the unit. The body is the job's whole set of openings afterwards, 1\nto 100: an entry with the `id` of one of the job's openings keeps it (with the given target\nstart date), an entry without one adds an `open` opening, and an opening not listed is\nremoved. A `filled` opening is never removed. Only a `draft` changes.",
@@ -8056,6 +8711,724 @@
           }
         },
         "summary": "Replace a draft job's openings.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` opening to `cancelled`, only while the job is\n`open`. A job left without an open opening becomes `filled` when another opening is filled,\nelse `closed`.",
+        "operationId": "cancelJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Cancel an opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` opening to `filled`, only while the job is\n`open`. When it was the job's last open opening, the job becomes `filled`.",
+        "operationId": "fillJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Fill an opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `filled` opening back to `open` (a hire that fell\nthrough), while the job is `open` or `filled`. A `filled` job becomes `open` again; its\nheadcount was already approved.",
+        "operationId": "reopenJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Reopen a filled opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
+      "post": {
+        "description": "Needs `jobs.approve` in the unit; an API key never holds it. Returns the `pending_approval`\njob to `draft`. The comment is required, and it is visible in the approvals list.",
+        "operationId": "rejectJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change: `draft`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `comment` is missing (`comment.required`), too long, or holds control characters; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Reject a submission.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a ready `draft` to `pending_approval` and records the\nsubmission: the headcount, the pay, the guardrail rule set version, and the `warn` rule IDs the\napprover sees. `422 job-not-ready` lists everything that is missing at once.",
+        "operationId": "submitJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Submit a job for approval.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` job back to `draft`, which hides it from the\npublic until it is approved again.",
+        "operationId": "unpublishJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Unpublish an open job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the\npending approval `withdrawn`.",
+        "operationId": "withdrawJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Withdraw a submission.",
         "tags": [
           "jobs"
         ]
@@ -10701,6 +12074,153 @@
         ]
       }
     },
+    "/v1/public/organizations/{organization_slug}/jobs": {
+      "get": {
+        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
+        "operationId": "listPublicJobs",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicJobListBody"
+                }
+              }
+            },
+            "description": "A page of the organization's open jobs."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer for an unknown organization and for an organization without an open job."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An organization's open jobs.",
+        "tags": [
+          "public-jobs"
+        ]
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}": {
+      "get": {
+        "description": "Public: no credential. A job in any status but `open`, another organization's job, an unknown\njob, and an unknown organization all get the same `404`.",
+        "operationId": "getPublicJob",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicJobBody"
+                }
+              }
+            },
+            "description": "The open job."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer whatever the cause."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An open job.",
+        "tags": [
+          "public-jobs"
+        ]
+      }
+    },
     "/v1/roles": {
       "get": {
         "description": "The built-in organization roles, business unit roles, and the permissions each holds.\nRead-only: roles cannot be edited. `client_reviewer` is listed in both editions and marked\n`enterprise`. Needs `roles.read`.",
@@ -11259,6 +12779,10 @@
     {
       "description": "Candidate records of a business unit, with retention dates from the effective privacy profile.",
       "name": "candidates"
+    },
+    {
+      "description": "Public job pages: the open jobs of an organization, with no credential.",
+      "name": "public-jobs"
     },
     {
       "description": "Job requisitions of a business unit: drafts, content, and openings.",

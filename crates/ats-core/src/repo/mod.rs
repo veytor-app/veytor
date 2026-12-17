@@ -19,6 +19,11 @@ pub mod business_units;
 pub(crate) mod candidate_data;
 pub mod candidates;
 pub mod invitations;
+pub mod job_public;
+/// Read access to job approvals. Status writes live in the workflow.
+pub mod job_workflow {
+    pub use crate::jobs::workflow::{JobApproval, UNIT_QUERIES, list, pending_of};
+}
 pub mod jobs;
 pub mod llm_credentials;
 pub mod memberships;
@@ -37,7 +42,7 @@ const TENANT_FILTER: &str = "/*tenant*/";
 
 /// The query text to run: `query` itself, or, in a test-support build with the filter removed,
 /// `query` with every marked tenant filter replaced by a condition that is always true.
-fn tenant_sql(query: &'static str) -> Cow<'static, str> {
+pub(crate) fn tenant_sql(query: &'static str) -> Cow<'static, str> {
     record_query(query);
     debug_assert!(
         query.contains(TENANT_FILTER),
@@ -52,7 +57,7 @@ fn tenant_sql(query: &'static str) -> Cow<'static, str> {
 
 /// Notes that a repository query ran, so a test can prove it exercised every query of a module
 /// (`crate::testing::recorded_queries`). Does nothing outside the `test-support` build.
-fn record_query(query: &'static str) {
+pub(crate) fn record_query(query: &'static str) {
     #[cfg(feature = "test-support")]
     crate::testing::record_query(query);
     #[cfg(not(feature = "test-support"))]

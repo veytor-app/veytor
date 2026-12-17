@@ -1141,7 +1141,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 18] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -1158,6 +1158,11 @@ const PUBLIC: [(&str, &str); 16] = [
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];

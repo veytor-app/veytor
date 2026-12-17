@@ -269,6 +269,16 @@ impl AuthContext {
         Ok(TenantTx::begin(&self.pool, self.credential.scope()).await?)
     }
 
+    /// A transaction for writes that must see concurrent changes after a lock wait.
+    pub(crate) async fn tenant_write_committed(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_read_committed(&self.pool, self.credential.scope()).await?)
+    }
+
+    /// A snapshot for reads that assemble one response from several queries.
+    pub(crate) async fn tenant_read_snapshot(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_read_snapshot(&self.pool, self.credential.scope()).await?)
+    }
+
     /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
     /// every lock wait bounded by `lock_timeout`.
     pub async fn guarded_tx(

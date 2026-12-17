@@ -26,8 +26,9 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    compliance_exports, countries, erasure, files, invitations, jobs, llm_credentials,
-    organization, password_reset, portal, privacy_requests, roles, users,
+    compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
+    llm_credentials, organization, password_reset, portal, privacy_requests, public_jobs, roles,
+    users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -51,6 +52,7 @@ use crate::routes::{
         (name = "organization", description = "The caller's organization."),
         (name = "business-units", description = "Business units: subsidiaries, country offices, and external clients."),
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
+        (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
@@ -105,6 +107,18 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
+        .routes(routes!(public_jobs::list_public_jobs))
+        .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(job_workflow::submit_job))
+        .routes(routes!(job_workflow::withdraw_job))
+        .routes(routes!(job_workflow::approve_job))
+        .routes(routes!(job_workflow::reject_job))
+        .routes(routes!(job_workflow::unpublish_job))
+        .routes(routes!(job_workflow::close_job))
+        .routes(routes!(job_workflow::list_job_approvals))
+        .routes(routes!(job_workflow::fill_job_opening))
+        .routes(routes!(job_workflow::cancel_job_opening))
+        .routes(routes!(job_workflow::reopen_job_opening))
         .routes(routes!(roles::get_roles))
         .routes(routes!(
             invitations::list_invitations,
