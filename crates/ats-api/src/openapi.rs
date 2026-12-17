@@ -172,7 +172,24 @@ pub fn document() -> utoipa::openapi::OpenApi {
             add_internal_error(operation);
         }
     }
+    state_membership_cap(&mut document);
     document
+}
+
+/// `PUT /v1/users/{user_id}/memberships` takes a bare array, which has no field to annotate:
+/// state its cap (the one `CreateInvitation.memberships` states) on the request body schema.
+fn state_membership_cap(document: &mut utoipa::openapi::OpenApi) {
+    let body = document
+        .paths
+        .paths
+        .get_mut("/v1/users/{user_id}/memberships")
+        .and_then(|item| item.put.as_mut())
+        .and_then(|operation| operation.request_body.as_mut())
+        .and_then(|body| body.content.get_mut("application/json"))
+        .and_then(|content| content.schema.as_mut());
+    if let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Array(array))) = body {
+        array.max_items = Some(crate::routes::team::MAX_MEMBERSHIPS);
+    }
 }
 
 /// Any handler can fail unexpectedly (a panic becomes a `500`), so every operation lists the

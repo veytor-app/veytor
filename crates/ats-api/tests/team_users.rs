@@ -367,11 +367,21 @@ async fn memberships_are_replaced_as_a_set_with_their_rules() {
         .call(
             "PUT",
             &uri(t.member),
-            &t.recruiter_token,
+            &t.admin_token,
             set(json!([{ "business_unit_id": other.unit, "role": "recruiter" }])),
         )
         .await;
     assert_problem(&foreign, 404, "not-found");
+    // A caller without `users.manage` is refused before any lookup (ADR 0007 §1).
+    let refused = t
+        .call(
+            "PUT",
+            &uri(t.member),
+            &t.recruiter_token,
+            set(json!([{ "business_unit_id": other.unit, "role": "recruiter" }])),
+        )
+        .await;
+    assert_problem(&refused, 403, "forbidden");
     assert_problem(
         &t.call("PUT", &uri(other.owner), &t.admin_token, set(json!([])))
             .await,

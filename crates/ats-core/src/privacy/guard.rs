@@ -163,6 +163,19 @@ pub async fn require_active_consent(
     purpose: Purpose,
     now: Timestamp,
 ) -> Result<ConsentProof, ConsentError> {
+    require_active_consent_at(tx, unit, candidate, purpose, &|| now).await
+}
+
+/// [`require_active_consent`] with the clock read after every lock and read of the check is
+/// done, immediately before the decision. A grant that expires while the check waits for the
+/// candidate's row therefore refuses (ADR 0004 §2, expiry is judged at the end).
+pub(crate) async fn require_active_consent_at(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    purpose: Purpose,
+    clock: &(dyn Fn() -> Timestamp + Sync),
+) -> Result<ConsentProof, ConsentError> {
     let locked = repo::ai_audit::lock_candidate(tx, unit, candidate)
         .await?
         .ok_or(ConsentError::NotFound)?;
@@ -189,7 +202,7 @@ pub async fn require_active_consent(
             .unwrap_or(1),
     );
     let latest = repo::privacy_consents::latest(tx, unit, candidate, purpose).await?;
-    let state = ConsentState::of(latest.as_ref(), now, min_version, false);
+    let state = ConsentState::of(latest.as_ref(), clock(), min_version, false);
     match latest {
         Some(grant) if state.is_active() => Ok(ConsentProof {
             identity: Identity {

@@ -79,7 +79,8 @@ let identityEpoch = 0;
 const identityListeners = new Set<() => void>();
 
 /**
- * How many times the signed-in identity changed from one account to another in this app instance.
+ * How many times a signed-in identity ended in this app instance: it became another account, or
+ * the session ended (sign-out, expiry, revocation).
  * A component that holds user data (a revealed key, a pending write) captures it when it mounts
  * and treats a different value as "this is not my user's data any more".
  */
@@ -107,8 +108,8 @@ export function subscribeIdentityEpoch(listener: () => void): () => void {
 /**
  * The signed-in identity can change without this tab seeing a `401`: a sign-out and a sign-in as
  * another user happen in a second tab, and the first tab's next check of `GET /v1/me` answers for
- * the new user. When the session query's answer moves from one signed-in identity to another,
- * this resets every user-scoped query (their data is gone at once, and the active ones load again
+ * the new user. When the session query's answer moves from a signed-in identity to another one or
+ * to signed out, this resets every user-scoped query (their data is gone at once, and the active ones load again
  * for the new user), clears the mutation cache, and advances the identity epoch so open dialogs
  * close. Returns the unsubscribe function.
  */
@@ -125,12 +126,20 @@ export function watchSessionIdentity(queryClient: QueryClient): () => void {
     const next = identityOf(data);
     const previous = current;
     current = next;
-    if (previous === null || next === null || previous === next) {
+    if (previous === null || previous === next) {
       return;
     }
+    // A signed-in identity ended: it became another one, or the session is gone (sign-out, expiry,
+    // revocation). Either way a request of the previous identity still in flight must not write
+    // into the cache the next identity reads, so the epoch advances through the signed-out state.
     identityEpoch += 1;
     queryClient.getMutationCache().clear();
-    void queryClient.resetQueries({ predicate: (query) => query.queryKey[0] !== SESSION_QUERY_KEY[0] });
+    const userScoped = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== SESSION_QUERY_KEY[0];
+    if (next === null) {
+      queryClient.removeQueries({ predicate: userScoped });
+    } else {
+      void queryClient.resetQueries({ predicate: userScoped });
+    }
     for (const listener of [...identityListeners]) {
       listener();
     }

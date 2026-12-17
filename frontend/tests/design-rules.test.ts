@@ -204,6 +204,7 @@ const USER_CONTENT_FILES = [
   "src/components/candidates/privacy-register-page.tsx",
   "src/components/candidates/privacy-request-status.tsx",
   "src/components/candidates/review-resolution-dialog.tsx",
+  "src/components/jobs/job-architect-panel.tsx",
   "src/components/jobs/job-details.tsx",
   "src/components/jobs/job-editor.tsx",
   "src/components/jobs/job-location.tsx",

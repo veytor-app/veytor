@@ -580,7 +580,9 @@ fn plans(
             "/v1/users",
             "PATCH",
             "",
-            Some(json!({ "display_name": "Taken over", "org_role": "admin" })),
+            // A display-name change: a promotion is `403` for an API key before the tenant
+            // check (P16), which would prove nothing about isolation (item 5).
+            Some(json!({ "display_name": "Taken over" })),
         ),
         ("put", "/v1/users/{user_id}/memberships") => {
             // A foreign user, and an own user with foreign units in the body.
@@ -1005,7 +1007,19 @@ async fn run_case(
                 response.status.as_u16() < 500 || unavailable_storage,
                 "{what}"
             );
-            if plan.foreign {
+            // A caller without `users.manage` is refused before any lookup and any lock
+            // (spec §7.5, ADR 0007 §1): `403`, whatever ID the request names.
+            let unmanaged = caller.role == ats_core::auth::OrgRole::Member
+                && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()));
+            if plan.foreign && unmanaged {
+                assert_eq!(response.status, 403, "{what}");
+                assert_eq!(
+                    response.json()["type"],
+                    "urn:talvoro:problem:forbidden",
+                    "{what}"
+                );
+                assert_eq!(after, before, "a row changed: {what}");
+            } else if plan.foreign {
                 assert_eq!(response.status, 404, "{what}");
                 assert_eq!(
                     response.json()["type"],
@@ -1041,11 +1055,10 @@ async fn run_case(
     .await;
 }
 
-/// Whether `(method, path)` is open to an API key principal in this slice (S8a2): a
-/// route that authenticates a session or a key, except the §7.5 operations that need
-/// `users.manage` (closed to every key until S8a3, S8a2 rule 2, so their interim `403`
-/// never counts a pair, item 16) and `POST /v1/me/password` (a session-only write that
-/// resolves no scope). Public, session-setting, and portal routes never take a key.
+/// Whether `(method, path)` is open to an API key principal (S8a2, S8a3): a route that
+/// authenticates a session or a key, including the §7.5 operations that need `users.manage`
+/// since S8a3, except `POST /v1/me/password` (a session-only write that resolves no
+/// scope). Public, session-setting, and portal routes never take a key.
 fn key_open(method: &str, path: &str) -> bool {
     !matches!(
         (method, path),
@@ -1063,14 +1076,6 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/invitations/lookup")
             | ("post", "/v1/invitations/accept")
             | ("post", "/v1/me/password")
-            | ("get", "/v1/invitations")
-            | ("post", "/v1/invitations")
-            | ("post", "/v1/invitations/{invitation_id}/resend")
-            | ("delete", "/v1/invitations/{invitation_id}")
-            | ("patch", "/v1/users/{user_id}")
-            | ("put", "/v1/users/{user_id}/memberships")
-            | ("post", "/v1/users/{user_id}/deactivate")
-            | ("post", "/v1/users/{user_id}/reactivate")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
             | ("delete", "/v1/portal/sessions/current")
@@ -1151,14 +1156,36 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 5] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 7] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 15] = [
+    ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
+    ("get", "/v1/invitations"),
     ("get", "/v1/roles"),
     ("get", "/v1/users"),
     ("patch", "/v1/organization"),
+    ("patch", "/v1/users/{user_id}"),
     ("post", "/v1/business-units"),
+    ("post", "/v1/invitations"),
+    ("post", "/v1/invitations/{invitation_id}/resend"),
+    ("post", "/v1/users/{user_id}/deactivate"),
+    ("post", "/v1/users/{user_id}/reactivate"),
+    ("put", "/v1/users/{user_id}/memberships"),
+];
+
+/// The §7.5 operations that need `users.manage` (S8a3, item 5): an organization-wide `admin` key
+/// resolves their scope and answers `404` for a foreign ID; a business unit key lacks the
+/// permission, which is checked before any lock and any lookup, and answers `403`.
+const KEY_TEAM_OPERATIONS: [(&str, &str); 8] = [
+    ("delete", "/v1/invitations/{invitation_id}"),
+    ("get", "/v1/invitations"),
+    ("patch", "/v1/users/{user_id}"),
+    ("post", "/v1/invitations"),
+    ("post", "/v1/invitations/{invitation_id}/resend"),
+    ("post", "/v1/users/{user_id}/deactivate"),
+    ("post", "/v1/users/{user_id}/reactivate"),
+    ("put", "/v1/users/{user_id}/memberships"),
 ];
 
 /// Added to the session phase's plan numbering so the key phases create units, users
@@ -1295,6 +1322,21 @@ async fn run_key_case(
                 "{} {} as key {:?}: {} {}",
                 plan.method, plan.uri, principal.kind, response.status, response.text
             );
+            // A business unit key lacks `users.manage`: `403` before any lookup, so the pair
+            // is not counted (item 16); its `403` is declared and asserted.
+            if let Some(kind) = principal.kind
+                && kind != "admin"
+                && KEY_TEAM_OPERATIONS.contains(&(*method, path.as_str()))
+            {
+                assert_eq!(response.status, 403, "{what}");
+                assert_eq!(
+                    response.json()["type"],
+                    "urn:talvoro:problem:forbidden",
+                    "{what}"
+                );
+                forbidden.insert((kind.to_owned(), method.to_string(), path.clone()));
+                continue;
+            }
             assert_eq!(response.status, 404, "{what}");
             assert_eq!(
                 response.json()["type"],

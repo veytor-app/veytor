@@ -174,6 +174,7 @@ pub async fn request_password_reset(
             organization_name: &link.organization_name,
             link: &url,
             sent_at: now,
+            issuance_id: uuid::Uuid::new_v4(),
         }) {
             Ok(email) => sender.send(email).await.map(|_| ()),
             Err(err) => Err(err),
