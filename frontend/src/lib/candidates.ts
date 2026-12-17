@@ -14,7 +14,7 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient } from "./api-client";
+import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { serverFieldErrors } from "./server-errors";
 import { bindToIdentity } from "./session";
@@ -122,25 +122,85 @@ export async function createCandidate(
   return candidate;
 }
 
-export async function updateCandidate(queryClient: QueryClient, candidate: Candidate, body: UpdateCandidate) {
-  const sameIdentity = bindToIdentity();
-  const updated = await apiClient.PATCH("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
-    params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
-    body,
-  });
-  await sameIdentity(() => refreshCandidate(queryClient, updated));
-}
-
-export async function recordPrivacyNotice(queryClient: QueryClient, candidate: Candidate, body: RecordPrivacyNotice) {
-  const sameIdentity = bindToIdentity();
-  const updated = await apiClient.POST(
-    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
-    {
+export async function updateCandidate(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  body: UpdateCandidate,
+  client: ApiClient = apiClient,
+) {
+  await writeCandidate(queryClient, candidate, client, () =>
+    client.PATCH("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
       params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
       body,
-    },
+    }),
   );
-  await sameIdentity(() => refreshCandidate(queryClient, updated));
+}
+
+export async function recordPrivacyNotice(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  body: RecordPrivacyNotice,
+  client: ApiClient = apiClient,
+) {
+  await writeCandidate(
+    queryClient,
+    candidate,
+    client,
+    () =>
+      client.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice", {
+        params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
+        body,
+      }),
+    true,
+  );
+}
+
+/** A lost or unreadable response may mean the server already committed the write. */
+export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    (error.type === INVALID_RESPONSE_TYPE ||
+      error.status === 0 ||
+      (error.status >= 500 && error.type !== "urn:talvoro:problem:service-unavailable"))
+  );
+}
+
+async function writeCandidate(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  client: ApiClient,
+  write: () => Promise<Candidate>,
+  reconcileConflict = false,
+) {
+  const sameIdentity = bindToIdentity();
+  const detail = candidateQueryOptions(candidate.business_unit_id, candidate.id, client);
+  const listKey = [...CANDIDATES_QUERY_KEY, candidate.business_unit_id, "list"];
+  let updated: Candidate;
+  try {
+    updated = await write();
+  } catch (error) {
+    if (isCandidateWriteOutcomeUnknown(error) || (reconcileConflict && isApiError(error) && error.status === 409)) {
+      await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+      // The fresh read must finish before the mutation settles. A failed read leaves the
+      // detail query in its error state, where staff can retry the read.
+      try {
+        await sameIdentity(() => queryClient.fetchQuery(detail));
+      } catch {
+        // The query retains the read error for the page to display.
+      } finally {
+        await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey }));
+      }
+    }
+    throw error;
+  }
+  await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+  sameIdentity(() => queryClient.setQueryData(detail.queryKey, updated));
+  await sameIdentity(() =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: detail.queryKey }),
+      queryClient.invalidateQueries({ queryKey: listKey }),
+    ]),
+  );
 }
 
 async function refreshCandidate(

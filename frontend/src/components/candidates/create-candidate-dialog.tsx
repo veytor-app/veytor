@@ -25,6 +25,7 @@ import {
   candidateFieldErrors,
   candidateKeyConflicts,
   createCandidate,
+  isCandidateWriteOutcomeUnknown,
   updateCandidate,
 } from "@/lib/candidates";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
@@ -155,8 +156,9 @@ function CandidateForm({
     },
   });
 
+  const outcomeUnknown = Boolean(candidate) && isCandidateWriteOutcomeUnknown(mutation.error);
   const submit = form.handleSubmit((values) => {
-    if (mutation.isPending) return;
+    if (mutation.isPending || outcomeUnknown) return;
     if (
       !values.email &&
       !values.phone &&
@@ -173,11 +175,13 @@ function CandidateForm({
   const { errors } = form.formState;
   const apiError = isApiError(mutation.error) ? mutation.error : undefined;
   const conflicts = apiError ? candidateKeyConflicts(apiError) : [];
-  const generalError = errors.root?.identity
-    ? t(IDENTITY_REQUIRED)
-    : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
-      ? t(`candidates.${mode}.failed`)
-      : null;
+  const generalError = outcomeUnknown
+    ? t("candidates.writeOutcomeUnknown")
+    : errors.root?.identity
+      ? t(IDENTITY_REQUIRED)
+      : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
+        ? t(`candidates.${mode}.failed`)
+        : null;
   const errorText = (field: CandidateField) => {
     const message = errors[field]?.message;
     return message ? t(message as ParseKeys) : undefined;
@@ -327,7 +331,11 @@ function CandidateForm({
           <Button type="button" variant="outline" onClick={onClose} data-testid={`candidate-${mode}-cancel`}>
             {t("candidates.create.cancel")}
           </Button>
-          <Button type="submit" disabled={mutation.isPending} data-testid={`candidate-${mode}-submit`}>
+          <Button
+            type="submit"
+            disabled={mutation.isPending || outcomeUnknown}
+            data-testid={`candidate-${mode}-submit`}
+          >
             {mutation.isPending ? t(`candidates.${mode}.saving`) : t(`candidates.${mode}.submit`)}
           </Button>
         </div>

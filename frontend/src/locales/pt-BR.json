@@ -849,6 +849,7 @@
         "responseTooLong": "Use no máximo 4.000 caracteres."
       }
     },
+    "writeOutcomeUnknown": "O resultado é incerto. Feche este formulário para verificar o registro atual antes de tentar novamente.",
     "onFile": "Em registro",
     "edit": {
       "title": "Editar pessoa candidata",

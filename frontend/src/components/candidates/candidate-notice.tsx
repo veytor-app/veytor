@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
-import { type Candidate, candidateQueryOptions, recordPrivacyNotice } from "@/lib/candidates";
+import { type Candidate, isCandidateWriteOutcomeUnknown, recordPrivacyNotice } from "@/lib/candidates";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 
 const METHODS = ["in_person", "phone_call", "letter", "other"] as const;
@@ -77,13 +77,13 @@ export function CandidateNotice({ candidate, canManage }: { candidate: Candidate
         </Button>
       ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
-        {open ? <RecordNoticeForm candidate={candidate} onClose={() => setOpen(false)} /> : null}
+        {open ? <RecordNoticeForm candidate={candidate} owed={owed} onClose={() => setOpen(false)} /> : null}
       </Dialog>
     </div>
   );
 }
 
-function RecordNoticeForm({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
+function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; owed: boolean; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const today = new Date().toISOString().slice(0, 10);
@@ -94,14 +94,8 @@ function RecordNoticeForm({ candidate, onClose }: { candidate: Candidate; onClos
   const mutation = useMutation({
     mutationFn: () => recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date }),
     onSuccess: onClose,
-    onError: (error) => {
-      if (isApiError(error) && error.status === 409) {
-        void queryClient.invalidateQueries({
-          queryKey: candidateQueryOptions(candidate.business_unit_id, candidate.id).queryKey,
-        });
-      }
-    },
   });
+  const outcomeUnknown = isCandidateWriteOutcomeUnknown(mutation.error);
   const fieldErrors = isApiError(mutation.error) ? serverFieldErrors(mutation.error, RECORD_FIELDS) : [];
   const dateInvalid = !date || date < createdOn || date > today;
   const fieldError = (name: (typeof RECORD_FIELDS)[number]) => {
@@ -112,7 +106,7 @@ function RecordNoticeForm({ candidate, onClose }: { candidate: Candidate; onClos
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitted(true);
-    if (method && !dateInvalid && !mutation.isPending) mutation.mutate();
+    if (method && !dateInvalid && !mutation.isPending && !outcomeUnknown && owed) mutation.mutate();
   }
 
   return (
@@ -164,14 +158,18 @@ function RecordNoticeForm({ candidate, onClose }: { candidate: Candidate; onClos
         </FieldShell>
         {mutation.isError && !fieldErrors.length ? (
           <p role="alert" className="text-destructive text-sm" data-testid="candidate-notice-error">
-            {t("candidates.notice.failed")}
+            {t(outcomeUnknown ? "candidates.writeOutcomeUnknown" : "candidates.notice.failed")}
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
             {t("candidates.create.cancel")}
           </Button>
-          <Button type="submit" disabled={mutation.isPending} data-testid="candidate-notice-submit">
+          <Button
+            type="submit"
+            disabled={mutation.isPending || outcomeUnknown || !owed}
+            data-testid="candidate-notice-submit"
+          >
             {mutation.isPending ? t("candidates.edit.saving") : t("candidates.notice.save")}
           </Button>
         </div>

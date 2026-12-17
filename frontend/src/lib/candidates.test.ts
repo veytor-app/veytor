@@ -2,16 +2,19 @@ import { QueryClient } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
-import { ApiError, createApiClient } from "./api-client";
+import { type ApiClient, ApiError, createApiClient } from "./api-client";
 import { CONFLICT_TYPE, VALIDATION_FAILED_TYPE } from "./business-units";
 import {
   type Candidate,
   candidateAiAuditQueryOptions,
   candidateFieldErrors,
+  candidateQueryOptions,
   candidatesQueryOptions,
   isResolvable,
   type PrivacyRequest,
+  recordPrivacyNotice,
   resolveReview,
+  updateCandidate,
 } from "./candidates";
 
 const UNIT = "11111111-1111-4111-8111-111111111111";
@@ -147,5 +150,94 @@ describe("candidateFieldErrors", () => {
 
   it("returns nothing for other problems", () => {
     expect(candidateFieldErrors(new ApiError({ type: CONFLICT_TYPE, title: "Conflict", status: 409 }))).toEqual([]);
+  });
+});
+
+describe("candidate writes", () => {
+  const original: Candidate = {
+    id: CANDIDATE,
+    business_unit_id: UNIT,
+    full_name: "Candidate",
+    phone: "+12025550123",
+    email: null,
+    locale: "en-US",
+    masked_fields: [],
+    created_at: "2026-01-01T00:00:00Z",
+    last_activity_at: "2026-01-01T00:00:00Z",
+    retention_until: "2027-01-01T00:00:00Z",
+    consents: {
+      ai_scoring: { status: "none" },
+      interview_recording: { status: "none" },
+      talent_pool: { status: "none" },
+    },
+    privacy_notice: {
+      status: "undelivered",
+      outcome: "channel_unavailable",
+      overdue: true,
+      due_at: "2026-01-31T00:00:00Z",
+    },
+  };
+  const edited = { ...original, email: "candidate@example.com" };
+  const recorded = { ...original, privacy_notice: { status: "recorded", outcome: "in_person", overdue: false } };
+  const writes = [
+    {
+      name: "identity update",
+      result: edited,
+      method: "PATCH",
+      run: (cache: QueryClient, client: ApiClient) => updateCandidate(cache, original, { email: edited.email }, client),
+    },
+    {
+      name: "notice recording",
+      result: recorded,
+      method: "POST",
+      run: (cache: QueryClient, client: ApiClient) =>
+        recordPrivacyNotice(cache, original, { received_via: "in_person", given_on: "2026-02-01" }, client),
+    },
+  ] as const;
+
+  it.each(writes)("keeps the $name response when a pre-write GET finishes late", async ({ result, method, run }) => {
+    const cache = new QueryClient();
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { client, requests } = recordingClient(async (request) => {
+      if (request.method === "GET") {
+        started();
+        await delayed;
+        return json(original);
+      }
+      return json(result);
+    });
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+    const refetch = cache.fetchQuery(options).catch(() => undefined);
+
+    await waiting;
+    await run(cache, client);
+    release();
+    await refetch;
+    expect(requests.map((request) => request.method)).toEqual(["GET", method]);
+    expect(cache.getQueryData(options.queryKey)).toEqual(result);
+  });
+
+  it.each(writes)("reconciles an unknown $name outcome from a fresh GET", async ({ result, method, run }) => {
+    const cache = new QueryClient();
+    const error = { type: "urn:talvoro:problem:outcome-unknown", status: 503, title: "Outcome unknown" };
+    const { client, requests } = recordingClient((request) =>
+      request.method === "GET"
+        ? json(result)
+        : new Response(JSON.stringify(error), { status: 503, headers: { "Content-Type": "application/problem+json" } }),
+    );
+    const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+    cache.setQueryData(options.queryKey, original);
+
+    await expect(run(cache, client)).rejects.toMatchObject(error);
+    expect(requests.map((request) => request.method)).toEqual([method, "GET"]);
+    expect(cache.getQueryData(options.queryKey)).toEqual(result);
   });
 });
