@@ -8,6 +8,7 @@ pub mod emails;
 pub mod error;
 pub mod health;
 pub mod openapi;
+pub mod pipeline_contract;
 pub mod request_id;
 pub mod routes;
 pub mod safe_cause;

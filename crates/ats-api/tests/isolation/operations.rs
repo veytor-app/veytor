@@ -2,7 +2,7 @@
 //!
 //! Each case generates two or three organizations with random business units (some archived,
 //! some external clients), users of every role, and memberships. A random principal of one
-//! organization then calls **every operation of the OpenAPI document** with IDs of another:
+//! organization then calls **every operation registered on the router** with IDs of another:
 //!
 //! - an operation whose path or body carries a foreign ID answers `404 not-found` and changes
 //!   no row of any organization;
@@ -1014,9 +1014,9 @@ fn portal_erasure_plans(method: &str, path: &str) -> Option<Vec<Plan>> {
     })
 }
 
-/// Every `(method, path)` of the OpenAPI document.
+/// Every documented `(method, path)` registered on the router.
 pub(super) fn documented_operations() -> Vec<(&'static str, String)> {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut operations = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {

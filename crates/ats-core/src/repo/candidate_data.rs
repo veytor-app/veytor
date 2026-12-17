@@ -1,11 +1,51 @@
 //! Candidate data changes made by the privacy registry.
 
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::TenantTx;
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct ApplicationHistoryRow {
+    pub id: Uuid,
+    pub job_title: String,
+    pub from_stage: Option<String>,
+    pub to_stage: Option<String>,
+    pub moved_at_micros: Option<i64>,
+}
+
+/// Reads the candidate's applications with complete stage history, including archived stages.
+/// The caller holds the candidate lock for the export transaction.
+pub(crate) async fn application_history(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<Vec<ApplicationHistoryRow>, DbError> {
+    const HISTORY: &str = "SELECT a.id, j.title AS job_title,
+    COALESCE(src.name, initcap(src.default_key COLLATE \"C\")) AS from_stage,
+    COALESCE(dst.name, initcap(dst.default_key COLLATE \"C\")) AS to_stage,
+    (EXTRACT(EPOCH FROM t.moved_at) * 1000000)::bigint AS moved_at_micros
+FROM applications a
+JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
+    (a.organization_id, a.business_unit_id, a.job_id)
+LEFT JOIN stage_transitions t ON (t.organization_id, t.business_unit_id, t.job_id, t.application_id) =
+    (a.organization_id, a.business_unit_id, a.job_id, a.id)
+LEFT JOIN pipeline_stages src ON (src.organization_id, src.business_unit_id, src.job_id, src.id) =
+    (t.organization_id, t.business_unit_id, t.job_id, t.from_stage_id)
+LEFT JOIN pipeline_stages dst ON (dst.organization_id, dst.business_unit_id, dst.job_id, dst.id) =
+    (t.organization_id, t.business_unit_id, t.job_id, t.to_stage_id)
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
+ORDER BY a.created_at, a.id, t.moved_at, t.id";
+    Ok(sqlx::query_as(&tenant_sql(HISTORY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
 
 /// Clears the identifying fields, keeping the candidate for funnel counts. The caller holds the
 /// candidate lock and has checked whether erasure already took place.
