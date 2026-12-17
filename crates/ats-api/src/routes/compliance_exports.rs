@@ -6,6 +6,7 @@
 //! `403 enterprise-feature`.
 
 pub mod document;
+mod download;
 
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::auth::team::Caller;
@@ -17,14 +18,11 @@ use ats_core::privacy::reports::{Verification, Window};
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
 use axum::Extension;
-use axum::body::Body;
 use axum::extract::State;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::response::IntoResponse;
-use futures_util::StreamExt;
 use jiff::Timestamp;
 use serde::Deserialize;
-use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -91,6 +89,9 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
 ///   verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5
 ///   runs per organization per hour. The `input_digest` of an entry is comparison only.
 ///
+/// The response has a fixed download deadline. A download interrupted by the deadline is
+/// incomplete. Retry the request to obtain a complete document.
+///
 /// Enterprise only: the Community build answers `403` with the `enterprise-feature` type.
 #[utoipa::path(
     post,
@@ -111,7 +112,7 @@ fn period(body: &ComplianceExportBody) -> Result<(Timestamp, Timestamp), Vec<Fie
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
-        (status = 503, description = "Service Unavailable: export capacity is busy. Retry later.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_compliance_export(
@@ -192,21 +193,17 @@ pub async fn create_compliance_export(
             ComplianceError::Database(error) => error.into(),
             ComplianceError::Serialization(error) => ApiError::internal(error),
             ComplianceError::Write(error) => ApiError::internal(error),
+            ComplianceError::Capacity => ApiError::service_unavailable(error),
         })?;
     tx.commit().await?;
 
-    // Keep the slot until the download is complete or dropped so a slow client cannot leave
-    // an arbitrary number of finished spools open.
-    let stream = ReaderStream::new(document.0).map(move |chunk| {
-        let _guard = &permit;
-        chunk
-    });
     Ok((
         [
-            (CACHE_CONTROL, "private, no-store"),
-            (CONTENT_TYPE, "application/json"),
+            (CACHE_CONTROL, "private, no-store".to_owned()),
+            (CONTENT_TYPE, "application/json".to_owned()),
+            (CONTENT_LENGTH, document.byte_len.to_string()),
         ],
-        Body::from_stream(stream),
+        download::body(document, permit),
     ))
 }
 

@@ -14,7 +14,6 @@ axum = { workspace = true }
 ipnet = "2"
 # Stream the private compliance export spool. Both crates are already in the tree.
 futures-util = { version = "0.3", default-features = false }
-tokio-util = { version = "0.7", features = ["io"] }
 # Timestamps from the injectable clock. Already in the tree through Underway.
 jiff = "0.1"
 serde = { workspace = true }

@@ -3,7 +3,11 @@
 //! The exporter writes each section from Community report data one row at a time. It runs
 //! no SQL and candidates appear by ID only.
 
-use std::io::{self, SeekFrom};
+mod spool;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use ats_api::routes::compliance_exports::document::{
     ChainHead, ChainVerification, ComplianceAiAuditEntry, ConsentTotals, CriterionWeight,
@@ -21,14 +25,42 @@ use ats_core::tenancy::TenantTx;
 use futures_util::{Stream, StreamExt, TryStreamExt};
 use jiff::Timestamp;
 use serde::Serialize;
-use tokio::fs::File;
-use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
-
-type ExportWriter = BufWriter<File>;
+use spool::{ExportWriter, Volume};
 
 /// The Enterprise exporter of the `dpo` and `eu_ai_act` packs.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EnterpriseExporter;
+#[derive(Debug, Clone, Default)]
+pub struct EnterpriseExporter {
+    volume: Option<Arc<Volume>>,
+}
+
+impl EnterpriseExporter {
+    /// Configure a dedicated volume and its aggregate budget for this server.
+    pub fn new(directory: PathBuf, bytes: u64, download_timeout: Duration) -> Self {
+        Self {
+            volume: Some(Volume::new(directory, bytes, download_timeout)),
+        }
+    }
+
+    pub(crate) fn from_env() -> Self {
+        let lookup = |name: &str| std::env::var(name).ok();
+        let directory = ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_DIR");
+        let bytes = ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_MAX_BYTES");
+        let seconds =
+            ats_core::config::lookup_var(&lookup, "VEYTOR_COMPLIANCE_EXPORT_TIMEOUT_SECS");
+        match (
+            directory
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute()),
+            bytes.and_then(|value| value.parse::<u64>().ok()),
+            seconds.map_or(Some(300), |value| value.parse::<u32>().ok()),
+        ) {
+            (Some(directory), Some(bytes), Some(seconds)) if bytes > 0 && seconds > 0 => {
+                Self::new(directory, bytes, Duration::from_secs(u64::from(seconds)))
+            }
+            _ => Self::default(),
+        }
+    }
+}
 
 impl ComplianceExporter for EnterpriseExporter {
     fn available(&self) -> bool {
@@ -47,11 +79,8 @@ impl ComplianceExporter for EnterpriseExporter {
                 now,
                 verification,
             } = request;
-            // The spool is anonymous and closes on error, cancellation, or download completion.
-            let file = tokio::task::spawn_blocking(open_spool)
-                .await
-                .map_err(io::Error::other)??;
-            let mut spool = BufWriter::new(File::from_std(file));
+            let volume = self.volume.clone().ok_or(ComplianceError::Capacity)?;
+            let mut spool = ExportWriter::open(volume).await?;
             let output = &mut spool;
             let meta = metadata(pack, window, now);
             output.write_all(b"{\"pack\":").await?;
@@ -69,23 +98,9 @@ impl ComplianceExporter for EnterpriseExporter {
                 Pack::EuAiAct => eu_ai_act(output, tx, window, now, verification).await?,
             }
             output.write_all(b"}").await?;
-            output.flush().await?;
-            let mut file = spool.into_inner();
-            file.seek(SeekFrom::Start(0)).await?;
-            Ok(ComplianceDocument(file))
+            spool.finish().await
         })
     }
-}
-
-fn open_spool() -> io::Result<std::fs::File> {
-    let file = tempfile::tempfile()?;
-    // Set owner-only permissions before writing any export data, independently of umask.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(file)
 }
 
 // Only a single serialized row is in memory here. The caller buffers small writes to disk.

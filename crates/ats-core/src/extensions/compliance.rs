@@ -7,8 +7,8 @@
 //! [`ComplianceDocument`] from the data of [`crate::privacy::reports`] and runs no SQL of its own.
 
 use std::fmt;
-
-use tokio::fs::File;
+use std::fs::File;
+use std::time::Duration;
 
 use crate::ai::BoxFuture;
 use crate::db::DbError;
@@ -55,7 +55,29 @@ pub struct ComplianceExportRequest {
 
 /// A complete JSON pack in a private anonymous spool, rewound for reading.
 #[derive(Debug)]
-pub struct ComplianceDocument(pub File);
+pub struct ComplianceDocument {
+    // Close the file before the reservation releases its bytes.
+    pub file: File,
+    pub byte_len: u64,
+    pub download_timeout: Duration,
+    _reservation: Box<dyn Send + fmt::Debug>,
+}
+
+impl ComplianceDocument {
+    pub fn new(
+        file: File,
+        byte_len: u64,
+        download_timeout: Duration,
+        reservation: impl Send + fmt::Debug + 'static,
+    ) -> Self {
+        Self {
+            file,
+            byte_len,
+            download_timeout,
+            _reservation: Box::new(reservation),
+        }
+    }
+}
 
 /// Why a pack was not exported.
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +85,9 @@ pub enum ComplianceError {
     /// This build does not export packs (`403 enterprise-feature`).
     #[error("compliance export packs are an Enterprise feature")]
     EnterpriseFeature,
+    /// The configured spool volume cannot accommodate this export.
+    #[error("compliance export storage capacity is unavailable")]
+    Capacity,
     #[error(transparent)]
     Database(#[from] DbError),
     #[error(transparent)]

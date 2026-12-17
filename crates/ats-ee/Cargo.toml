@@ -22,7 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # The anonymous compliance export spool. Already in the tree through proptest.
 tempfile = "3"
-tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio = { workspace = true }
 
 [dev-dependencies]
 # The edition parity scenario and transcript (spec §9.3).
@@ -32,7 +32,7 @@ axum = { workspace = true }
 http-body-util = { workspace = true }
 proptest = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

@@ -26,6 +26,7 @@ use ats_core::extensions::compliance::{
 use ats_core::tenancy::TenantTx;
 use ats_core::testing::compliance::{ComplianceSeed, PII, at, seed, seed_in};
 use ats_core::testing::{self, ai_feature};
+use ats_ee::compliance::EnterpriseExporter;
 use axum::body::Body;
 use axum::http::Request;
 use common::{EnterpriseApp, Response, assert_problem};
@@ -398,6 +399,15 @@ async fn insert_erasure_events(
     organization: ats_core::ids::OrganizationId,
     count: i32,
 ) {
+    insert_erasure_events_at(pool, organization, count, "2026-12-02T10:00:00Z").await;
+}
+
+async fn insert_erasure_events_at(
+    pool: &sqlx::PgPool,
+    organization: ats_core::ids::OrganizationId,
+    count: i32,
+    occurred_at: &str,
+) {
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
         .bind(organization.to_string())
@@ -408,11 +418,12 @@ async fn insert_erasure_events(
         r#"INSERT INTO audit_logs (id, organization_id, actor, action, subject, details, occurred_at)
          SELECT gen_random_uuid(), $1, '{"kind":"system"}'::jsonb, 'erasure.completed',
                 jsonb_build_object('kind', 'candidate', 'id', gen_random_uuid()), '{}'::jsonb,
-                '2026-12-02T10:00:00Z'::timestamptz
+                $3::text::timestamptz
          FROM generate_series(1, $2)"#,
     )
     .bind(organization.as_uuid())
     .bind(count)
+    .bind(occurred_at)
     .execute(&mut *tx)
     .await
     .unwrap();
@@ -440,7 +451,7 @@ async fn a_dpo_export_returns_every_event_beyond_ten_thousand_with_a_shared_time
 }
 
 #[derive(Debug)]
-struct ExportWithConcurrentWrite(sqlx::PgPool);
+struct ExportWithConcurrentWrite(sqlx::PgPool, EnterpriseExporter);
 
 impl ComplianceExporter for ExportWithConcurrentWrite {
     fn available(&self) -> bool {
@@ -456,9 +467,7 @@ impl ComplianceExporter for ExportWithConcurrentWrite {
             // The route has started the export transaction. Commit from another connection
             // before the exporter reads its sections.
             insert_erasure_events(&self.0, tx.organization_id(), 1).await;
-            ats_ee::compliance::EnterpriseExporter
-                .export(tx, request)
-                .await
+            self.1.export(tx, request).await
         })
     }
 }
@@ -469,7 +478,7 @@ async fn a_dpo_export_excludes_a_write_committed_after_the_export_started() {
     insert_erasure_events(&app.pool, app.organization, 1).await;
     let mut extensions = ats_ee::extensions();
     extensions.compliance_exporter =
-        std::sync::Arc::new(ExportWithConcurrentWrite(app.pool.clone()));
+        std::sync::Arc::new(ExportWithConcurrentWrite(app.pool.clone(), app.exporter()));
     app.set_extensions(extensions);
 
     let response = app
@@ -485,7 +494,7 @@ async fn a_dpo_export_excludes_a_write_committed_after_the_export_started() {
     );
     assert_eq!(response.json["erasures"]["counts"][0]["total"], 1);
 
-    app.set_extensions(ats_ee::extensions());
+    app.set_export_limits(64 * 1024 * 1024, std::time::Duration::from_secs(60));
     let subsequent = app
         .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
         .await;
@@ -606,6 +615,7 @@ async fn the_document_is_the_same_openapi_contract_in_both_builds() {
 
 #[derive(Debug, Default)]
 struct PausingExport {
+    exporter: EnterpriseExporter,
     started: tokio::sync::Notify,
     fail: tokio::sync::Notify,
     finish: AtomicBool,
@@ -622,16 +632,14 @@ impl ComplianceExporter for PausingExport {
         request: ComplianceExportRequest,
     ) -> BoxFuture<'a, Result<ComplianceDocument, ComplianceError>> {
         Box::pin(async move {
-            let document = ats_ee::compliance::EnterpriseExporter
-                .export(tx, request)
-                .await?;
+            let document = self.exporter.export(tx, request).await?;
             if self.finish.load(Ordering::Relaxed) {
                 return Ok(document);
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                let metadata = document.0.metadata().await.unwrap();
+                let metadata = document.file.metadata().unwrap();
                 assert_eq!(
                     metadata.nlink(),
                     0,
@@ -649,7 +657,10 @@ impl ComplianceExporter for PausingExport {
 #[tokio::test]
 async fn export_admission_rejects_overload_and_recovers_after_failure_and_cancellation() {
     let mut app = EnterpriseApp::with_max_connections(3).await;
-    let exporter = std::sync::Arc::new(PausingExport::default());
+    let exporter = std::sync::Arc::new(PausingExport {
+        exporter: app.exporter(),
+        ..PausingExport::default()
+    });
     let mut extensions = ats_ee::extensions();
     extensions.compliance_exporter = exporter.clone();
     app.set_extensions(extensions);
@@ -753,5 +764,101 @@ async fn a_finished_export_releases_the_connection_before_the_download_and_the_s
     assert_eq!(
         retry.json["erasures"]["events"].as_array().unwrap().len(),
         1_001
+    );
+}
+
+fn dpo_request(app: &EnterpriseApp) -> Request<Body> {
+    Request::post(EXPORTS)
+        .header("origin", common::ORIGIN)
+        .header(
+            "cookie",
+            format!("__Host-talvoro_session={}", app.owner_session),
+        )
+        .header("content-type", "application/json")
+        .body(Body::from(body("dpo").to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn export_storage_capacity_covers_finished_downloads_and_releases_on_drop() {
+    let mut app = EnterpriseApp::new().await;
+    insert_erasure_events(&app.pool, app.organization, 250).await;
+    let reference = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(reference.status, 200);
+    app.set_export_limits(
+        reference.text.len() as u64,
+        std::time::Duration::from_secs(60),
+    );
+
+    let first = app.router.clone().oneshot(dpo_request(&app)).await.unwrap();
+    assert_eq!(first.status(), 200);
+    let busy = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_problem(&busy, 503, "service-unavailable");
+    drop(first);
+
+    let retry = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(retry.status, 200);
+    assert_eq!(retry.json, reference.json);
+}
+
+#[tokio::test]
+async fn a_stalled_download_releases_storage_and_admission_without_a_body_poll() {
+    let mut app = EnterpriseApp::with_max_connections(1).await;
+    insert_erasure_events(&app.pool, app.organization, 250).await;
+    let reference = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(reference.status, 200);
+    app.set_export_limits(
+        reference.text.len() as u64,
+        std::time::Duration::from_secs(30),
+    );
+    let response = app.router.clone().oneshot(dpo_request(&app)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut stalled = response.into_body();
+    assert!(stalled.frame().await.unwrap().unwrap().is_data());
+
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    tokio::time::resume();
+
+    let retry = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_eq!(retry.status, 200, "{}", retry.text);
+    assert_eq!(
+        retry.json["erasures"]["events"].as_array().unwrap().len(),
+        250
+    );
+    assert!(stalled.frame().await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn an_export_that_runs_out_of_storage_returns_a_problem_and_releases_written_bytes() {
+    let mut app = EnterpriseApp::new().await;
+    insert_erasure_events(&app.pool, app.organization, 1_001).await;
+    app.set_export_limits(80 * 1024, std::time::Duration::from_secs(60));
+
+    let exhausted = app
+        .send("POST", EXPORTS, Some(&app.owner_session), body("dpo"))
+        .await;
+    assert_problem(&exhausted, 503, "service-unavailable");
+
+    let mut smaller = body("dpo");
+    smaller["from"] = json!("2026-12-03T00:00:00Z");
+    insert_erasure_events_at(&app.pool, app.organization, 250, "2026-12-04T10:00:00Z").await;
+    let retry = app
+        .send("POST", EXPORTS, Some(&app.owner_session), smaller)
+        .await;
+    assert_eq!(retry.status, 200, "{}", retry.text);
+    assert_eq!(
+        retry.json["erasures"]["events"].as_array().unwrap().len(),
+        250
     );
 }

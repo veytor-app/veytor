@@ -16,7 +16,7 @@ pub fn extensions() -> Extensions {
     Extensions {
         edition: Edition::Enterprise,
         pii_masker: Arc::new(pii::ExternalClientMasker),
-        compliance_exporter: Arc::new(compliance::EnterpriseExporter),
+        compliance_exporter: Arc::new(compliance::EnterpriseExporter::from_env()),
     }
 }
 

@@ -3,6 +3,9 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
+use std::time::Duration;
+
+use ats_ee::compliance::EnterpriseExporter;
 
 use ats_api::app::{AppState, AuthConfig, LayerConfig, router};
 use ats_core::ai::ManualClock;
@@ -44,6 +47,7 @@ pub struct EnterpriseApp {
     pub owner: UserId,
     pub owner_session: String,
     _db: TestDatabase,
+    export_directory: tempfile::TempDir,
 }
 
 impl EnterpriseApp {
@@ -73,7 +77,10 @@ impl EnterpriseApp {
             .to_owned();
         let email = Arc::new(RecordingEmailSender::new());
         let clock = Arc::new(ManualClock::new(now()));
-        let router = Self::configured_router(&pool, &email, &clock, ats_ee::extensions());
+        let export_directory = tempfile::tempdir().unwrap();
+        let extensions =
+            Self::export_extensions(&export_directory, 64 * 1024 * 1024, Duration::from_secs(60));
+        let router = Self::configured_router(&pool, &email, &clock, extensions);
         Self {
             router,
             pool,
@@ -84,7 +91,38 @@ impl EnterpriseApp {
             owner,
             owner_session,
             _db: db,
+            export_directory,
         }
+    }
+
+    pub fn exporter(&self) -> EnterpriseExporter {
+        EnterpriseExporter::new(
+            self.export_directory.path().to_path_buf(),
+            64 * 1024 * 1024,
+            Duration::from_secs(60),
+        )
+    }
+
+    pub fn set_export_limits(&mut self, bytes: u64, deadline: Duration) {
+        self.set_extensions(Self::export_extensions(
+            &self.export_directory,
+            bytes,
+            deadline,
+        ));
+    }
+
+    fn export_extensions(
+        directory: &tempfile::TempDir,
+        bytes: u64,
+        deadline: Duration,
+    ) -> ats_core::extensions::Extensions {
+        let mut extensions = ats_ee::extensions();
+        extensions.compliance_exporter = Arc::new(EnterpriseExporter::new(
+            directory.path().to_path_buf(),
+            bytes,
+            deadline,
+        ));
+        extensions
     }
 
     pub fn set_extensions(&mut self, extensions: ats_core::extensions::Extensions) {
