@@ -15,6 +15,7 @@ use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::testing::{self, TestDatabase};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const PATH: &str = "/v1/sso/oidc";
 
@@ -353,6 +354,16 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
     let [row] = rows.as_slice() else {
         panic!("the browser flow must create exactly one row");
     };
+    let persisted: serde_json::Value = serde_json::from_str(row).unwrap();
+    let expected_lookup = Sha256::new()
+        .chain_update(b"veytor-sso-flow\0")
+        .chain_update(cookie_value.as_bytes())
+        .finalize();
+    let expected_lookup_hex: String = expected_lookup
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(persisted["lookup_key"], format!("\\x{expected_lookup_hex}"));
     for sensitive in [
         cookie_value,
         &flow.state(),
@@ -383,6 +394,87 @@ async fn start_checks_the_domain_without_looking_up_a_user_and_returns_the_brows
     assert_eq!(throttled.status, 429);
     assert!(throttled.headers.contains_key("retry-after"));
     assert_eq!(testing::snapshot(&pool, "sso_sign_in_flows").await.len(), 1);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn start_rejects_a_client_secret_encrypted_for_another_organization() {
+    let (_db, pool, owner, _) = setup().await;
+    let (app, _) = configured_callback_app(&pool, &owner).await;
+    let (source, _) = testing::create_organization(&pool, "sso-secret-source").await;
+    let source_owner =
+        testing::insert_user(&pool, source, "other@example.com", OrgRole::Owner, None).await;
+    let source_owner = common::session_for(&pool, source, source_owner).await;
+    let (source_app, _) = configured_callback_app(&pool, &source_owner).await;
+    drop(source_app);
+
+    let session = ats_core::auth::sessions::SessionToken::from_cookie_value(&owner).unwrap();
+    let target = ats_core::auth::sessions::resolve(&pool, &session, common::start_time())
+        .await
+        .unwrap()
+        .unwrap()
+        .organization_id();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let ciphertext: Vec<u8> = sqlx::query_scalar(
+        "SELECT client_secret_ciphertext FROM sso_oidc_configurations WHERE organization_id = $1",
+    )
+    .bind(source.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let secret = b"synthetic-oidc-secret";
+    assert!(
+        ciphertext
+            .windows(secret.len())
+            .all(|bytes| bytes != secret),
+        "the database stored the plaintext client secret"
+    );
+    sqlx::query(
+        "UPDATE sso_oidc_configurations SET client_secret_ciphertext = $2 WHERE organization_id = $1",
+    )
+    .bind(target.as_uuid())
+    .bind(ciphertext)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let response = common::send(
+        &app,
+        common::session_request(
+            "POST",
+            "/v1/auth/sso/start",
+            None,
+            Some(&json!({
+                "organization_slug": "sso-config",
+                "email": "owner@example.com",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 502, "{}", response.text);
+    assert_eq!(
+        response.json()["type"],
+        "urn:talvoro:problem:sso-provider-unavailable"
+    );
+    assert!(!response.headers.contains_key("set-cookie"));
+    assert!(
+        testing::snapshot(&pool, "sso_sign_in_flows")
+            .await
+            .is_empty()
+    );
+    let target = target.to_string();
+    let output = logs().contents();
+    assert!(output.lines().any(|line| {
+        line.contains("sso.start.failed")
+            && line.contains("client_secret_unavailable")
+            && line.contains(&target)
+    }));
+    assert!(!output.contains("synthetic-oidc-secret"));
     pool.close().await;
 }
 
