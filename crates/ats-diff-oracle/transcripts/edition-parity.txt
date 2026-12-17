@@ -104,6 +104,8 @@ exit 0
 <         "jobs.read",
 <         "jobs.manage",
 <         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -163,6 +165,8 @@ exit 0
 <         "jobs.read",
 <         "jobs.manage",
 <         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -430,6 +434,41 @@ exit 0
 <         "hiring_manager"
 <       ],
 <       "id": "jobs.approve",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager",
+<         "client_reviewer"
+<       ],
+<       "id": "applications.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "applications.manage",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -716,6 +755,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -1586,6 +1627,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "jobs.read",
 <         "jobs.manage",
 <         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -2488,6 +2531,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -2497,6 +2542,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -2506,6 +2553,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
@@ -2849,7 +2898,189 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 77. the owner asks for the fcra pack
+## 77. list the job's default pipeline stages
+
+> GET /v1/business-units/<id-9>/jobs/<id-47>/stages
+> cookie: session
+< 200 application/json
+< {
+<   "items": [
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "applied",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-51>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "C",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "screening",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-52>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "O",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "interview",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-53>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "b",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "offer",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-54>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "n",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "hired",
+<       "created_at": "<timestamp>",
+<       "default_key": "hired",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-55>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "x",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "rejected",
+<       "created_at": "<timestamp>",
+<       "default_key": "rejected",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-56>",
+<       "job_id": "<id-47>",
+<       "name": null,
+<       "position": "y",
+<       "updated_at": "<timestamp>"
+<     }
+<   ]
+< }
+
+## 78. the owner adds a candidate to the open job
+
+> POST /v1/business-units/<id-9>/jobs/<id-47>/applications
+> cookie: session
+> {
+>   "candidate_id": "<id-12>"
+> }
+< 201 application/json
+< {
+<   "candidate": {
+<     "anonymized": false,
+<     "email": "carla@candidates.example",
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-57>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-51>"
+<     }
+<   ],
+<   "id": "<id-58>",
+<   "job_id": "<id-47>",
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-51>",
+<   "unconfirmed": false
+< }
+
+## 79. the organization-wide key moves the application
+
+> POST /v1/business-units/<id-9>/applications/<id-58>/move-stage
+> authorization: Bearer <api-key>
+> {
+>   "from_stage_id": "<id-51>",
+>   "to_stage_id": "<id-52>"
+> }
+< 200 application/json
+< {
+<   "candidate": {
+<     "anonymized": false,
+<     "email": "carla@candidates.example",
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": "<id-51>",
+<       "id": "<id-59>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-45>",
+<         "kind": "api_key"
+<       },
+<       "to_stage_id": "<id-52>"
+<     },
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-57>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-51>"
+<     }
+<   ],
+<   "id": "<id-58>",
+<   "job_id": "<id-47>",
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-52>",
+<   "unconfirmed": false
+< }
+
+## 80. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -2871,6 +3102,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/compliance-exports",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-51>",
+<   "trace_id": "<id-60>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }

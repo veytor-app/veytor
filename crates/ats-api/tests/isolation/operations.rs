@@ -173,6 +173,180 @@ fn readable_unit(own: &Tenant, caller: &User) -> Option<ats_core::ids::BusinessU
 /// A token that names nothing.
 const UNKNOWN_TOKEN: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+/// Probe each live pipeline route with foreign units, and scoped foreign jobs, candidates,
+/// stages, and applications when the caller holds the relevant permission in their own unit.
+fn pipeline_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    other: &Tenant,
+) -> Option<Vec<Plan>> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let foreign = &other.pipeline;
+    let primary = &own.pipeline;
+    let foreign_unit = other.units[0].id;
+    let unit = own.units[0].id;
+    let job = foreign.job_id;
+    let stage = foreign.applied_stage_id;
+    let application = foreign.application_id;
+    let candidate = foreign.candidate_id;
+    let destination = foreign.interview_stage_id;
+    let (verb, suffix, body, permission) = match (method, path) {
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            "GET",
+            format!("/jobs/{job}/stages"),
+            None,
+            UnitPermission::JobsRead,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            "POST",
+            format!("/jobs/{job}/stages"),
+            Some(json!({"name":"Foreign stage","after_stage_id": stage})),
+            UnitPermission::JobsManage,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => (
+            "PATCH",
+            format!("/jobs/{job}/stages/{stage}"),
+            Some(json!({"name":"Foreign stage","after_stage_id": destination})),
+            UnitPermission::JobsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => (
+            "POST",
+            format!("/jobs/{job}/stages/{stage}/archive"),
+            None,
+            UnitPermission::JobsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
+            "GET",
+            format!("/jobs/{job}/pipeline"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            "GET",
+            format!("/jobs/{job}/applications?stage_id={stage}"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            "POST",
+            format!("/jobs/{job}/applications"),
+            Some(json!({"candidate_id": candidate})),
+            UnitPermission::ApplicationsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}") => (
+            "GET",
+            format!("/applications/{application}"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
+            (
+                "GET",
+                format!("/candidates/{candidate}/applications"),
+                None,
+                UnitPermission::ApplicationsRead,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        ) => (
+            "POST",
+            format!("/applications/{application}/move-stage"),
+            Some(json!({"from_stage_id": stage,"to_stage_id":destination})),
+            UnitPermission::ApplicationsManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
+            (
+                "POST",
+                format!("/jobs/{job}/applications/move-stage"),
+                Some(json!({
+                    "to_stage_id": destination,
+                    "items": [{"application_id": application, "from_stage_id":stage}],
+                })),
+                UnitPermission::ApplicationsManage,
+            )
+        }
+        _ => return None,
+    };
+    let mut requests = vec![Plan::foreign(
+        verb,
+        format!("/v1/business-units/{foreign_unit}{suffix}"),
+        body.clone(),
+    )];
+    let permissions = Permissions::for_user(caller.role, &caller.memberships);
+    if permissions.has_in(unit, permission) {
+        let local = format!("/v1/business-units/{unit}");
+        requests.push(Plan::foreign(
+            verb,
+            format!("{local}{suffix}"),
+            body.clone(),
+        ));
+        match (method, path) {
+            ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!("{local}/jobs/{}/applications", primary.job_id),
+                    body,
+                ));
+            }
+            (
+                "post",
+                "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!("{local}/jobs/{}/applications/move-stage", primary.job_id),
+                    Some(json!({"to_stage_id": primary.interview_stage_id, "items": [
+                        {"application_id": application, "from_stage_id": stage},
+                    ]})),
+                ));
+            }
+            ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!("{local}/jobs/{}/stages/{stage}", primary.job_id),
+                    body,
+                ));
+            }
+            ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/jobs/{}/applications?stage_id={stage}",
+                        primary.job_id
+                    ),
+                    None,
+                ));
+            }
+            ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!("{local}/jobs/{}/stages", primary.job_id),
+                    body,
+                ));
+            }
+            (
+                "post",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb, format!("{local}/applications/{}/move-stage", primary.application_id),
+                    Some(json!({"from_stage_id": primary.applied_stage_id, "to_stage_id": destination})),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Some(requests)
+}
+
 /// The requests for one documented operation, or `None` when it has no builder. `own` is the
 /// caller's organization, for operations that take a foreign ID in the body or a deeper path
 /// segment next to an own ID in the path.
@@ -184,6 +358,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = pipeline_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
     if let Some(plans) = privacy_request_plans(method, path, own, caller, target) {
         return Some(plans);
     }
@@ -1953,6 +2130,14 @@ fn every_documented_operation_has_a_request_builder() {
             opening: ats_core::ids::JobOpeningId::new(),
         },
         pending_approval: ats_core::ids::JobApprovalId::new(),
+        pipeline: ats_core::testing::pipeline::PipelineApplicationFixture {
+            job_id: uuid::Uuid::new_v4(),
+            candidate_id: ats_core::ids::CandidateId::new(),
+            applied_stage_id: uuid::Uuid::new_v4(),
+            interview_stage_id: uuid::Uuid::new_v4(),
+            application_id: uuid::Uuid::new_v4(),
+            transition_id: uuid::Uuid::new_v4(),
+        },
         api_key: ats_core::ids::ApiKeyId::new(),
     };
     let (own, target) = (tenant("own"), tenant("target"));

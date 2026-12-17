@@ -1182,6 +1182,43 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(approved.status, 200, "{}", approved.body);
     assert_eq!(approved.body["status"], "open");
 
+    let stages = run
+        .call(
+            "list the job's default pipeline stages",
+            owner,
+            Method::GET,
+            &format!("{job}/stages"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(stages.status, 200, "{}", stages.body);
+    let applied = id(&stages.body["items"][0]["id"]);
+    let screening = id(&stages.body["items"][1]["id"]);
+    let application = run
+        .call(
+            "the owner adds a candidate to the open job",
+            owner,
+            Method::POST,
+            &format!("{job}/applications"),
+            Request::json(json!({ "candidate_id": candidate })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.body);
+    let moved = run
+        .call(
+            "the organization-wide key moves the application",
+            admin,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/move-stage",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening })),
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.body);
+    assert_eq!(moved.body["stage_id"], screening);
+
     // Compliance export packs (ATS-002 S10): `fcra` is no pack in either edition. The two packs
     // themselves differ by design: the Community build answers `403 enterprise-feature`.
     let fcra = run

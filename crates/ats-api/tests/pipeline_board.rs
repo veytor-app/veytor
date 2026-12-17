@@ -1,0 +1,650 @@
+//! The live board, its per-stage keyset page, and application reads.
+
+mod common;
+
+use ats_core::auth::{OrgRole, permissions::BusinessUnitRole};
+use ats_core::ids::{BusinessUnitId, JobId, OrganizationId};
+use ats_core::jobs::{JobStatus, testing as jobs_testing};
+use ats_core::testing;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use common::{AuthApp, TestResponse, call};
+
+struct Board {
+    app: AuthApp,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    scope: String,
+    job: String,
+    session: String,
+}
+
+impl Board {
+    async fn new() -> Self {
+        let app = AuthApp::new().await;
+        let (org, unit) = testing::create_organization(&app.pool, "pipeline-board").await;
+        let owner =
+            testing::insert_user(&app.pool, org, "owner@example.com", OrgRole::Owner, None).await;
+        let session = common::session_for(&app.pool, org, owner).await;
+        let scope = format!("/v1/business-units/{unit}");
+        let job = call(
+            &app.router,
+            "POST",
+            &format!("{scope}/jobs"),
+            &session,
+            Some(json!({"title": "Engineer"})),
+        )
+        .await;
+        assert_eq!(job.status, 201, "{}", job.text);
+        let job = job.json()["id"].as_str().unwrap().to_owned();
+        jobs_testing::set_job_status(
+            &app.pool,
+            JobId::from_uuid(Uuid::parse_str(&job).unwrap()),
+            JobStatus::Open,
+            common::start_time(),
+        )
+        .await;
+        Self {
+            app,
+            org,
+            unit,
+            scope,
+            job,
+            session,
+        }
+    }
+
+    async fn call(&self, method: &str, suffix: &str, body: Option<Value>) -> TestResponse {
+        call(
+            &self.app.router,
+            method,
+            &format!("{}{suffix}", self.scope),
+            &self.session,
+            body,
+        )
+        .await
+    }
+
+    fn job_path(&self) -> String {
+        format!("/jobs/{}", self.job)
+    }
+
+    async fn add(&self, number: usize) -> Value {
+        let candidate = self
+            .call(
+                "POST",
+                "/candidates",
+                Some(json!({
+                    "full_name": format!("Candidate {number}"),
+                    "email": format!("candidate-{number}@example.com"),
+                })),
+            )
+            .await;
+        assert_eq!(candidate.status, 201, "{}", candidate.text);
+        let application = self
+            .call(
+                "POST",
+                &format!("{}/applications", self.job_path()),
+                Some(json!({
+                    "candidate_id": candidate.json()["id"],
+                })),
+            )
+            .await;
+        assert_eq!(application.status, 201, "{}", application.text);
+        application.json()
+    }
+}
+
+#[tokio::test]
+async fn the_board_and_column_page_keep_timestamp_ties_and_scope_the_cursor() {
+    let board = Board::new().await;
+    let mut expected = Vec::new();
+    for number in 0..4 {
+        expected.push(board.add(number).await);
+    }
+    expected.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+
+    let job_path = board.job_path();
+    let response = board
+        .call(
+            "GET",
+            &format!("{job_path}/pipeline?limit_per_stage=2"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let body = response.json();
+    assert_eq!(
+        body["job"],
+        json!({"id": board.job, "title": "Engineer", "status": "open"})
+    );
+    let stages = body["stages"].as_array().unwrap();
+    let keys: Vec<_> = stages
+        .iter()
+        .map(|column| column["stage"]["default_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "applied",
+            "screening",
+            "interview",
+            "offer",
+            "hired",
+            "rejected"
+        ]
+    );
+    let column = &stages[0];
+    let applied = column["stage"]["id"].as_str().unwrap();
+    let interview = stages[2]["stage"]["id"].as_str().unwrap();
+    assert_eq!(column["application_count"], 4);
+    assert_eq!(column["items"][0]["id"], expected[0]["id"]);
+    assert_eq!(column["items"][1]["id"], expected[1]["id"]);
+    assert_eq!(
+        column["items"][1]["scorecards"],
+        json!({"requested": 0, "submitted": 0})
+    );
+    let cursor = column["next_cursor"].as_str().unwrap();
+
+    let read_page = |stage: &str, cursor: &str| {
+        format!("{job_path}/applications?stage_id={stage}&limit=2&cursor={cursor}")
+    };
+    let response = board.call("GET", &read_page(applied, cursor), None).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let page = response.json();
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    assert_eq!(page["items"][0]["id"], expected[2]["id"]);
+    assert_eq!(page["items"][1]["id"], expected[3]["id"]);
+    assert!(page["next_cursor"].is_null());
+    let other = board.call("GET", &read_page(interview, cursor), None).await;
+    assert_eq!(other.status, 200, "{}", other.text);
+    assert_eq!(other.json()["items"], json!([]));
+
+    let bce_cursor = URL_SAFE_NO_PAD.encode(
+        [
+            &(-65_325_225_600_000_000_i64).to_be_bytes()[..],
+            Uuid::nil().as_bytes(),
+        ]
+        .concat(),
+    );
+    let early_page = board
+        .call("GET", &read_page(applied, &bce_cursor), None)
+        .await;
+    assert_eq!(early_page.status, 200, "{}", early_page.text);
+    assert_eq!(early_page.json()["items"][0]["id"], expected[0]["id"]);
+
+    let invalid_time =
+        URL_SAFE_NO_PAD.encode([&i64::MAX.to_be_bytes()[..], Uuid::nil().as_bytes()].concat());
+    for cursor in ["!", &invalid_time] {
+        let malformed = board.call("GET", &read_page(applied, cursor), None).await;
+        assert_eq!(malformed.status, 400, "{}", malformed.text);
+        assert_eq!(
+            malformed.json()["type"],
+            "urn:talvoro:problem:malformed-request"
+        );
+    }
+    let id = expected[0]["id"].as_str().unwrap();
+    let response = board
+        .call("GET", &format!("/applications/{id}"), None)
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json(), expected[0]);
+    let candidate = expected[0]["candidate"]["id"].as_str().unwrap();
+    let response = board
+        .call(
+            "GET",
+            &format!("/candidates/{candidate}/applications"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json()["items"][0]["id"], id);
+    assert!(response.json()["items"][0].get("history").is_none());
+}
+
+#[tokio::test]
+async fn board_and_column_reject_out_of_range_integer_limits() {
+    let board = Board::new().await;
+    let job_path = board.job_path();
+    let stage = board.add(1).await["stage_id"].as_str().unwrap().to_owned();
+
+    for (path, field) in [
+        (format!("{job_path}/pipeline?"), "limit_per_stage"),
+        (
+            format!("{job_path}/applications?stage_id={stage}&"),
+            "limit",
+        ),
+    ] {
+        for limit in ["-1", "0", "101", "256", "9223372036854775808"] {
+            let response = board
+                .call("GET", &format!("{path}{field}={limit}"), None)
+                .await;
+            assert_eq!(response.status, 422, "{field}={limit}: {}", response.text);
+            assert_eq!(response.json()["errors"][0]["pointer"], format!("/{field}"));
+        }
+        let malformed = board.call("GET", &format!("{path}{field}=1.5"), None).await;
+        assert_eq!(malformed.status, 400, "{}", malformed.text);
+    }
+}
+
+#[tokio::test]
+async fn application_history_lists_two_fixed_clock_moves_before_creation() {
+    let board = Board::new().await;
+    let first = board.add(1).await;
+    let second = board.add(2).await;
+    let job_path = board.job_path();
+    let stages = board
+        .call("GET", &format!("{job_path}/stages"), None)
+        .await
+        .json();
+    let applied = &stages["items"][0]["id"];
+    let screening = &stages["items"][1]["id"];
+    let interview = &stages["items"][2]["id"];
+    let first_path = format!("/applications/{}", first["id"].as_str().unwrap());
+
+    let single = board
+        .call(
+            "POST",
+            &format!("{first_path}/move-stage"),
+            Some(json!({"from_stage_id": applied, "to_stage_id": screening})),
+        )
+        .await;
+    assert_eq!(single.status, 200, "{}", single.text);
+    let single = single.json();
+    let bulk = board
+        .call(
+            "POST",
+            &format!("{job_path}/applications/move-stage"),
+            Some(json!({
+                "to_stage_id": interview,
+                "items": [
+                    {"application_id": first["id"], "from_stage_id": screening},
+                    {"application_id": second["id"], "from_stage_id": applied},
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(bulk.status, 200, "{}", bulk.text);
+    let bulk = bulk.json();
+    let response = board.call("GET", &first_path, None).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let response = response.json();
+    let history = response["history"].as_array().unwrap();
+    let stage_path: Vec<_> = history
+        .iter()
+        .map(|event| (&event["from_stage_id"], &event["to_stage_id"]))
+        .collect();
+    assert_eq!(
+        stage_path,
+        vec![
+            (screening, interview),
+            (applied, screening),
+            (&Value::Null, applied)
+        ]
+    );
+    assert_eq!(history[0]["bulk_move_id"], bulk["bulk_move_id"]);
+    assert_eq!(history[1], single["history"][0]);
+    assert_eq!(history[2], first["history"][0]);
+    for pair in history.windows(2) {
+        let timestamp = |event: &Value| {
+            event["moved_at"]
+                .as_str()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+        };
+        assert!(timestamp(&pair[0]) > timestamp(&pair[1]));
+    }
+    assert_eq!(
+        bulk["items"][0]["stage_entered_at"],
+        bulk["items"][1]["stage_entered_at"]
+    );
+    assert_eq!(
+        bulk["items"][1]["history"][0]["moved_at"],
+        history[0]["moved_at"]
+    );
+}
+
+#[tokio::test]
+async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
+    let board = Board::new().await;
+    let first = board.add(1).await;
+    let second = board.add(2).await;
+    let job_path = board.job_path();
+    let stages = board
+        .call("GET", &format!("{job_path}/stages"), None)
+        .await
+        .json();
+    let applied = &stages["items"][0]["id"];
+    let screening = &stages["items"][1]["id"];
+    let interview = &stages["items"][2]["id"];
+    let first_id = first["id"].as_str().unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    let move_first = format!("/applications/{first_id}/move-stage");
+    let request = json!({"from_stage_id": applied, "to_stage_id": screening});
+    let (one, two) = tokio::join!(
+        board.call("POST", &move_first, Some(request.clone())),
+        board.call("POST", &move_first, Some(request)),
+    );
+    let (success, conflict) = if one.status == 200 {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(success.status, 200, "{}", success.text);
+    assert_eq!(conflict.status, 409, "{}", conflict.text);
+    assert_eq!(
+        conflict.json()["type"],
+        "urn:talvoro:problem:stage-conflict"
+    );
+    assert_eq!(conflict.json()["current_stage_id"], *screening);
+
+    let bulk_path = format!("{job_path}/applications/move-stage");
+    let stale = board
+        .call(
+            "POST",
+            &bulk_path,
+            Some(json!({
+                "to_stage_id": interview,
+                "items": [
+                    {"application_id": second_id, "from_stage_id": applied},
+                    {"application_id": first_id, "from_stage_id": applied},
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(stale.json()["type"], "urn:talvoro:problem:stage-conflict");
+    assert_eq!(
+        stale.json()["items"],
+        json!([{"application_id": first_id, "current_stage_id": screening}])
+    );
+    let unchanged = board
+        .call("GET", &format!("/applications/{second_id}"), None)
+        .await;
+    assert_eq!(unchanged.json(), second);
+
+    let bulk = board
+        .call(
+            "POST",
+            &bulk_path,
+            Some(json!({
+                "to_stage_id": interview,
+                "items": [
+                    {"application_id": second_id, "from_stage_id": applied},
+                    {"application_id": first_id, "from_stage_id": screening},
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(bulk.status, 200, "{}", bulk.text);
+    let body = bulk.json();
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for card in items {
+        assert_eq!(card["stage_id"], *interview);
+        assert!(card["history"].as_array().unwrap().iter().any(|event| {
+            event["bulk_move_id"] == body["bulk_move_id"] && event["to_stage_id"] == *interview
+        }));
+    }
+    let replay = board
+        .call(
+            "POST",
+            &bulk_path,
+            Some(json!({
+                "to_stage_id": interview,
+                "items": [
+                    {"application_id": second_id, "from_stage_id": interview},
+                    {"application_id": first_id, "from_stage_id": interview},
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(replay.status, 409, "{}", replay.text);
+    assert_eq!(replay.json()["items"].as_array().unwrap().len(), 2);
+    let trail = call(
+        &board.app.router,
+        "GET",
+        "/v1/audit-logs",
+        &board.session,
+        None,
+    )
+    .await;
+    assert_eq!(trail.status, 200, "{}", trail.text);
+    assert!(!trail.text.contains("Candidate 1") && !trail.text.contains("candidate-1@example.com"));
+    let trail = trail.json();
+    let event = trail["items"].as_array().unwrap().iter().find(|event| {
+        event["action"] == "application.stage_moved"
+            && event["details"]["bulk_move_id"] == body["bulk_move_id"]
+    });
+    assert!(event.is_some(), "{trail}");
+}
+
+#[tokio::test]
+async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties() {
+    let board = Board::new().await;
+    let path = board.job_path();
+    let stages = board
+        .call("GET", &format!("{path}/stages"), None)
+        .await
+        .json();
+    let applied = &stages["items"][0]["id"];
+    let target = stages["items"][1]["id"].as_str().unwrap().to_owned();
+
+    let mut items = Vec::new();
+    let mut expected = Vec::new();
+    for number in 0..100 {
+        let application = board.add(number).await;
+        expected.push(application["id"].as_str().unwrap().to_owned());
+        items.push(json!({"application_id": application["id"], "from_stage_id": applied}));
+    }
+    let request = |items| Some(json!({"to_stage_id": target, "items": items}));
+    let mut reverse = items.clone();
+    reverse.reverse();
+    let endpoint = format!("{path}/applications/move-stage");
+    let (one, two) = tokio::join!(
+        board.call("POST", &endpoint, request(items)),
+        board.call("POST", &endpoint, request(reverse)),
+    );
+    let (won, stale) = if one.status == 200 {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(won.status, 200, "{}", won.text);
+    assert_eq!(won.json()["items"].as_array().unwrap().len(), 100);
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(stale.json()["items"].as_array().unwrap().len(), 100);
+
+    expected.sort_unstable();
+    let mut collected = Vec::new();
+    let mut query = format!("{path}/applications?stage_id={target}&limit=7");
+    loop {
+        let response = board.call("GET", &query, None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let page = response.json();
+        for card in page["items"].as_array().unwrap() {
+            collected.push(card["id"].as_str().unwrap().to_owned());
+        }
+        assert!(
+            collected.len() <= expected.len(),
+            "paging repeated an application"
+        );
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            break;
+        };
+        query = format!("{path}/applications?stage_id={target}&limit=7&cursor={cursor}");
+    }
+    assert_eq!(collected, expected);
+}
+
+#[tokio::test]
+async fn interviewers_cannot_read_or_write_applications_and_unit_keys_cannot_cross_units() {
+    use axum::body::Body;
+    use axum::http::Request;
+
+    let board = Board::new().await;
+    let job = board.job_path();
+    let application = board.add(1).await;
+    let stages = board
+        .call("GET", &format!("{job}/stages"), None)
+        .await
+        .json();
+    let target = &stages["items"][1]["id"];
+    let id = application["id"].as_str().unwrap();
+    let other_unit = testing::create_business_unit(&board.app.pool, board.org, "Other unit").await;
+    let (user, session) = {
+        let user = testing::insert_user(
+            &board.app.pool,
+            board.org,
+            "interviewer@example.com",
+            OrgRole::Member,
+            None,
+        )
+        .await;
+        (
+            user,
+            common::session_for(&board.app.pool, board.org, user).await,
+        )
+    };
+    testing::insert_membership(
+        &board.app.pool,
+        board.org,
+        user,
+        board.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let candidate = application["candidate"]["id"].as_str().unwrap();
+    let move_path = format!("/applications/{id}/move-stage");
+    let payload = json!({"from_stage_id": application["stage_id"], "to_stage_id": target});
+    for (method, suffix, body) in [
+        ("GET", format!("{job}/pipeline"), None),
+        (
+            "GET",
+            format!("{job}/applications?stage_id={}", target.as_str().unwrap()),
+            None,
+        ),
+        ("GET", format!("/applications/{id}"), None),
+        ("GET", format!("/candidates/{candidate}/applications"), None),
+        (
+            "POST",
+            format!("{job}/applications"),
+            Some(json!({"candidate_id": candidate})),
+        ),
+        ("POST", move_path.clone(), Some(payload.clone())),
+        (
+            "POST",
+            format!("{job}/applications/move-stage"),
+            Some(json!({"to_stage_id": target, "items": []})),
+        ),
+    ] {
+        let uri = format!("{}{suffix}", board.scope);
+        let response = call(&board.app.router, method, &uri, &session, body).await;
+        assert_eq!(response.status, 403, "{} {uri}", response.text);
+    }
+    let key = call(
+        &board.app.router,
+        "POST",
+        "/v1/api-keys",
+        &board.session,
+        Some(json!({
+            "name": "Pipeline integration",
+            "grant": {"role": "recruiter", "business_unit_id": board.unit},
+        })),
+    )
+    .await;
+    assert_eq!(key.status, 201);
+    let key = key.json();
+    let bearer = key["key"].as_str().unwrap();
+    for (unit, status) in [(other_unit, 404), (board.unit, 200)] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/business-units/{unit}{move_path}"))
+            .header("authorization", format!("Bearer {bearer}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let response = common::send(&board.app.router, request).await;
+        assert_eq!(response.status, status, "{}", response.text);
+    }
+}
+
+#[tokio::test]
+async fn erased_candidates_and_uninitialized_pipelines_fail_closed() {
+    let board = Board::new().await;
+    let job = board.job_path();
+    let candidate = board
+        .call(
+            "POST",
+            "/candidates",
+            Some(json!({
+                "full_name":"Intake candidate", "email":"intake@example.com",
+            })),
+        )
+        .await;
+    assert_eq!(candidate.status, 201, "{}", candidate.text);
+    let candidate = candidate.json();
+    let erased = board
+        .call(
+            "POST",
+            "/candidates",
+            Some(json!({
+                "full_name":"Erased candidate", "email":"erased@example.com",
+            })),
+        )
+        .await;
+    assert_eq!(erased.status, 201, "{}", erased.text);
+    let erased = erased.json();
+    let erased_id =
+        ats_core::ids::CandidateId::from_uuid(erased["id"].as_str().unwrap().parse().unwrap());
+    testing::anonymize_candidate(&board.app.pool, erased_id, common::start_time()).await;
+
+    let response = board
+        .call(
+            "POST",
+            &format!("{job}/applications"),
+            Some(json!({
+                "candidate_id":erased["id"],
+            })),
+        )
+        .await;
+    assert_eq!(response.status, 410, "{}", response.text);
+    assert_eq!(
+        response.json()["type"],
+        "urn:talvoro:problem:candidate-anonymized"
+    );
+
+    let mut tx = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let deleted = sqlx::query(
+        "DELETE FROM pipeline_stages WHERE organization_id = $1 AND business_unit_id = $2 AND job_id = $3",
+    )
+    .bind(board.org.as_uuid()).bind(board.unit.as_uuid()).bind(board.job.parse::<Uuid>().unwrap())
+    .execute(&mut *tx).await.unwrap();
+    assert_eq!(deleted.rows_affected(), 6);
+    tx.commit().await.unwrap();
+    let before = testing::tenant_digest(&board.app.pool).await;
+    for (method, path, body) in [
+        ("GET", format!("{job}/pipeline"), None),
+        (
+            "POST",
+            format!("{job}/applications"),
+            Some(json!({"candidate_id":candidate["id"]})),
+        ),
+    ] {
+        let response = board.call(method, &path, body).await;
+        assert_eq!(response.status, 409, "{}", response.text);
+        assert_eq!(
+            response.json()["type"],
+            "urn:talvoro:problem:pipeline-not-ready"
+        );
+    }
+    assert_eq!(testing::tenant_digest(&board.app.pool).await, before);
+}

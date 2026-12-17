@@ -13,6 +13,7 @@ use jiff::Timestamp;
 
 pub mod ai_audit;
 pub mod api_keys;
+pub mod applications;
 pub mod audit_logs;
 pub mod authorization;
 pub mod business_units;
@@ -31,6 +32,7 @@ pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
 pub mod password_resets;
+pub mod pipeline;
 pub mod portal;
 pub mod privacy_consents;
 pub mod privacy_notice;
