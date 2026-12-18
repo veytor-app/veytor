@@ -553,6 +553,67 @@ async fn a_local_approval_mirror_cannot_establish_current_authority() {
 }
 
 #[tokio::test]
+async fn local_publication_requires_the_actual_baseline_and_never_reopens() {
+    let login = Login::create().await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let installation = Uuid::new_v4();
+    install(&owner, &login, installation, Uuid::new_v4(), None).await;
+    sqlx::query("SELECT queue_runtime.close_admission($1,$2::name)")
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&owner)
+        .await
+        .unwrap();
+    let denied = sqlx::query(
+        "SELECT queue_runtime.publish_admission($1,$2::name,2,sha256(convert_to('wrong','UTF8')))",
+    )
+    .bind(installation)
+    .bind(&login.name)
+    .execute(&owner)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        denied.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+    sqlx::query(
+        "SELECT queue_runtime.publish_admission($1,$2::name,2,
+            sha256(convert_to(queue_runtime.effective_baseline($2::name)::text,'UTF8')))",
+    )
+    .bind(installation)
+    .bind(&login.name)
+    .execute(&owner)
+    .await
+    .unwrap();
+    let (revision, open): (i64, bool) = sqlx::query_as(
+        "SELECT revision, admission_open FROM queue_runtime.local_approval WHERE login_name=$1::name",
+    )
+    .bind(&login.name)
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!((revision, open), (2, false));
+    sqlx::query("UPDATE queue_runtime.installation SET complete = true")
+        .execute(&owner)
+        .await
+        .unwrap();
+    // Reopen refuses the forged local mirror even at the published baseline.
+    let mirror = sqlx::query("SELECT queue_runtime.reopen_admission($1,$2::name)")
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mirror.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+    owner.close().await;
+}
+
+#[tokio::test]
 async fn authority_withdrawal_drains_readers_and_requires_exact_reconcile() {
     let installation = Uuid::new_v4();
     let authority = Authority::create(installation).await;
