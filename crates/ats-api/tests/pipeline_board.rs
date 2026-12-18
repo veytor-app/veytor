@@ -423,6 +423,58 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
 }
 
 #[tokio::test]
+async fn queue_lock_timeout_rolls_back_move_and_is_retryable() {
+    let board = Board::new().await;
+    let application = board.add(1).await;
+    let job_path = board.job_path();
+    let stages = board
+        .call("GET", &format!("{job_path}/stages"), None)
+        .await
+        .json();
+    let target = stages["items"][1]["id"].as_str().unwrap();
+    let configured = board.call("PATCH", &format!("{job_path}/stages/{target}"),
+        Some(json!({"entry_automations":[{"type":"send_candidate_email","subject":"Welcome","body":"Hello"}]}))).await;
+    assert_eq!(configured.status, 200, "{}", configured.text);
+    let id = application["id"].as_str().unwrap();
+    let mut blocker = board.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE underway.task IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let response = board
+        .call(
+            "POST",
+            &format!("/applications/{id}/move-stage"),
+            Some(json!({"from_stage_id":application["stage_id"],"to_stage_id":target})),
+        )
+        .await;
+    blocker.rollback().await.unwrap();
+    assert_eq!(response.status, 503, "{}", response.text);
+    assert_eq!(response.headers["retry-after"], "2");
+    let mut tx = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (transitions, runs): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM stage_transitions WHERE organization_id = $1),
+                (SELECT count(*) FROM stage_automation_runs WHERE organization_id = $1)",
+    )
+    .bind(board.org.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!((transitions, runs), (1, 0));
+    tx.commit().await.unwrap();
+    assert!(
+        testing::pipeline::queued_stage_entry_jobs(&board.app.pool)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties() {
     let board = Board::new().await;
     let path = board.job_path();
