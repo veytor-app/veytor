@@ -8,7 +8,6 @@ import {
   DndContext,
   DragOverlay,
   type KeyboardCoordinateGetter,
-  KeyboardSensor,
   PointerSensor,
   pointerWithin,
   useSensor,
@@ -46,6 +45,7 @@ import { bindToIdentity } from "@/lib/session";
 import { ApplicationSheet } from "./application-sheet";
 import { BoardColumn, type CardPlacement, type ColumnSnapshot } from "./board-column";
 import { AddCandidateDialog } from "./intake";
+import { PipelineKeyboardSensor } from "./keyboard-sensor";
 import { cardName, pipelineError, stageName } from "./labels";
 
 type BoardProps = { job: string; applicationId: string | undefined; showApplication: (id?: string) => void };
@@ -235,9 +235,8 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
   };
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, {
+    useSensor(PipelineKeyboardSensor, {
       coordinateGetter: keyboardCoordinates,
-      scrollBehavior: "auto",
       keyboardCodes: { start: KEYBOARD_DROP_CODES, end: KEYBOARD_DROP_CODES, cancel: ["Escape", "Tab"] },
     }),
   );

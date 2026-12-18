@@ -412,6 +412,23 @@ scenario(
     await expect(page.getByTestId("pipeline-drag-overlay")).toBeHidden();
     await expect(handle).toBeFocused();
     expect(writes).toBe(0);
+    // A fast next keystroke must work even before the overlay has rendered.
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowRight");
+    await expect(
+      page.getByRole("status").filter({
+        hasText: translate(appLocale, "pipeline.targetStage", {
+          stage: translate(appLocale, "pipeline.stages.screening"),
+        }),
+      }),
+    ).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.dragCancelled") }),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("pipeline-drag-overlay")).toBeHidden();
+    await expect(handle).toBeFocused();
+    expect(writes).toBe(0);
     await pickUpAndTargetScreening();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("pipeline-move-error")).toBeVisible();

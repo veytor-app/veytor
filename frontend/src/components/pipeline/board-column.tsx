@@ -115,6 +115,17 @@ export function BoardColumn({
     };
   }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, busy]);
 
+  // Rows have a fixed height. A single scroll update avoids deferred virtualizer
+  // corrections pulling the viewport back after the recruiter starts scrolling.
+  function scrollToCard(index: number) {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    const top = index * CARD_HEIGHT;
+    const bottom = top + CARD_HEIGHT;
+    if (top < scroll.scrollTop) scroll.scrollTop = top;
+    else if (bottom > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = bottom - scroll.clientHeight;
+  }
+
   function focusCard() {
     const request = focusRequest.current;
     if (!request) return;
@@ -128,7 +139,8 @@ export function BoardColumn({
     );
     if (control) {
       focusRequest.current = null;
-      control.focus();
+      scrollToCard(request.index);
+      control.focus({ preventScroll: true });
     }
   }
 
@@ -143,7 +155,7 @@ export function BoardColumn({
     if (next >= items.length) {
       if (!isFetching) void fetchNextPage({ cancelRefetch: false });
     } else {
-      virtual.scrollToIndex(next, { align: "auto" });
+      scrollToCard(next);
       focusCard();
     }
   }
