@@ -202,7 +202,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Content-only evaluation**: evaluation of what a candidate said, never of their face, video, voice, tone, or accent.
 - **Copilot synthesis**: the AI draft of a scorecard, per attribute, in which every evidence item cites candidate segments; a draft, never a submission.
 - **Human Interview Copilot**: the CE tool that indexes a human interview's transcript and drafts a cited scorecard for the interviewer.
-- **Interview (recorded)**: one interview of an application with a transcript in Talvoro, either an uploaded human interview (`human_with_ai_copilot`) or an AI interview invitation with its attempts (`ai_autonomous_voice`).
+- **Interview (recorded)**: one interview of an application with a transcript in Veytor, either an uploaded human interview (`human_with_ai_copilot`) or an AI interview invitation with its attempts (`ai_autonomous_voice`).
 - **Official attempt**: one of at most two attempts of an AI interview whose transcript can become the interview's.
 - **Practice attempt**: a 2-minute attempt in the AI interview room that never counts as official and is never seen by staff.
 - **Speaker role**: `candidate`, `interviewer`, `interviewer_ai`, or `other`; staff assign it to each speaker label of an uploaded transcript.
