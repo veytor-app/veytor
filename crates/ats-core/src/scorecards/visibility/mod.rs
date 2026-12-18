@@ -35,6 +35,7 @@ use super::{
 pub struct ScorecardCandidate {
     #[schema(value_type = String, format = "uuid")]
     pub id: CandidateId,
+    #[schema(required = true)]
     pub full_name: Option<String>,
 }
 
@@ -58,6 +59,7 @@ pub struct ApplicationScorecards {
 pub struct StageScorecards {
     #[schema(value_type = String, format = "uuid")]
     pub stage_id: PipelineStageId,
+    #[schema(required = true)]
     pub template: Option<Template>,
     pub panel: Vec<PanelMember>,
     pub locked: bool,
@@ -77,6 +79,7 @@ pub struct VisibleSubmission {
     template_snapshot: Vec<ScorecardAttribute>,
     ratings: Vec<Rating>,
     recommendation: Recommendation,
+    #[schema(required = true)]
     notes: Option<String>,
     #[schema(format = "date-time")]
     submitted_at: String,
@@ -240,6 +243,9 @@ async fn staff_viewer(
     principal: &StaffPrincipal,
     application: ApplicationId,
 ) -> Result<Viewer, ScorecardError> {
+    if principal.organization_id() != tx.organization_id() {
+        return Err(ScorecardError::NotFound);
+    }
     lock_application(tx, unit, application, false).await?;
     let permissions = staff_permissions(tx, unit, principal).await?;
     let panel = statuses::panel(tx, unit, application).await?;

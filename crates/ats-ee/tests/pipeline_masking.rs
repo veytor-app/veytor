@@ -80,4 +80,14 @@ async fn client_reviewer_cannot_read_candidate_contact_data_from_any_pipeline_su
         assert!(!response.text.contains("casey@example.com"));
         assert!(!response.text.contains("Casey Pipeline"));
     }
+    let response = app
+        .send(
+            "GET",
+            &format!("{root}/applications/{application}/scorecards"),
+            Some(&session),
+            Value::Null,
+        )
+        .await;
+    common::assert_problem(&response, 403, "forbidden");
+    assert!(!response.text.contains("Casey Pipeline"));
 }

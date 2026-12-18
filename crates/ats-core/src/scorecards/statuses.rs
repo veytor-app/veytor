@@ -1,10 +1,18 @@
 //! Status-only access to scorecard rows. No evaluation content is read here.
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::{
+    ScorecardError, invalid,
+    visibility::{self, ScorecardCandidate, ScorecardJob},
+};
+use crate::auth::{permissions::UnitPermission, sessions::StaffPrincipal};
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, PipelineStageId, UserId};
+use crate::ids::{CandidateId, JobId, ScorecardSubmissionId};
 use crate::repo::{from_micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -87,7 +95,7 @@ SELECT s.stage_id, s.interviewer_user_id, u.display_name, s.status,
 FROM scorecard_submissions s
 JOIN users u ON u.organization_id = s.organization_id AND u.id = s.interviewer_user_id
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.application_id = $3
-ORDER BY s.stage_id, s.interviewer_user_id";
+ORDER BY s.stage_id, u.display_name COLLATE \"C\", s.interviewer_user_id";
 
 pub(super) async fn panel(
     tx: &mut TenantTx,
@@ -129,14 +137,6 @@ pub(super) async fn recount(
     Ok(())
 }
 
-use super::{
-    ScorecardError, invalid,
-    visibility::{self, ScorecardCandidate, ScorecardJob},
-};
-use crate::auth::{permissions::UnitPermission, sessions::StaffPrincipal};
-use crate::ids::{CandidateId, JobId, ScorecardSubmissionId};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
 impl Status {
     fn as_str(self) -> &'static str {
         match self {
@@ -150,7 +150,9 @@ impl Status {
 pub struct RequestStage {
     #[schema(value_type = String, format = "uuid")]
     pub id: PipelineStageId,
+    #[schema(required = true)]
     pub default_key: Option<String>,
+    #[schema(required = true)]
     pub name: Option<String>,
 }
 
@@ -173,6 +175,7 @@ pub struct ScorecardRequest {
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ScorecardRequestPage {
     pub items: Vec<ScorecardRequest>,
+    #[schema(required = true)]
     pub next_cursor: Option<String>,
 }
 

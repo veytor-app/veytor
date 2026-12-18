@@ -183,4 +183,17 @@ async fn scorecard_rows_require_the_same_job_and_tenant_and_a_complete_submissio
         );
         savepoint.rollback().await.unwrap();
     }
+    for statement in [
+        "INSERT INTO scorecard_templates (id, organization_id, business_unit_id, job_id, stage_id, attributes, created_at, updated_at)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, stage_id, attributes, now(), now()
+         FROM scorecard_templates",
+        "INSERT INTO scorecard_submissions (id, organization_id, business_unit_id, job_id, application_id, stage_id, interviewer_user_id, status, requested_by, requested_at)
+         SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, application_id, stage_id, interviewer_user_id, status, requested_by, now()
+         FROM scorecard_submissions",
+    ] {
+        let mut savepoint = tx.begin().await.unwrap();
+        let error = sqlx::query(statement).execute(&mut *savepoint).await.unwrap_err();
+        assert_eq!(error.as_database_error().unwrap().code().as_deref(), Some("23505"), "{statement}");
+        savepoint.rollback().await.unwrap();
+    }
 }

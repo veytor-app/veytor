@@ -89,10 +89,24 @@ pub async fn submit(
     principal: &StaffPrincipal,
     input: Submission,
 ) -> Result<ApplicationScorecards, ScorecardError> {
+    if principal.organization_id() != tx.organization_id() {
+        return Err(ScorecardError::NotFound);
+    }
     let (candidate, app) = lock_application(tx, unit, input.application, true).await?;
     let permissions = staff_permissions(tx, unit, principal).await?;
     if !permissions.has_in(unit, UnitPermission::InterviewsFeedbackWrite) {
         return Err(ScorecardError::Forbidden);
+    }
+    if repo::pipeline::get_stage(
+        tx,
+        unit,
+        JobId::from_uuid(app.job_id),
+        input.stage.as_uuid(),
+    )
+    .await?
+    .is_none()
+    {
+        return Err(ScorecardError::NotFound);
     }
     let row: Option<(Uuid, String)> = sqlx::query_as(&tenant_sql(LOCK_REQUEST))
         .bind(tx.organization_id().as_uuid())

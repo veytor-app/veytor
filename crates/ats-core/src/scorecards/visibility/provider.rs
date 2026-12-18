@@ -26,13 +26,7 @@ pub(crate) struct Scorecards;
 
 pub(crate) static PROVIDER: Scorecards = Scorecards;
 
-/// A candidate's export has no interviewer identity. Only the visibility module can build
-/// the candidate viewer or this content type.
-///
-/// ```compile_fail
-/// use ats_core::scorecards::visibility::provider::CandidateViewer;
-/// fn forge() -> CandidateViewer { todo!() }
-/// ```
+/// A submitted scorecard in the candidate's export, without interviewer identity.
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ExportedSubmission {
     #[schema(value_type = String, format = "uuid")]
@@ -45,6 +39,7 @@ pub struct ExportedSubmission {
     submitted_at: String,
     ratings: Vec<Rating>,
     recommendation: Recommendation,
+    #[schema(required = true)]
     notes: Option<String>,
 }
 

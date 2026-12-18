@@ -1,4 +1,10 @@
 //! Blind scorecards, with visibility enforced at the core boundary.
+//!
+//! The candidate export viewer and its constructor are private to the visibility module.
+//! ```compile_fail
+//! use ats_core::scorecards::visibility::provider::CandidateViewer;
+//! let _ = CandidateViewer::resolve;
+//! ```
 
 mod statuses;
 pub mod templates;

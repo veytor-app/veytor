@@ -43,6 +43,9 @@ struct Surface {
     signatures: Vec<(String, Option<String>, Signature)>,
     constants: Vec<(String, Type)>,
     traits: BTreeMap<String, BTreeSet<String>>,
+    aliases: BTreeMap<String, BTreeSet<String>>,
+    callbacks: BTreeMap<String, BTreeSet<String>>,
+    macros: Vec<(String, Option<String>, String)>,
 }
 
 fn trait_name(ty: &Type) -> Option<String> {
@@ -98,6 +101,10 @@ impl Surface {
                     .entry(rename.rename.to_string())
                     .or_default()
                     .insert(rename.ident.to_string());
+                self.aliases
+                    .entry(rename.rename.to_string())
+                    .or_default()
+                    .insert(rename.ident.to_string());
             }
             _ => {}
         }
@@ -132,6 +139,25 @@ impl Surface {
                         .entry(item.ident.to_string())
                         .or_default()
                         .extend(names(&item.ty));
+                    if let Some(alias) = trait_name(&item.ty) {
+                        self.aliases
+                            .entry(item.ident.to_string())
+                            .or_default()
+                            .insert(alias);
+                    }
+                    let mut callables = CallableTypes::default();
+                    callables.visit_type(&item.ty);
+                    self.callbacks
+                        .entry(item.ident.to_string())
+                        .or_default()
+                        .extend(callables.0);
+                }
+                Item::Macro(item) => {
+                    self.macros.push((
+                        format!("{prefix}::{}", item.mac.path.segments.last().unwrap().ident),
+                        None,
+                        item.mac.tokens.to_string(),
+                    ));
                 }
                 Item::Fn(item) if public(&item.vis) => {
                     self.signatures.push((
@@ -144,23 +170,34 @@ impl Surface {
                     let Some(owner) = trait_name(&item.self_ty) else {
                         continue;
                     };
-                    if let Some((_, path, _)) = &item.trait_
-                        && PRINCIPALS.contains(&owner.as_str())
-                    {
+                    if let Some((_, path, _)) = &item.trait_ {
                         self.traits
                             .entry(owner.clone())
                             .or_default()
                             .insert(path.segments.last().unwrap().ident.to_string());
                     }
                     for entry in &item.items {
-                        if let syn::ImplItem::Fn(method) = entry
-                            && (public(&method.vis) || item.trait_.is_some())
-                        {
-                            self.signatures.push((
-                                format!("{prefix}::{owner}::{}", method.sig.ident),
-                                Some(owner.clone()),
-                                method.sig.clone(),
-                            ));
+                        match entry {
+                            syn::ImplItem::Fn(method)
+                                if public(&method.vis) || item.trait_.is_some() =>
+                            {
+                                self.signatures.push((
+                                    format!("{prefix}::{owner}::{}", method.sig.ident),
+                                    Some(owner.clone()),
+                                    method.sig.clone(),
+                                ));
+                            }
+                            syn::ImplItem::Macro(item) => {
+                                self.macros.push((
+                                    format!(
+                                        "{prefix}::{owner}::{}",
+                                        item.mac.path.segments.last().unwrap().ident
+                                    ),
+                                    Some(owner.clone()),
+                                    item.mac.tokens.to_string(),
+                                ));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -188,6 +225,28 @@ impl Surface {
         }
     }
 
+    fn aliases_of(&self, mut names: BTreeSet<String>) -> BTreeSet<String> {
+        loop {
+            let next: Vec<_> = self
+                .aliases
+                .iter()
+                .filter(|(alias, targets)| !names.contains(*alias) && !targets.is_disjoint(&names))
+                .map(|(alias, _)| alias.clone())
+                .collect();
+            if next.is_empty() {
+                return names;
+            }
+            names.extend(next);
+        }
+    }
+
+    fn principal_traits(&self, principal: &str) -> BTreeSet<String> {
+        self.aliases_of(BTreeSet::from([principal.to_owned()]))
+            .iter()
+            .flat_map(|name| self.traits.get(name).into_iter().flatten().cloned())
+            .collect()
+    }
+
     fn inspect(&self) -> BTreeSet<String> {
         let mut exposed: BTreeSet<String> = PRINCIPALS.into_iter().map(str::to_owned).collect();
         loop {
@@ -204,6 +263,13 @@ impl Surface {
             }
             exposed.extend(next);
         }
+        let callback_aliases = self.aliases_of(
+            self.callbacks
+                .iter()
+                .filter(|(_, types)| depends_on_principal(types, &exposed))
+                .map(|(alias, _)| alias.clone())
+                .collect(),
+        );
         let functions = self
             .signatures
             .iter()
@@ -219,10 +285,27 @@ impl Surface {
                 };
                 let mut callables = CallableTypes::default();
                 callables.visit_signature(signature);
-                result || contains_principal(&callables.0)
+                let mut arguments = Names::default();
+                for argument in &signature.inputs {
+                    arguments.visit_fn_arg(argument);
+                }
+                result
+                    || contains_principal(&callables.0)
+                    || !arguments.0.is_disjoint(&callback_aliases)
+            })
+            .map(|(name, _, _)| name.clone());
+        let macros = self
+            .macros
+            .iter()
+            .filter(|(_, owner, tokens)| {
+                owner.as_ref().is_some_and(|owner| exposed.contains(owner))
+                    || tokens
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .any(|token| exposed.contains(token))
             })
             .map(|(name, _, _)| name.clone());
         functions
+            .chain(macros)
             .chain(
                 self.constants
                     .iter()
@@ -238,11 +321,11 @@ struct CallableTypes(BTreeSet<String>);
 
 impl<'ast> Visit<'ast> for CallableTypes {
     fn visit_path_segment(&mut self, segment: &'ast syn::PathSegment) {
-        if matches!(
+        let callable = matches!(
             segment.ident.to_string().as_str(),
             "Fn" | "FnMut" | "FnOnce"
-        ) && let PathArguments::Parenthesized(arguments) = &segment.arguments
-        {
+        );
+        if let (true, PathArguments::Parenthesized(arguments)) = (callable, &segment.arguments) {
             let mut names = Names::default();
             names.visit_parenthesized_generic_arguments(arguments);
             self.0.extend(names.0);
@@ -297,15 +380,51 @@ fn only_credential_checks_expose_staff_or_session_principals() {
     );
     for name in PRINCIPALS {
         assert_eq!(
-            surface.traits[name],
+            surface.principal_traits(name),
             ["Clone", "Debug", "Eq", "PartialEq"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect()
         );
     }
-    assert!(surface.fields["SignedIn"].contains("StaffPrincipal"));
-    assert!(surface.fields["Accepted"].contains("StaffPrincipal"));
+    for name in ["SignedIn", "Accepted"] {
+        for principal in PRINCIPALS {
+            assert!(surface.fields[name].contains(principal));
+        }
+    }
+    for (name, expected) in [
+        (
+            "auth::sessions::resolve",
+            &[
+                "Result",
+                "Option",
+                "SessionPrincipal",
+                "StaffPrincipal",
+                "DbError",
+            ][..],
+        ),
+        (
+            "auth::sign_in::SignInService::sign_in",
+            &["Result", "SignedIn", "SignInError"][..],
+        ),
+        (
+            "auth::invitations::accept",
+            &["Result", "Accepted", "AcceptError"][..],
+        ),
+    ] {
+        let (_, _, signature) = surface
+            .signatures
+            .iter()
+            .find(|(function, _, _)| function == name)
+            .unwrap();
+        let ReturnType::Type(_, ty) = &signature.output else {
+            panic!("missing outcome of {name}");
+        };
+        assert_eq!(
+            names(ty),
+            expected.iter().map(|name| (*name).to_owned()).collect()
+        );
+    }
 }
 
 #[test]
@@ -324,6 +443,12 @@ fn the_scan_follows_wrapped_types_and_callable_arguments_and_checks_derives() {
         pub fn via_reference() -> &'static StaffPrincipal { todo!() }
         pub fn via_callback<F: FnMut(Envelope)>(callback: F) {}
         pub fn via_pointer(callback: fn(StaffPrincipal)) {}
+        pub type Callback = Box<dyn Fn(StaffPrincipal)>;
+        pub type CallbackAlias = Callback;
+        pub fn via_callback_alias(callback: CallbackAlias) {}
+        impl Default for AliasPrincipal { fn default() -> Self { todo!() } }
+        mint!(AliasPrincipal);
+        impl StaffPrincipal { expose!(); }
         pub fn safe(_: &StaffPrincipal) {}
     "#,
     )
@@ -339,10 +464,23 @@ fn the_scan_follows_wrapped_types_and_callable_arguments_and_checks_derives() {
             "fixture::via_reference",
             "fixture::via_callback",
             "fixture::via_pointer",
+            "fixture::via_callback_alias",
+            "fixture::AliasPrincipal::default",
+            "fixture::mint",
+            "fixture::StaffPrincipal::expose",
         ]
         .into_iter()
         .map(str::to_owned)
         .collect()
     );
-    assert!(surface.traits["StaffPrincipal"].contains("Deserialize"));
+    assert!(
+        surface
+            .principal_traits("StaffPrincipal")
+            .contains("Deserialize")
+    );
+    assert!(
+        surface
+            .principal_traits("StaffPrincipal")
+            .contains("Default")
+    );
 }
