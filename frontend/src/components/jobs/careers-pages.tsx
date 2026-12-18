@@ -11,6 +11,7 @@ import {
   careersCountriesQueryOptions,
   careersQueryOptions,
   type PublicJobSummary,
+  publicCareerSites,
   publicJobQueryOptions,
 } from "@/lib/jobs/careers";
 
@@ -21,10 +22,12 @@ import { normalizeLineEndings, USER_CONTENT } from "./user-content";
 export function CareersList({ organizationSlug }: { organizationSlug: string }) {
   const { t } = useTranslation();
   const query = useQuery(careersQueryOptions(organizationSlug));
+  const sites = useQuery(publicCareerSites(organizationSlug));
 
   if (!query.isSuccess || query.isFetching) {
     return <CareersStatus query={query} />;
   }
+  if (!sites.isSuccess) return <CareersStatus query={sites} />;
   const { organization, items } = query.data;
   return (
     <div className="grid gap-6" data-testid="careers-list">
@@ -34,6 +37,26 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
         </p>
         <h1 className="text-3xl font-semibold sm:text-4xl">{t("jobs.careers.openRoles")}</h1>
       </div>
+      {sites.data.items.length > 0 && (
+        <section className="grid gap-3">
+          <h2 className="font-display text-xl font-semibold">{t("jobs.careerSite.sites")}</h2>
+          <ul className="bg-card divide-y rounded-md border">
+            {sites.data.items.map((site) => (
+              <li key={site.career_site_slug} className="p-4">
+                <Link
+                  reloadDocument
+                  to="/careers/$organizationSlug/$careerSiteSlug"
+                  params={{ organizationSlug, careerSiteSlug: site.career_site_slug }}
+                  className="font-medium underline underline-offset-4"
+                  data-testid={`career-site-link-${site.career_site_slug}`}
+                >
+                  {site.display_name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <ul className="bg-card divide-y rounded-md border">
         {items.map((job) => (
           <li key={job.id} className="grid gap-2 px-4 py-4 sm:px-5" data-testid={`careers-job-${job.id}`}>
@@ -138,6 +161,7 @@ function JobMetadata({ job }: { job: PublicJobSummary }) {
       <span className="break-words" {...USER_CONTENT}>
         {job.business_unit.display_name}
       </span>
+      {job.department && <span>{job.department}</span>}
       <JobLocation location={job.location} testId={`careers-location-${job.id}`} />
       <span>{labels.workplaceType(job.workplace_type)}</span>
       {job.contract_type && !countries.isPending ? (
@@ -154,7 +178,7 @@ function JobMetadata({ job }: { job: PublicJobSummary }) {
   );
 }
 
-function CareersStatus({ query }: { query: UseQueryResult }) {
+export function CareersStatus({ query }: { query: UseQueryResult }) {
   const { t } = useTranslation();
   if (query.isFetching || query.isPending) {
     return <QueryLoading testId="careers-loading" label={t("jobs.careers.loading")} />;

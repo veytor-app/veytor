@@ -1,0 +1,70 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+
+import { z } from "zod";
+
+import { RolesBoard, SiteRenderer } from "@/components/career-site/site-renderer";
+import { CareersStatus } from "@/components/jobs/careers-pages";
+import type { components } from "@/lib/api-types.gen";
+import { careersQueryOptions, publicCareerSite } from "@/lib/jobs/careers";
+
+export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug")({
+  validateSearch: z.object({
+    country: z.string().optional().catch(undefined),
+    department: z.string().optional().catch(undefined),
+  }),
+  component: PublicSite,
+});
+
+function PublicSite() {
+  const { organizationSlug, careerSiteSlug } = Route.useParams();
+  const site = useQuery(publicCareerSite(organizationSlug, careerSiteSlug));
+  if (!site.isSuccess || site.isFetching) return <CareersStatus query={site} />;
+  return (
+    <SiteRenderer
+      blocks={site.data.blocks}
+      theme={site.data.theme}
+      language={site.data.language}
+      name={site.data.display_name}
+      roles={(filters) => (
+        <PublicRoles key={careerSiteSlug} organizationSlug={organizationSlug} slug={careerSiteSlug} filters={filters} />
+      )}
+    />
+  );
+}
+
+function PublicRoles({
+  organizationSlug,
+  slug,
+  filters,
+}: {
+  organizationSlug: string;
+  slug: string;
+  filters: components["schemas"]["CareerSiteRoleFilters"];
+}) {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const country = filters.country ? (search.country ?? "") : "";
+  const department = filters.department ? (search.department ?? "") : "";
+  const query = useQuery({
+    ...careersQueryOptions(organizationSlug, slug, country || undefined, department || undefined),
+    placeholderData: keepPreviousData,
+  });
+  return (
+    <RolesBoard
+      jobs={query.data?.items ?? []}
+      facets={query.data?.facets ?? { countries: [], departments: [] }}
+      filters={filters}
+      country={country}
+      department={department}
+      onCountry={(value) => void navigate({ search: (previous) => ({ ...previous, country: value || undefined }) })}
+      onDepartment={(value) =>
+        void navigate({ search: (previous) => ({ ...previous, department: value || undefined }) })
+      }
+      organizationSlug={organizationSlug}
+      preview={false}
+    >
+      {!query.isSuccess || query.isFetching ? <CareersStatus query={query} /> : undefined}
+    </RolesBoard>
+  );
+}

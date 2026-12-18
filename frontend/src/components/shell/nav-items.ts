@@ -10,6 +10,7 @@ import {
   KeyRound,
   LayoutGrid,
   LockKeyhole,
+  PanelsTopLeft,
   Settings,
   ShieldCheck,
   Users,
@@ -31,6 +32,7 @@ type NavLabelKey = `nav.${
   | "settingsBusinessUnits"
   | "settingsRoles"
   | "settingsApiKeys"
+  | "settingsCareerSite"
   | "settingsAi"
   | "settingsPrivacy"}`;
 
@@ -131,5 +133,12 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-privacy",
     icon: LockKeyhole,
     access: { org: "privacy.read" },
+  },
+  {
+    labelKey: "nav.settingsCareerSite",
+    to: "/settings/career-site",
+    testId: "nav-settings-career-site",
+    icon: PanelsTopLeft,
+    access: { unit: "career_site.manage" },
   },
 ];

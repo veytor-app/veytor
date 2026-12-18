@@ -1,0 +1,122 @@
+import { STORAGE_KEYS } from "../src/lib/preferences";
+import type { Me } from "../src/lib/session";
+import { expect, test } from "./support/app-test";
+import { OwnerApi } from "./support/team-api";
+import { randomUUID } from "node:crypto";
+
+test("a generated career site becomes public only when published, and can be rolled back", async ({
+  app,
+  page,
+  account,
+  browser,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const origin = app.monitor.appOrigin;
+  const owner = await OwnerApi.signIn(origin, account);
+  const visitor = await browser.newContext({
+    baseURL: origin,
+    colorScheme: app.theme,
+    recordVideo: { dir: testInfo.outputPath("visitor-video") },
+  });
+  try {
+    await app.signIn();
+    const unitId = await owner.createUnit(`Product ${randomUUID().slice(0, 8)}`, { countryCode: "US" });
+    await app.open("/jobs");
+    const me = await page.request.get(new URL("v1/me", app.monitor.apiBase).toString());
+    const identity: Me = await me.json();
+    await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: `${STORAGE_KEYS.activeBusinessUnit}.${identity.user?.id}`,
+      value: unitId,
+    });
+    await app.open("/jobs");
+    const title = "Product Engineer";
+    await page.getByTestId("job-create").click();
+    await page.getByTestId("field-job-create-title").fill(title);
+    await page.getByTestId("job-create-submit").click();
+    await expect(page.getByTestId("job-editor")).toBeVisible();
+    await page.getByTestId("field-job-department").fill("Engineering");
+    const jobPath = new URL(page.url()).pathname;
+    await page.getByTestId("job-save").click();
+    await expect(page.getByTestId("job-save-status")).toBeVisible();
+    const jobUrl = new URL(`v1/business-units/${unitId}${jobPath}`, app.monitor.apiBase).toString();
+    const response = await page.request.patch(jobUrl, {
+      headers: { Origin: origin },
+      data: {
+        description: "Build accessible software.",
+        contract_type: "full_time",
+        location_subdivision_code: "US-CO",
+        salary_min_cents: 8000000,
+        salary_max_cents: 10000000,
+        salary_period: "year",
+        requirements_json: { criteria: [{ id: randomUUID(), name: "Engineering", weight: 100, must_have: false }] },
+      },
+    });
+    expect(response.status()).toBe(200);
+    expect((await response.json()).department).toBe("Engineering");
+    await app.open(jobPath);
+    await page.getByTestId("job-submit").click();
+    await page.getByTestId("job-approve").click();
+    await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
+
+    await app.open("/settings/career-site");
+    await page.getByTestId("career-prompt").fill("Create a career site for our product team.");
+    await page.getByTestId("career-generate").click();
+    const blocks = page.getByTestId(/^career-block-/);
+    await expect(blocks.last()).toHaveAttribute("data-testid", "career-block-open_roles_board");
+    const first = await page
+      .getByTestId(/^career-revision-[a-f0-9-]+$/)
+      .first()
+      .getAttribute("data-testid");
+    await page.getByTestId("career-publish").click();
+    const slug = `product-${randomUUID().slice(0, 8)}`;
+    const path = `/careers/${account.organizationSlug}/${slug}`;
+    await page.getByTestId("career-slug").fill(slug);
+    await expect(page.getByTestId("career-publish-address")).toContainText(path);
+    await page.getByTestId("career-confirm-publish").click();
+    await expect(page.getByTestId("career-public-link")).toBeVisible();
+    await page.getByTestId("career-prompt").fill("Move open roles right below the hero");
+    await page.getByTestId("career-generate").click();
+    await expect(blocks.nth(1)).toHaveAttribute("data-testid", "career-block-open_roles_board");
+    await page.getByTestId("career-mobile").click();
+    await expect(page.getByTestId("career-preview-frame")).toHaveCSS("width", "390px");
+    await page.getByTestId("career-edit-document").click();
+    await page.getByTestId("career-brand-color").fill("#FFFFFF");
+    await page.getByTestId("career-save").click();
+    await expect(page.getByTestId("career-color-adjustment")).toContainText(app.t("jobs.careerSite.adjusted"));
+    await page.getByTestId("career-publish").click();
+    await page.getByTestId("career-confirm-publish").click();
+    await expect(page.getByTestId("career-publish")).toBeDisabled();
+    await visitor.addInitScript(
+      ({ locale, theme }) => {
+        localStorage.setItem("talvoro.locale", locale);
+        localStorage.setItem("talvoro.theme", theme);
+      },
+      { locale: app.locale, theme: app.theme },
+    );
+    const publicPage = await visitor.newPage();
+    const errors: string[] = [];
+    publicPage.on("pageerror", (error) => errors.push(error.message));
+    publicPage.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    const publicBlocks = publicPage.getByTestId(/^career-block-/);
+    for (const width of [1440, 390]) {
+      await publicPage.setViewportSize({ width, height: 900 });
+      await publicPage.goto(path);
+      await expect(publicBlocks.nth(1)).toHaveAttribute("data-testid", "career-block-open_roles_board");
+      await expect(publicPage.getByRole("link", { name: title })).toBeVisible();
+      await expect(publicPage.getByTestId("app-sidebar")).toHaveCount(0);
+      await publicPage.screenshot({ path: testInfo.outputPath(`public-${width}.png`) });
+    }
+    if (!first) throw new Error("First revision is missing.");
+    await page.getByTestId(first.replace("career-revision-", "career-publish-")).click();
+    await page.getByTestId("career-confirm-publish").click();
+    await expect(page.getByTestId(first)).toContainText(app.t("jobs.careerSite.status.published"));
+    await publicPage.reload();
+    await expect(publicBlocks.last()).toHaveAttribute("data-testid", "career-block-open_roles_board");
+    expect(errors).toEqual([]);
+  } finally {
+    await visitor.close();
+    await owner.dispose();
+  }
+});

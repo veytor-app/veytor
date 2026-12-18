@@ -19,7 +19,7 @@ export function SettingsNav() {
 
   return (
     <nav aria-label={t("settings.navLabel")} data-testid="settings-subnav">
-      <ul className="flex flex-row gap-1 md:flex-col">
+      <ul className="flex flex-row flex-wrap gap-1 md:flex-col">
         {SETTINGS_SUB_NAV.filter((item) => canAccess(item.access)).map((item) => {
           const Icon = item.icon;
           return (

@@ -17,7 +17,7 @@ export type WorkplaceType = components["schemas"]["WorkplaceTypeName"];
 export type SalaryPeriod = components["schemas"]["SalaryPeriodName"];
 export type DisqualifyingAnswer = components["schemas"]["DisqualifyingAnswerName"];
 export type JobProfile = components["schemas"]["CountryJobProfile"];
-export type UpdateJob = components["schemas"]["UpdateJob"];
+export type UpdateJob = components["schemas"]["UpdateJobCareerSitePreview"];
 export type OpeningRequest = components["schemas"]["OpeningRequest"];
 
 export const JOB_STATUSES: readonly JobStatus[] = ["draft", "pending_approval", "open", "closed", "filled"];
@@ -175,6 +175,7 @@ export type JobFieldError = { path: string; code: string | undefined };
 /** Request members whose pointer is the editor field of the same name. */
 const DIRECT_FIELDS = new Set([
   "title",
+  "department",
   "language",
   "contract_type",
   "workplace_type",

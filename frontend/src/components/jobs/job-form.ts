@@ -34,6 +34,7 @@ export type AttributeValues = { id: string | null; name: string; description: st
 
 export type JobFormValues = {
   title: string;
+  department: string;
   language: JobLanguage;
   contract_type: string;
   workplace_type: WorkplaceType;
@@ -74,6 +75,9 @@ function text(max: number, tooLongKey: string) {
 
 export const jobFormSchema = z
   .object({
+    department: z
+      .string()
+      .refine((value) => characterCount(value.trim()) <= 80, { error: key(`${V}.departmentTooLong`) }),
     title: line(1, 200, `${V}.titleRequired`, `${V}.titleTooLong`),
     language: z.enum(["en-US", "pt-BR"]),
     contract_type: z.string(),
@@ -186,6 +190,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
   const amount = (minor: number) => (exponent === undefined ? String(minor) : minorToInput(minor, exponent));
   return {
     title: job.title,
+    department: job.department ?? "",
     language: job.language,
     contract_type: job.contract_type ?? "",
     workplace_type: job.workplace_type,
@@ -224,7 +229,7 @@ export function jobFormValues(job: Job, unitCurrency: string): JobFormValues {
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
 /** The `PATCH` body: every content field of the editor, so the saved job is what the editor shows. */
-export function updateJobBody(values: JobFormValues): UpdateJob {
+export function updateJobBody(values: JobFormValues, original?: Job): UpdateJob {
   const exponent = currencyExponent(values.currency) ?? 0;
   const amount = (value: string) => {
     const parsed = parseAmount(value, exponent);
@@ -233,6 +238,7 @@ export function updateJobBody(values: JobFormValues): UpdateJob {
   const hasSalary = values.salary_min.trim() !== "" || values.salary_max.trim() !== "";
   return {
     title: values.title.trim(),
+    ...(values.department.trim() !== (original?.department ?? "") ? { department: orNull(values.department) } : {}),
     language: values.language,
     contract_type: orNull(values.contract_type),
     workplace_type: values.workplace_type,
