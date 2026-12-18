@@ -5,6 +5,8 @@ pub mod templates;
 mod visibility;
 
 pub use statuses::{PanelMember, PanelUser, Status};
+pub use visibility::provider::ExportedSubmission;
+pub(crate) use visibility::provider::PROVIDER;
 pub use visibility::{
     ApplicationScorecards, VisibleSubmission, panel, submission, view, visible_for,
 };

@@ -1,9 +1,14 @@
 //! Blind-scorecard lifecycle against the live pipeline storage.
 
+use ats_core::ai::ManualClock;
 use ats_core::auth::{OrgRole, permissions::BusinessUnitRole, sessions};
 use ats_core::db;
 use ats_core::ids::{ApplicationId, JobId, PipelineStageId};
 use ats_core::jobs::drafts::AttributeInput;
+use ats_core::portal;
+use ats_core::privacy::registry::{self, CandidateRef, PROVIDERS};
+use ats_core::privacy::requests::RequestedBy;
+use ats_core::privacy::{ExportAudience, audit::Actor};
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::scorecards::{
     PanelChange, Rating, Recommendation, ScorecardError, Submission, panel, submission, templates,
@@ -120,6 +125,58 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
     assert!(manager.to_string().contains("peer-canary"));
     tx.commit().await.unwrap();
 
+    let reference = CandidateRef {
+        business_unit_id: unit,
+        candidate_id: candidate,
+        at,
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let staff_export = registry::export(
+        &mut tx,
+        &reference,
+        &ExportAudience::Staff(staff[1].clone()),
+        RequestedBy::Staff,
+        Actor::User(second),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!staff_export.to_string().contains("peer-canary"));
+    assert_eq!(
+        staff_export["scorecards"]["omitted_stages"][0]["reason"],
+        "blind_review_pending"
+    );
+    tx.commit().await.unwrap();
+
+    let (_, token) =
+        testing::insert_portal_session(&pool, org, unit, candidate, "scorecard@example.test", at)
+            .await;
+    let clock = ManualClock::new(at);
+    let principal = portal::sessions::authenticate(&pool, &testing::digest_keys(), &token, &clock)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut tx = principal
+        .begin(&pool, portal::PortalAccess::Write, &clock)
+        .await
+        .unwrap()
+        .unwrap();
+    let candidate_export = registry::export(
+        &mut tx,
+        &reference,
+        &ExportAudience::Candidate(principal),
+        RequestedBy::Candidate,
+        Actor::Candidate(candidate),
+        None,
+    )
+    .await
+    .unwrap();
+    let serialized = candidate_export["scorecards"].to_string();
+    assert!(serialized.contains("peer-canary"));
+    assert!(!serialized.contains(&first.to_string()));
+    assert!(!serialized.contains("interviewer"));
+    tx.commit().await.unwrap();
+
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert!(matches!(
         panel::set(
@@ -183,4 +240,44 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         (0, 2)
     );
     tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let unlocked_export = registry::export(
+        &mut tx,
+        &reference,
+        &ExportAudience::Staff(staff[1].clone()),
+        RequestedBy::Staff,
+        Actor::User(second),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        unlocked_export["scorecards"]
+            .to_string()
+            .contains("peer-canary")
+    );
+    tx.commit().await.unwrap();
+
+    let provider = PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"scorecard_submissions"))
+        .unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    ats_core::repo::candidates::get_for_update(&mut tx, unit, candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    provider.erase(&mut tx, &reference).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let erased =
+        serde_json::to_value(view(&mut tx, unit, &staff[2], application).await.unwrap()).unwrap();
+    assert!(!erased.to_string().contains("peer-canary"));
+    assert!(!erased.to_string().contains("own-canary"));
+    assert!(erased.to_string().contains("strong_yes"));
+    assert_eq!(
+        erased["stages"][0]["submissions"].as_array().unwrap().len(),
+        2
+    );
 }

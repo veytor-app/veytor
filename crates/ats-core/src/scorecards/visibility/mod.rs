@@ -2,6 +2,7 @@
 //! principal and the live panel under the candidate lock.
 
 pub mod panel;
+pub(crate) mod provider;
 pub mod submission;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +64,7 @@ pub struct StageScorecards {
 #[derive(Serialize)]
 pub struct VisibleSubmission {
     id: ScorecardSubmissionId,
+    application_id: ApplicationId,
     stage_id: PipelineStageId,
     interviewer: PanelUser,
     template_snapshot: Vec<ScorecardAttribute>,
@@ -75,6 +77,7 @@ pub struct VisibleSubmission {
 #[derive(sqlx::FromRow)]
 struct ContentRow {
     id: Uuid,
+    application_id: Uuid,
     stage_id: Uuid,
     interviewer_user_id: Uuid,
     display_name: String,
@@ -91,6 +94,7 @@ impl TryFrom<ContentRow> for VisibleSubmission {
     fn try_from(row: ContentRow) -> Result<Self, DbError> {
         Ok(Self {
             id: ScorecardSubmissionId::from_uuid(row.id),
+            application_id: ApplicationId::from_uuid(row.application_id),
             stage_id: PipelineStageId::from_uuid(row.stage_id),
             interviewer: PanelUser {
                 id: UserId::from_uuid(row.interviewer_user_id),
@@ -106,7 +110,7 @@ impl TryFrom<ContentRow> for VisibleSubmission {
 }
 
 const CONTENT: &str = "
-SELECT s.id, s.stage_id, s.interviewer_user_id, u.display_name,
+SELECT s.id, s.application_id, s.stage_id, s.interviewer_user_id, u.display_name,
     s.template_snapshot, s.ratings, s.recommendation, s.notes,
     (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS submitted_at
 FROM scorecard_submissions s

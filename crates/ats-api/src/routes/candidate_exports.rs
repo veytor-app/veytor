@@ -3,6 +3,7 @@
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::registry::{self, CandidateRef, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
@@ -211,6 +212,7 @@ pub async fn portal_export(
             candidate_id: ctx.principal.candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Candidate(ctx.principal.clone()),
         RequestedBy::Candidate,
         Actor::Candidate(ctx.principal.candidate_id),
         TraceId::parse(trace_id(&request_id)),
@@ -265,6 +267,13 @@ pub async fn staff_export(
             candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Staff(
+            scope
+                .ctx
+                .staff_principal()
+                .ok_or(ApiError::Forbidden)?
+                .clone(),
+        ),
         RequestedBy::Staff,
         Actor::User(user_id),
         TraceId::parse(trace_id(&request_id)),
