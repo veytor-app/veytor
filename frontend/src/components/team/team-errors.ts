@@ -8,7 +8,9 @@ import { ENTERPRISE_FEATURE_TYPE } from "@/lib/team";
 
 /** What a `409 conflict` means for the action that got it (spec §7.5). */
 export type ConflictKey =
-  "settings.team.errors.emailTaken" | "settings.team.errors.lastOwner" | "settings.team.errors.deactivateConflict";
+  | "settings.team.errors.emailTaken"
+  | "settings.team.errors.lastOwner"
+  | "settings.team.errors.deactivateConflict";
 
 /**
  * The translated message for a failed Team action: a server validation code (`memberships.*`)

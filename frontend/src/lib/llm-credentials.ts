@@ -102,7 +102,8 @@ export function endpointChanges(stored: Endpoint, next: Endpoint): boolean {
  *   needs none (`remove`), or there is no key and none is needed (`none`).
  */
 export type KeyRule =
-  { kind: "required"; endpointChanged: boolean } | { kind: "optional"; whenEmpty: "keep" | "remove" | "none" };
+  | { kind: "required"; endpointChanged: boolean }
+  | { kind: "optional"; whenEmpty: "keep" | "remove" | "none" };
 
 export function keyRule(stored: LlmCredentials | null, next: Endpoint): KeyRule {
   const changed = stored !== null && endpointChanges(stored, next);
