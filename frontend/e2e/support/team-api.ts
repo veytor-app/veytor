@@ -133,6 +133,24 @@ export class OwnerApi {
     return created.id;
   }
 
+  /**
+   * Answers a human review or dispute request as a person with `candidates.manage` in the unit
+   * (consent spec §7.5). The answer reaches the candidate only in the portal.
+   */
+  async resolveReview(
+    businessUnitId: string,
+    requestId: string,
+    resolution: { resolution: "confirmed" | "changed" | "not_applicable"; response: string },
+  ): Promise<void> {
+    await ok(
+      await this.context.post(`/v1/business-units/${businessUnitId}/privacy-requests/${requestId}/resolve`, {
+        data: resolution,
+      }),
+      "resolve a review request",
+      200,
+    );
+  }
+
   async invite(email: string, orgRole: OrgRole, memberships: Membership[] = []): Promise<string> {
     const invitation = await ok<{ id: string }>(
       await this.context.post("/v1/invitations", { data: { email, org_role: orgRole, memberships } }),
