@@ -30,7 +30,10 @@ struct Org {
 
 impl Org {
     async fn new(slug: &str) -> Self {
-        let app = AuthApp::new().await;
+        Self::with_app(slug, AuthApp::new().await).await
+    }
+
+    async fn with_app(slug: &str, app: AuthApp) -> Self {
         let (id, unit) = testing::create_organization(&app.pool, slug).await;
         let other_unit = testing::create_business_unit(&app.pool, id, "Other unit").await;
         let owner_id =
@@ -72,7 +75,7 @@ impl Org {
     async fn br_job(&self) -> String {
         self.job(
             self.unit,
-            json!({ "title": "Cozinheira", "language": "pt-BR", "location_country_code": "BR", "currency": "BRL" }),
+            json!({ "title": "Cook", "language": "pt-BR", "location_country_code": "BR", "currency": "BRL" }),
         )
         .await
     }
@@ -180,9 +183,18 @@ async fn a_question_about_pregnancy_is_refused_in_both_languages() {
     let org = Org::new("sq-preg").await;
     let us = org.us_job().await;
     let br = org.br_job().await;
+    let pregnancy_pt =
+        include_str!("../../ats-core/src/country_packs/generic/job_vectors.pt-BR.tsv")
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split('\t');
+                (fields.next() == Some("generic.knockout.pregnancy"))
+                    .then(|| fields.next().unwrap())
+            })
+            .expect("Portuguese pregnancy vector");
     for (job, text, pointer) in [
         (&us, "Are you pregnant?", "/questions/0/text"),
-        (&br, "Você está grávida?", "/questions/0/text"),
+        (&br, pregnancy_pt, "/questions/0/text"),
     ] {
         let response = org
             .put(&org.owner, job, json!({ "questions": [question(text)] }))
@@ -451,7 +463,7 @@ async fn another_units_or_organizations_job_is_not_found() {
 
 #[tokio::test]
 async fn keys_write_with_jobs_manage_in_their_unit() {
-    let org = Org::new("sq-keys").await;
+    let org = Org::with_app("sq-keys", AuthApp::with_repeatable_read(None).await).await;
     let job = org.us_job().await;
     let body = json!({ "questions": [question("Why this role?")] });
     let make = |grant: Value| {
@@ -539,4 +551,238 @@ async fn the_audit_row_has_the_job_and_the_count_and_no_text() {
     assert_eq!(row["details"], json!({ "job_id": job, "questions": 2 }));
     assert_eq!(row["business_unit_id"], org.unit.to_string());
     assert!(!row.to_string().contains("CANARY"), "{row}");
+}
+
+async fn recruiter_key(org: &Org) -> (ats_core::ids::ApiKeyId, String) {
+    let response = call(
+        &org.app.router,
+        "POST",
+        "/v1/api-keys",
+        &org.owner,
+        Some(json!({"name": "Screening integration", "grant": {"role": "recruiter", "business_unit_id": org.unit}})),
+    ).await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    let body = response.json();
+    (
+        ats_core::ids::ApiKeyId::from_uuid(
+            body["api_key"]["id"].as_str().unwrap().parse().unwrap(),
+        ),
+        body["key"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn put_with_key(org: &Org, job: &str, key: &str) -> TestResponse {
+    let request = axum::http::Request::builder()
+        .method("PUT")
+        .uri(uri(org.unit, job))
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            json!({"questions": [question("Why this role?")]}).to_string(),
+        ))
+        .unwrap();
+    common::send(&org.app.router, common::from_peer(request, common::PEER)).await
+}
+
+#[tokio::test]
+async fn an_archive_that_wins_the_organization_lock_hides_the_unit_on_put() {
+    use ats_core::repo;
+    use std::time::Duration;
+
+    for key in [false, true] {
+        let org = Org::with_app("sq-archive", AuthApp::with_repeatable_read(None).await).await;
+        let job = org.us_job().await;
+        let token = if key {
+            recruiter_key(&org).await.1
+        } else {
+            org.member("rec@example.com", org.unit, BusinessUnitRole::Recruiter)
+                .await
+        };
+        let before = testing::snapshot(&org.app.pool, "audit_logs").await;
+        let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+        repo::organizations::lock(&mut held).await.unwrap();
+        let pid = testing::backend_pid(&mut held).await;
+        let request = async {
+            if key {
+                put_with_key(&org, &job, &token).await
+            } else {
+                org.put(
+                    &token,
+                    &job,
+                    json!({"questions": [question("Why this role?")]}),
+                )
+                .await
+            }
+        };
+        let archive = async {
+            testing::until_someone_waits_on(&org.app.pool, pid).await;
+            assert!(
+                repo::business_units::archive(&mut held, org.unit, common::start_time())
+                    .await
+                    .unwrap()
+            );
+            held.commit().await.unwrap();
+        };
+        let (late, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(request, archive)
+        })
+        .await
+        .expect("request waited for the organization");
+        assert_eq!(late.status, 404, "{}", late.text);
+        assert_eq!(testing::snapshot(&org.app.pool, "audit_logs").await, before);
+        assert!(stored(&org).await.is_empty());
+
+        let owner = org
+            .put(
+                &org.owner,
+                &job,
+                json!({"questions": [question("Why this role?")]}),
+            )
+            .await;
+        assert_eq!(owner.status, 200, "{}", owner.text);
+    }
+}
+
+#[tokio::test]
+async fn a_key_revoked_while_put_waits_records_no_activity_or_write() {
+    use ats_core::repo;
+    use std::time::Duration;
+
+    let org = Org::new("sq-key-late").await;
+    let job = org.us_job().await;
+    let (id, key) = recruiter_key(&org).await;
+    let before = testing::snapshot(&org.app.pool, "audit_logs").await;
+    let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+    repo::organizations::lock(&mut held).await.unwrap();
+    let pid = testing::backend_pid(&mut held).await;
+    let revoke = async {
+        testing::until_someone_waits_on(&org.app.pool, pid).await;
+        assert!(
+            repo::api_keys::revoke(&mut held, id, common::start_time())
+                .await
+                .unwrap()
+        );
+        held.commit().await.unwrap();
+    };
+    let (late, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(put_with_key(&org, &job, &key), revoke)
+    })
+    .await
+    .expect("key request waited for the organization");
+    assert_eq!(late.status, 401, "{}", late.text);
+    assert!(stored(&org).await.is_empty());
+    assert_eq!(testing::snapshot(&org.app.pool, "audit_logs").await, before);
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    assert_eq!(
+        repo::api_keys::get(&mut tx, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_used_at,
+        None
+    );
+    tx.commit().await.unwrap();
+
+    let (fresh_id, fresh_key) = recruiter_key(&org).await;
+    let accepted = put_with_key(&org, &job, &fresh_key).await;
+    assert_eq!(accepted.status, 200, "{}", accepted.text);
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    assert_eq!(
+        repo::api_keys::get(&mut tx, fresh_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_used_at,
+        Some(common::start_time())
+    );
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_session_expiring_while_put_waits_does_not_extend_activity() {
+    use ats_core::repo;
+    use std::time::Duration;
+
+    let org = Org::new("sq-session-late").await;
+    let job = org.us_job().await;
+    let recruiter = testing::insert_user(
+        &org.app.pool,
+        org.id,
+        "rec@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &org.app.pool,
+        org.id,
+        recruiter,
+        org.unit,
+        BusinessUnitRole::Recruiter,
+    )
+    .await;
+    let start = common::start_time();
+    let token = testing::insert_session(&org.app.pool, org.id, recruiter, start).await;
+    let principal = ats_core::auth::sessions::resolve(&org.app.pool, &token, start)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+    let times = repo::sessions::share_times(&mut held, principal.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    held.commit().await.unwrap();
+    let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
+    repo::organizations::lock(&mut held).await.unwrap();
+    let pid = testing::backend_pid(&mut held).await;
+    let expiry = times.idle_expires_at;
+    let before = testing::snapshot(&org.app.pool, "sessions").await;
+    let audits = testing::snapshot(&org.app.pool, "audit_logs").await;
+    org.app.clock.set(
+        expiry
+            .checked_sub(jiff::SignedDuration::from_secs(1))
+            .unwrap(),
+    );
+    let release = async {
+        testing::until_someone_waits_on(&org.app.pool, pid).await;
+        org.app.clock.set(expiry);
+        held.commit().await.unwrap();
+    };
+    let body = json!({"questions": [question("Why this role?")]});
+    let (late, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(org.put(token.cookie_value(), &job, body.clone()), release)
+    })
+    .await
+    .expect("session request waited for the organization");
+    assert_eq!(late.status, 401, "{}", late.text);
+    assert!(stored(&org).await.is_empty());
+    assert_eq!(testing::snapshot(&org.app.pool, "audit_logs").await, audits);
+    assert_eq!(testing::snapshot(&org.app.pool, "sessions").await, before);
+
+    let fresh = testing::insert_session(
+        &org.app.pool,
+        org.id,
+        recruiter,
+        expiry
+            .checked_sub(jiff::SignedDuration::from_secs(120))
+            .unwrap(),
+    )
+    .await;
+    let accepted = org.put(fresh.cookie_value(), &job, body).await;
+    assert_eq!(accepted.status, 200, "{}", accepted.text);
+    let principal = ats_core::auth::sessions::resolve(&org.app.pool, &fresh, expiry)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    assert_eq!(
+        repo::sessions::share_times(&mut tx, principal.session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen_at,
+        expiry
+    );
+    tx.commit().await.unwrap();
 }

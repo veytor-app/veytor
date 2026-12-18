@@ -37,14 +37,14 @@ VALUES ($4, $1, $2, $3, $5::text::jsonb, to_timestamp($6::float8 / 1000000),
 ON CONFLICT (job_id) DO UPDATE SET
     questions = EXCLUDED.questions,
     updated_at = EXCLUDED.updated_at
-WHERE s.organization_id = $1 AND s.business_unit_id = $2
+WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
 RETURNING id, job_id, questions::text AS questions,
     (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
     (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at";
 
 /// Every query of this module that filters by the tenant, so a test can prove it ran each one
 /// (REL-01). The upsert's conflict arm filters explicitly on both columns.
-pub const QUERIES: [&str; 1] = [GET];
+pub const QUERIES: [&str; 2] = [GET, UPSERT];
 
 fn stored(row: &PgRow) -> Result<StoredQuestionSet, DbError> {
     let questions: String = row.try_get("questions")?;
@@ -83,7 +83,7 @@ pub async fn save(
     now: Timestamp,
 ) -> Result<Option<StoredQuestionSet>, DbError> {
     let json = serde_json::to_string(questions).map_err(|err| DbError::Query(Box::new(err)))?;
-    let row = sqlx::query(UPSERT)
+    let row = sqlx::query(&tenant_sql(UPSERT))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(job.as_uuid())

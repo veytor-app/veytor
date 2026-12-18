@@ -296,13 +296,17 @@ fn verify_tokens_are_random_url_safe_and_32_bytes_long() {
 #[test]
 fn the_webhook_secret_digest_is_stable_and_hides_the_secret() {
     let secret = Secret::new("CANARY-app-secret".to_owned());
-    let digest = webhook_secret_digest(&secret);
-    assert_eq!(digest, webhook_secret_digest(&secret));
+    let key = crate::testing::screening_hash_key();
+    let digest = key.webhook_secret_digest(&secret);
+    assert_eq!(digest, key.webhook_secret_digest(&secret));
+    assert_eq!(
+        hex::encode(digest),
+        "bece13872d0c23b4f9e673819e11d7f902b7a1e98a9fb6eef27bfd3cf31cb424"
+    );
     assert_ne!(
         digest,
-        webhook_secret_digest(&Secret::new("other".to_owned()))
+        key.webhook_secret_digest(&Secret::new("other".to_owned()))
     );
-    assert!(!hex::encode(digest).contains("CANARY"));
 }
 
 mod properties {

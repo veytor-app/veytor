@@ -12,6 +12,7 @@
 
 pub mod accounts;
 pub mod guard;
+pub mod hash_key;
 pub mod screening;
 
 use std::fmt;

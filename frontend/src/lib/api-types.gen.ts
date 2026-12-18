@@ -1373,7 +1373,8 @@ export interface paths {
          *     they are stored and never come back. A WhatsApp account's response carries `verify_token`,
          *     shown once. A provider account (the business account ID or the account SID) can belong to one
          *     organization only. Without `SECRETS_ENCRYPTION_KEYS` on the server the request fails with
-         *     `503 encryption-not-configured` and stores nothing. Needs `messaging.manage`.
+         *     `503 encryption-not-configured`. A missing or mismatched `SCREENING_HASH_KEY` also refuses
+         *     secret writes with `503 service-unavailable`. Needs `messaging.manage`.
          */
         post: operations["createMessagingAccount"];
         delete?: never;
@@ -9985,7 +9986,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`; or a database lock wait timed out (retry). Nothing was stored. */
+            /** @description Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: the screening hash key is unavailable, or a database lock wait timed out (retry). Nothing was stored. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10075,7 +10076,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`; or a database lock wait timed out (retry). */
+            /** @description Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: a secret was submitted and the screening hash key is unavailable, or a database lock wait timed out (retry). */
             503: {
                 headers: {
                     [name: string]: unknown;

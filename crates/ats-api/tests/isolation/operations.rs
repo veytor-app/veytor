@@ -979,18 +979,33 @@ fn plans(
         }
         // Jobs' screening questions (async screening spec §7.4): read, and replaced with a set that
         // passes the guardrail, for the foreign job IDs of every kind.
-        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => {
-            per_job("GET", "/screening-questions", None)
-        }
-        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions") => {
-            per_job(
-                "PUT",
-                "/screening-questions",
-                Some(json!({ "questions": [{
+        (
+            "get" | "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions",
+        ) => {
+            let (verb, body) = if method == "get" {
+                ("GET", None)
+            } else {
+                (
+                    "PUT",
+                    Some(json!({ "questions": [{
                     "text": "Why this role?",
                     "criteria": [{ "text": "Gives a reason" }],
                 }] })),
-            )
+                )
+            };
+            let mut plans = per_job(verb, "/screening-questions", body.clone());
+            // The open job always exists and has a question set, even when the generated
+            // list of jobs is empty. Supply its actual foreign business unit as well.
+            plans.push(Plan::foreign(
+                verb,
+                format!(
+                    "/v1/business-units/{}/jobs/{}/screening-questions",
+                    target.open_job.unit, target.open_job.id
+                ),
+                body,
+            ));
+            plans
         }
         // Messaging accounts (async screening spec §7.3): the list and the creation take no ID
         // of another organization (the creation also names the other organization's SMS account,

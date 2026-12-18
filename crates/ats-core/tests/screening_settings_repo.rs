@@ -47,6 +47,7 @@ struct World {
     a1: BusinessUnitId,
     a2: BusinessUnitId,
     b: OrganizationId,
+    b1: BusinessUnitId,
     job_a1: JobId,
     job_a2: JobId,
     job_b: JobId,
@@ -71,6 +72,7 @@ async fn world(pool: &PgPool) -> World {
         a1,
         a2,
         b,
+        b1,
         job_a1,
         job_a2,
         job_b,
@@ -132,6 +134,12 @@ async fn every_query_filters_on_the_organization_and_every_one_ran() {
     repo::messaging_accounts::insert(&mut tx, &whatsapp(theirs, "1001", 1), now())
         .await
         .unwrap();
+    let foreign_questions = questions();
+    let foreign_set =
+        repo::screening_question_sets::save(&mut tx, w.b1, w.job_b, &foreign_questions, now())
+            .await
+            .unwrap()
+            .unwrap();
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx_without_row_level_security(&pool, w.a).await;
     repo::messaging_accounts::insert(
@@ -188,7 +196,7 @@ async fn every_query_filters_on_the_organization_and_every_one_ran() {
     );
     // A question set of another organization's job is neither read nor written.
     assert!(
-        repo::screening_question_sets::get(&mut tx, w.a1, w.job_b)
+        repo::screening_question_sets::get(&mut tx, w.b1, w.job_b)
             .await
             .unwrap()
             .is_none()
@@ -205,12 +213,29 @@ async fn every_query_filters_on_the_organization_and_every_one_ran() {
             .unwrap()
             .is_some()
     );
+    // The foreign job already has a set. Its global job-ID constraint invokes the
+    // conflict arm; the organization predicate must prevent updating it.
+    assert!(
+        repo::screening_question_sets::save(&mut tx, w.b1, w.job_b, &questions(), now())
+            .await
+            .unwrap()
+            .is_none()
+    );
     // The same job named under another unit of the same organization is not found either.
     assert!(
         repo::screening_question_sets::get(&mut tx, w.a2, w.job_a1)
             .await
             .unwrap()
             .is_none()
+    );
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, w.b).await;
+    assert_eq!(
+        repo::screening_question_sets::get(&mut tx, w.b1, w.job_b)
+            .await
+            .unwrap(),
+        Some(foreign_set)
     );
     tx.commit().await.unwrap();
 

@@ -10,7 +10,7 @@
 
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryPackRegistry, Severity};
-use ats_core::ids::JobId;
+use ats_core::ids::{BusinessUnitId, JobId};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::guardrail::{ComplianceReport, Finding};
 use ats_core::messaging::guard::{self, Caller, Guard, GuardError};
@@ -25,11 +25,15 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::BusinessUnitScope;
+use crate::auth::{
+    AuthContext, BusinessUnitScope,
+    scope::{self, DeferredBusinessUnitScope},
+};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::jobs::ComplianceBody;
+use crate::routes::team::credential_accepted;
 
 /// What a good answer contains.
 #[derive(Debug, Serialize, ToSchema)]
@@ -238,13 +242,34 @@ pub async fn get_screening_questions(
 pub async fn put_screening_questions(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    scope: BusinessUnitScope,
+    scope: DeferredBusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
     ApiJson(request): ApiJson<PutScreeningQuestions>,
 ) -> Result<Json<ScreeningQuestionSetBody>, ApiError> {
-    let id = job_id(&raw_id)?;
-    let unit = scope.business_unit.id;
-    let ctx = &scope.ctx;
+    let result = save_screening_questions(
+        &state,
+        request_id,
+        &scope.deferred.0,
+        scope.business_unit.id,
+        &raw_id,
+        request,
+    )
+    .await;
+    if credential_accepted(&result) || matches!(result, Err(ApiError::JobStateConflict { .. })) {
+        scope.deferred.record_accepted(&state).await;
+    }
+    result
+}
+
+async fn save_screening_questions(
+    state: &AppState,
+    request_id: Option<Extension<RequestId>>,
+    ctx: &AuthContext,
+    unit: BusinessUnitId,
+    raw_id: &str,
+    request: PutScreeningQuestions,
+) -> Result<Json<ScreeningQuestionSetBody>, ApiError> {
+    let id = job_id(raw_id)?;
     // A caller who may not change the job is refused without waiting for its row lock.
     let mut tx = ctx.tenant_tx().await?;
     repo::jobs::get(&mut tx, unit, id)
@@ -286,18 +311,19 @@ pub async fn put_screening_questions(
         clock: state.clock.as_ref(),
         lock_timeout: state.lock_timeout,
     };
-    let mut tx = match ctx.session() {
-        Some(session) => guard::begin(&state.pool, &session.scope, write_guard).await,
-        None => guard::begin_open(ctx.tenant_tx().await?, write_guard).await,
-    }
-    .map_err(|e| guard_error(e, &state))?;
+    let mut tx = ctx.guarded_tx(write_guard.lock_timeout).await?;
+    repo::organizations::lock(&mut tx)
+        .await
+        .map_err(|e| guard_error(e.into(), state))?;
     // Every change to a job's data locks the job's row first (ADR 0005 §1).
     let job = repo::jobs::get_for_update(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let checked = guard::recheck(&mut tx, caller, write_guard.clock)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
+    let current_unit = repo::business_units::get(&mut tx, unit).await?;
+    scope::resolve(&checked.permissions, current_unit)?;
     checked
         .permissions
         .require_in(unit, UnitPermission::JobsManage)?;

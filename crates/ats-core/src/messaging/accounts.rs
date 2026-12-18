@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::ChannelKind;
 use crate::ai::BoxFuture;
@@ -520,17 +519,6 @@ pub fn generate_verify_token() -> Result<Secret<String>, EncryptError> {
     Ok(Secret::new(
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes),
     ))
-}
-
-/// The one-way digest of a webhook secret that the ownership index covers (ADR 0018 A1): two
-/// organizations never share the app secret that signs their webhooks. It carries no
-/// organization input, so the same secret gives the same digest everywhere. A domain-separated
-/// SHA-256 stands in for the keyed digest of A6 until `SCREENING_HASH_KEY` exists (S1b).
-pub fn webhook_secret_digest(secret: &Secret<String>) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(b"talvoro:messaging-webhook-secret:v1\0");
-    hasher.update(secret.expose().as_bytes());
-    hasher.finalize().into()
 }
 
 /// A field of an account that a change names in `messaging.account_updated`: the name, never the

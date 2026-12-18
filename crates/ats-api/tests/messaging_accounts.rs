@@ -109,7 +109,7 @@ fn templates() -> Value {
     })
 }
 
-fn router(app: &AuthApp, validators: AccountValidators, keys: bool) -> Router {
+fn account_state(app: &AuthApp, validators: AccountValidators, keys: bool) -> AppState {
     let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(app.clock.clone())
         .with_passwords(app.passwords.clone())
@@ -121,8 +121,13 @@ fn router(app: &AuthApp, validators: AccountValidators, keys: bool) -> Router {
         .with_account_validators(validators);
     if keys {
         state.secrets = Some(common::test_secret_keys());
+        state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
     }
-    ats_api::app::router(state, LayerConfig::default())
+    state
+}
+
+fn router(app: &AuthApp, validators: AccountValidators, keys: bool) -> Router {
+    ats_api::app::router(account_state(app, validators, keys), LayerConfig::default())
 }
 
 fn account_uri(account: &Value) -> String {
@@ -1109,6 +1114,65 @@ async fn an_account_that_changed_during_the_provider_check_is_not_overwritten() 
 }
 
 #[tokio::test]
+async fn a_rename_during_the_provider_check_is_not_overwritten() {
+    let app = AuthApp::new().await;
+    let org = org(&app.pool, "wa-rename").await;
+    let owner = session_for(&app.pool, org.id, org.owner).await;
+    let account = call(
+        &app.router,
+        "POST",
+        PATH,
+        &owner,
+        Some(whatsapp(WABA, APP_SECRET)),
+    )
+    .await
+    .json();
+    let uri = account_uri(&account);
+    let (validator, validators) = scripted();
+    let checked = router(&app, validators, true);
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    *validator.gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+
+    // The request starts its provider check and waits in it.
+    let slow = tokio::spawn({
+        let (token, uri) = (owner.clone(), uri.clone());
+        async move {
+            call(
+                &checked,
+                "PATCH",
+                &uri,
+                &token,
+                Some(json!({ "display_name": "Main WhatsApp", "templates": templates() })),
+            )
+            .await
+        }
+    });
+    entered.notified().await;
+    // The account is renamed meanwhile.
+    let rotated = call(
+        &app.router,
+        "PATCH",
+        &uri,
+        &owner,
+        Some(json!({ "display_name": "Renamed" })),
+    )
+    .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.text);
+    release.notify_one();
+    let late = slow.await.unwrap();
+    problem(&late, 409, "conflict");
+    let stored: Value =
+        serde_json::from_str(&testing::snapshot(&app.pool, "messaging_channel_accounts").await[0])
+            .unwrap();
+    assert_eq!(stored["display_name"], "Renamed");
+    assert_eq!(
+        stored["templates"],
+        json!({}),
+        "the late write stored nothing"
+    );
+}
+
+#[tokio::test]
 async fn a_caller_who_lost_the_session_during_the_check_stores_nothing() {
     let app = AuthApp::new().await;
     let org = org(&app.pool, "wa-gone").await;
@@ -1223,4 +1287,234 @@ async fn another_organizations_account_is_not_found() {
     assert_eq!(rows(&app.pool).await, before);
     let listed = call(&app.router, "GET", PATH, &owner_two, None).await;
     assert_eq!(listed.json()["items"], json!([]));
+}
+
+#[tokio::test]
+async fn absent_or_changed_screening_key_refuses_secret_writes() {
+    use ats_core::messaging::hash_key::{HashKey, KEY_VARIABLE};
+    use base64::Engine as _;
+
+    let app = AuthApp::new().await;
+    let first = org(&app.pool, "hash-first").await;
+    let second = org(&app.pool, "hash-second").await;
+    let owner = session_for(&app.pool, first.id, first.owner).await;
+    let rival = session_for(&app.pool, second.id, second.owner).await;
+    let mut state = account_state(&app, AccountValidators::default(), true);
+    state.screening_hash_key = None;
+    let absent = ats_api::app::router(state.clone(), LayerConfig::default());
+    let refused = call(
+        &absent,
+        "POST",
+        PATH,
+        &owner,
+        Some(whatsapp(WABA, APP_SECRET)),
+    )
+    .await;
+    problem(&refused, 503, "service-unavailable");
+    assert!(rows(&app.pool).await.is_empty());
+
+    let created = call(
+        &app.router,
+        "POST",
+        PATH,
+        &owner,
+        Some(whatsapp(WABA, APP_SECRET)),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let uri = account_uri(&created.json());
+    let before = rows(&app.pool).await;
+    let audit_before = audit_rows(&app.pool).await;
+    state.screening_hash_key = HashKey::from_lookup(&|name| {
+        (name == KEY_VARIABLE).then(|| base64::engine::general_purpose::STANDARD.encode([0x72; 32]))
+    })
+    .unwrap();
+    let changed = ats_api::app::router(state, LayerConfig::default());
+    for router in [&absent, &changed] {
+        let refused = call(
+            router,
+            "PATCH",
+            &uri,
+            &owner,
+            Some(json!({"webhook_secret": "CANARY-rotated"})),
+        )
+        .await;
+        problem(&refused, 503, "service-unavailable");
+        let refused = call(
+            router,
+            "POST",
+            PATH,
+            &rival,
+            Some(whatsapp("123456789", APP_SECRET)),
+        )
+        .await;
+        problem(&refused, 503, "service-unavailable");
+        assert_no_secrets(&refused.text);
+    }
+    assert_eq!(rows(&app.pool).await, before);
+    assert_eq!(audit_rows(&app.pool).await, audit_before);
+
+    let other = call(
+        &app.router,
+        "POST",
+        PATH,
+        &rival,
+        Some(whatsapp("123456789", "different-secret")),
+    )
+    .await;
+    assert_eq!(other.status, 201, "{}", other.text);
+    let refused = call(
+        &app.router,
+        "PATCH",
+        &account_uri(&other.json()),
+        &rival,
+        Some(json!({"webhook_secret": APP_SECRET})),
+    )
+    .await;
+    assert_eq!(
+        validation_pointers(&refused),
+        [(
+            "/webhook_secret".to_owned(),
+            "webhook_secret.unavailable".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn account_writes_wait_for_the_target_before_checking_absolute_expiry() {
+    use ats_core::auth::sessions;
+    use ats_core::ids::ChannelAccountId;
+    use ats_core::repo;
+    use std::time::Duration;
+
+    for method in ["PATCH", "POST"] {
+        let app = AuthApp::new().await;
+        let org = org(&app.pool, "account-expiry").await;
+        let owner = session_for(&app.pool, org.id, org.owner).await;
+        let created = call(
+            &app.router,
+            "POST",
+            PATH,
+            &owner,
+            Some(whatsapp(WABA, APP_SECRET)),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let account = created.json();
+        let id = ChannelAccountId::from_uuid(account["id"].as_str().unwrap().parse().unwrap());
+        let uri = if method == "PATCH" {
+            account_uri(&account)
+        } else {
+            format!("{}/disable", account_uri(&account))
+        };
+        let body = (method == "PATCH").then(|| json!({"display_name": "Late rename"}));
+        let start = common::start_time();
+        let token = testing::insert_session(&app.pool, org.id, org.admin, start).await;
+        let principal = sessions::resolve(&app.pool, &token, start)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut tx = testing::tenant_tx(&app.pool, org.id).await;
+        let times = repo::sessions::lock_times(&mut tx, principal.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let expiry = times.absolute_expires_at;
+        repo::sessions::extend_forward(&mut tx, principal.session_id, times.last_seen_at, expiry)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let before = rows(&app.pool).await;
+        let audits = audit_rows(&app.pool).await;
+        let sessions_before = testing::snapshot(&app.pool, "sessions").await;
+        app.clock.set(
+            expiry
+                .checked_sub(jiff::SignedDuration::from_secs(1))
+                .unwrap(),
+        );
+        let mut held = testing::tenant_tx(&app.pool, org.id).await;
+        repo::messaging_accounts::get_for_update(&mut held, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let pid = testing::backend_pid(&mut held).await;
+        let release = async {
+            testing::until_someone_waits_on(&app.pool, pid).await;
+            app.clock.set(expiry);
+            held.commit().await.unwrap();
+        };
+        let (refused, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                call(
+                    &app.router,
+                    method,
+                    &uri,
+                    token.cookie_value(),
+                    body.clone()
+                ),
+                release
+            )
+        })
+        .await
+        .expect("request waited for the target account");
+        problem(&refused, 401, "unauthenticated");
+        assert_eq!(rows(&app.pool).await, before);
+        assert_eq!(audit_rows(&app.pool).await, audits);
+        assert_eq!(
+            testing::snapshot(&app.pool, "sessions").await,
+            sessions_before
+        );
+
+        let fresh_time = expiry
+            .checked_sub(jiff::SignedDuration::from_secs(120))
+            .unwrap();
+        let fresh = testing::insert_session(&app.pool, org.id, org.admin, fresh_time).await;
+        let fresh_principal = sessions::resolve(&app.pool, &fresh, expiry)
+            .await
+            .unwrap()
+            .unwrap();
+        let accepted = call(&app.router, method, &uri, fresh.cookie_value(), body).await;
+        assert_eq!(accepted.status, 200, "{}", accepted.text);
+        let mut tx = testing::tenant_tx(&app.pool, org.id).await;
+        let times = repo::sessions::lock_times(&mut tx, fresh_principal.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(times.last_seen_at, expiry);
+        tx.commit().await.unwrap();
+    }
+}
+
+#[test]
+fn account_debug_redacts_provider_information_and_one_time_token() {
+    use ats_api::routes::messaging_accounts::{
+        CreatedMessagingAccount, MessagingAccount, MessagingAccountKind, MessagingAccountStatus,
+    };
+    let account = MessagingAccount {
+        id: uuid::Uuid::new_v4(),
+        kind: MessagingAccountKind::Sms,
+        adapter: "twilio".to_owned(),
+        display_name: "CANARY-display".to_owned(),
+        sender_id: "+15551234567".to_owned(),
+        provider_account_id: "CANARY-provider".to_owned(),
+        templates: Templates::default().into(),
+        status: MessagingAccountStatus::Active,
+        webhook_url: "https://example.com/webhook".to_owned(),
+        has_access_secret: true,
+        has_webhook_secret: false,
+        created_at: common::start_time().to_string(),
+        updated_at: common::start_time().to_string(),
+    };
+    let created = CreatedMessagingAccount {
+        account,
+        verify_token: Some("CANARY-token".to_owned()),
+    };
+    let debug = format!("{created:?} {:?}", created.account);
+    assert!(!debug.contains("CANARY"));
+    assert!(!debug.contains("+15551234567"));
+    assert_eq!(
+        serde_json::to_value(created).unwrap()["verify_token"],
+        "CANARY-token"
+    );
 }

@@ -20,6 +20,7 @@ use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
@@ -68,6 +69,8 @@ pub struct ApiConfig {
     /// provider keys (ADR 0003 §6). `None` when unset: the API still starts, and storing such a
     /// secret fails with `503 encryption-not-configured`.
     pub secrets: Option<Arc<SecretKeys>>,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub screening_hash_key: Option<HashKey>,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
     /// `EMAIL_BACKEND` is unset. Parsed at startup so an unknown backend or a missing value
     /// stops the process before it serves.
@@ -200,6 +203,7 @@ impl ApiConfig {
             llm_credentials_fallback: CredentialsFallback::from_lookup(&lookup)?,
             llm_private_endpoints: PrivateEndpoints::from_lookup(&lookup)?,
             secrets: SecretKeys::from_lookup(&lookup)?.map(Arc::new),
+            screening_hash_key: HashKey::from_lookup(&lookup)?,
             email: EmailSettings::from_lookup(&lookup)?,
             email_send_deadline: {
                 let secs: u64 = parse_var(
@@ -292,6 +296,8 @@ pub struct AppState {
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
+    /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
+    pub screening_hash_key: Option<HashKey>,
     /// Erases candidates (consent and privacy spec §7.6) and enqueues the deletion of their
     /// stored objects on the job queue of `pool`.
     pub erasure: Erasure,
@@ -360,6 +366,7 @@ impl AppState {
             privacy_notice_recovery_origin: None,
             deliver_notice: None,
             secrets: None,
+            screening_hash_key: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
@@ -518,6 +525,8 @@ pub enum StartupError {
     /// check cannot be read (ADR 0010 section 2).
     #[error(transparent)]
     IdentityKey(#[from] KeyError),
+    #[error(transparent)]
+    ScreeningHashKey(#[from] HashKeyError),
     /// A stored secret names a key version `SECRETS_ENCRYPTION_KEYS` does not configure
     /// (ADR 0003 §6).
     #[error(transparent)]
@@ -695,6 +704,12 @@ impl PreparedApi {
                 }
             }
         };
+        if let Some(key) = &config.screening_hash_key {
+            if let Err(error) = key.check_database(&pool).await {
+                pool.close().await;
+                return Err(error.into());
+            }
+        }
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
@@ -704,6 +719,7 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        state.screening_hash_key = config.screening_hash_key.clone();
         match build_llm_gateway(config, &state.pool, state.clock.clone()) {
             Ok(gateway) => state.llm_gateway = Some(gateway),
             Err(err) => {

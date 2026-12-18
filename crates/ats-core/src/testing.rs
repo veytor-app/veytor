@@ -41,6 +41,17 @@ pub fn digest_keys() -> DigestKeys {
     DigestKeys::parse_for_tests(TEST_IDENTITY_DIGEST_KEY).expect("the test key is valid")
 }
 
+/// A deterministic screening key used only by test-support callers.
+pub fn screening_hash_key() -> crate::messaging::hash_key::HashKey {
+    use base64::Engine as _;
+    crate::messaging::hash_key::HashKey::from_lookup(&|name| {
+        (name == crate::messaging::hash_key::KEY_VARIABLE)
+            .then(|| base64::engine::general_purpose::STANDARD.encode([0x71; 32]))
+    })
+    .expect("valid test screening key")
+    .expect("configured test screening key")
+}
+
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection};
 

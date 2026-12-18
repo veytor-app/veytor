@@ -182,6 +182,7 @@ pub struct Tenant {
     pub api_key: ats_core::ids::ApiKeyId,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
+    pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
 }
 
 impl Tenant {
@@ -192,6 +193,7 @@ impl Tenant {
             self.api_key.to_string(),
             self.account.to_string(),
         ]);
+        ids.extend(self.question_sets.iter().map(|set| set.to_string()));
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
@@ -391,7 +393,32 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     )
     .await
     .expect("seed messaging account");
-    tx.commit().await.expect("commit API key");
+    let mut question_sets = Vec::new();
+    for (unit, job) in jobs
+        .iter()
+        .map(|j| (j.unit, j.id))
+        .chain([(first_unit, open), (first_unit, pending)])
+    {
+        use ats_core::messaging::screening::{self, CriterionInput, QuestionInput};
+        let questions = screening::validate(vec![QuestionInput {
+            text: format!("Why join {slug}?"),
+            criteria: vec![CriterionInput {
+                id: None,
+                text: "Gives a reason".to_owned(),
+            }],
+            ..Default::default()
+        }])
+        .expect("valid fixture");
+        let set =
+            ats_core::repo::screening_question_sets::save(&mut tx, unit, job, &questions, now)
+                .await
+                .expect("seed screening questions")
+                .expect("stored fixture");
+        question_sets.push(set.id);
+    }
+    tx.commit()
+        .await
+        .expect("commit API key and screening fixtures");
     Tenant {
         id,
         slug,
@@ -414,5 +441,6 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pipeline,
         api_key,
         account,
+        question_sets,
     }
 }

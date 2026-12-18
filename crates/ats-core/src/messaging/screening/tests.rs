@@ -147,9 +147,16 @@ fn no_issue_and_no_debug_output_echoes_a_text() {
 
 #[test]
 fn a_question_about_pregnancy_is_refused_in_both_languages() {
+    let pregnancy_pt = include_str!("../../country_packs/generic/job_vectors.pt-BR.tsv")
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            (fields.next() == Some("generic.knockout.pregnancy")).then(|| fields.next().unwrap())
+        })
+        .expect("Portuguese pregnancy vector");
     for (language, country, text) in [
         (JobLanguage::EnUs, us(), "Are you pregnant?"),
-        (JobLanguage::PtBr, br(), "Você está grávida?"),
+        (JobLanguage::PtBr, br(), pregnancy_pt),
         (
             JobLanguage::EnUs,
             br(),

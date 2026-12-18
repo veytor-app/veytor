@@ -18,6 +18,7 @@ use ats_core::messaging::accounts::{
     NewAccountInput, SecretError, TemplateLanguages, TemplateSet, Templates,
 };
 use ats_core::messaging::guard::{self, Caller, Guard, GuardError};
+use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::messaging_accounts::{
@@ -35,10 +36,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::AuthContext;
+use crate::auth::{AuthContext, DeferredSession};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
+use crate::routes::team::credential_accepted;
 
 /// The kind of channel an account serves. The email channel needs no account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -156,7 +158,7 @@ impl From<MessagingTemplates> for Templates {
 }
 
 /// A channel account. Never a secret.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct MessagingAccount {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -184,8 +186,14 @@ pub struct MessagingAccount {
     pub updated_at: String,
 }
 
+impl std::fmt::Debug for MessagingAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MessagingAccount([REDACTED])")
+    }
+}
+
 /// A created account. `verify_token` is shown in this response only.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct CreatedMessagingAccount {
     #[serde(flatten)]
     pub account: MessagingAccount,
@@ -197,10 +205,22 @@ pub struct CreatedMessagingAccount {
     pub verify_token: Option<String>,
 }
 
+impl std::fmt::Debug for CreatedMessagingAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CreatedMessagingAccount([REDACTED])")
+    }
+}
+
 /// The organization's accounts.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct MessagingAccountList {
     pub items: Vec<MessagingAccount>,
+}
+
+impl std::fmt::Debug for MessagingAccountList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MessagingAccountList([REDACTED])")
+    }
 }
 
 /// An account to create.
@@ -295,6 +315,17 @@ fn secret_error(error: SecretError) -> ApiError {
         SecretError::NotConfigured => ApiError::EncryptionNotConfigured,
         other => ApiError::internal(other),
     }
+}
+
+async fn checked_hash_key(state: &AppState) -> Result<&HashKey, ApiError> {
+    let key = state
+        .screening_hash_key
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable(HashKeyError::Missing))?;
+    key.check_database(&state.pool)
+        .await
+        .map_err(ApiError::service_unavailable)?;
+    Ok(key)
 }
 
 fn guard_error(error: GuardError, state: &AppState) -> ApiError {
@@ -394,7 +425,8 @@ pub async fn list_messaging_accounts(
 /// they are stored and never come back. A WhatsApp account's response carries `verify_token`,
 /// shown once. A provider account (the business account ID or the account SID) can belong to one
 /// organization only. Without `SECRETS_ENCRYPTION_KEYS` on the server the request fails with
-/// `503 encryption-not-configured` and stores nothing. Needs `messaging.manage`.
+/// `503 encryption-not-configured`. A missing or mismatched `SCREENING_HASH_KEY` also refuses
+/// secret writes with `503 service-unavailable`. Needs `messaging.manage`.
 #[utoipa::path(
     post,
     path = "/v1/messaging/accounts",
@@ -407,17 +439,30 @@ pub async fn list_messaging_accounts(
         (status = 403, description = "Forbidden: the caller lacks `messaging.manage` (an API key never holds it); or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: the organization already has an active account of this kind.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `sender_id.invalid`, `provider_account_id.invalid`, `provider_account_id.unavailable`, `access_secret.invalid`, `webhook_secret.required`, `webhook_secret.invalid`, `webhook_secret.not_allowed`, `webhook_secret.unavailable`, `templates.not_allowed`, `templates.name_invalid`, `templates.language_invalid`, `kind.unsupported`; or a field is missing, unknown, or of the wrong type. The provider's own check may add more.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`; or a database lock wait timed out (retry). Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: the screening hash key is unavailable, or a database lock wait timed out (retry). Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_messaging_account(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    deferred: DeferredSession,
     ApiJson(request): ApiJson<CreateMessagingAccount>,
 ) -> Result<Response, ApiError> {
+    let result = create_account(&state, request_id, &deferred.0, request).await;
+    if credential_accepted(&result) {
+        deferred.record_accepted(&state).await;
+    }
+    result
+}
+
+async fn create_account(
+    state: &AppState,
+    request_id: Option<Extension<RequestId>>,
+    ctx: &AuthContext,
+    request: CreateMessagingAccount,
+) -> Result<Response, ApiError> {
     ctx.require(OrgPermission::MessagingManage)?;
-    let caller = caller(&ctx)?;
+    let caller = caller(ctx)?;
     let valid = accounts::validate_new(NewAccountInput {
         kind: request.kind.into(),
         display_name: request.display_name,
@@ -432,8 +477,9 @@ pub async fn create_messaging_account(
     if keys.is_none() {
         return Err(ApiError::EncryptionNotConfigured);
     }
+    let hash_key = checked_hash_key(state).await?;
     run_check(
-        &state,
+        state,
         &AccountCheck {
             kind: valid.kind,
             sender_id: valid.sender_id.clone(),
@@ -454,7 +500,7 @@ pub async fn create_messaging_account(
     let webhook_digest = valid
         .webhook_secret
         .as_ref()
-        .map(accounts::webhook_secret_digest);
+        .map(|secret| hash_key.webhook_secret_digest(secret));
     let new = NewStoredAccount {
         id: ChannelAccountId::new(),
         kind: valid.kind,
@@ -474,17 +520,17 @@ pub async fn create_messaging_account(
             .transpose()?,
         templates: valid.templates,
     };
-    let scope = session_scope(&ctx)?;
+    let scope = session_scope(ctx)?;
     let write_guard = Guard {
         clock: state.clock.as_ref(),
         lock_timeout: state.lock_timeout,
     };
     let mut tx = guard::begin(&state.pool, &scope, write_guard)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
     let checked = guard::recheck(&mut tx, caller, write_guard.clock)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
         return Err(ApiError::Forbidden);
     }
@@ -493,14 +539,14 @@ pub async fn create_messaging_account(
         .iter()
         .any(|a| a.kind == new.kind && a.status == AccountStatus::Active)
     {
-        return Err(write_error(AccountWriteError::ActiveExists, &state));
+        return Err(write_error(AccountWriteError::ActiveExists, state));
     }
     let stored = repo::messaging_accounts::insert(&mut tx, &new, checked.now)
         .await
-        .map_err(|e| write_error(e, &state))?;
+        .map_err(|e| write_error(e, state))?;
     append_audit(
         &mut tx,
-        &ctx,
+        ctx,
         &request_id,
         Subject::MessagingAccount(stored.id),
         AuditEvent::MessagingAccountCreated {
@@ -520,7 +566,7 @@ pub async fn create_messaging_account(
         "security event"
     );
     let created = CreatedMessagingAccount {
-        account: body(&state, stored)?,
+        account: body(state, stored)?,
         verify_token: verify_token.map(|token| token.expose().clone()),
     };
     Ok(no_store(
@@ -572,17 +618,31 @@ async fn append_audit(
         (status = 404, description = "Not Found: no such account in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: the account changed while the request ran, or it is disabled.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`; or a database lock wait timed out (retry).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: a secret was submitted and the screening hash key is unavailable, or a database lock wait timed out (retry).", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_messaging_account(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    deferred: DeferredSession,
     Path(raw_id): Path<String>,
     ApiJson(request): ApiJson<UpdateMessagingAccount>,
 ) -> Result<Json<MessagingAccount>, ApiError> {
-    let id = account_id(&raw_id)?;
+    let result = update_account(&state, request_id, &deferred.0, &raw_id, request).await;
+    if credential_accepted(&result) {
+        deferred.record_accepted(&state).await;
+    }
+    result
+}
+
+async fn update_account(
+    state: &AppState,
+    request_id: Option<Extension<RequestId>>,
+    ctx: &AuthContext,
+    raw_id: &str,
+    request: UpdateMessagingAccount,
+) -> Result<Json<MessagingAccount>, ApiError> {
+    let id = account_id(raw_id)?;
     let organization_id = ctx.organization_id;
     // The account as the request reads it, before the provider check and outside any lock. An
     // ID of another organization is `404` whoever asks; `403` is for this organization's own.
@@ -592,7 +652,7 @@ pub async fn update_messaging_account(
         .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     ctx.require(OrgPermission::MessagingManage)?;
-    let caller = caller(&ctx)?;
+    let caller = caller(ctx)?;
     let patch = accounts::validate_patch(
         read.kind,
         AccountPatchInput {
@@ -616,12 +676,14 @@ pub async fn update_messaging_account(
     if keys.is_none() && (patch.access_secret.is_some() || patch.webhook_secret.is_some()) {
         return Err(ApiError::EncryptionNotConfigured);
     }
-    if read.status == AccountStatus::Disabled {
-        return Err(ApiError::Conflict {
-            detail: "A disabled account cannot be changed.",
-        });
-    }
-    if accounts::needs_provider_check(&changed) && state.account_validators.get(read.kind).is_some()
+    let hash_key = if patch.access_secret.is_some() || patch.webhook_secret.is_some() {
+        Some(checked_hash_key(state).await?)
+    } else {
+        None
+    };
+    if read.status == AccountStatus::Active
+        && accounts::needs_provider_check(&changed)
+        && state.account_validators.get(read.kind).is_some()
     {
         let access_secret = match &patch.access_secret {
             Some(secret) => secret.clone(),
@@ -634,7 +696,7 @@ pub async fn update_messaging_account(
             .map_err(secret_error)?,
         };
         run_check(
-            &state,
+            state,
             &AccountCheck {
                 kind: read.kind,
                 sender_id: patch
@@ -668,39 +730,48 @@ pub async fn update_messaging_account(
         .map(|secret| {
             Ok::<_, ApiError>((
                 encrypt(accounts::WEBHOOK_COLUMN, secret)?,
-                accounts::webhook_secret_digest(secret),
+                hash_key
+                    .ok_or_else(|| ApiError::service_unavailable(HashKeyError::Missing))?
+                    .webhook_secret_digest(secret),
             ))
         })
         .transpose()?;
-    let scope = session_scope(&ctx)?;
+    let scope = session_scope(ctx)?;
     let write_guard = Guard {
         clock: state.clock.as_ref(),
         lock_timeout: state.lock_timeout,
     };
     let mut tx = guard::begin(&state.pool, &scope, write_guard)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
+    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
+        .await
+        .map_err(|e| guard_error(e.into(), state))?;
     let checked = guard::recheck(&mut tx, caller, write_guard.clock)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
         return Err(ApiError::Forbidden);
     }
-    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let locked = locked.ok_or(ApiError::NotFound)?;
     // The provider checked the account as it read it: write only while it is still that account.
     if locked.verification_revision != read.verification_revision
         || locked.templates != read.templates
         || locked.status != read.status
+        || locked.display_name != read.display_name
     {
         return Err(ApiError::Conflict {
             detail: "The account changed while the request ran. Read it again and retry.",
         });
     }
+    if locked.status == AccountStatus::Disabled {
+        return Err(ApiError::Conflict {
+            detail: "A disabled account cannot be changed.",
+        });
+    }
     if changed.is_empty() {
         tx.commit().await?;
-        return Ok(Json(body(&state, locked)?));
+        return Ok(Json(body(state, locked)?));
     }
     let changes = AccountChanges {
         display_name: patch.display_name,
@@ -713,12 +784,12 @@ pub async fn update_messaging_account(
     };
     let stored = repo::messaging_accounts::update(&mut tx, id, &changes, checked.now)
         .await
-        .map_err(|e| write_error(e, &state))?
+        .map_err(|e| write_error(e, state))?
         .ok_or(ApiError::NotFound)?;
     let fields: BTreeSet<AccountField> = changed;
     append_audit(
         &mut tx,
-        &ctx,
+        ctx,
         &request_id,
         Subject::MessagingAccount(stored.id),
         AuditEvent::MessagingAccountUpdated {
@@ -736,7 +807,7 @@ pub async fn update_messaging_account(
         trace_id = trace_id(&request_id),
         "security event"
     );
-    Ok(Json(body(&state, stored)?))
+    Ok(Json(body(state, stored)?))
 }
 
 /// Disable a messaging account.
@@ -761,10 +832,23 @@ pub async fn update_messaging_account(
 pub async fn disable_messaging_account(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    deferred: DeferredSession,
     Path(raw_id): Path<String>,
 ) -> Result<Json<MessagingAccount>, ApiError> {
-    let id = account_id(&raw_id)?;
+    let result = disable_account(&state, request_id, &deferred.0, &raw_id).await;
+    if credential_accepted(&result) {
+        deferred.record_accepted(&state).await;
+    }
+    result
+}
+
+async fn disable_account(
+    state: &AppState,
+    request_id: Option<Extension<RequestId>>,
+    ctx: &AuthContext,
+    raw_id: &str,
+) -> Result<Json<MessagingAccount>, ApiError> {
+    let id = account_id(raw_id)?;
     let organization_id: OrganizationId = ctx.organization_id;
     let mut tx = ctx.tenant_tx().await?;
     repo::messaging_accounts::get(&mut tx, id)
@@ -772,34 +856,35 @@ pub async fn disable_messaging_account(
         .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     ctx.require(OrgPermission::MessagingManage)?;
-    let caller = caller(&ctx)?;
-    let scope = session_scope(&ctx)?;
+    let caller = caller(ctx)?;
+    let scope = session_scope(ctx)?;
     let write_guard = Guard {
         clock: state.clock.as_ref(),
         lock_timeout: state.lock_timeout,
     };
     let mut tx = guard::begin(&state.pool, &scope, write_guard)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
+    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
+        .await
+        .map_err(|e| guard_error(e.into(), state))?;
     let checked = guard::recheck(&mut tx, caller, write_guard.clock)
         .await
-        .map_err(|e| guard_error(e, &state))?;
+        .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
         return Err(ApiError::Forbidden);
     }
-    let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let locked = locked.ok_or(ApiError::NotFound)?;
     if locked.status == AccountStatus::Disabled {
         tx.commit().await?;
-        return Ok(Json(body(&state, locked)?));
+        return Ok(Json(body(state, locked)?));
     }
     let stored = repo::messaging_accounts::disable(&mut tx, id, checked.now)
         .await?
         .ok_or(ApiError::NotFound)?;
     append_audit(
         &mut tx,
-        &ctx,
+        ctx,
         &request_id,
         Subject::MessagingAccount(stored.id),
         AuditEvent::MessagingAccountDisabled,
@@ -815,5 +900,5 @@ pub async fn disable_messaging_account(
         trace_id = trace_id(&request_id),
         "security event"
     );
-    Ok(Json(body(&state, stored)?))
+    Ok(Json(body(state, stored)?))
 }

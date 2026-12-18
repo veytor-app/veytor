@@ -132,3 +132,12 @@ ALTER TABLE screening_question_sets FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON screening_question_sets
     USING (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()))
     WITH CHECK (organization_id = (SELECT talvoro_current_organization()) OR (SELECT talvoro_system_access()));
+
+
+-- Installation-wide check of the stable screening hash key (ADR 0018 A6).
+-- The check is a keyed digest of a constant, never the key.
+CREATE TABLE screening_key_check (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    check_value bytea NOT NULL CHECK (octet_length(check_value) = 32),
+    created_at timestamptz NOT NULL DEFAULT now()
+);

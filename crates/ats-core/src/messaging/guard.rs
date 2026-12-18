@@ -76,33 +76,6 @@ pub async fn begin(
     Ok(tx)
 }
 
-/// Takes the organization lock in a tenant transaction the caller already began, for a principal
-/// that has no [`TenantScope`] to begin a guarded one with (an API key). It does what
-/// [`TenantTx::begin_guarded`] does that a begun transaction can still take: it bounds the lock
-/// waits, and it refuses to go on unless the transaction runs at `READ COMMITTED`, because its
-/// first statement could not set that level any more.
-pub async fn begin_open(mut tx: TenantTx, guard: Guard<'_>) -> Result<TenantTx, GuardError> {
-    let millis = guard.lock_timeout.as_millis().max(1);
-    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
-        .bind(format!("{millis}ms"))
-        .execute(tx.conn())
-        .await
-        .map_err(DbError::from)?;
-    let level: String = sqlx::query_scalar("SELECT current_setting('transaction_isolation')")
-        .fetch_one(tx.conn())
-        .await
-        .map_err(DbError::from)?;
-    if level != "read committed" {
-        return Err(GuardError::Db(DbError::Query(Box::new(NotReadCommitted))));
-    }
-    repo::organizations::lock(&mut tx).await?;
-    Ok(tx)
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("a guarded write needs READ COMMITTED")]
-struct NotReadCommitted;
-
 /// Re-reads the caller under the locks (its `users` row, then its `sessions` row, both `FOR
 /// SHARE`; or its key row `FOR UPDATE`), then reads the clock.
 pub async fn recheck(
