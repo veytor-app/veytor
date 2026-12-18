@@ -135,9 +135,12 @@ export function AddCandidateDialog({
         if (!open && !intake.isPending) close();
       }}
     >
-      <DialogContent data-testid="pipeline-intake-dialog">
+      <DialogContent
+        className="top-[50%] max-h-[calc(100dvh-2rem)] -translate-y-1/2 grid-cols-1 overflow-y-auto"
+        data-testid="pipeline-intake-dialog"
+      >
         <form
-          className="flex flex-col gap-4 p-6"
+          className="flex min-w-0 flex-col gap-4 p-6"
           onSubmit={(event) => {
             event.preventDefault();
             if (candidate && !intake.isPending) intake.mutate({ job, candidate, identity: bindToIdentity() });
@@ -154,7 +157,7 @@ export function AddCandidateDialog({
               onRetry={() => void candidates.refetch()}
             />
           )}
-          <div className="grid gap-2">
+          <div className="grid min-w-0 grid-cols-1 gap-2">
             <Label htmlFor="pipeline-candidate-search">{t("pipeline.intake.search")}</Label>
             <Input
               id="pipeline-candidate-search"
@@ -166,21 +169,30 @@ export function AddCandidateDialog({
             />
             <Select value={candidate} disabled={intake.isPending || options.length === 0} onValueChange={setCandidate}>
               <SelectTrigger
-                className="w-full"
+                className="min-h-9 w-full min-w-0 whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none"
                 data-testid="pipeline-candidate-select"
                 aria-label={t("pipeline.intake.chooseCandidate")}
               >
                 <SelectValue placeholder={t("pipeline.intake.chooseCandidate")} />
               </SelectTrigger>
-              <SelectContent position="popper">
+              <SelectContent position="popper" className="w-(--radix-select-trigger-width)">
                 {options.map((item) => (
-                  <SelectItem key={item.id} value={item.id} data-testid={`pipeline-candidate-option-${item.id}`}>
-                    <bdi {...USER_CONTENT}>{item.full_name ?? t("pipeline.maskedCandidate")}</bdi>
-                    {item.email && (
-                      <span className="text-muted-foreground">
-                        <bdi {...USER_CONTENT}>{item.email}</bdi>
-                      </span>
-                    )}
+                  <SelectItem
+                    key={item.id}
+                    value={item.id}
+                    className="*:[span]:last:min-w-0"
+                    data-testid={`pipeline-candidate-option-${item.id}`}
+                  >
+                    <span className="min-w-0 space-y-0.5 text-start whitespace-normal wrap-anywhere">
+                      <bdi className="block" {...USER_CONTENT}>
+                        {item.full_name ?? t("pipeline.maskedCandidate")}
+                      </bdi>
+                      {item.email && (
+                        <bdi className="text-muted-foreground block" {...USER_CONTENT}>
+                          {item.email}
+                        </bdi>
+                      )}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>
