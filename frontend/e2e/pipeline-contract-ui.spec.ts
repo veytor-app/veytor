@@ -378,6 +378,10 @@ scenario(
       await page.getByTestId("locale-switcher").click();
       await page.getByTestId(`locale-option-${appLocale}`).click();
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+      // Start the keyboard journey with the saved locale and no dropdown focus restoration pending.
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+      await expect(page.getByTestId("pipeline-board")).toBeVisible();
     }
     const handle = page.getByTestId(`drag-${ids.application}`);
     async function pickUpAndTargetScreening() {
