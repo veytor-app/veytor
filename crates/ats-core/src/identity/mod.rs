@@ -1,0 +1,14 @@
+//! Proof of control of a phone number (ADR 0010 section 5): the code channel seam, the derived
+//! one-time code and the leaky buckets that bound requests and guesses.
+//!
+//! - [`channel`]: [`CodeChannel`], the typed [`CodeMessage`], the unavailable Community default and
+//!   the recording channel that serves every test.
+//!
+//! The code and the recovery handle are derived by [`crate::candidates::identity::DigestKeys`].
+
+pub mod channel;
+
+pub use channel::{
+    CodeChannel, CodeMessage, CodeSendError, RecordedCode, RecordingCodeChannel, Sent,
+    UnavailableCodeChannel,
+};

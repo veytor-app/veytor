@@ -12,6 +12,7 @@ pub mod pii;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::identity::{CodeChannel, UnavailableCodeChannel};
 use compliance::{CommunityExporter, ComplianceExporter};
 use pii::{CommunityMasker, PiiMasker};
 
@@ -48,6 +49,8 @@ pub struct Extensions {
     pub pii_masker: Arc<dyn PiiMasker>,
     /// Exports the compliance packs (spec §7.9).
     pub compliance_exporter: Arc<dyn ComplianceExporter>,
+    /// Sends one-time codes and phone notices (ADR 0010 section 5).
+    pub code_channel: Arc<dyn CodeChannel>,
 }
 
 impl Extensions {
@@ -57,6 +60,7 @@ impl Extensions {
             edition: Edition::Community,
             pii_masker: Arc::new(CommunityMasker),
             compliance_exporter: Arc::new(CommunityExporter),
+            code_channel: Arc::new(UnavailableCodeChannel),
         }
     }
 }
@@ -67,6 +71,7 @@ impl fmt::Debug for Extensions {
             .field("edition", &self.edition)
             .field("pii_masker", &self.pii_masker)
             .field("compliance_exporter", &self.compliance_exporter)
+            .field("code_channel", &self.code_channel)
             .finish()
     }
 }
@@ -83,7 +88,8 @@ mod tests {
         assert_eq!(
             format!("{extensions:?}"),
             "Extensions { edition: Community, pii_masker: CommunityMasker, \
-             compliance_exporter: CommunityExporter }"
+             compliance_exporter: CommunityExporter, \
+             code_channel: UnavailableCodeChannel }"
         );
     }
 }
