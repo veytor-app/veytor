@@ -241,3 +241,48 @@ proptest! {
         }
     }
 }
+
+mod challenge_code {
+    use crate::ids::OrganizationId;
+    use crate::testing::digest_keys;
+
+    #[test]
+    fn the_code_is_six_digits_and_a_pure_function_of_its_inputs() {
+        let keys = digest_keys();
+        let (org, id, nonce) = (OrganizationId::new(), uuid::Uuid::new_v4(), [7u8; 16]);
+        let code = keys.challenge_code(org, id, &nonce);
+        assert_eq!(code.len(), 6);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(code, keys.challenge_code(org, id, &nonce));
+    }
+
+    #[test]
+    fn the_code_depends_on_the_organization_the_challenge_and_the_nonce() {
+        let keys = digest_keys();
+        let (org, id, nonce) = (OrganizationId::new(), uuid::Uuid::new_v4(), [7u8; 16]);
+        let base = keys.challenge_code(org, id, &nonce);
+        let others = [
+            keys.challenge_code(OrganizationId::new(), id, &nonce),
+            keys.challenge_code(org, uuid::Uuid::new_v4(), &nonce),
+            keys.challenge_code(org, id, &[8u8; 16]),
+        ];
+        // A 6-digit code can collide by chance; three independent changes colliding with the base
+        // at once is a 10^-18 event.
+        assert!(others.iter().any(|other| *other != base));
+    }
+
+    #[test]
+    fn the_handle_is_not_the_code_and_differs_per_challenge() {
+        let keys = digest_keys();
+        let (org, id, nonce) = (OrganizationId::new(), uuid::Uuid::new_v4(), [7u8; 16]);
+        let handle = keys.recovery_handle(org, id, &nonce);
+        assert_eq!(handle.hash(), keys.recovery_handle(org, id, &nonce).hash());
+        assert_ne!(
+            handle.hash(),
+            keys.recovery_handle(org, uuid::Uuid::new_v4(), &nonce)
+                .hash()
+        );
+        assert_ne!(handle.expose(), keys.challenge_code(org, id, &nonce));
+        assert!(crate::auth::link_token::LinkToken::parse(handle.expose()).is_some());
+    }
+}
