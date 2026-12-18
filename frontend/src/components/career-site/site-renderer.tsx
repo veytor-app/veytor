@@ -30,10 +30,11 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useCountryName } from "@/components/business-units/use-country-name";
 import { useJobLabels } from "@/components/jobs/job-labels";
 import { JobLocation } from "@/components/jobs/job-location";
 import type { components } from "@/lib/api-types.gen";
-import type { CareerBlock, CareerTheme } from "@/lib/career-site";
+import type { CareerBlock, CareerLanguage, CareerTheme } from "@/lib/career-site";
 
 export const careerIcons = {
   award: Award,
@@ -79,6 +80,7 @@ export function RolesBoard({
   onDepartment,
   organizationSlug,
   preview,
+  language,
   children,
 }: {
   jobs: SiteJob[];
@@ -90,10 +92,12 @@ export function RolesBoard({
   onDepartment: (value: string) => void;
   organizationSlug: string;
   preview: boolean;
+  language: CareerLanguage;
   children?: ReactNode;
 }) {
-  const { t } = useTranslation();
-  const labels = useJobLabels();
+  const { t } = useTranslation(undefined, { lng: language });
+  const labels = useJobLabels(language);
+  const countryName = useCountryName(language);
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 @md:grid-cols-2">
@@ -108,7 +112,9 @@ export function RolesBoard({
             >
               <option value="">{t("jobs.careerSite.allCountries")}</option>
               {facets.countries.map((value) => (
-                <option key={value}>{value}</option>
+                <option key={value} value={value}>
+                  {countryName(value) ?? value}
+                </option>
               ))}
             </select>
           </label>
@@ -152,7 +158,7 @@ export function RolesBoard({
                   )}
                 </h3>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                  <JobLocation location={job.location} testId={`career-location-${job.id}`} />
+                  <JobLocation location={job.location} testId={`career-location-${job.id}`} locale={language} />
                   {job.department && <span>{job.department}</span>}
                   <span>{labels.workplaceType(job.workplace_type)}</span>
                   {job.salary && <span className="font-mono tabular-nums">{labels.salary(job.salary)}</span>}

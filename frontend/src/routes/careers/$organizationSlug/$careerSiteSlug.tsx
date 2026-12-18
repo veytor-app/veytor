@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -19,6 +21,15 @@ export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug
 function PublicSite() {
   const { organizationSlug, careerSiteSlug } = Route.useParams();
   const site = useQuery(publicCareerSite(organizationSlug, careerSiteSlug));
+  const language = site.data?.language;
+  useEffect(() => {
+    if (!language) return;
+    const previous = document.documentElement.lang;
+    document.documentElement.lang = language;
+    return () => {
+      document.documentElement.lang = previous;
+    };
+  }, [language]);
   if (!site.isSuccess || site.isFetching)
     return (
       <div className="mx-auto max-w-4xl p-6">
@@ -33,7 +44,13 @@ function PublicSite() {
       language={site.data.language}
       name={site.data.display_name}
       roles={(filters) => (
-        <PublicRoles key={careerSiteSlug} organizationSlug={organizationSlug} slug={careerSiteSlug} filters={filters} />
+        <PublicRoles
+          key={careerSiteSlug}
+          organizationSlug={organizationSlug}
+          slug={careerSiteSlug}
+          filters={filters}
+          language={site.data.language}
+        />
       )}
     />
   );
@@ -43,10 +60,12 @@ function PublicRoles({
   organizationSlug,
   slug,
   filters,
+  language,
 }: {
   organizationSlug: string;
   slug: string;
   filters: components["schemas"]["CareerSiteRoleFilters"];
+  language: components["schemas"]["JobLanguageName"];
 }) {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -69,6 +88,7 @@ function PublicRoles({
       }
       organizationSlug={organizationSlug}
       preview={false}
+      language={language}
     >
       {!query.isSuccess || query.isFetching ? <CareersStatus query={query} /> : undefined}
     </RolesBoard>

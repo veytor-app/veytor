@@ -353,6 +353,7 @@
       "adjusted": "The brand color was adjusted to meet contrast rules.",
       "requested": "Requested",
       "applied": "Applied",
+      "discard": "Discard edits",
       "saveRevision": "Save revision",
       "theme": "Theme",
       "mode": "Appearance",

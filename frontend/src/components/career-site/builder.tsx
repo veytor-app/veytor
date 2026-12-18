@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { businessUnitQueryOptions } from "@/lib/business-units";
 import {
   type CareerDocument,
   type CareerLanguage,
@@ -41,23 +42,33 @@ type ActionInput =
 
 type Action = ActionInput & { epoch: number };
 
-export function CareerSiteBuilder({ unitId, name }: { unitId: string; name: string }) {
+export function CareerSiteBuilder({ unitId }: { unitId: string }) {
   const { t } = useTranslation();
   const me = useMe();
   const settings = useQuery(careerSettings(unitId));
-  if (settings.isPending) return <QueryLoading testId="career-site-loading" label={t("jobs.careerSite.loading")} />;
-  if (settings.isError)
+  const unit = useQuery(businessUnitQueryOptions(unitId));
+  if (settings.isPending || unit.isPending)
+    return <QueryLoading testId="career-site-loading" label={t("jobs.careerSite.loading")} />;
+  if (settings.isError || unit.isError)
     return (
       <QueryError
-        error={settings.error}
+        error={settings.error ?? unit.error}
         message={t("jobs.careerSite.failed")}
         retryLabel={t("jobs.retry")}
-        onRetry={() => void settings.refetch()}
+        onRetry={() => {
+          void settings.refetch();
+          void unit.refetch();
+        }}
         testId="career-site-error"
       />
     );
   return (
-    <Builder unitId={unitId} name={name} organizationSlug={me?.organization.slug ?? ""} settings={settings.data} />
+    <Builder
+      unitId={unitId}
+      name={unit.data.branding_config.display_name ?? me?.organization.name ?? unit.data.name}
+      organizationSlug={me?.organization.slug ?? ""}
+      settings={settings.data}
+    />
   );
 }
 
@@ -75,16 +86,19 @@ function Builder({
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [prompt, setPrompt] = useState("");
-  const [language, setLanguage] = useState<CareerLanguage>(i18n.language === "pt-BR" ? "pt-BR" : "en-US");
+  const [chosenLanguage, setLanguage] = useState<CareerLanguage>();
   const [mobile, setMobile] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
   const [slug, setSlug] = useState(settings.career_site_slug ?? "");
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState(false);
+  const [editedRevision, setEditedRevision] = useState<string | null>(null);
+  const unsaved = editedRevision !== null && editedRevision === settings.latest_revision_id;
   const revision = useQuery({
     ...careerRevision(unitId, settings.latest_revision_id ?? ""),
     enabled: !!settings.latest_revision_id,
   });
+  const language = chosenLanguage ?? revision.data?.language ?? (i18n.language === "pt-BR" ? "pt-BR" : "en-US");
   const history = useQuery(careerHistory(unitId));
   const mutation = useMutation({
     mutationFn: async (action: Action) => {
@@ -130,6 +144,7 @@ function Builder({
     mutation.mutate({ ...action, epoch: getIdentityEpoch() });
   }
   function confirm(id: string) {
+    mutation.reset();
     setTarget({ id, expected: settings.published_revision_id });
     setSlug(settings.career_site_slug ?? "");
   }
@@ -146,7 +161,7 @@ function Builder({
           {t("jobs.careerSite.preview")}
         </a>
         <Button
-          disabled={busy || !revision.data || revision.data.id === settings.published_revision_id}
+          disabled={busy || unsaved || !revision.data || revision.data.id === settings.published_revision_id}
           onClick={() => revision.data && confirm(revision.data.id)}
           data-testid="career-publish"
         >
@@ -233,7 +248,7 @@ function Builder({
                 id="career-prompt"
               />
             </label>
-            <Button disabled={busy || !prompt.trim()} data-testid="career-generate" type="submit">
+            <Button disabled={busy || unsaved || !prompt.trim()} data-testid="career-generate" type="submit">
               {busy
                 ? t("jobs.careerSite.working")
                 : t(settings.latest_revision_id ? "jobs.careerSite.refine" : "jobs.careerSite.generate")}
@@ -244,6 +259,7 @@ function Builder({
               key={revision.data.id}
               revision={revision.data}
               busy={busy}
+              onDirty={(dirty) => setEditedRevision(dirty ? revision.data.id : null)}
               save={(document) =>
                 revision.data &&
                 submit({ kind: "save", document, parent: revision.data.id, language: revision.data.language })
@@ -297,7 +313,12 @@ function Builder({
                   language={revision.data.language}
                   name={name}
                   roles={(filters) => (
-                    <PreviewRoles unitId={unitId} organizationSlug={organizationSlug} filters={filters} />
+                    <PreviewRoles
+                      unitId={unitId}
+                      organizationSlug={organizationSlug}
+                      filters={filters}
+                      language={revision.data.language}
+                    />
                   )}
                 />
               </div>
@@ -350,7 +371,7 @@ function Builder({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={busy}
+                    disabled={busy || unsaved}
                     onClick={() => confirm(item.id)}
                     data-testid={`career-publish-${item.id}`}
                   >
@@ -372,6 +393,11 @@ function Builder({
           <DialogContent className="top-1/2 max-h-[90dvh] -translate-y-1/2 overflow-auto p-5">
             <DialogTitle>{t("jobs.careerSite.confirmPublish")}</DialogTitle>
             <DialogDescription>{t("jobs.careerSite.confirmDescription")}</DialogDescription>
+            {mutation.isError && (
+              <p role="alert" className="text-destructive text-sm">
+                {t("jobs.careerSite.writeFailed")}
+              </p>
+            )}
             <form
               className="grid gap-3"
               onSubmit={(event) => {
@@ -418,13 +444,20 @@ function ManualEditor({
   revision,
   busy,
   save,
+  onDirty,
 }: {
   revision: CareerRevision;
   busy: boolean;
   save: (document: CareerDocument) => void;
+  onDirty: (dirty: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [document, setDocument] = useState(revision.document);
+  const dirty = JSON.stringify(document) !== JSON.stringify(revision.document);
+  function change(next: CareerDocument) {
+    setDocument(next);
+    onDirty(JSON.stringify(next) !== JSON.stringify(revision.document));
+  }
   return (
     <div className="border-t pt-3">
       <h2 className="font-display font-semibold">{t("jobs.careerSite.manual")}</h2>
@@ -450,14 +483,21 @@ function ManualEditor({
             save(document);
           }}
         >
-          <DocumentEditor document={document} onChange={setDocument} disabled={busy} />
-          <Button
-            type="submit"
-            disabled={busy || JSON.stringify(document) === JSON.stringify(revision.document)}
-            data-testid="career-save"
-          >
+          <DocumentEditor document={document} onChange={change} disabled={busy} />
+          <Button type="submit" disabled={busy || !dirty} data-testid="career-save">
             {t("jobs.careerSite.saveRevision")}
           </Button>
+          {dirty && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={busy}
+              onClick={() => change(revision.document)}
+              data-testid="career-discard"
+            >
+              {t("jobs.careerSite.discard")}
+            </Button>
+          )}
         </form>
       </details>
     </div>
@@ -468,10 +508,12 @@ function PreviewRoles({
   unitId,
   organizationSlug,
   filters,
+  language,
 }: {
   unitId: string;
   organizationSlug: string;
   filters: components["schemas"]["CareerSiteRoleFilters"];
+  language: CareerLanguage;
 }) {
   const { t } = useTranslation();
   const query = useQuery(jobsQueryOptions(unitId, "open"));
@@ -494,6 +536,7 @@ function PreviewRoles({
       onCountry={setCountry}
       onDepartment={setDepartment}
       preview
+      language={language}
       organizationSlug={organizationSlug}
     >
       {query.isError ? (

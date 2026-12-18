@@ -24,24 +24,30 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   const query = useQuery(careersQueryOptions(organizationSlug));
   const sites = useQuery(publicCareerSites(organizationSlug));
 
-  if (!query.isSuccess || query.isFetching) {
-    return <CareersStatus query={query} />;
-  }
-  if (!sites.isSuccess) return <CareersStatus query={sites} />;
-  const { organization, items } = query.data;
+  if (query.isPending || query.isFetching) return <CareersStatus query={query} />;
+  if (sites.isPending || sites.isFetching) return <CareersStatus query={sites} />;
+  const listings = sites.data?.items ?? [];
+  const missingJobs = isApiError(query.error) && query.error.status === 404;
+  const missingSites = isApiError(sites.error) && sites.error.status === 404;
+  if (!query.isSuccess && !(missingJobs && listings.length > 0)) return <CareersStatus query={query} />;
+  if (!sites.isSuccess && !missingSites) return <CareersStatus query={sites} />;
+  const organization = query.data?.organization;
+  const items = query.data?.items ?? [];
   return (
     <div className="grid gap-6" data-testid="careers-list">
       <div className="space-y-1">
-        <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
-          {organization.name}
-        </p>
+        {organization && (
+          <p className="text-muted-foreground text-sm" {...USER_CONTENT}>
+            {organization.name}
+          </p>
+        )}
         <h1 className="text-3xl font-semibold sm:text-4xl">{t("jobs.careers.openRoles")}</h1>
       </div>
-      {sites.data.items.length > 0 && (
+      {listings.length > 0 && (
         <section className="grid gap-3">
           <h2 className="font-display text-xl font-semibold">{t("jobs.careerSite.sites")}</h2>
           <ul className="bg-card divide-y rounded-md border">
-            {sites.data.items.map((site) => (
+            {listings.map((site) => (
               <li key={site.career_site_slug} className="p-4">
                 <Link
                   reloadDocument
@@ -57,25 +63,27 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
           </ul>
         </section>
       )}
-      <ul className="bg-card divide-y rounded-md border">
-        {items.map((job) => (
-          <li key={job.id} className="grid gap-2 px-4 py-4 sm:px-5" data-testid={`careers-job-${job.id}`}>
-            <h2 className="text-lg font-semibold">
-              <Link
-                to="/careers/$organizationSlug/jobs/$jobId"
-                params={{ organizationSlug, jobId: job.id }}
-                className="text-foreground break-words hover:underline focus-visible:outline-2"
-                data-testid={`careers-job-link-${job.id}`}
-                lang={job.language}
-                {...USER_CONTENT}
-              >
-                {job.title}
-              </Link>
-            </h2>
-            <JobMetadata job={job} />
-          </li>
-        ))}
-      </ul>
+      {items.length > 0 && (
+        <ul className="bg-card divide-y rounded-md border">
+          {items.map((job) => (
+            <li key={job.id} className="grid gap-2 px-4 py-4 sm:px-5" data-testid={`careers-job-${job.id}`}>
+              <h2 className="text-lg font-semibold">
+                <Link
+                  to="/careers/$organizationSlug/jobs/$jobId"
+                  params={{ organizationSlug, jobId: job.id }}
+                  className="text-foreground break-words hover:underline focus-visible:outline-2"
+                  data-testid={`careers-job-link-${job.id}`}
+                  lang={job.language}
+                  {...USER_CONTENT}
+                >
+                  {job.title}
+                </Link>
+              </h2>
+              <JobMetadata job={job} />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

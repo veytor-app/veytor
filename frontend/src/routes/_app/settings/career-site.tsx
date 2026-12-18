@@ -16,7 +16,7 @@ function CareerSitePage() {
   const { unit } = useActiveBusinessUnit();
   return (
     <RequireAccess access={page.item.access}>
-      {unit && <CareerSiteBuilder key={unit.id} unitId={unit.id} name={unit.name} />}
+      {unit && <CareerSiteBuilder key={unit.id} unitId={unit.id} />}
     </RequireAccess>
   );
 }
