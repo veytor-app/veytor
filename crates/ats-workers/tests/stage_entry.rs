@@ -15,7 +15,7 @@ use sqlx::postgres::PgListener;
 use uuid::Uuid;
 
 #[tokio::test]
-async fn a_committed_stage_entry_job_sends_and_completes() {
+async fn a_committed_stage_entry_job_retries_and_completes() {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
@@ -74,7 +74,7 @@ async fn a_committed_stage_entry_job_sends_and_completes() {
         END $$;
         CREATE TRIGGER test_stage_entry_done AFTER UPDATE OF state ON underway.task
           FOR EACH ROW WHEN (NEW.task_queue_name = 'pipeline.stage_entry'
-            AND NEW.state IN ('succeeded', 'failed', 'cancelled'))
+            AND NEW.state IN ('pending', 'succeeded', 'failed', 'cancelled'))
           EXECUTE FUNCTION public.test_stage_entry_done();
     ",
     )
@@ -84,6 +84,7 @@ async fn a_committed_stage_entry_job_sends_and_completes() {
     let mut listener = PgListener::connect_with(&pool).await.unwrap();
     listener.listen("stage_entry_done").await.unwrap();
     let sender = Arc::new(RecordingEmailSender::new());
+    sender.fail_next(ats_core::email::EmailError::Unavailable);
     let clock = Arc::new(ManualClock::new(now));
     let workers = Workers::start_with(
         pool.clone(),
@@ -94,7 +95,7 @@ async fn a_committed_stage_entry_job_sends_and_completes() {
                 clock,
                 public_origin: Some("https://ats.example.test".into()),
                 lock_timeout: Duration::from_secs(2),
-                send_deadline: Duration::from_secs(5),
+                send_deadline: Duration::from_secs(30),
             }),
             ..WorkerSettings::new(testing::digest_keys())
         },
@@ -123,6 +124,35 @@ async fn a_committed_stage_entry_job_sends_and_completes() {
     .unwrap();
     assert!(sender.sent().is_empty());
     tx.commit().await.unwrap();
+    let notification = tokio::time::timeout(Duration::from_secs(20), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(notification.payload(), "pending");
+    let (attempts, initial, maximum, coefficient, delay, timeout): (i32, i32, i32, f64, f64, f64) =
+        sqlx::query_as(
+            "SELECT (retry_policy).max_attempts, (retry_policy).initial_interval_ms,
+            (retry_policy).max_interval_ms, (retry_policy).backoff_coefficient,
+            extract(epoch FROM delay)::float8, extract(epoch FROM timeout)::float8
+            FROM underway.task WHERE task_queue_name = $1",
+        )
+        .bind(STAGE_ENTRY_JOB)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (attempts, initial, maximum, coefficient, delay),
+        (6, 30_000, 900_000, 2.0, 30.0)
+    );
+    assert!(
+        timeout > 100.0 * 30.0,
+        "the job must allow all 100 provider deadlines"
+    );
+    sqlx::query("UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1")
+        .bind(STAGE_ENTRY_JOB)
+        .execute(&pool)
+        .await
+        .unwrap();
     let notification = tokio::time::timeout(Duration::from_secs(20), listener.recv())
         .await
         .unwrap()

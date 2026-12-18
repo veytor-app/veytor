@@ -436,6 +436,7 @@ async fn queue_lock_timeout_rolls_back_move_and_is_retryable() {
         Some(json!({"entry_automations":[{"type":"send_candidate_email","subject":"Welcome","body":"Hello"}]}))).await;
     assert_eq!(configured.status, 200, "{}", configured.text);
     let id = application["id"].as_str().unwrap();
+    let before = testing::pipeline::queued_stage_entry_jobs(&board.app.pool).await;
     let mut blocker = board.app.pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE underway.task IN SHARE MODE")
         .execute(&mut *blocker)
@@ -467,10 +468,9 @@ async fn queue_lock_timeout_rolls_back_move_and_is_retryable() {
     .unwrap();
     assert_eq!((transitions, runs), (1, 0));
     tx.commit().await.unwrap();
-    assert!(
-        testing::pipeline::queued_stage_entry_jobs(&board.app.pool)
-            .await
-            .is_empty()
+    assert_eq!(
+        testing::pipeline::queued_stage_entry_jobs(&board.app.pool).await,
+        before
     );
 }
 

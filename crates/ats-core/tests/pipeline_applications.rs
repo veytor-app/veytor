@@ -233,6 +233,35 @@ async fn held_intake_stays_held_through_a_move_and_releases_once() {
     assert_eq!(world.queue_count().await, 0);
     assert!(world.runs(id.as_uuid()).await.is_empty());
     assert_eq!(card.current_stage_id, world.fixture.interview_stage_id);
+    let transition = repo::applications::history(&mut tx, world.unit, world.job(), id.as_uuid())
+        .await
+        .unwrap()[0]
+        .id;
+    tx.commit().await.unwrap();
+    let sender = ats_core::email::RecordingEmailSender::new();
+    world
+        .deliver(
+            &sender,
+            ats_core::pipeline::automations::StageEntryInput {
+                organization_id: world.org.as_uuid(),
+                transition_id: transition.as_uuid(),
+            },
+        )
+        .await
+        .unwrap();
+    let clock = ats_core::ai::ManualClock::new(later());
+    clock.advance(std::time::Duration::from_secs(15 * 60));
+    ats_core::pipeline::automations::recover(
+        &world.pool,
+        &clock,
+        &world.queue,
+        std::time::Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    assert!(sender.sent().is_empty());
+    assert_eq!(world.queue_count().await, 0);
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     let stored = repo::candidates::get(&mut tx, world.unit, candidate)
         .await
         .unwrap()
@@ -1003,6 +1032,52 @@ async fn erasure_during_send_preserves_evidence_and_fences_the_result() {
     }
     world.deliver(&sender, input).await.unwrap();
     assert_eq!(sender.sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn erasure_waits_for_the_guarded_claim_before_delivery() {
+    use std::sync::Arc;
+    let world = Arc::new(World::new().await);
+    world
+        .configure(world.fixture.interview_stage_id, vec![candidate_email()])
+        .await;
+    let input = world.move_application().await;
+    let sender = Arc::new(HeldSender::default());
+    let mut barrier = world.pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *barrier)
+        .await
+        .unwrap();
+    // Allow the run's FOR UPDATE but hold its claim UPDATE until erasure waits.
+    sqlx::query("LOCK TABLE stage_automation_runs IN SHARE MODE")
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    let mut delivery = tokio::spawn({
+        let world = world.clone();
+        let sender = sender.clone();
+        async move { world.deliver(sender.as_ref(), input).await }
+    });
+    testing::until_waiters_on_or_done(&world.pool, pid, 1, &mut delivery).await;
+    let mut erasure = tokio::spawn({
+        let world = world.clone();
+        async move { erase_candidate(&world).await }
+    });
+    testing::until_waiters_on_or_done(&world.pool, pid, 2, &mut erasure).await;
+    barrier.commit().await.unwrap();
+    sender.started.notified().await;
+    erasure.await.unwrap();
+    sender.release.notify_one();
+    delivery.await.unwrap().unwrap();
+    assert_eq!(sender.sender.sent().len(), 1);
+    assert_eq!(
+        world.runs(world.fixture.application_id).await[0].status,
+        "skipped"
+    );
+    let rows = email_audits(&world).await;
+    for outcome in ["possibly_sent_after_erasure", "sent_after_erasure"] {
+        assert!(rows.iter().any(|row| row["details"]["outcome"] == outcome));
+    }
 }
 
 #[tokio::test]
