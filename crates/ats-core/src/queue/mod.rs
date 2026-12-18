@@ -15,7 +15,9 @@ mod stage_entry;
 pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
 };
-pub use stage_entry::{LegacyStageEntryRecovery, ProtectedStageEntryQueue};
+pub use stage_entry::{
+    LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,
+};
 
 /// Underway queue for ordinary stage-entry automation runs (ADR 0008 §2).
 pub const STAGE_ENTRY_QUEUE: &str = "pipeline.stage_entry";

@@ -194,7 +194,6 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
             WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
         UNION SELECT 'queue_runtime.authorize_stage_entry(uuid, uuid, text, uuid, bytea)' FROM queue_runtime.binding b
             WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
-            AND b.scope = 'fleet'
     ) SELECT jsonb_agg(signature ORDER BY signature) FROM signatures
 $$;
 
@@ -699,15 +698,13 @@ BEGIN
         RAISE EXCEPTION 'invalid stage-entry identity' USING ERRCODE = '42501';
     END IF;
     PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
-    -- A shared producer always needs a permit. An explicitly organization-scoped producer
-    -- already has independent authority for this queue and organization in its binding.
-    IF EXISTS (SELECT 1 FROM queue_runtime.binding b WHERE b.login_name = session_user
-        AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue' AND b.scope = 'fleet') THEN
-        UPDATE queue_runtime.stage_entry_permit p SET used = true WHERE p.login_name = session_user
-            AND p.transaction_id = pg_current_xact_id() AND p.organization_id = organization
-            AND p.transition_id = transition AND NOT p.used;
-        IF NOT FOUND THEN RAISE EXCEPTION 'stage-entry authorization is required' USING ERRCODE = '42501'; END IF;
-    END IF;
+    -- Every enqueue needs a single-use permit minted by the trusted producer in this
+    -- transaction. An organization binding authorizes scope, never the operation itself, and a
+    -- permit from another transaction, login, organization, transition or purpose never matches.
+    UPDATE queue_runtime.stage_entry_permit p SET used = true WHERE p.login_name = session_user
+        AND p.transaction_id = pg_current_xact_id() AND p.organization_id = organization
+        AND p.transition_id = transition AND NOT p.used;
+    IF NOT FOUND THEN RAISE EXCEPTION 'stage-entry authorization is required' USING ERRCODE = '42501'; END IF;
     SELECT p.execution_timeout INTO STRICT task_timeout FROM queue_runtime.stage_entry_policy p WHERE singleton;
     payload := jsonb_build_object('organization_id', organization, 'transition_id', transition);
     task_id := gen_random_uuid();
