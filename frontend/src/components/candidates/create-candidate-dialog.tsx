@@ -119,7 +119,13 @@ function CandidateForm({
   const removingTaxId = form.watch("remove_tax_id");
   const mutation = useMutation({
     mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
-    mutationFn: async ({ values, identity }: { values: CandidateValues; identity: ReturnType<typeof bindToIdentity> }) =>
+    mutationFn: async ({
+      values,
+      identity,
+    }: {
+      values: CandidateValues;
+      identity: ReturnType<typeof bindToIdentity>;
+    }) =>
       identity(async () => {
         const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
         const taxId =
