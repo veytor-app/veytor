@@ -81,6 +81,8 @@ typed_ids! {
     #[derive(sqlx::Type)]
     #[sqlx(transparent)]
     StageTransitionId;
+    /// One immutable block-document revision of a business unit's career site.
+    CareerSiteRevisionId;
 }
 
 #[cfg(test)]
