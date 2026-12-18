@@ -361,46 +361,69 @@ scenario("keeps a pending move when an older board read completes", async ({ pag
   }
 });
 
-scenario("Tab cancels a keyboard drag and a deliberate drop focuses a full destination", async ({ page }) => {
-  const fetch = pipelineFixture(1, 50);
-  let writes = 0;
-  let rejectMove = true;
-  await openFixture(page, (request) => {
-    if (new URL(request.url).pathname.endsWith("/move-stage")) {
-      writes++;
-      if (rejectMove) return Promise.resolve(new Response(null, { status: 422 }));
+scenario(
+  "Tab cancels a keyboard drag and a deliberate drop focuses a full destination",
+  async ({ page, appLocale }) => {
+    const fetch = pipelineFixture(1, 50);
+    let writes = 0;
+    let rejectMove = true;
+    await openFixture(page, (request) => {
+      if (new URL(request.url).pathname.endsWith("/move-stage")) {
+        writes++;
+        if (rejectMove) return Promise.resolve(new Response(null, { status: 422 }));
+      }
+      return fetch(request);
+    });
+    if (appLocale !== "en-US") {
+      await page.getByTestId("locale-switcher").click();
+      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
     }
-    return fetch(request);
-  });
-  const handle = page.getByTestId(`drag-${ids.application}`);
-  await handle.focus();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Tab");
-  await expect(handle).toBeFocused();
-  expect(writes).toBe(0);
-  await page.keyboard.press("Space");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("pipeline-move-error")).toBeVisible();
-  await expect(page.getByTestId(`pipeline-column-heading-${ids.applied}`)).toBeFocused();
-  await expect(handle).not.toHaveAttribute("aria-disabled", "true");
-  rejectMove = false;
-  await handle.focus();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId(`pipeline-column-heading-${ids.screening}`)).toBeFocused();
-  await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("51");
-  await page.keyboard.press("Tab");
-  await expect(
-    page
-      .getByTestId(`pipeline-column-${ids.screening}`)
-      .getByTestId(/^pipeline-select-/)
-      .first(),
-  ).toBeFocused();
-  expect(writes).toBe(2);
-});
+    const handle = page.getByTestId(`drag-${ids.application}`);
+    async function pickUpAndTargetScreening() {
+      await handle.focus();
+      await expect(handle).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.pickedUp") })).toHaveCount(
+        1,
+      );
+      await page.keyboard.press("ArrowRight");
+      await expect(
+        page.getByRole("status").filter({
+          hasText: translate(appLocale, "pipeline.targetStage", {
+            stage: translate(appLocale, "pipeline.stages.screening"),
+          }),
+        }),
+      ).toHaveCount(1);
+    }
+
+    await pickUpAndTargetScreening();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.dragCancelled") }),
+    ).toHaveCount(1);
+    await expect(handle).toBeFocused();
+    expect(writes).toBe(0);
+    await pickUpAndTargetScreening();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("pipeline-move-error")).toBeVisible();
+    await expect(page.getByTestId(`pipeline-column-heading-${ids.applied}`)).toBeFocused();
+    await expect(handle).not.toHaveAttribute("aria-disabled", "true");
+    rejectMove = false;
+    await pickUpAndTargetScreening();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(`pipeline-column-heading-${ids.screening}`)).toBeFocused();
+    await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("51");
+    await page.keyboard.press("Tab");
+    await expect(
+      page
+        .getByTestId(`pipeline-column-${ids.screening}`)
+        .getByTestId(/^pipeline-select-/)
+        .first(),
+    ).toBeFocused();
+    expect(writes).toBe(2);
+  },
+);
 
 scenario("read-only board hides application writes and denies stage settings", async ({ page }) => {
   await openFixture(page, pipelineFixture(), {
