@@ -1,0 +1,553 @@
+-- Installed only by the protected-layout migration identity, in one transaction.
+-- The independent approval reader is provisioned separately before serving is enabled.
+CREATE SCHEMA queue_runtime;
+REVOKE ALL ON SCHEMA queue_runtime FROM PUBLIC;
+
+CREATE TABLE queue_runtime.installation (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    installation_id uuid NOT NULL,
+    cutover_revision bigint NOT NULL,
+    complete boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE queue_runtime.local_approval (
+    login_name name PRIMARY KEY,
+    revision bigint NOT NULL CHECK (revision > 0),
+    digest bytea NOT NULL CHECK (octet_length(digest) = 32),
+    admission_open boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE queue_runtime.binding (
+    login_name name NOT NULL REFERENCES queue_runtime.local_approval(login_name),
+    queue_name text NOT NULL CHECK (queue_name IN (
+        'system.noop', 'llm.purge_rate_windows', 'privacy.delete_objects',
+        'privacy.sweep_organization', 'privacy.retention_sweep', 'privacy.recover_key_notices',
+        'privacy.deliver_notice', 'storage.delete_due_objects', 'storage.enqueue_due_deletions',
+        'pipeline.stage_entry'
+    )),
+    operation text NOT NULL CHECK (operation IN (
+        'register', 'enqueue', 'schedule', 'claim', 'reclaim', 'renew',
+        'complete', 'fail', 'defer', 'recovery'
+    )),
+    scope text NOT NULL CHECK (scope IN ('global', 'fleet', 'organization')),
+    organization_id uuid,
+    CHECK ((scope = 'organization') = (organization_id IS NOT NULL)),
+    UNIQUE NULLS NOT DISTINCT (login_name, queue_name, operation, scope, organization_id)
+);
+
+-- Canonical digest input. Independently approved grants and bindings are compared with the
+-- current effective grants, including access reachable through inherited or assumable roles.
+CREATE FUNCTION queue_runtime.effective_baseline(login name) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    SELECT jsonb_build_object(
+        'routines', COALESCE((
+            SELECT jsonb_agg(signature ORDER BY signature)
+            FROM (
+                SELECT format('%I.%I(%s)', n.nspname, p.proname,
+                              oidvectortypes(p.proargtypes)) AS signature
+                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'queue_runtime'
+                AND EXISTS (
+                    SELECT 1 FROM pg_roles r
+                    WHERE pg_has_role(login, r.oid, 'MEMBER')
+                    AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
+                )
+            ) AS signatures
+        ), '[]'::jsonb),
+        'bindings', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+                'queue', b.queue_name, 'operation', b.operation, 'scope', b.scope,
+                'organization_id', b.organization_id
+            ) ORDER BY b.queue_name, b.operation, b.scope, b.organization_id)
+            FROM queue_runtime.binding b WHERE b.login_name = login
+        ), '[]'::jsonb)
+    )
+$$;
+
+-- Fixed signatures the installer may grant for each operation. A baseline cannot authorize
+-- execution of internal verifier, signing-key, or lease mutation helpers.
+CREATE FUNCTION queue_runtime.expected_routines(login name) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    WITH inventory(operation, signature) AS (VALUES
+        ('register', 'queue_runtime.register(text)'),
+        ('claim', 'queue_runtime.claim(text, uuid)'),
+        ('reclaim', 'queue_runtime.reclaim(text, uuid)'),
+        ('renew', 'queue_runtime.renew(text, uuid, uuid, integer, uuid)'),
+        ('complete', 'queue_runtime.complete(text, uuid, uuid, integer, uuid)'),
+        ('fail', 'queue_runtime.fail(text, uuid, uuid, integer, uuid)'),
+        ('defer', 'queue_runtime.defer(text, uuid, uuid, integer, uuid)')
+    ), signatures(signature) AS (
+        SELECT 'queue_runtime.ready(uuid)'
+        UNION SELECT i.signature FROM inventory i JOIN queue_runtime.binding b ON b.operation = i.operation
+            WHERE b.login_name = login
+        UNION SELECT 'queue_runtime.stage_entry_recovery_eligible(uuid, uuid)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'recovery'
+        UNION SELECT 'queue_runtime.enqueue_stage_entry(uuid, uuid)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.authorize_stage_entry(uuid, uuid, text, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
+            AND b.scope = 'fleet'
+    ) SELECT jsonb_agg(signature ORDER BY signature) FROM signatures
+$$;
+
+-- Queue relations and their dependent projections must be inaccessible even through a role
+-- that can be assumed or inherited. Column-level grants are independently checked.
+CREATE FUNCTION queue_runtime.has_queue_relation_access(login name) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    WITH RECURSIVE protected_relation(oid) AS (
+        SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname IN ('underway', 'queue_runtime') AND c.relkind IN ('r','p','v','m','f','S')
+        UNION
+        SELECT w.ev_class FROM protected_relation pr
+        JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = pr.oid
+        JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND d.objid = w.oid
+    ), reachable_role AS (
+        SELECT oid FROM pg_roles WHERE pg_has_role(login, oid, 'MEMBER')
+    )
+    SELECT EXISTS (
+        SELECT 1 FROM protected_relation p CROSS JOIN reachable_role r
+        JOIN pg_class c ON c.oid = p.oid
+        WHERE CASE WHEN c.relkind = 'S' THEN
+            has_sequence_privilege(r.oid, p.oid, 'USAGE, SELECT, UPDATE')
+        ELSE
+            has_table_privilege(r.oid, p.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            OR has_any_column_privilege(r.oid, p.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        END
+    ) OR EXISTS (
+        SELECT 1 FROM reachable_role r JOIN pg_roles role ON role.oid = r.oid
+        WHERE role.rolsuper OR role.rolbypassrls OR role.rolcreaterole
+        OR EXISTS (
+            SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('underway', 'queue_runtime')
+            AND has_schema_privilege(r.oid, n.oid, 'CREATE')
+        )
+    )
+$$;
+
+-- The authority's foreign relation is a SELECT-only view, owned and authenticated outside
+-- the served database. Reading the view locks the remote approval record until the local
+-- transaction ends. It returns installation_id, login_name, revision, digest, admission_open.
+-- Failure to reach the authority, including missing foreign mapping, aborts admission.
+CREATE FUNCTION queue_runtime.assert_current(expected_installation uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+    approved queue_runtime.local_approval%ROWTYPE;
+    independent record;
+    actual bytea;
+    baseline jsonb;
+BEGIN
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR SHARE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation
+       OR installed.cutover_revision <> 1 OR NOT installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is incomplete or incorrect' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT approved FROM queue_runtime.local_approval
+        WHERE login_name = session_user FOR SHARE;
+    IF NOT approved.admission_open THEN
+        RAISE EXCEPTION 'queue provisioning admission is closed' USING ERRCODE = '42501';
+    END IF;
+    SELECT a.revision, a.digest, a.admission_open INTO STRICT independent
+        FROM queue_runtime.current_approval a
+        WHERE a.installation_id = installed.installation_id AND a.login_name = session_user;
+    baseline := queue_runtime.effective_baseline(session_user);
+    actual := sha256(convert_to(baseline::text, 'UTF8'));
+    IF independent.admission_open IS DISTINCT FROM true
+       OR independent.revision IS DISTINCT FROM approved.revision
+       OR independent.digest IS DISTINCT FROM approved.digest
+       OR actual IS DISTINCT FROM approved.digest
+       OR baseline -> 'routines' IS DISTINCT FROM queue_runtime.expected_routines(session_user)
+       OR queue_runtime.has_queue_relation_access(session_user) THEN
+        RAISE EXCEPTION 'queue provisioning is not currently approved' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+
+CREATE FUNCTION queue_runtime.ready(expected_installation uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM queue_runtime.assert_current(expected_installation);
+    RETURN true;
+END
+$$;
+
+-- Registering the queue does not establish authority to enqueue or process its tasks.
+CREATE FUNCTION queue_runtime.register(queue_name text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installation uuid;
+BEGIN
+    SELECT i.installation_id INTO STRICT installation FROM queue_runtime.installation i;
+    PERFORM queue_runtime.assert_current(installation);
+    IF NOT EXISTS (SELECT 1 FROM queue_runtime.binding b WHERE b.login_name = session_user
+        AND b.queue_name = register.queue_name AND b.operation = 'register' AND b.scope = 'global') THEN
+        RAISE EXCEPTION 'queue registration is not authorized' USING ERRCODE = '42501';
+    END IF;
+    INSERT INTO underway.task_queue(name) VALUES (queue_name) ON CONFLICT (name) DO NOTHING;
+END
+$$;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA queue_runtime FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA queue_runtime FROM PUBLIC;
+
+-- Legacy writers are fenced before adding canonical identity or serving any fixed operation.
+-- NULL canonical_input denotes a task that has not yet been independently reconciled.
+ALTER TABLE underway.task
+    ADD COLUMN canonical_organization_id uuid,
+    ADD COLUMN canonical_input jsonb,
+    ADD COLUMN active_attempt integer,
+    ADD COLUMN lease_id uuid,
+    ADD COLUMN lease_expires_at timestamptz,
+    ADD CONSTRAINT protected_task_lease_consistent CHECK (
+        (active_attempt IS NULL AND lease_id IS NULL AND lease_expires_at IS NULL)
+        OR (active_attempt IS NOT NULL AND lease_id IS NOT NULL AND lease_expires_at IS NOT NULL
+            AND state = 'in_progress')
+    );
+
+CREATE INDEX protected_task_identity_idx
+    ON underway.task (task_queue_name, canonical_organization_id, canonical_input)
+    WHERE canonical_input IS NOT NULL;
+
+CREATE FUNCTION queue_runtime.is_tenant_queue(queue_name text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+    SELECT queue_name IN ('pipeline.stage_entry', 'privacy.delete_objects', 'privacy.deliver_notice',
+        'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects')
+$$;
+
+-- Return only after the binding, committed cutover, and current independent approval have
+-- been checked. For tenant claims, NULL organization requests explicit fleet authority.
+CREATE FUNCTION queue_runtime.assert_binding(queue_name text, operation text, organization uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installation uuid;
+    tenant_queue boolean;
+BEGIN
+    SELECT i.installation_id INTO STRICT installation FROM queue_runtime.installation i;
+    PERFORM queue_runtime.assert_current(installation);
+    tenant_queue := queue_runtime.is_tenant_queue(queue_name);
+    IF NOT EXISTS (
+        SELECT 1 FROM queue_runtime.binding b
+        WHERE b.login_name = session_user AND b.queue_name = assert_binding.queue_name
+        AND b.operation = assert_binding.operation
+        AND CASE WHEN tenant_queue THEN
+            b.scope = 'fleet' OR (b.scope = 'organization' AND b.organization_id = organization)
+        ELSE b.scope = 'global' AND organization IS NULL END
+    ) THEN
+        RAISE EXCEPTION 'queue operation is not authorized' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+
+-- Canonical input must agree with the stored tenant identity and the Underway job envelope.
+-- Protected dispatch never returns unverified legacy input.
+CREATE FUNCTION queue_runtime.is_canonical_uuid(value text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+    SELECT value ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+$$;
+
+CREATE FUNCTION queue_runtime.canonical(task underway.task) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    SELECT task.canonical_input IS NOT NULL
+        AND queue_runtime.is_canonical_uuid(task.input ->> 'job_id')
+        AND task.input = jsonb_build_object('job_id', task.input ->> 'job_id', 'step_index', 0,
+            'step_input', task.canonical_input)
+        AND CASE WHEN queue_runtime.is_tenant_queue(task.task_queue_name) THEN
+            task.canonical_organization_id IS NOT NULL
+            AND task.canonical_input ->> 'organization_id' = task.canonical_organization_id::text
+        ELSE task.canonical_organization_id IS NULL END
+        AND CASE task.task_queue_name
+        WHEN 'pipeline.stage_entry' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'transition_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'transition_id', task.canonical_input ->> 'transition_id')
+        WHEN 'privacy.delete_objects' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'erasure_request_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'erasure_request_id', task.canonical_input ->> 'erasure_request_id')
+        WHEN 'privacy.deliver_notice' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'business_unit_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'candidate_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'attempt_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'business_unit_id', task.canonical_input ->> 'business_unit_id',
+                'candidate_id', task.canonical_input ->> 'candidate_id', 'attempt_id', task.canonical_input ->> 'attempt_id')
+        ELSE CASE WHEN queue_runtime.is_tenant_queue(task.task_queue_name) THEN
+            task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id)
+        ELSE task.canonical_input = '{}'::jsonb END END
+$$;
+
+CREATE FUNCTION queue_runtime.acquire_task(queue_name text, organization uuid, reclaim boolean)
+RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
+              execution_timeout interval, heartbeat interval)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    task underway.task%ROWTYPE;
+    prior underway.task_attempt%ROWTYPE;
+    now_at timestamptz;
+    attempts bigint;
+    next_attempt integer;
+    next_token uuid;
+    next_expiry timestamptz;
+BEGIN
+    PERFORM queue_runtime.assert_binding(queue_name, CASE WHEN reclaim THEN 'reclaim' ELSE 'claim' END, organization);
+    SELECT t.* INTO task FROM underway.task t
+        WHERE t.task_queue_name = acquire_task.queue_name
+        AND (organization IS NULL OR t.canonical_organization_id = organization)
+        AND queue_runtime.canonical(t)
+        AND t.created_at + t.delay <= clock_timestamp()
+        AND CASE WHEN reclaim THEN t.state = 'in_progress' AND t.active_attempt IS NOT NULL
+                AND t.lease_expires_at <= clock_timestamp()
+            ELSE t.state = 'pending' AND t.active_attempt IS NULL END
+        AND (SELECT count(*) FROM underway.task_attempt a WHERE a.task_queue_name = t.task_queue_name
+            AND a.task_id = t.id) < (t.retry_policy).max_attempts
+        ORDER BY t.priority DESC, t.created_at, t.id LIMIT 1 FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN RETURN; END IF;
+
+    -- Lock order is always task, then its current attempt. Recheck after both locks.
+    IF reclaim THEN
+        SELECT a.* INTO prior FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+            AND a.task_id = task.id AND a.attempt_number = task.active_attempt FOR UPDATE;
+        IF NOT FOUND OR prior.state <> 'in_progress' OR prior.completed_at IS NOT NULL THEN RETURN; END IF;
+    END IF;
+    now_at := clock_timestamp();
+    SELECT count(*), COALESCE(max(a.attempt_number), 0) + 1 INTO attempts, next_attempt
+        FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id;
+    IF task.task_queue_name <> queue_name OR (organization IS NOT NULL AND task.canonical_organization_id <> organization)
+       OR NOT queue_runtime.canonical(task) OR task.created_at + task.delay > now_at
+       OR attempts >= (task.retry_policy).max_attempts THEN RETURN; END IF;
+    IF reclaim THEN
+        IF task.state <> 'in_progress' OR task.active_attempt IS DISTINCT FROM prior.attempt_number
+            OR task.lease_expires_at > now_at THEN RETURN; END IF;
+        UPDATE underway.task_attempt a SET state = 'failed', completed_at = now_at, updated_at = now_at,
+            error_message = 'lease expired' WHERE a.task_queue_name = task.task_queue_name
+            AND a.task_id = task.id AND a.attempt_number = prior.attempt_number;
+    ELSIF task.state <> 'pending' OR task.active_attempt IS NOT NULL OR EXISTS (
+        SELECT 1 FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+        AND a.task_id = task.id AND a.state = 'in_progress'
+    ) THEN RETURN;
+    END IF;
+
+    next_token := gen_random_uuid();
+    next_expiry := now_at + least(task.heartbeat, task.timeout);
+    INSERT INTO underway.task_attempt (task_queue_name, task_id, attempt_number, started_at, updated_at)
+        VALUES (task.task_queue_name, task.id, next_attempt, now_at, now_at);
+    UPDATE underway.task t SET state = 'in_progress', active_attempt = next_attempt, lease_id = next_token,
+        lease_expires_at = next_expiry, last_attempt_at = now_at, last_heartbeat_at = now_at, updated_at = now_at
+        WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+    RETURN QUERY SELECT task.id, task.canonical_input, next_attempt, next_token, next_expiry, task.timeout, task.heartbeat;
+END
+$$;
+
+CREATE FUNCTION queue_runtime.claim(queue_name text, organization uuid)
+RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
+              execution_timeout interval, heartbeat interval)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT * FROM queue_runtime.acquire_task(queue_name, organization, false)
+$$;
+
+CREATE FUNCTION queue_runtime.reclaim(queue_name text, organization uuid)
+RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
+              execution_timeout interval, heartbeat interval)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT * FROM queue_runtime.acquire_task(queue_name, organization, true)
+$$;
+
+CREATE FUNCTION queue_runtime.change_lease(queue_name text, organization uuid, task_id uuid,
+    attempt_number integer, token uuid, operation text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    task underway.task%ROWTYPE;
+    attempt underway.task_attempt%ROWTYPE;
+    now_at timestamptz;
+    retry_count bigint;
+    retry_delay interval;
+    next_state underway.task_state;
+BEGIN
+    PERFORM queue_runtime.assert_binding(queue_name, operation, organization);
+    SELECT t.* INTO task FROM underway.task t WHERE t.task_queue_name = change_lease.queue_name
+        AND t.id = change_lease.task_id AND t.canonical_organization_id IS NOT DISTINCT FROM organization
+        AND queue_runtime.canonical(t) FOR UPDATE;
+    IF NOT FOUND OR task.state <> 'in_progress' OR task.active_attempt IS DISTINCT FROM attempt_number
+        OR task.lease_id IS DISTINCT FROM token THEN RETURN false; END IF;
+    SELECT a.* INTO attempt FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+        AND a.task_id = task.id AND a.attempt_number = task.active_attempt FOR UPDATE;
+    IF NOT FOUND OR attempt.state <> 'in_progress' OR attempt.completed_at IS NOT NULL THEN RETURN false; END IF;
+    now_at := clock_timestamp();
+    IF task.lease_expires_at <= now_at THEN RETURN false; END IF;
+    IF operation = 'renew' THEN
+        UPDATE underway.task t SET lease_expires_at = least(now_at + task.heartbeat, attempt.started_at + task.timeout),
+            last_heartbeat_at = now_at, updated_at = now_at WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+        RETURN true;
+    END IF;
+    IF operation = 'complete' THEN
+        next_state := 'succeeded';
+    ELSIF operation IN ('fail', 'defer') THEN
+        SELECT count(*) INTO retry_count FROM underway.task_attempt a
+            WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id;
+        IF retry_count < (task.retry_policy).max_attempts THEN
+            next_state := 'pending';
+            retry_delay := LEAST((task.retry_policy).max_interval_ms::double precision,
+                (task.retry_policy).initial_interval_ms * power((task.retry_policy).backoff_coefficient, retry_count - 1))
+                * interval '1 millisecond';
+        ELSE next_state := 'failed'; END IF;
+    ELSE RAISE EXCEPTION 'unknown lease transition' USING ERRCODE = '42501'; END IF;
+    UPDATE underway.task_attempt a SET state = CASE WHEN next_state = 'succeeded' THEN 'succeeded'::underway.task_state
+        ELSE 'failed'::underway.task_state END, completed_at = now_at, updated_at = now_at
+        WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id AND a.attempt_number = task.active_attempt;
+    UPDATE underway.task t SET state = next_state, active_attempt = NULL, lease_id = NULL, lease_expires_at = NULL,
+        completed_at = CASE WHEN next_state = 'pending' THEN NULL ELSE now_at END,
+        delay = CASE WHEN next_state = 'pending' THEN greatest(task.delay, now_at - task.created_at + retry_delay)
+            ELSE task.delay END, updated_at = now_at
+        WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+    RETURN true;
+END
+$$;
+
+CREATE FUNCTION queue_runtime.renew(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'renew')
+$$;
+CREATE FUNCTION queue_runtime.complete(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'complete')
+$$;
+CREATE FUNCTION queue_runtime.fail(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'fail')
+$$;
+CREATE FUNCTION queue_runtime.defer(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'defer')
+$$;
+
+CREATE FUNCTION queue_runtime.stage_entry_recovery_eligible(organization uuid, transition uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    IF organization IS NULL OR transition IS NULL THEN
+        RAISE EXCEPTION 'typed identity is required' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('pipeline.stage_entry', 'recovery', organization);
+    RETURN NOT EXISTS (SELECT 1 FROM underway.task t WHERE t.task_queue_name = 'pipeline.stage_entry'
+        AND t.canonical_organization_id = organization AND queue_runtime.canonical(t)
+        AND t.canonical_input = jsonb_build_object('organization_id', organization, 'transition_id', transition)
+        AND (t.state = 'pending' OR (t.state = 'in_progress' AND t.active_attempt IS NOT NULL
+            AND EXISTS (SELECT 1 FROM underway.task_attempt a WHERE a.task_queue_name = t.task_queue_name
+                AND a.task_id = t.id AND a.attempt_number = t.active_attempt
+                AND a.state = 'in_progress' AND a.completed_at IS NULL)
+            AND (t.lease_expires_at > clock_timestamp() OR (SELECT count(*) FROM underway.task_attempt a
+                WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id) < (t.retry_policy).max_attempts))));
+END
+$$;
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA queue_runtime FROM PUBLIC;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+
+CREATE TABLE queue_runtime.producer_key (
+    login_name name NOT NULL REFERENCES queue_runtime.local_approval(login_name),
+    generation uuid NOT NULL,
+    mac_key bytea NOT NULL CHECK (octet_length(mac_key) = 32),
+    PRIMARY KEY (login_name)
+);
+CREATE TABLE queue_runtime.stage_entry_permit (
+    login_name name NOT NULL,
+    transaction_id xid8 NOT NULL,
+    organization_id uuid NOT NULL,
+    transition_id uuid NOT NULL,
+    purpose text NOT NULL CHECK (purpose IN ('create', 'release', 'move', 'recovery')),
+    used boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (login_name, transaction_id, organization_id, transition_id)
+);
+CREATE TABLE queue_runtime.stage_entry_policy (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    execution_timeout interval NOT NULL CHECK (execution_timeout > interval '0')
+);
+
+CREATE FUNCTION queue_runtime.mac_field(value text) RETURNS bytea
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+    SELECT int4send(octet_length(convert_to(value, 'UTF8'))) || convert_to(value, 'UTF8')
+$$;
+
+CREATE FUNCTION queue_runtime.authorize_stage_entry(organization uuid, transition uuid, purpose text,
+    generation uuid, proof bytea)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installation uuid;
+    key_material bytea;
+    expected bytea;
+    different integer := 0;
+    xid xid8;
+    prior_organization text;
+BEGIN
+    IF organization IS NULL OR transition IS NULL OR purpose IS NULL
+       OR purpose NOT IN ('create', 'release', 'move', 'recovery')
+       OR proof IS NULL OR octet_length(proof) <> 32 THEN
+        RAISE EXCEPTION 'invalid stage-entry authorization' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('pipeline.stage_entry', 'enqueue', organization);
+    IF purpose = 'recovery' THEN
+        PERFORM queue_runtime.assert_binding('pipeline.stage_entry', 'recovery', organization);
+    END IF;
+    SELECT i.installation_id INTO STRICT installation FROM queue_runtime.installation i;
+    SELECT k.mac_key INTO STRICT key_material FROM queue_runtime.producer_key k
+        WHERE k.login_name = session_user AND k.generation = authorize_stage_entry.generation;
+    xid := pg_current_xact_id();
+    expected := public.hmac(
+        queue_runtime.mac_field('veytor.queue.stage-entry.v1') || queue_runtime.mac_field(installation::text)
+        || queue_runtime.mac_field(generation::text) || queue_runtime.mac_field(session_user::text)
+        || queue_runtime.mac_field(organization::text) || queue_runtime.mac_field('pipeline.stage_entry')
+        || queue_runtime.mac_field(transition::text) || queue_runtime.mac_field(purpose)
+        || queue_runtime.mac_field(xid::text), key_material, 'sha256');
+    FOR i IN 0..31 LOOP
+        different := different | (get_byte(expected, i) # get_byte(proof, i));
+    END LOOP;
+    IF different <> 0 THEN RAISE EXCEPTION 'invalid stage-entry authorization' USING ERRCODE = '42501'; END IF;
+    prior_organization := current_setting('talvoro.organization_id', true);
+    PERFORM set_config('talvoro.organization_id', organization::text, true);
+    IF NOT EXISTS (SELECT 1 FROM public.stage_transitions st WHERE st.organization_id = organization AND st.id = transition) THEN
+        RAISE EXCEPTION 'invalid stage-entry identity' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
+    INSERT INTO queue_runtime.stage_entry_permit (login_name, transaction_id, organization_id, transition_id, purpose)
+        VALUES (session_user, xid, organization, transition, purpose);
+END
+$$;
+
+CREATE FUNCTION queue_runtime.enqueue_stage_entry(organization uuid, transition uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    task_id uuid;
+    payload jsonb;
+    task_timeout interval;
+    prior_organization text;
+BEGIN
+    IF organization IS NULL OR transition IS NULL THEN
+        RAISE EXCEPTION 'invalid stage-entry identity' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('pipeline.stage_entry', 'enqueue', organization);
+    prior_organization := current_setting('talvoro.organization_id', true);
+    PERFORM set_config('talvoro.organization_id', organization::text, true);
+    IF NOT EXISTS (SELECT 1 FROM public.stage_transitions st WHERE st.organization_id = organization AND st.id = transition) THEN
+        RAISE EXCEPTION 'invalid stage-entry identity' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
+    -- A shared producer always needs a permit. An explicitly organization-scoped producer
+    -- already has independent authority for this queue and organization in its binding.
+    IF EXISTS (SELECT 1 FROM queue_runtime.binding b WHERE b.login_name = session_user
+        AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue' AND b.scope = 'fleet') THEN
+        UPDATE queue_runtime.stage_entry_permit p SET used = true WHERE p.login_name = session_user
+            AND p.transaction_id = pg_current_xact_id() AND p.organization_id = organization
+            AND p.transition_id = transition AND NOT p.used;
+        IF NOT FOUND THEN RAISE EXCEPTION 'stage-entry authorization is required' USING ERRCODE = '42501'; END IF;
+    END IF;
+    SELECT p.execution_timeout INTO STRICT task_timeout FROM queue_runtime.stage_entry_policy p WHERE singleton;
+    payload := jsonb_build_object('organization_id', organization, 'transition_id', transition);
+    task_id := gen_random_uuid();
+    INSERT INTO underway.task (id, task_queue_name, input, timeout, retry_policy, canonical_organization_id, canonical_input)
+        VALUES (task_id, 'pipeline.stage_entry', jsonb_build_object('job_id',task_id,'step_index',0,'step_input',payload),
+            task_timeout, ROW(6,30000,900000,2.0)::underway.task_retry_policy, organization, payload);
+END
+$$;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA queue_runtime FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA queue_runtime FROM PUBLIC;
