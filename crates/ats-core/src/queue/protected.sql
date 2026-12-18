@@ -17,6 +17,28 @@ CREATE TABLE queue_runtime.local_approval (
     admission_open boolean NOT NULL DEFAULT false
 );
 
+-- The installation administrator closes local admission and commits before the
+-- independent authority can withdraw its approval. The update waits for every
+-- transaction holding the corresponding shared provisioning row lock. A failed
+-- or rolled-back transaction never establishes a closure.
+CREATE FUNCTION queue_runtime.close_admission(expected_installation uuid, login name)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    installed uuid;
+BEGIN
+    SELECT i.installation_id INTO STRICT installed FROM queue_runtime.installation i
+        WHERE i.singleton FOR SHARE;
+    IF installed IS DISTINCT FROM expected_installation THEN
+        RAISE EXCEPTION 'queue installation does not match' USING ERRCODE = '42501';
+    END IF;
+    UPDATE queue_runtime.local_approval a SET admission_open = false WHERE a.login_name = login;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'queue provisioning login is not installed' USING ERRCODE = '42501';
+    END IF;
+END
+$$;
+REVOKE ALL ON FUNCTION queue_runtime.close_admission(uuid, name) FROM PUBLIC;
+
 CREATE TABLE queue_runtime.binding (
     login_name name NOT NULL REFERENCES queue_runtime.local_approval(login_name),
     queue_name text NOT NULL CHECK (queue_name IN (

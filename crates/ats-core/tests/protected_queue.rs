@@ -530,3 +530,98 @@ async fn a_local_approval_mirror_cannot_establish_current_authority() {
     serving.close().await.unwrap();
     owner.close().await;
 }
+
+#[tokio::test]
+async fn provisioning_closure_drains_shared_fence_and_commits_atomically() {
+    let login = Login::create().await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let installation = Uuid::new_v4();
+    // This test exercises only the local provisioning fence. The forged authority
+    // mirror must never allow a protected serving operation.
+    install(&owner, &login, installation, Uuid::new_v4(), None).await;
+    let close = "SELECT queue_runtime.close_admission($1, $2::name)";
+    let is_open =
+        "SELECT admission_open FROM queue_runtime.local_approval WHERE login_name = $1::name";
+    let mut serving = login.connect(&database).await;
+    let denied = sqlx::query(close)
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&mut serving)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        denied.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+
+    let mut admitted = owner.begin().await.unwrap();
+    sqlx::query("SELECT * FROM queue_runtime.local_approval WHERE login_name = $1::name FOR SHARE")
+        .bind(&login.name)
+        .execute(&mut *admitted)
+        .await
+        .unwrap();
+    let mut withdrawal = owner.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '100ms'")
+        .execute(&mut *withdrawal)
+        .await
+        .unwrap();
+    let blocked = sqlx::query(close)
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&mut *withdrawal)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        blocked.as_database_error().unwrap().code().as_deref(),
+        Some("55P03")
+    );
+    withdrawal.rollback().await.unwrap();
+    assert!(
+        sqlx::query_scalar::<_, bool>(is_open)
+            .bind(&login.name)
+            .fetch_one(&owner)
+            .await
+            .unwrap()
+    );
+    admitted.commit().await.unwrap();
+
+    let mut withdrawal = owner.begin().await.unwrap();
+    sqlx::query(close)
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&mut *withdrawal)
+        .await
+        .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(is_open)
+            .bind(&login.name)
+            .fetch_one(&mut *withdrawal)
+            .await
+            .unwrap()
+    );
+    withdrawal.rollback().await.unwrap();
+    assert!(
+        sqlx::query_scalar::<_, bool>(is_open)
+            .bind(&login.name)
+            .fetch_one(&owner)
+            .await
+            .unwrap()
+    );
+    sqlx::query(close)
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&owner)
+        .await
+        .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(is_open)
+            .bind(&login.name)
+            .fetch_one(&owner)
+            .await
+            .unwrap()
+    );
+    serving.close().await.unwrap();
+    owner.close().await;
+}
