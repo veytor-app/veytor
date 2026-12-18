@@ -462,26 +462,38 @@ pub enum StoredKeyCheckError {
     Db(#[from] DbError),
 }
 
-const STORED_KEY_VERSIONS: &str = "\
-SELECT DISTINCT substring(api_key_ciphertext FROM 1 FOR 5)
-FROM llm_credentials
-WHERE api_key_ciphertext IS NOT NULL";
+/// The tables that hold ciphertext of `SECRETS_ENCRYPTION_KEYS`, and their columns.
+const SECRET_COLUMNS: [(&str, &str); 4] = [
+    ("llm_credentials", "api_key_ciphertext"),
+    ("messaging_channel_accounts", "access_secret"),
+    ("messaging_channel_accounts", "webhook_secret"),
+    ("messaging_channel_accounts", "verify_token"),
+];
 
-/// System scope (ADR 0003 §1): the key versions every stored key names, across organizations.
-/// Empty before the table exists. A value with an unknown layout is skipped here; it fails to
-/// decrypt when it is read.
+/// System scope (ADR 0003 §1): the key versions every stored secret names, across organizations
+/// and tables. Empty before a table exists. A value with an unknown layout is skipped here; it
+/// fails to decrypt when it is read.
 pub async fn stored_key_versions(pool: &PgPool) -> Result<BTreeSet<u32>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass('llm_credentials') IS NOT NULL")
-        .fetch_one(tx.conn())
-        .await?;
-    let headers: Vec<Vec<u8>> = if exists {
-        sqlx::query_scalar(STORED_KEY_VERSIONS)
-            .fetch_all(tx.conn())
-            .await?
-    } else {
-        Vec::new()
-    };
+    let mut headers: Vec<Vec<u8>> = Vec::new();
+    for (table, column) in SECRET_COLUMNS {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(table)
+            .fetch_one(tx.conn())
+            .await?;
+        if exists {
+            // `table` and `column` are the constants above, never input.
+            let query = format!(
+                "SELECT DISTINCT substring({column} FROM 1 FOR 5) FROM {table} \
+                 WHERE {column} IS NOT NULL"
+            );
+            headers.extend(
+                sqlx::query_scalar::<_, Vec<u8>>(&query)
+                    .fetch_all(tx.conn())
+                    .await?,
+            );
+        }
+    }
     tx.commit().await?;
     Ok(headers
         .iter()

@@ -23,7 +23,7 @@ use std::fmt;
 use super::{JobContent, JobLanguage, WorkplaceType};
 use crate::country_packs::job_rules::{PayFacts, PayTransparencyRule};
 use crate::country_packs::{
-    CountryPackRegistry, FieldKind, JobRule, PackJobRules, RuleCategory, Severity,
+    CountryCode, CountryPackRegistry, FieldKind, JobRule, PackJobRules, RuleCategory, Severity,
 };
 
 /// The guardrail.
@@ -116,6 +116,31 @@ impl JobGuardrail {
                 rules_version: CountryPackRegistry::rules_version(),
             },
         )
+    }
+
+    /// Checks free texts that are not a job's content, with the phrase rules of the job's
+    /// `language` and `country`: the baseline and the country's pack, as [`Self::check`] runs
+    /// them on a field of the same `kind`. Pay and location rules do not apply. Findings are in
+    /// the order of `fields`, each field's by `start`, then rule ID.
+    ///
+    /// The screening questions use it (async screening spec §7.4): each question, criterion, and
+    /// follow-up is checked as a [`FieldKind::KnockoutQuestion`], so it meets the rules of scope
+    /// `all` and the knockout rules.
+    pub fn check_fields(
+        fields: &[CheckedField<'_>],
+        language: JobLanguage,
+        country: CountryCode,
+    ) -> Vec<Finding> {
+        let pack = CountryPackRegistry::for_country(country);
+        let baseline = CountryPackRegistry::baseline_job_rules();
+        let mut phrases = vec![baseline];
+        if pack.job_rules().pack != baseline.pack {
+            phrases.push(pack.job_rules());
+        }
+        fields
+            .iter()
+            .flat_map(|field| phrase_findings(field, language, &phrases))
+            .collect()
     }
 
     /// Checks `content` with `rules`.

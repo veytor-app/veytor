@@ -44,6 +44,9 @@ pub enum OrgPermission {
     /// Irreversible privacy operations: erasure, and AI audit chain verification (consent and
     /// privacy spec §7.10). Users only, never an API key.
     PrivacyManage,
+    /// Messaging channel accounts and their provider secrets (async screening spec §7.1). Users
+    /// only, never an API key, like `llm_credentials.manage`.
+    MessagingManage,
 }
 
 /// A permission checked in one business unit.
@@ -61,10 +64,13 @@ pub enum UnitPermission {
     CandidatesManage,
     CandidatesPiiRead,
     InterviewsFeedbackWrite,
+    /// Reads screening sessions, messages, transcripts, audio, and scores (async screening spec
+    /// §7.1). Never `client_reviewer`: audio and free answers cannot be masked.
+    ScreeningRead,
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -76,6 +82,7 @@ impl OrgPermission {
         Self::LlmCredentialsManage,
         Self::PrivacyRead,
         Self::PrivacyManage,
+        Self::MessagingManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,12 +98,14 @@ impl OrgPermission {
             Self::LlmCredentialsManage => "llm_credentials.manage",
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
+            Self::MessagingManage => "messaging.manage",
         }
     }
 
     /// Whether an API key can ever hold this permission (spec §6.1): a key is never an owner,
-    /// never manages keys or LLM credentials, and never holds `privacy.manage` (consent and
-    /// privacy spec §7.10: erasure cannot be undone).
+    /// never manages keys, LLM credentials, or messaging accounts (they hold provider secrets),
+    /// and never holds `privacy.manage` (consent and privacy spec §7.10: erasure cannot be
+    /// undone).
     pub fn available_to_api_keys(self) -> bool {
         !matches!(
             self,
@@ -104,12 +113,13 @@ impl OrgPermission {
                 | Self::ApiKeysManage
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
+                | Self::MessagingManage
         )
     }
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -120,6 +130,7 @@ impl UnitPermission {
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
         Self::InterviewsFeedbackWrite,
+        Self::ScreeningRead,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -134,6 +145,7 @@ impl UnitPermission {
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
+            Self::ScreeningRead => "screening.read",
         }
     }
 
@@ -285,7 +297,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 21] = [
+pub const MATRIX: [MatrixRow; 23] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -309,6 +321,7 @@ pub const MATRIX: [MatrixRow; 21] = [
     org(OrgPermission::LlmCredentialsManage, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
+    org(OrgPermission::MessagingManage, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],
@@ -340,6 +353,7 @@ pub const MATRIX: [MatrixRow; 21] = [
         UnitPermission::InterviewsFeedbackWrite,
         &[Recruiter, HiringManager, Interviewer],
     ),
+    unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

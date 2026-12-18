@@ -180,12 +180,18 @@ pub struct Tenant {
     pub pending_approval: ats_core::ids::JobApprovalId,
     pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
+    /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
+    pub account: ats_core::ids::ChannelAccountId,
 }
 
 impl Tenant {
     /// Every ID of this organization a response could carry.
     pub fn ids(&self) -> BTreeSet<String> {
-        let mut ids = BTreeSet::from([self.id.to_string(), self.api_key.to_string()]);
+        let mut ids = BTreeSet::from([
+            self.id.to_string(),
+            self.api_key.to_string(),
+            self.account.to_string(),
+        ]);
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
@@ -366,6 +372,25 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     )
     .await
     .expect("seed API key");
+    let account = ats_core::ids::ChannelAccountId::new();
+    ats_core::repo::messaging_accounts::insert(
+        &mut tx,
+        &ats_core::repo::messaging_accounts::NewStoredAccount {
+            id: account,
+            kind: ats_core::messaging::ChannelKind::Sms,
+            display_name: format!("Account of {slug}"),
+            sender_id: "+15551230000".to_owned(),
+            provider_account_id: format!("AC{}", id.as_uuid().simple()),
+            access_secret: vec![7; 40],
+            webhook_secret: None,
+            webhook_secret_digest: None,
+            verify_token: None,
+            templates: ats_core::messaging::accounts::Templates::default(),
+        },
+        now,
+    )
+    .await
+    .expect("seed messaging account");
     tx.commit().await.expect("commit API key");
     Tenant {
         id,
@@ -388,5 +413,6 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pending_approval,
         pipeline,
         api_key,
+        account,
     }
 }

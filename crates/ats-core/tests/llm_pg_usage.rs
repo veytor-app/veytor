@@ -552,6 +552,9 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let hashes = [
         "api_keys.secret_hash",
         "login_throttle_windows.key_hash",
+        // ATS-008 S1a: the one-way digest of a webhook secret that keeps two organizations from
+        // sharing it (ADR 0018 A1). It cannot recover the secret.
+        "messaging_channel_accounts.webhook_secret_digest",
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
         "portal_sessions.proof_key_digest",
@@ -561,7 +564,13 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     ];
     // ATS-001 S9a stores each organization's provider key only as AES-256-GCM ciphertext, bound
     // to its organization, table, and column (ADR 0003 §6): one binary column, never text.
-    let encrypted = ["llm_credentials.api_key_ciphertext"];
+    let encrypted = [
+        "llm_credentials.api_key_ciphertext",
+        // ATS-008 S1a: a messaging account's provider secrets, the same way (ADR 0018 A1).
+        "messaging_channel_accounts.access_secret",
+        "messaging_channel_accounts.verify_token",
+        "messaging_channel_accounts.webhook_secret",
+    ];
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.
     let object_keys = ["object_deletions.object_key"];
@@ -604,6 +613,26 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     .await
     .unwrap();
     assert_eq!(ciphertext_type, "bytea");
+    let account_secret_types: Vec<(String, String)> = sqlx::query_as(
+        "SELECT column_name, data_type FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'messaging_channel_accounts'
+           AND column_name IN ('access_secret', 'webhook_secret', 'webhook_secret_digest',
+                               'verify_token')
+         ORDER BY column_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        account_secret_types,
+        [
+            "access_secret",
+            "verify_token",
+            "webhook_secret",
+            "webhook_secret_digest"
+        ]
+        .map(|column| (column.to_owned(), "bytea".to_owned())),
+    );
     let integration_key_columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT column_name, data_type FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'api_keys'

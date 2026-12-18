@@ -116,6 +116,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "jobs",
             "key_notice_outcomes",
             "llm_credentials",
+            "messaging_channel_accounts",
             "object_deletions",
             "organizations",
             "password_reset_tokens",
@@ -124,6 +125,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "portal_sessions",
             "privacy_consents",
             "privacy_requests",
+            "screening_question_sets",
             "sessions",
             "stage_transitions",
             "users"

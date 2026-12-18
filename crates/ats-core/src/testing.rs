@@ -4,6 +4,7 @@
 pub mod ai_feature;
 pub mod compliance;
 pub mod erasure;
+pub mod fake_channel;
 pub mod mailpit;
 pub mod pipeline;
 pub mod s3;

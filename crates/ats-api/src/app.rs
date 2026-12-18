@@ -310,6 +310,10 @@ pub struct AppState {
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
     /// a route that needs it then answers as unconfigured.
     pub llm_gateway: Option<LlmGateway>,
+    /// The provider checks of a messaging channel account (ADR 0018 A1), one per kind. A kind
+    /// without one stores its accounts without a provider check until its adapter registers
+    /// its validator (S2 for WhatsApp, S4 for SMS).
+    pub account_validators: ats_core::messaging::accounts::AccountValidators,
 }
 
 impl std::fmt::Debug for AppState {
@@ -359,7 +363,16 @@ impl AppState {
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
+            account_validators: ats_core::messaging::accounts::AccountValidators::default(),
         }
+    }
+
+    pub fn with_account_validators(
+        mut self,
+        validators: ats_core::messaging::accounts::AccountValidators,
+    ) -> Self {
+        self.account_validators = validators;
+        self
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
