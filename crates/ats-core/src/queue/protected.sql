@@ -123,6 +123,60 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
     )
 $$;
 
+-- The authority relation must actually be an authenticated, owner-only foreign
+-- table, never a restored or locally manufactured approval mirror. The dedicated
+-- server cannot be used for another relation that reads before the provisioning fence.
+CREATE FUNCTION queue_runtime.valid_authority_source() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM pg_foreign_table ft
+        JOIN pg_class c ON c.oid = ft.ftrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_foreign_server s ON s.oid = ft.ftserver
+        JOIN pg_foreign_data_wrapper fdw ON fdw.oid = s.srvfdw
+        JOIN pg_user_mappings m ON m.srvid = s.oid AND m.umuser = c.relowner
+        WHERE n.nspname = 'queue_runtime' AND c.relname = 'current_approval'
+        AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        AND s.srvowner = c.relowner AND s.srvname = 'queue_authority'
+        AND fdw.fdwname = 'postgres_fdw'
+        AND NOT EXISTS (SELECT 1 FROM pg_foreign_table other
+            WHERE other.ftserver = s.oid AND other.ftrelid <> ft.ftrelid)
+        AND NOT EXISTS (SELECT 1 FROM pg_user_mappings other
+            WHERE other.srvid = s.oid AND other.umuser <> c.relowner)
+        AND NOT EXISTS (SELECT 1 FROM pg_roles r WHERE pg_has_role(session_user, r.oid, 'MEMBER')
+            AND (has_server_privilege(r.oid, s.oid, 'USAGE')
+                OR has_foreign_data_wrapper_privilege(r.oid, fdw.oid, 'USAGE')))
+        AND EXISTS (SELECT 1 FROM pg_options_to_table(ft.ftoptions)
+            WHERE option_name = 'schema_name' AND option_value = 'queue_approval')
+        AND EXISTS (SELECT 1 FROM pg_options_to_table(ft.ftoptions)
+            WHERE option_name = 'table_name' AND option_value = 'current_approval')
+        AND EXISTS (SELECT 1 FROM pg_options_to_table(m.umoptions)
+            WHERE option_name = 'user' AND option_value <> '')
+        AND NOT EXISTS (SELECT 1 FROM pg_options_to_table(m.umoptions)
+            WHERE option_name = 'password_required' AND option_value <> 'true')
+        -- Network authority connections verify the provisioned endpoint's certificate.
+        -- The deterministic fixture uses explicitly pinned loopback on this server
+        -- and a separate database, with an authenticated reader login.
+        AND NOT EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+            WHERE option_name NOT IN ('host', 'port', 'dbname', 'sslmode', 'sslrootcert', 'connect_timeout'))
+        AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+            WHERE option_name = 'dbname' AND option_value <> current_database())
+        AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+            WHERE option_name = 'host' AND option_value <> '')
+        AND (
+            EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+                WHERE option_name = 'sslmode' AND option_value = 'verify-full')
+            OR (
+                EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+                    WHERE option_name = 'host' AND option_value = '127.0.0.1')
+                AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+                    WHERE option_name = 'port' AND option_value = current_setting('port'))
+            )
+        )
+    )
+$$;
+
 -- The authority's foreign relation is a SELECT-only view, owned and authenticated outside
 -- the served database. Reading the view locks the remote approval record until the local
 -- transaction ends. It returns installation_id, login_name, revision, digest, admission_open.
@@ -136,6 +190,9 @@ DECLARE
     actual bytea;
     baseline jsonb;
 BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'queue operations require read committed transactions' USING ERRCODE = '42501';
+    END IF;
     SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR SHARE;
     IF installed.installation_id IS DISTINCT FROM expected_installation
        OR installed.cutover_revision <> 1 OR NOT installed.complete THEN
@@ -145,6 +202,9 @@ BEGIN
         WHERE login_name = session_user FOR SHARE;
     IF NOT approved.admission_open THEN
         RAISE EXCEPTION 'queue provisioning admission is closed' USING ERRCODE = '42501';
+    END IF;
+    IF NOT queue_runtime.valid_authority_source() THEN
+        RAISE EXCEPTION 'queue authority is not an authenticated foreign source' USING ERRCODE = '42501';
     END IF;
     SELECT a.revision, a.digest, a.admission_open INTO STRICT independent
         FROM queue_runtime.current_approval a

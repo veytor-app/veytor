@@ -1,5 +1,5 @@
-//! Deterministic protected-queue lifecycle fixture with a restricted login. The approval mirror
-//! here is a fixture only. Separate authority integration tests must exercise the real FDW.
+//! Deterministic protected-queue lifecycle fixture with restricted serving and authority
+//! logins in distinct databases. A local approval mirror is only a negative fixture.
 
 use std::str::FromStr;
 
@@ -7,7 +7,7 @@ use ats_core::{
     db,
     queue::{
         OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, ProtectedStageEntryQueue,
-        StageEntryInput, StageEntryRecovery,
+        QUEUE_AUTHORITY_SQL, StageEntryInput, StageEntryRecovery,
     },
     testing::TestDatabase,
 };
@@ -79,7 +79,103 @@ impl Drop for Login {
     }
 }
 
-async fn install(owner: &PgPool, login: &Login, installation: Uuid, org: Uuid) {
+struct Authority {
+    database: TestDatabase,
+    reader: Login,
+    owner: Login,
+}
+
+impl Authority {
+    async fn create(installation: Uuid) -> Self {
+        let owner = Login::create().await;
+        let reader = Login::create().await;
+        let database = TestDatabase::create().await;
+        let mut provisioner = PgConnection::connect_with(&database.connect_options())
+            .await
+            .unwrap();
+        sqlx::raw_sql(&format!(
+            "REVOKE CONNECT ON DATABASE \"{0}\" FROM PUBLIC;
+             GRANT CONNECT, CREATE ON DATABASE \"{0}\" TO \"{1}\";
+             GRANT CONNECT ON DATABASE \"{0}\" TO \"{2}\";",
+            database.name(),
+            owner.name,
+            reader.name,
+        ))
+        .execute(&mut provisioner)
+        .await
+        .unwrap();
+        provisioner.close().await.unwrap();
+        let mut connection = owner.connect(&database).await;
+        sqlx::raw_sql(QUEUE_AUTHORITY_SQL)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO queue_approval.reader(login_name,installation_id) VALUES ($1::name,$2)",
+        )
+        .bind(&reader.name)
+        .bind(installation)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        sqlx::raw_sql(&format!(
+            "GRANT USAGE ON SCHEMA queue_approval TO \"{0}\";
+             GRANT SELECT ON queue_approval.current_approval TO \"{0}\";
+             GRANT EXECUTE ON FUNCTION queue_approval.read_current() TO \"{0}\";",
+            reader.name,
+        ))
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        connection.close().await.unwrap();
+        Self {
+            database,
+            reader,
+            owner,
+        }
+    }
+
+    async fn connect(&self) -> PgConnection {
+        self.owner.connect(&self.database).await
+    }
+
+    async fn set_approval(&self, installation: Uuid, login: &Login, baseline: &serde_json::Value) {
+        let mut connection = self.connect().await;
+        sqlx::query(
+            "INSERT INTO queue_approval.approval(installation_id,login_name,revision,digest,admission_open)
+             VALUES($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')),true)",
+        ).bind(installation).bind(&login.name).bind(baseline)
+            .execute(&mut connection).await.unwrap();
+        connection.close().await.unwrap();
+    }
+
+    async fn install_reader(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+        // The server process reaches its own authenticated loopback listener. The
+        // authority login has only view access in the separate disposable database.
+        let port = self.database.connect_options().get_port();
+        sqlx::raw_sql(&format!(
+            "CREATE SERVER queue_authority FOREIGN DATA WRAPPER postgres_fdw
+             OPTIONS (host '127.0.0.1', port '{port}', dbname '{database}');
+             CREATE USER MAPPING FOR CURRENT_USER SERVER queue_authority
+             OPTIONS (user '{reader}', password '{password}');
+             CREATE FOREIGN TABLE queue_runtime.current_approval (
+                 installation_id uuid NOT NULL, login_name name NOT NULL, revision bigint NOT NULL,
+                 digest bytea NOT NULL, admission_open boolean NOT NULL
+             ) SERVER queue_authority OPTIONS (schema_name 'queue_approval', table_name 'current_approval');
+             REVOKE ALL ON FOREIGN SERVER queue_authority FROM PUBLIC;
+             REVOKE ALL ON queue_runtime.current_approval FROM PUBLIC;",
+            database=self.database.name(), reader=self.reader.name, password=self.reader.password,
+        )).execute(&mut **tx).await.unwrap();
+    }
+}
+
+async fn install(
+    owner: &PgPool,
+    login: &Login,
+    installation: Uuid,
+    org: Uuid,
+    authority: Option<&Authority>,
+) {
     let mut tx = owner.begin().await.unwrap();
     sqlx::raw_sql(PROTECTED_QUEUE_SQL)
         .execute(&mut *tx)
@@ -115,7 +211,7 @@ async fn install(owner: &PgPool, login: &Login, installation: Uuid, org: Uuid) {
         VALUES ($1::name, 1, sha256(convert_to($2::jsonb::text, 'UTF8')), true)",
     )
     .bind(&login.name)
-    .bind(baseline)
+    .bind(&baseline)
     .execute(&mut *tx)
     .await
     .unwrap();
@@ -124,24 +220,29 @@ async fn install(owner: &PgPool, login: &Login, installation: Uuid, org: Uuid) {
             VALUES ($1::name, 'pipeline.stage_entry', $2, 'organization', $3)")
             .bind(&login.name).bind(operation).bind(org).execute(&mut *tx).await.unwrap();
     }
-    // A deterministic fixture for admission and lifecycle tests, not the deployment authority.
-    sqlx::raw_sql(
-        "CREATE TABLE queue_runtime.current_approval (
+    if let Some(authority) = authority {
+        authority.set_approval(installation, login, &baseline).await;
+        authority.install_reader(&mut tx).await;
+    } else {
+        // A forged local mirror is solely a negative fixture.
+        sqlx::raw_sql(
+            "CREATE TABLE queue_runtime.current_approval (
         installation_id uuid NOT NULL, login_name name NOT NULL, revision bigint NOT NULL,
         digest bytea NOT NULL, admission_open boolean NOT NULL,
         PRIMARY KEY (installation_id, login_name));",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO queue_runtime.current_approval
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO queue_runtime.current_approval
         SELECT $1, login_name, revision, digest, admission_open FROM queue_runtime.local_approval",
-    )
-    .bind(installation)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+        )
+        .bind(installation)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
     tx.commit().await.unwrap();
 }
 
@@ -158,14 +259,15 @@ async fn insert_task(owner: &PgPool, org: Uuid, transition: Uuid) -> Uuid {
 #[tokio::test]
 async fn scoped_worker_refuses_incomplete_cutover_and_fences_old_attempts() {
     let login = Login::create().await;
+    let installation = Uuid::new_v4();
+    let authority = Authority::create(installation).await;
     let database = TestDatabase::create().await;
     let owner = db::connect(&database.settings()).await.unwrap();
     db::migrate(&owner).await.unwrap();
-    let installation = Uuid::new_v4();
     let org = Uuid::new_v4();
     let other_org = Uuid::new_v4();
     let transition = Uuid::new_v4();
-    install(&owner, &login, installation, org).await;
+    install(&owner, &login, installation, org, Some(&authority)).await;
     let mut serving = login.connect(&database).await;
     let complete = "SELECT queue_runtime.complete('pipeline.stage_entry',$1,$2,$3,$4)";
     let claim =
@@ -381,10 +483,12 @@ async fn scoped_worker_refuses_incomplete_cutover_and_fences_old_attempts() {
             .is_ok()
     );
     // Live operations compare the current authority even on an already connected runtime.
-    sqlx::query("UPDATE queue_runtime.current_approval SET admission_open=false")
-        .execute(&owner)
+    let mut remote = authority.connect().await;
+    sqlx::query("UPDATE queue_approval.approval SET admission_open=false")
+        .execute(&mut remote)
         .await
         .unwrap();
+    remote.close().await.unwrap();
     assert!(
         runtime
             .claim(OrdinaryQueue::StageEntry, Some(org))
@@ -399,6 +503,30 @@ async fn scoped_worker_refuses_incomplete_cutover_and_fences_old_attempts() {
             .is_err()
     );
     serving_pool.close().await;
+    serving.close().await.unwrap();
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn a_local_approval_mirror_cannot_establish_current_authority() {
+    let login = Login::create().await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let installation = Uuid::new_v4();
+    install(&owner, &login, installation, Uuid::new_v4(), None).await;
+    sqlx::query("UPDATE queue_runtime.installation SET complete = true")
+        .execute(&owner)
+        .await
+        .unwrap();
+    let mut serving = login.connect(&database).await;
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT queue_runtime.ready($1)")
+            .bind(installation)
+            .fetch_one(&mut serving)
+            .await
+            .is_err()
+    );
     serving.close().await.unwrap();
     owner.close().await;
 }
