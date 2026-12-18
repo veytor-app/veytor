@@ -169,7 +169,7 @@ export function AddCandidateDialog({
             />
             <Select value={candidate} disabled={intake.isPending || options.length === 0} onValueChange={setCandidate}>
               <SelectTrigger
-                className="min-h-9 w-full min-w-0 whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none"
+                className="min-h-9 w-full min-w-0 whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
                 data-testid="pipeline-candidate-select"
                 aria-label={t("pipeline.intake.chooseCandidate")}
               >
@@ -183,7 +183,7 @@ export function AddCandidateDialog({
                     className="*:[span]:last:min-w-0"
                     data-testid={`pipeline-candidate-option-${item.id}`}
                   >
-                    <span className="min-w-0 space-y-0.5 text-start whitespace-normal wrap-anywhere">
+                    <span className="min-w-0 space-y-0.5 text-start wrap-anywhere whitespace-normal">
                       <bdi className="block" {...USER_CONTENT}>
                         {item.full_name ?? t("pipeline.maskedCandidate")}
                       </bdi>
