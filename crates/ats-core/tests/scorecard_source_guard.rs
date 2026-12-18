@@ -145,22 +145,25 @@ impl<'ast> Visit<'ast> for Strings {
     }
 }
 
-// SQL comments are whitespace, including nested block comments. Keep words in
-// quoted strings and identifiers for conservative detection of embedded SQL,
-// but do not interpret comment delimiters inside those quotes as comments.
-fn words(text: &str) -> Vec<&str> {
+// SQL comments are whitespace, including nested block comments. Strings are
+// lexed as PostgreSQL reads them: ordinary and escape strings, quoted
+// identifiers, and dollar quotes with an exact tag. A comment marker inside a
+// string is literal, so it never hides the statements after it. Words inside
+// strings stay visible for conservative detection of embedded SQL, and the body
+// of a dollar-quoted string is inspected the same way. An unterminated
+// construct is an error rather than silently swallowing the rest of the text.
+fn words(text: &str) -> Result<Vec<&str>, &'static str> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0;
-    let mut quote = None;
     while index < bytes.len() {
         let suffix = &bytes[index..];
-        if quote.is_none() && suffix.starts_with(b"--") {
+        if suffix.starts_with(b"--") {
             index += suffix
                 .iter()
                 .position(|byte| *byte == b'\n')
                 .unwrap_or(suffix.len());
-        } else if quote.is_none() && suffix.starts_with(b"/*") {
+        } else if suffix.starts_with(b"/*") {
             index += 2;
             let mut depth = 1;
             while index < bytes.len() && depth > 0 {
@@ -174,6 +177,55 @@ fn words(text: &str) -> Vec<&str> {
                     index += 1;
                 }
             }
+            if depth > 0 {
+                return Err("unterminated SQL comment");
+            }
+        } else if bytes[index] == b'\'' {
+            index += 1;
+            loop {
+                match bytes.get(index) {
+                    None => return Err("unterminated SQL string"),
+                    Some(b'\\') => index += 2,
+                    Some(b'\'') if bytes.get(index + 1) == Some(&b'\'') => index += 2,
+                    Some(b'\'') => {
+                        index += 1;
+                        break;
+                    }
+                    Some(_) => index += 1,
+                }
+            }
+        } else if bytes[index] == b'"' {
+            index += 1;
+            loop {
+                match bytes.get(index) {
+                    None => return Err("unterminated quoted identifier"),
+                    Some(b'"') if bytes.get(index + 1) == Some(&b'"') => index += 2,
+                    Some(b'"') => {
+                        index += 1;
+                        break;
+                    }
+                    Some(_) => index += 1,
+                }
+            }
+        } else if bytes[index] == b'$' {
+            match dollar_delimiter(&text[index..]) {
+                Some((opening, tag)) => {
+                    let closing = format!("${tag}$");
+                    let content = index + opening;
+                    let Some(offset) = text[content..].find(&closing) else {
+                        return Err("unterminated dollar-quoted string");
+                    };
+                    tokens.extend(
+                        text[content..content + offset]
+                            .split(|character: char| {
+                                !(character.is_ascii_alphanumeric() || character == '_')
+                            })
+                            .filter(|word| !word.is_empty()),
+                    );
+                    index = content + offset + closing.len();
+                }
+                None => index += 1,
+            }
         } else if bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_' {
             let start = index;
             while index < bytes.len()
@@ -183,21 +235,35 @@ fn words(text: &str) -> Vec<&str> {
             }
             tokens.push(&text[start..index]);
         } else {
-            if matches!(bytes[index], b'\'' | b'"') {
-                match quote {
-                    None => quote = Some(bytes[index]),
-                    Some(delimiter) if delimiter == bytes[index] => quote = None,
-                    _ => {}
-                }
-            }
             index += 1;
         }
     }
-    tokens
+    Ok(tokens)
 }
 
-fn table_write(sql: &str) -> bool {
-    let tokens = words(sql);
+// A dollar-quoted string opens with `$$` or `$tag$`, where the tag is an
+// identifier that does not start with a digit (`$1` is a parameter).
+fn dollar_delimiter(text: &str) -> Option<(usize, &str)> {
+    let bytes = text.as_bytes();
+    let mut index = 1;
+    while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_') {
+        index += 1;
+    }
+    if bytes.get(index) != Some(&b'$') {
+        return None;
+    }
+    let tag = &text[1..index];
+    if tag
+        .as_bytes()
+        .first()
+        .is_some_and(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((index + 1, tag))
+}
+
+fn table_write(tokens: &[&str]) -> bool {
     tokens.iter().enumerate().any(|(index, word)| {
         let offset = match *word {
             "update" | "truncate" | "copy" => 1,
@@ -237,7 +303,13 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
     }
     let mut errors = Vec::new();
     if path.starts_with("migrations/") {
-        let tokens = words(&source_lower);
+        let tokens = match words(&source_lower) {
+            Ok(tokens) => tokens,
+            Err(problem) => {
+                errors.push(problem);
+                return errors;
+            }
+        };
         if tokens.contains(&"rename") {
             errors.push("renaming content tables or their columns");
         }
@@ -249,7 +321,7 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
         {
             errors.push("content-access migration object");
         }
-        if table_write(&source_lower) {
+        if table_write(&tokens) {
             errors.push("content table write outside reviewed writers");
         }
         return errors;
@@ -272,8 +344,12 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
         .iter()
         .filter(|literal| literal.contains(TABLE))
     {
-        if table_write(literal) && !WRITERS.contains(&path) {
-            errors.push("content table write outside reviewed writers");
+        match words(literal) {
+            Ok(tokens) if table_write(&tokens) && !WRITERS.contains(&path) => {
+                errors.push("content table write outside reviewed writers");
+            }
+            Ok(_) => {}
+            Err(problem) => errors.push(problem),
         }
         if path == STATUS
             && !APPROVED_STATUS_SQL
@@ -470,6 +546,56 @@ fn the_guard_rejects_bypasses_of_each_rule() {
             STATUS,
             r#"const Q: &str = "DELETE FROM scorecard_submissions WHERE id = $1";"#,
             "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_dollar.sql",
+            "SELECT $$/*$$; DELETE FROM scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_tagged_dollar.sql",
+            "SELECT $tag$/*$tag$; DELETE FROM scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_escape.sql",
+            "SELECT E'\\' /*'; DELETE FROM scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_doubled.sql",
+            "SELECT 'it''s /*'; DELETE FROM scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_identifier.sql",
+            "SELECT \"/*\"; DELETE FROM scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_procedure.sql",
+            "DO $$ BEGIN DELETE FROM scorecard_submissions; END $$;",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_open_comment.sql",
+            "SELECT /* ; DELETE FROM scorecard_submissions;",
+            "unterminated SQL comment",
+        ),
+        (
+            "migrations/20261228000000_open_string.sql",
+            "SELECT '; DELETE FROM scorecard_submissions;",
+            "unterminated SQL string",
+        ),
+        (
+            "migrations/20261228000000_open_identifier.sql",
+            "SELECT \"; DELETE FROM scorecard_submissions;",
+            "unterminated quoted identifier",
+        ),
+        (
+            "migrations/20261228000000_open_dollar.sql",
+            "SELECT $tag$; DELETE FROM scorecard_submissions;",
+            "unterminated dollar-quoted string",
         ),
     ] {
         assert!(
