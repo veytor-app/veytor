@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
@@ -280,6 +280,7 @@ describe("candidate writes", () => {
     "requires a fresh detail after navigation cancels $name recovery",
     async ({ result, method, run }) => {
       const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      cache.mount();
       const recoveryStarted = deferred();
       const releaseRecovery = deferred();
       const returnStarted = deferred();
@@ -292,9 +293,10 @@ describe("candidate writes", () => {
         if (++reads === 1) {
           recoveryStarted.resolve();
           await releaseRecovery.promise;
-        } else {
+        } else if (reads === 2) {
           returnStarted.resolve();
           await releaseReturn.promise;
+          return json({ type: "urn:talvoro:problem:service-unavailable", title: "Unavailable", status: 503 }, 503);
         }
         return json(result);
       });
@@ -310,18 +312,30 @@ describe("candidate writes", () => {
         expect(await write).toMatchObject({ status: 503 });
         releaseRecovery.resolve();
 
+        onlineManager.setOnline(false);
         const returning = new QueryObserver(cache, options);
         leaveAgain = returning.subscribe(() => {});
+        expect(returning.getCurrentResult()).toMatchObject({
+          status: "pending",
+          fetchStatus: "paused",
+          data: undefined,
+        });
+        onlineManager.setOnline(true);
         await returnStarted.promise;
         expect(returning.getCurrentResult()).toMatchObject({ status: "pending", data: undefined });
 
         releaseReturn.resolve();
-        await expect.poll(() => returning.getCurrentResult().data).toEqual(result);
+        await expect.poll(() => returning.getCurrentResult().status).toBe("error");
+        expect(returning.getCurrentResult().data).toBeUndefined();
+        await returning.refetch();
+        expect(returning.getCurrentResult().data).toEqual(result);
       } finally {
         releaseRecovery.resolve();
         releaseReturn.resolve();
         leave();
         leaveAgain?.();
+        onlineManager.setOnline(true);
+        cache.unmount();
         cache.clear();
       }
     },
