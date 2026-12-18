@@ -207,6 +207,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Practice attempt**: a 2-minute attempt in the AI interview room that never counts as official and is never seen by staff.
 - **Speaker role**: `candidate`, `interviewer`, `interviewer_ai`, or `other`; staff assign it to each speaker label of an uploaded transcript.
 - **Transcript segment**: one timed piece of a transcript with its `segment_id`, speaker role, `start_ms`, `end_ms`, and text.
+
 ## Analytics and spam clusters
 
 - **Dashboard**: one of the six analytics pages (Executive; Jobs & Funnel Conversion; Sourcing & Channel Attribution; Interviews & SLA; Offers; Talent Pool & Privacy Health), computed from live data for a period and a set of business units.
