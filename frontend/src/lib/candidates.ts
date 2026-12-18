@@ -54,6 +54,11 @@ export const RESPONSE_MAX_LENGTH = 4000;
 const ALWAYS_STALE = { staleTime: 0 } as const;
 
 export const CANDIDATES_QUERY_KEY = ["candidates"] as const;
+
+/** Shared by both write forms, including while a form is closed or the page is revisited. */
+export function candidateWriteMutationKey(businessUnitId: string, candidateId: string) {
+  return [...CANDIDATES_QUERY_KEY, businessUnitId, "candidate", candidateId, "write"] as const;
+}
 export const PRIVACY_REQUESTS_QUERY_KEY = ["privacy-requests"] as const;
 export const AI_AUDIT_QUERY_KEY = ["ai-audit-logs"] as const;
 

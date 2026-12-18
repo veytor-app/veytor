@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -11,7 +11,12 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
-import { type Candidate, isCandidateWriteOutcomeUnknown, recordPrivacyNotice } from "@/lib/candidates";
+import {
+  type Candidate,
+  candidateWriteMutationKey,
+  isCandidateWriteOutcomeUnknown,
+  recordPrivacyNotice,
+} from "@/lib/candidates";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 
 const METHODS = ["in_person", "phone_call", "letter", "other"] as const;
@@ -23,6 +28,8 @@ export function CandidateNotice({ candidate, canManage }: { candidate: Candidate
   const { t, i18n } = useTranslation();
   const formatDate = useFormatDate();
   const [open, setOpen] = useState(false);
+  const writing =
+    useIsMutating({ mutationKey: candidateWriteMutationKey(candidate.business_unit_id, candidate.id) }) > 0;
   const notice = candidate.privacy_notice;
   if (!notice) return null;
 
@@ -33,7 +40,7 @@ export function CandidateNotice({ candidate, canManage }: { candidate: Candidate
 
   return (
     <div
-      className={`flex flex-col gap-2 rounded-md border p-3 text-sm ${owed ? "bg-warning-subtle" : "bg-card"}`}
+      className={`flex flex-col gap-2 rounded-md border p-3 text-sm ${notice.overdue ? "border-destructive bg-card" : owed ? "bg-warning-subtle" : "bg-card"}`}
       data-testid="candidate-notice"
     >
       <p
@@ -70,6 +77,7 @@ export function CandidateNotice({ candidate, canManage }: { candidate: Candidate
           size="sm"
           variant="outline"
           className="self-start"
+          disabled={writing}
           data-testid="candidate-notice-record"
           onClick={() => setOpen(true)}
         >
@@ -92,6 +100,7 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
   const [method, setMethod] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const mutation = useMutation({
+    mutationKey: candidateWriteMutationKey(candidate.business_unit_id, candidate.id),
     mutationFn: () => recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date }),
     onSuccess: onClose,
   });

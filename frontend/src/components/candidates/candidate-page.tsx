@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { ArrowLeft, Lock } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   type Candidate,
   candidateAiAuditQueryOptions,
   candidateQueryOptions,
+  candidateWriteMutationKey,
   isResolvable,
   type PrivacyRequest,
   unitPrivacyRequestsQueryOptions,
@@ -54,6 +55,7 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
   const candidate = useQuery(candidateQueryOptions(unit.id, candidateId));
   const me = useMe();
   const [editing, setEditing] = useState(false);
+  const writing = useIsMutating({ mutationKey: candidateWriteMutationKey(unit.id, candidateId) }) > 0;
 
   if (candidate.isPending) {
     return (
@@ -98,7 +100,13 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
         title={<CandidateName candidate={candidate.data} testId="candidate-heading" />}
         actions={
           canEdit ? (
-            <Button size="sm" variant="outline" onClick={() => setEditing(true)} data-testid="candidate-edit">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={writing}
+              onClick={() => setEditing(true)}
+              data-testid="candidate-edit"
+            >
               {t("candidates.edit.title")}
             </Button>
           ) : null

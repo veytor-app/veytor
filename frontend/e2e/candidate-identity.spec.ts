@@ -159,6 +159,7 @@ test("staff create candidates without email, resolve key conflicts, and record a
   await expect(page.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
   await expect(page.getByTestId("candidate-notice-method")).toHaveText(app.t("candidates.notice.methods.in_person"));
   await expect(page.getByTestId("candidate-notice-date")).toBeVisible();
+  await expect(page.getByTestId("candidate-notice-dialog")).toHaveCount(0);
   await expect(detailDue).toHaveCount(0);
   await expect(page.getByTestId("candidate-notice-status")).not.toHaveClass(/\btext-destructive\b/);
   await expect(page.getByTestId("candidate-notice-record")).toHaveCount(0);
@@ -184,7 +185,25 @@ test("staff create candidates without email, resolve key conflicts, and record a
   await page.getByTestId("candidate-edit").click();
   const emailInput = page.getByTestId("field-candidate-email");
   await emailInput.fill(`identity-${suffix}@example.com`);
+  const editUrl = `${createUrl}/${phoneId}`;
+  // The write commits, but its response is lost. The form must prevent blind resubmission
+  // and the page must show the authoritative record after closing it.
+  await page.route(editUrl, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      json: { type: "urn:talvoro:problem:outcome-unknown", title: "Outcome unknown", status: 503 },
+    });
+  });
+  app.monitor.expectErrorResponse({ url: editUrl, status: 503 });
   await page.getByTestId("candidate-edit-submit").click();
+  await expect(page.getByTestId("candidate-edit-error")).toHaveText(app.t("candidates.writeOutcomeUnknown"));
+  await expect(page.getByTestId("candidate-edit-submit")).toBeDisabled();
+  await page.getByTestId("candidate-edit-cancel").click();
+  await page.unroute(editUrl);
   await expect(page.getByTestId("candidate-email")).toHaveText(`identity-${suffix}@example.com`);
   await page.getByTestId("candidate-edit").click();
   await emailInput.clear();

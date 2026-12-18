@@ -24,6 +24,7 @@ import {
   type CandidateField,
   candidateFieldErrors,
   candidateKeyConflicts,
+  candidateWriteMutationKey,
   createCandidate,
   isCandidateWriteOutcomeUnknown,
   updateCandidate,
@@ -109,6 +110,7 @@ function CandidateForm({
   const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
   const removingTaxId = form.watch("remove_tax_id");
   const mutation = useMutation({
+    mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
     mutationFn: async (values: CandidateValues) => {
       const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
       const taxId = taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
