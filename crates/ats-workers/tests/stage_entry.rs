@@ -2,10 +2,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use ats_core::ai::ManualClock;
+use ats_core::ai::{Clock, ManualClock};
 use ats_core::auth::OrgRole;
 use ats_core::db;
-use ats_core::email::RecordingEmailSender;
+use ats_core::email::{
+    BoxFuture, EmailError, EmailSender, OutboundEmail, RecordingEmailSender, SentEmail,
+};
 use ats_core::ids::{ApplicationId, JobId, PipelineStageId};
 use ats_core::pipeline::{applications, automations::STAGE_ENTRY_JOB, stages};
 use ats_core::repo::{self, candidates::CreatedBy};
@@ -14,8 +16,31 @@ use ats_workers::{WorkerSettings, Workers, stage_entry::StageEntrySettings};
 use sqlx::postgres::PgListener;
 use uuid::Uuid;
 
+struct ControlledSender {
+    recording: RecordingEmailSender,
+    clock: Arc<ManualClock>,
+}
+
+impl EmailSender for ControlledSender {
+    fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async move {
+            self.clock.advance(Duration::from_secs(29));
+            self.recording.send(email).await
+        })
+    }
+}
+
 #[tokio::test]
 async fn a_committed_stage_entry_job_retries_and_completes() {
+    deliver_transition(false).await;
+}
+
+#[tokio::test]
+async fn a_maximum_recipient_transition_has_a_budget_for_every_send() {
+    deliver_transition(true).await;
+}
+
+async fn deliver_transition(maximum: bool) {
     let database = TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
@@ -44,6 +69,35 @@ async fn a_committed_stage_entry_job_retries_and_completes() {
             .await;
     let job = JobId::from_uuid(fixture.job_id);
     let target = PipelineStageId::from_uuid(fixture.interview_stage_id);
+    let automations = if maximum {
+        let mut users = Vec::new();
+        for index in 0..20 {
+            users.push(
+                testing::insert_user(
+                    &pool,
+                    organization,
+                    &format!("admin-{index}@example.test"),
+                    OrgRole::Admin,
+                    None,
+                )
+                .await
+                .as_uuid(),
+            );
+        }
+        (0..5)
+            .map(|_| stages::Automation::NotifyUsers {
+                id: Uuid::new_v4(),
+                user_ids: users.clone(),
+                message: None,
+            })
+            .collect()
+    } else {
+        vec![stages::Automation::SendCandidateEmail {
+            id: Uuid::new_v4(),
+            subject: "Hello {{candidate_name}}".into(),
+            body: "Interview details".into(),
+        }]
+    };
     let mut tx = testing::tenant_tx(&pool, organization).await;
     stages::update(
         &mut tx,
@@ -53,11 +107,7 @@ async fn a_committed_stage_entry_job_retries_and_completes() {
         stages::StagePatch {
             name: None,
             after_stage_id: None,
-            entry_automations: Some(vec![stages::Automation::SendCandidateEmail {
-                id: Uuid::new_v4(),
-                subject: "Hello {{candidate_name}}".into(),
-                body: "Interview details".into(),
-            }]),
+            entry_automations: Some(automations),
         },
         now,
     )
@@ -83,16 +133,21 @@ async fn a_committed_stage_entry_job_retries_and_completes() {
     .unwrap();
     let mut listener = PgListener::connect_with(&pool).await.unwrap();
     listener.listen("stage_entry_done").await.unwrap();
-    let sender = Arc::new(RecordingEmailSender::new());
-    sender.fail_next(ats_core::email::EmailError::Unavailable);
     let clock = Arc::new(ManualClock::new(now));
+    let sender = Arc::new(ControlledSender {
+        recording: RecordingEmailSender::new(),
+        clock: clock.clone(),
+    });
+    if !maximum {
+        sender.recording.fail_next(EmailError::Unavailable);
+    }
     let workers = Workers::start_with(
         pool.clone(),
         WorkerSettings {
             clock: clock.clone(),
             stage_entry: Some(StageEntrySettings {
                 sender: Some(sender.clone()),
-                clock,
+                clock: clock.clone(),
                 public_origin: Some("https://ats.example.test".into()),
                 lock_timeout: Duration::from_secs(2),
                 send_deadline: Duration::from_secs(30),
@@ -122,54 +177,75 @@ async fn a_committed_stage_entry_job_retries_and_completes() {
     )
     .await
     .unwrap();
-    assert!(sender.sent().is_empty());
+    assert!(sender.recording.sent().is_empty());
     tx.commit().await.unwrap();
-    let notification = tokio::time::timeout(Duration::from_secs(20), listener.recv())
+    let notification = tokio::time::timeout(Duration::from_secs(60), listener.recv())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(notification.payload(), "pending");
-    let (attempts, initial, maximum, coefficient, delay, timeout): (i32, i32, i32, f64, f64, f64) =
-        sqlx::query_as(
-            "SELECT (retry_policy).max_attempts, (retry_policy).initial_interval_ms,
-            (retry_policy).max_interval_ms, (retry_policy).backoff_coefficient,
-            extract(epoch FROM delay)::float8, extract(epoch FROM timeout)::float8
-            FROM underway.task WHERE task_queue_name = $1",
-        )
-        .bind(STAGE_ENTRY_JOB)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        (attempts, initial, maximum, coefficient, delay),
-        (6, 30_000, 900_000, 2.0, 30.0)
-    );
+    if maximum {
+        assert_eq!(notification.payload(), "succeeded");
+        assert_eq!(
+            clock.now(),
+            now.checked_add(Duration::from_secs(100 * 29)).unwrap()
+        );
+    } else {
+        assert_eq!(notification.payload(), "pending");
+        let (attempts, initial, maximum_interval, coefficient, delay): (i32, i32, i32, f64, f64) =
+            sqlx::query_as(
+                "SELECT (retry_policy).max_attempts, (retry_policy).initial_interval_ms,
+                (retry_policy).max_interval_ms, (retry_policy).backoff_coefficient,
+                extract(epoch FROM delay)::float8 FROM underway.task WHERE task_queue_name = $1",
+            )
+            .bind(STAGE_ENTRY_JOB)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            (attempts, initial, maximum_interval, coefficient, delay),
+            (6, 30_000, 900_000, 2.0, 30.0)
+        );
+        sqlx::query("UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1")
+            .bind(STAGE_ENTRY_JOB)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let notification = tokio::time::timeout(Duration::from_secs(60), listener.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(notification.payload(), "succeeded");
+    }
+    let budget: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM timeout)::float8
+        FROM underway.task WHERE task_queue_name = $1",
+    )
+    .bind(STAGE_ENTRY_JOB)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert!(
-        timeout > 100.0 * 30.0,
+        budget > 100.0 * 30.0,
         "the job must allow all 100 provider deadlines"
     );
-    sqlx::query("UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1")
-        .bind(STAGE_ENTRY_JOB)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let notification = tokio::time::timeout(Duration::from_secs(20), listener.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(notification.payload(), "succeeded");
-    let sent = sender.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].email.subject(), "Hello Example Candidate");
+    let sent = sender.recording.sent();
+    assert_eq!(sent.len(), if maximum { 100 } else { 1 });
+    if !maximum {
+        assert_eq!(sent[0].email.subject(), "Hello Example Candidate");
+    }
     let mut tx = testing::tenant_tx(&pool, organization).await;
     let runs = repo::stage_automation_runs::summaries(&mut tx, unit, fixture.application_id)
         .await
         .unwrap();
-    assert_eq!(runs[0].status, "sent");
-    assert_eq!(
-        sent[0].email.idempotency_key().as_str(),
-        runs[0].id.to_string()
-    );
+    assert_eq!(runs.len(), sent.len());
+    assert!(runs.iter().all(|run| run.status == "sent"));
+    let sent_keys: std::collections::BTreeSet<_> = sent
+        .iter()
+        .map(|message| message.email.idempotency_key().as_str().to_owned())
+        .collect();
+    let run_keys: std::collections::BTreeSet<_> =
+        runs.iter().map(|run| run.id.to_string()).collect();
+    assert_eq!(sent_keys, run_keys);
     tx.commit().await.unwrap();
     let completed: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM underway.task WHERE task_queue_name = $1 AND state = 'succeeded'",
