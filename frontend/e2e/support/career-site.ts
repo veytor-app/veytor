@@ -2,7 +2,7 @@
 
 import type { Page } from "@playwright/test";
 
-import portugueseCopy from "../../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json";
+import portugueseCopy from "../../../crates/ats-core/src/country_packs/generic/fixtures/career_site.pt-BR.json" with { type: "json" };
 import type { components } from "../../src/lib/api-types.gen";
 
 type Schema = components["schemas"];
