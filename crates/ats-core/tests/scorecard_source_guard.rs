@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Expr, Lit, Token, parse::Parser};
@@ -11,6 +12,9 @@ const TABLE: &str = "scorecard_submissions";
 const VISIBILITY: &str = "crates/ats-core/src/scorecards/visibility/";
 const STATUS: &str = "crates/ats-core/src/scorecards/statuses.rs";
 const MIGRATION: &str = "migrations/20261227000000_blind_scorecards.sql";
+const MIGRATION_SHA256: &str = "a0f8fd0fbf588ff38d9d942698affe96799357702668c7ce3f583c928cf54384";
+const UNREVIEWED_MIGRATION: &str = "content table reference in an unreviewed migration";
+const CHANGED_MIGRATION: &str = "reviewed migration content changed";
 
 // Reviewed status-only statements. A change to any selected expression or a new
 // query requires review of the entire statement, including nested projections.
@@ -281,6 +285,55 @@ fn table_write(tokens: &[&str]) -> bool {
     })
 }
 
+// The reject side never decides what is a string and what is code. A literal that mentions
+// the protected table is accepted only when its own raw text proves it read-only: it starts
+// with SELECT or WITH and contains no write, DDL or procedural keyword anywhere. Quoting and
+// comments cannot hide a writer from this check, and an unusual construct only fails closed.
+const FORBIDDEN: &[&str] = &[
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "truncate",
+    "copy",
+    "do",
+    "call",
+    "execute",
+    "perform",
+    "create",
+    "alter",
+    "drop",
+    "grant",
+    "revoke",
+    "comment",
+    "security",
+    "rule",
+    "trigger",
+    "function",
+    "procedure",
+];
+
+fn provably_read_only(literal: &str) -> bool {
+    let trimmed = literal.trim_start();
+    if !matches!(
+        trimmed
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .find(|word| !word.is_empty()),
+        Some("select" | "with")
+    ) {
+        return false;
+    }
+    !trimmed
+        .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| word.split('_'))
+        .any(|word| FORBIDDEN.contains(&word))
+}
+
+fn sha256(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
+}
+
 fn inspect(path: &str, source: &str) -> Vec<&'static str> {
     let source_lower = source.to_ascii_lowercase();
     let mut strings = Strings::default();
@@ -310,11 +363,18 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
                 return errors;
             }
         };
+        if path != MIGRATION {
+            errors.push(UNREVIEWED_MIGRATION);
+            return errors;
+        }
+        if sha256(source) != MIGRATION_SHA256 {
+            errors.push(CHANGED_MIGRATION);
+        }
+        // Defense in depth on the pinned content itself.
         if tokens.contains(&"rename") {
             errors.push("renaming content tables or their columns");
         }
-        if path != MIGRATION
-            && tokens.contains(&"create")
+        if tokens.contains(&"create")
             && tokens
                 .iter()
                 .any(|word| matches!(*word, "view" | "rule" | "function" | "trigger"))
@@ -344,19 +404,15 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
         .iter()
         .filter(|literal| literal.contains(TABLE))
     {
-        match words(literal) {
-            Ok(tokens) if table_write(&tokens) && !WRITERS.contains(&path) => {
-                errors.push("content table write outside reviewed writers");
-            }
-            Ok(_) => {}
-            Err(problem) => errors.push(problem),
-        }
-        if path == STATUS
-            && !APPROVED_STATUS_SQL
+        let approved = path == STATUS
+            && APPROVED_STATUS_SQL
                 .iter()
-                .any(|approved| approved.to_ascii_lowercase() == *literal)
-        {
+                .any(|statement| statement.to_ascii_lowercase() == *literal);
+        if path == STATUS && !approved {
             errors.push("content or whole-row projection in status repository");
+        }
+        if !approved && !WRITERS.contains(&path) && !provably_read_only(literal) {
+            errors.push("content table write outside reviewed writers");
         }
     }
     if path == STATUS && !strings.constructed.is_empty() {
@@ -429,27 +485,27 @@ fn the_guard_rejects_bypasses_of_each_rule() {
         (
             "migrations/20261228000000_write.sql",
             "UPDATE scorecard_submissions SET status = 'submitted';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_delete.sql",
             "DELETE FROM /* expired requests */ scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_update.sql",
             "UPDATE /* backfill /* nested comment */ still comment */ scorecard_submissions SET status = 'submitted';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_insert.sql",
             "INSERT /* backfill */ INTO -- target table\n public.scorecard_submissions DEFAULT VALUES;",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_truncate.sql",
             "TRUNCATE /* remove rows */ TABLE scorecard_submissions;",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "crates/ats-api/src/leak.rs",
@@ -505,17 +561,17 @@ fn the_guard_rejects_bypasses_of_each_rule() {
         (
             "migrations/20261228000000_view.sql",
             "CREATE MATERIALIZED VIEW hidden AS SELECT * FROM scorecard_submissions;",
-            "content-access migration object",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_rule.sql",
             "CREATE RULE hidden AS ON INSERT TO scorecard_submissions DO NOTHING;",
-            "content-access migration object",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_rename.sql",
             "ALTER TABLE scorecard_submissions RENAME COLUMN notes TO memo;",
-            "renaming content tables or their columns",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "crates/ats-core/query.sql",
@@ -550,32 +606,32 @@ fn the_guard_rejects_bypasses_of_each_rule() {
         (
             "migrations/20261228000000_dollar.sql",
             "SELECT $$/*$$; DELETE FROM scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_tagged_dollar.sql",
             "SELECT $tag$/*$tag$; DELETE FROM scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_escape.sql",
             "SELECT E'\\' /*'; DELETE FROM scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_doubled.sql",
             "SELECT 'it''s /*'; DELETE FROM scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_identifier.sql",
             "SELECT \"/*\"; DELETE FROM scorecard_submissions WHERE status = 'requested';",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_procedure.sql",
             "DO $$ BEGIN DELETE FROM scorecard_submissions; END $$;",
-            "content table write outside reviewed writers",
+            UNREVIEWED_MIGRATION,
         ),
         (
             "migrations/20261228000000_open_comment.sql",
@@ -596,6 +652,75 @@ fn the_guard_rejects_bypasses_of_each_rule() {
             "migrations/20261228000000_open_dollar.sql",
             "SELECT $tag$; DELETE FROM scorecard_submissions;",
             "unterminated dollar-quoted string",
+        ),
+        // Only the pinned content of the reviewed migration is accepted.
+        (
+            MIGRATION,
+            "DELETE FROM scorecard_submissions;",
+            CHANGED_MIGRATION,
+        ),
+        // The reject side never depends on the lexer: every other migration that mentions
+        // the protected table fails closed, whatever quoting or comments surround it.
+        (
+            "migrations/20261228000000_plain_string.sql",
+            r"SELECT '\'; DELETE FROM scorecard_submissions; --'",
+            UNREVIEWED_MIGRATION,
+        ),
+        (
+            "migrations/20261228000000_e_string.sql",
+            r"SELECT E'\\'; DELETE FROM scorecard_submissions; --'",
+            UNREVIEWED_MIGRATION,
+        ),
+        (
+            "migrations/20261228000000_u_string.sql",
+            r"SELECT U&'d!0061t'; DELETE FROM scorecard_submissions;",
+            UNREVIEWED_MIGRATION,
+        ),
+        (
+            "migrations/20261228000000_bit_string.sql",
+            r"SELECT B'1010', X'1f'; DELETE FROM scorecard_submissions;",
+            UNREVIEWED_MIGRATION,
+        ),
+        (
+            "migrations/20261228000000_function_body.sql",
+            r"CREATE FUNCTION hidden() RETURNS void AS 'DELETE FROM scorecard_submissions;' LANGUAGE sql;",
+            UNREVIEWED_MIGRATION,
+        ),
+        // The same bypasses as Rust literals in the visibility boundary.
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT '\'; DELETE FROM scorecard_submissions; --'";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT E'\\'; DELETE FROM scorecard_submissions; --'";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT U&'d!0061t'; DELETE FROM scorecard_submissions;";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT B'1010', X'1f'; DELETE FROM scorecard_submissions;";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT $fn$/*$fn$; DELETE FROM scorecard_submissions;";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "SELECT 1 /* outer /* inner */ still outer */; DELETE FROM scorecard_submissions;";"#,
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"const Q: &str = "CREATE FUNCTION f() RETURNS void AS 'DELETE FROM scorecard_submissions;' LANGUAGE sql;";"#,
+            "content table write outside reviewed writers",
         ),
     ] {
         assert!(
