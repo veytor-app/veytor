@@ -30,7 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { useActiveBusinessUnit } from "@/lib/active-business-unit";
+import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import {
   boardQuery,
@@ -80,10 +80,11 @@ function sameFirstPage(column: Column, page: ColumnSnapshot["pages"][number]) {
 
 export function PipelineBoardPage(props: BoardProps) {
   const { unit } = useActiveBusinessUnit();
-  return unit ? <UnitBoard key={`${unit.id}:${props.job}`} unit={unit.id} {...props} /> : null;
+  return unit ? <UnitBoard key={`${unit.id}:${props.job}`} unit={unit} {...props} /> : null;
 }
 
-function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & { unit: string }) {
+function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: BoardProps & { unit: MeBusinessUnit }) {
+  const unit = businessUnit.id;
   const { t } = useTranslation();
   const me = useMe();
   const canMove = hasUnitPermission(me, unit, "applications.manage");
@@ -436,7 +437,7 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
       </DndContext>
       {adding && (
         <AddCandidateDialog
-          unit={unit}
+          unit={businessUnit}
           job={job}
           canCreate={canCreate}
           close={() => setAdding(false)}

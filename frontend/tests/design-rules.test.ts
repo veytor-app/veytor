@@ -198,6 +198,7 @@ const USER_CONTENT_FILES = [
   "src/components/business-units/business-unit-page.tsx",
   "src/components/business-units/business-units-page.tsx",
   "src/components/candidates/candidate-name.tsx",
+  "src/components/candidates/candidate-notice.tsx",
   "src/components/candidates/candidate-page.tsx",
   "src/components/candidates/candidates-page.tsx",
   "src/components/candidates/consent-summary.tsx",

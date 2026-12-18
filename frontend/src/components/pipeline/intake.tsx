@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
 
-import { CreateCandidateDialog } from "@/components/candidates/create-candidate-dialog";
+import { CandidateDialog } from "@/components/candidates/create-candidate-dialog";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDate } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import type { MeBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import { type Candidate, candidatesQueryOptions } from "@/lib/candidates";
 import { jobsQueryOptions } from "@/lib/jobs/api";
@@ -83,18 +84,19 @@ function IntakeError({
 }
 
 export function AddCandidateDialog({
-  unit,
+  unit: businessUnit,
   job,
   canCreate,
   close,
   inspect,
 }: {
-  unit: string;
+  unit: MeBusinessUnit;
   job: string;
   canCreate: boolean;
   close: () => void;
   inspect: (id: string) => void;
 }) {
+  const unit = businessUnit.id;
   const { t, i18n } = useTranslation();
   const [create, setCreate] = useState(false);
   const [filter, setFilter] = useState("");
@@ -114,8 +116,8 @@ export function AddCandidateDialog({
   if (created && !options.some((item) => item.id === created.id)) options.unshift(created);
   if (create) {
     return (
-      <CreateCandidateDialog
-        businessUnitId={unit}
+      <CandidateDialog
+        unit={businessUnit}
         open
         onOpenChange={setCreate}
         onCreated={(item, identity) => {

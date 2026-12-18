@@ -1,180 +1,246 @@
+import { useId, useState } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { ParseKeys } from "i18next";
-import { CircleAlert } from "lucide-react";
 import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { useCountryName } from "@/components/business-units/use-country-name";
 import { FieldShell } from "@/components/forms/field-shell";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { type ApiError, isApiError } from "@/lib/api-client";
-import { CONFLICT_TYPE } from "@/lib/business-units";
+import type { MeBusinessUnit } from "@/lib/active-business-unit";
+import { isApiError } from "@/lib/api-client";
 import {
   CANDIDATE_LOCALES,
   type Candidate,
   type CandidateField,
   candidateFieldErrors,
+  candidateKeyConflicts,
+  candidateWriteMutationKey,
   createCandidate,
+  isCandidateWriteOutcomeUnknown,
+  updateCandidate,
 } from "@/lib/candidates";
-import { fieldErrorKey } from "@/lib/server-errors";
+import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
 import { bindToIdentity } from "@/lib/session";
 
-function isEmailConflict(error: ApiError): boolean {
-  return (
-    error.type === CONFLICT_TYPE ||
-    (error.type === "urn:talvoro:problem:candidate-key-held" &&
-      error.conflicts?.some((conflict) => conflict.key === "email") === true)
-  );
-}
+const IDENTITY_REQUIRED = "errors.fields.candidate.identity_required" satisfies ParseKeys;
 
-/** E.164: a plus sign and 8 to 15 digits, the first not zero (spec §5.1). */
-const E164 = /^\+[1-9]\d{7,14}$/;
-
-const createCandidateSchema = z.object({
+const candidateSchema = z.object({
   full_name: z
     .string()
-    .refine((value) => [...value.trim()].length >= 1, {
-      error: "candidates.create.validation.fullNameRequired" satisfies ParseKeys,
-    })
-    .refine((value) => [...value.trim()].length <= 200, {
+    .trim()
+    .refine((value) => value.length > 0, { error: "candidates.create.validation.fullNameRequired" satisfies ParseKeys })
+    .refine((value) => [...value].length <= 200, {
       error: "candidates.create.validation.fullNameTooLong" satisfies ParseKeys,
     }),
   email: z
     .string()
     .trim()
-    .pipe(z.email({ error: "candidates.create.validation.emailInvalid" satisfies ParseKeys })),
-  phone: z
+    .refine((value) => !value || z.email().safeParse(value).success, {
+      error: "candidates.create.validation.emailInvalid" satisfies ParseKeys,
+    }),
+  phone: z.string().trim(),
+  phone_country_code: z
     .string()
     .trim()
-    .refine((value) => value === "" || E164.test(value), {
-      error: "candidates.create.validation.phoneInvalid" satisfies ParseKeys,
+    .toUpperCase()
+    .refine((value) => !value || /^[A-Z]{2}$/.test(value), {
+      error: "errors.fields.phone_country_code.unknown" satisfies ParseKeys,
     }),
+  linkedin_url: z.string().trim(),
+  tax_id: z.string().trim(),
+  remove_tax_id: z.boolean(),
   locale: z.enum(CANDIDATE_LOCALES),
 });
-type CreateCandidateInput = z.input<typeof createCandidateSchema>;
-type CreateCandidateValues = z.output<typeof createCandidateSchema>;
+
+type CandidateValues = z.output<typeof candidateSchema>;
 
 type OnCandidateCreated = (candidate: Candidate, identity: ReturnType<typeof bindToIdentity>) => void;
 
-export type CreateCandidateDialogProps = {
-  businessUnitId: string;
+type CandidateDialogProps = {
+  unit: MeBusinessUnit;
+  candidate?: Candidate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated?: OnCandidateCreated | undefined;
 };
 
-/**
- * "Add candidate" (spec §7.1, §9 S9 AC 1): name, email, phone, and the language of the candidate's
- * emails and notices. Creating the candidate emails them the privacy notice with a portal link, so
- * the dialog says so. It opens the new candidate's page.
- */
-export function CreateCandidateDialog({ businessUnitId, open, onOpenChange, onCreated }: CreateCandidateDialogProps) {
+export function CandidateDialog({ unit, candidate, open, onOpenChange, onCreated }: CandidateDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
-        <CreateCandidateForm
-          businessUnitId={businessUnitId}
-          onCreated={onCreated}
-          onCancel={() => onOpenChange(false)}
-        />
+        <CandidateForm unit={unit} candidate={candidate} onClose={() => onOpenChange(false)} onCreated={onCreated} />
       ) : null}
     </Dialog>
   );
 }
 
-function CreateCandidateForm({
-  businessUnitId,
-  onCancel,
+function CandidateForm({
+  unit,
+  candidate,
+  onClose,
   onCreated,
 }: {
-  businessUnitId: string;
-  onCancel: () => void;
-  onCreated?: OnCandidateCreated | undefined;
+  unit: MeBusinessUnit;
+  candidate: Candidate | undefined;
+  onClose: () => void;
+  onCreated: OnCandidateCreated | undefined;
 }) {
   const { t, i18n } = useTranslation();
+  const countryName = useCountryName();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const form = useForm<CreateCandidateInput, unknown, CreateCandidateValues>({
-    resolver: zodResolver(createCandidateSchema),
-    defaultValues: {
-      full_name: "",
-      email: "",
-      phone: "",
-      locale: CANDIDATE_LOCALES.find((locale) => locale === i18n.language) ?? "en-US",
-    },
-  });
+  const removeTaxId = useId();
+  const mode = candidate ? "edit" : "create";
+  const defaultCountry = candidate?.country_code ?? unit.country_code;
+  // I1's country endpoint exposes organization tax IDs only. The BR and US packs
+  // are the only packs with a person tax ID.
+  const taxKind = defaultCountry === "BR" ? "cpf" : defaultCountry === "US" ? "ssn" : null;
+  const [defaults] = useState<CandidateValues>(() => ({
+    full_name: candidate?.full_name ?? "",
+    email: candidate?.email ?? "",
+    phone: candidate?.phone ?? "",
+    phone_country_code: "",
+    linkedin_url: candidate?.linkedin_url ?? "",
+    tax_id: "",
+    remove_tax_id: false,
+    locale: candidate?.locale ?? CANDIDATE_LOCALES.find((locale) => locale === i18n.language) ?? "en-US",
+  }));
+  const form = useForm<CandidateValues>({ resolver: zodResolver(candidateSchema), defaultValues: defaults });
+  const removingTaxId = form.watch("remove_tax_id");
   const mutation = useMutation({
-    mutationFn: async ({
-      values,
-      identity,
-    }: {
-      values: CreateCandidateValues;
-      identity: ReturnType<typeof bindToIdentity>;
-    }) => ({
-      identity,
-      candidate: await identity(() =>
-        createCandidate(queryClient, businessUnitId, {
-          full_name: values.full_name.trim(),
-          email: values.email,
-          phone: values.phone === "" ? null : values.phone,
-          locale: values.locale,
-        }),
-      ),
-    }),
-    onSuccess: ({ candidate, identity }) => {
-      if (!candidate) return;
+    mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
+    mutationFn: async ({ values, identity }: { values: CandidateValues; identity: ReturnType<typeof bindToIdentity> }) =>
+      identity(async () => {
+        const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
+        const taxId =
+          taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
+        if (!candidate) {
+          return createCandidate(queryClient, unit.id, {
+            full_name: values.full_name,
+            email: values.email || null,
+            phone: values.phone || null,
+            ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
+            ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
+            ...(taxId ? { tax_id: taxId } : {}),
+            locale: values.locale,
+          });
+        }
+        const changes = {
+          ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
+          ...(values.email !== defaults.email ? { email: values.email || null } : {}),
+          ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
+          ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
+          ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
+          ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
+          ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
+        };
+        if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
+      }),
+    onSuccess: (created, { identity }) => {
       identity(() => {
-        if (onCreated) onCreated(candidate, identity);
-        else void navigate({ to: "/candidates/$candidateId", params: { candidateId: candidate.id } });
+        onClose();
+        if (created) {
+          if (onCreated) onCreated(created, identity);
+          else void navigate({ to: "/candidates/$candidateId", params: { candidateId: created.id } });
+        }
       });
     },
     onError: (error) => {
-      if (!isApiError(error)) {
-        return;
-      }
-      if (isEmailConflict(error)) {
-        form.setError("email", { type: "server", message: "candidates.create.emailTaken" satisfies ParseKeys });
-        form.setFocus("email");
-        return;
-      }
+      if (!isApiError(error)) return;
+      const conflicts = candidateKeyConflicts(error);
       const fieldErrors = candidateFieldErrors(error);
+      for (const { field } of conflicts) {
+        form.setError(field, { type: "conflict", message: `candidates.create.conflicts.${field}` });
+      }
       for (const { field, code } of fieldErrors) {
         form.setError(field, { type: "server", message: fieldErrorKey(i18n, code) });
       }
-      const [first] = fieldErrors;
-      if (first) {
-        form.setFocus(first.field);
+      const firstField = conflicts[0]?.field ?? fieldErrors[0]?.field;
+      if (firstField) form.setFocus(firstField);
+      if (serverErrorCodes(error).includes("candidate.identity_required")) {
+        form.setError("root.identity", { message: IDENTITY_REQUIRED });
       }
     },
   });
+
+  const outcomeUnknown = Boolean(candidate) && isCandidateWriteOutcomeUnknown(mutation.error);
+  const submit = form.handleSubmit((values) => {
+    if (mutation.isPending || outcomeUnknown) return;
+    if (
+      !values.email &&
+      !values.phone &&
+      !values.linkedin_url &&
+      (!values.tax_id || values.remove_tax_id) &&
+      !(candidate?.tax_id?.on_file && !values.remove_tax_id)
+    ) {
+      form.setError("root.identity", { message: IDENTITY_REQUIRED });
+      form.setFocus("email");
+      return;
+    }
+    mutation.mutate({ values, identity: bindToIdentity() });
+  });
   const { errors } = form.formState;
+  const apiError = isApiError(mutation.error) ? mutation.error : undefined;
+  const conflicts = apiError ? candidateKeyConflicts(apiError) : [];
+  const generalError = outcomeUnknown
+    ? t("candidates.writeOutcomeUnknown")
+    : errors.root?.identity
+      ? t(IDENTITY_REQUIRED)
+      : mutation.isError && (!apiError || (!conflicts.length && !candidateFieldErrors(apiError).length))
+        ? t(`candidates.${mode}.failed`)
+        : null;
   const errorText = (field: CandidateField) => {
-    const key = errors[field]?.message;
-    return key ? t(key as ParseKeys) : undefined;
+    const message = errors[field]?.message;
+    return message ? t(message as ParseKeys) : undefined;
   };
-  const generalError =
-    mutation.isError &&
-    !(isApiError(mutation.error) && (isEmailConflict(mutation.error) || candidateFieldErrors(mutation.error).length))
-      ? t("candidates.create.failed")
-      : null;
+  const identityFields = [
+    { name: "email", testId: "email", type: "email", label: t("candidates.create.fields.email") },
+    { name: "phone", testId: "phone", type: "tel", label: t("candidates.create.fields.phone") },
+    {
+      name: "phone_country_code",
+      testId: "phone-country",
+      type: "text",
+      label: t("candidates.create.fields.phoneCountry"),
+      hint: t("candidates.create.fields.phoneCountryHint", { country: countryName(defaultCountry) ?? defaultCountry }),
+    },
+    { name: "linkedin_url", testId: "linkedin-url", type: "url", label: t("candidates.detail.fields.linkedin_url") },
+    ...(taxKind
+      ? ([
+          {
+            name: "tax_id",
+            testId: "tax-id",
+            type: "text",
+            label: t(`candidates.create.fields.${taxKind}`),
+            hint: candidate?.tax_id?.on_file ? t("candidates.edit.taxIdHint") : undefined,
+          },
+        ] as const)
+      : []),
+  ] as const;
 
   return (
-    <DialogContent data-testid="candidate-create-dialog">
+    <DialogContent
+      data-testid={`candidate-${mode}-dialog`}
+      className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 overflow-y-auto"
+    >
       <form
         noValidate
-        onSubmit={form.handleSubmit((values) => mutation.mutate({ values, identity: bindToIdentity() }))}
-        data-testid="candidate-create-form"
-        className="flex flex-col gap-4 p-6"
+        onSubmit={submit}
+        className="flex min-w-0 flex-col gap-4 p-6"
+        data-testid={`candidate-${mode}-form`}
       >
         <div className="flex flex-col gap-1">
-          <DialogTitle>{t("candidates.create.title")}</DialogTitle>
-          <DialogDescription>{t("candidates.create.description")}</DialogDescription>
+          <DialogTitle>{t(`candidates.${mode}.title`)}</DialogTitle>
+          <DialogDescription>{t(`candidates.${mode}.description`)}</DialogDescription>
         </div>
         <FieldShell
           testId="candidate-full-name"
@@ -190,35 +256,62 @@ function CreateCandidateForm({
             />
           )}
         </FieldShell>
-        <FieldShell testId="candidate-email" label={t("candidates.create.fields.email")} error={errorText("email")}>
-          {(control) => (
-            <Input
-              {...control}
-              type="email"
-              inputMode="email"
-              autoComplete="off"
-              data-testid="field-candidate-email"
-              {...form.register("email")}
-            />
-          )}
-        </FieldShell>
-        <FieldShell
-          testId="candidate-phone"
-          label={t("candidates.create.fields.phone")}
-          hint={t("candidates.create.fields.phoneHint")}
-          error={errorText("phone")}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              type="tel"
-              inputMode="tel"
-              autoComplete="off"
-              data-testid="field-candidate-phone"
-              {...form.register("phone")}
-            />
-          )}
-        </FieldShell>
+        <fieldset className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-2">
+          <legend className="px-1 text-sm font-medium">{t("candidates.create.identityKeys")}</legend>
+          {identityFields.map(({ name, testId, label, type, ...options }) => {
+            const holder =
+              errors[name]?.type === "conflict" ? conflicts.find(({ field }) => field === name) : undefined;
+            return (
+              <div key={name} className="min-w-0">
+                <FieldShell
+                  testId={`candidate-${testId}`}
+                  label={label}
+                  error={errorText(name)}
+                  hint={"hint" in options ? options.hint : undefined}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      type={type}
+                      autoComplete="off"
+                      disabled={name === "tax_id" && removingTaxId}
+                      data-testid={`field-candidate-${testId}`}
+                      {...form.register(name)}
+                    />
+                  )}
+                </FieldShell>
+                {holder ? (
+                  <Link
+                    to="/candidates/$candidateId"
+                    params={{ candidateId: holder.candidateId }}
+                    onClick={onClose}
+                    data-testid={`candidate-conflict-${name}`}
+                    className="text-foreground text-xs underline underline-offset-4"
+                  >
+                    {t("candidates.create.viewHolder")}
+                  </Link>
+                ) : null}
+              </div>
+            );
+          })}
+          {candidate?.tax_id?.on_file ? (
+            <label htmlFor={removeTaxId} className="flex items-center gap-2 text-sm sm:col-span-2">
+              <Controller
+                control={form.control}
+                name="remove_tax_id"
+                render={({ field }) => (
+                  <Checkbox
+                    id={removeTaxId}
+                    data-testid="field-candidate-remove-tax-id"
+                    checked={field.value}
+                    onCheckedChange={(checked) => field.onChange(checked === true)}
+                  />
+                )}
+              />
+              {t("candidates.edit.removeTaxId")}
+            </label>
+          ) : null}
+        </fieldset>
         <FieldShell
           testId="candidate-locale"
           label={t("candidates.create.fields.locale")}
@@ -247,21 +340,20 @@ function CreateCandidateForm({
           )}
         </FieldShell>
         {generalError ? (
-          <p
-            role="alert"
-            data-testid="candidate-create-error"
-            className="text-destructive flex items-start gap-2 text-sm font-medium"
-          >
-            <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <p role="alert" data-testid={`candidate-${mode}-error`} className="text-destructive text-sm font-medium">
             {generalError}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onCancel} data-testid="candidate-create-cancel">
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose} data-testid={`candidate-${mode}-cancel`}>
             {t("candidates.create.cancel")}
           </Button>
-          <Button type="submit" disabled={mutation.isPending} data-testid="candidate-create-submit">
-            {mutation.isPending ? t("candidates.create.creating") : t("candidates.create.submit")}
+          <Button
+            type="submit"
+            disabled={mutation.isPending || outcomeUnknown}
+            data-testid={`candidate-${mode}-submit`}
+          >
+            {mutation.isPending ? t(`candidates.${mode}.saving`) : t(`candidates.${mode}.submit`)}
           </Button>
         </div>
       </form>
