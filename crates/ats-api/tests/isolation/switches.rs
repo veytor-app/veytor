@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 60] = [
+pub const SWITCH_STEPS: [(&str, &str); 63] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -105,7 +105,15 @@ pub const SWITCH_STEPS: [(&str, &str); 60] = [
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
     ),
     (
         "post",
@@ -191,6 +199,7 @@ pub const SWITCH_STEPS: [(&str, &str); 60] = [
     ("post", "/v1/auth/password-reset/confirm"),
     ("post", "/v1/auth/sessions"),
     // With the session the sign-in set.
+    ("get", "/v1/me"),
     ("delete", "/v1/auth/sessions/current"),
 ];
 

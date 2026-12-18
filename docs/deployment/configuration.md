@@ -104,3 +104,15 @@ to create a fresh attempt for notices marked for redelivery by the migration.
 It uses the candidate's current email and preserves the original deadline. If
 recovery is unconfigured or the origin is invalid or untrusted, the notices
 stay pending and the sweep logs a configuration warning.
+
+## SSO issuers on private addresses
+
+`SSO_ALLOW_PRIVATE_ISSUERS` (default `false`) lets the Enterprise SSO client reach an identity
+provider on a private or loopback address, for development, end-to-end tests, and self-hosted
+internal identity providers. Without it, every URL the API fetches for SSO (discovery, JWKS,
+token, and UserInfo) must be `https` and must not resolve to a loopback, private, link-local,
+shared, or unspecified address; a host given as an IP literal goes through the same check, and
+`http` is accepted for loopback hosts only.
+
+Set it to `true` only when the issuer is such a provider: with it on, a configured issuer can make
+the API call internal hosts (spec §9.2.5, P15). The API logs a warning at start when it is on.
