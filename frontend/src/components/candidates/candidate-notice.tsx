@@ -171,7 +171,7 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose} data-testid="candidate-notice-cancel">
             {t("candidates.create.cancel")}
           </Button>
           <Button

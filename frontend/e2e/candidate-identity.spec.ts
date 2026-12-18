@@ -153,6 +153,14 @@ test("staff create candidates without email, resolve key conflicts, and record a
   await capture("undelivered-notice", "candidate-notice-record");
   await page.getByTestId("candidate-notice-record").click();
   await capture("record-notice", "candidate-notice-dialog");
+  const noticeUrl = `${createUrl}/${linkedInId}/privacy-notice`;
+  const noticeWrites = () => app.monitor.apiCalls.filter((url) => url === noticeUrl).length;
+  const beforeCancel = noticeWrites();
+  await page.getByTestId("candidate-notice-cancel").click();
+  await expect(page.getByTestId("candidate-notice-dialog")).toHaveCount(0);
+  await expect(detailDue).toBeVisible();
+  expect(noticeWrites()).toBe(beforeCancel);
+  await page.getByTestId("candidate-notice-record").click();
   await page.getByTestId("field-candidate-notice-method").click();
   await page.getByTestId("candidate-notice-method-in_person").click();
   await page.getByTestId("candidate-notice-submit").click();
@@ -173,6 +181,17 @@ test("staff create candidates without email, resolve key conflicts, and record a
   const taxId = await createdId();
   await expect(page.getByTestId("candidate-tax_id")).toHaveText(app.t("candidates.onFile"));
   await expect(page.locator("body")).not.toContainText("529.982.247-25");
+
+  await openCreate("Duplicate Tax ID");
+  await page.getByTestId("field-candidate-tax-id").fill("529.982.247-25");
+  app.monitor.expectErrorResponse({ url: createUrl, status: 409 });
+  await submit.click();
+  await expect(page.getByTestId("candidate-conflict-tax_id")).toHaveAttribute("href", `/candidates/${taxId}`);
+  await expect(page.getByTestId("field-candidate-tax-id-error")).toHaveText(
+    app.t("candidates.create.conflicts.tax_id"),
+  );
+  await expect(page.getByTestId("candidate-conflict-email")).toHaveCount(0);
+  await page.getByTestId("candidate-create-cancel").click();
 
   await app.open("/candidates");
   await expect(page.getByTestId(`candidate-row-${linkedInId}`).getByTestId("candidate-row-linkedin_url")).toHaveText(
@@ -210,6 +229,72 @@ test("staff create candidates without email, resolve key conflicts, and record a
   await page.getByTestId("candidate-edit-submit").click();
   await expect(page.getByTestId("candidate-email")).toHaveCount(0);
   await expect(page.getByTestId("candidate-phone")).toHaveText(phone);
+  // A lost write response followed by navigation cancels the authoritative read.
+  // On return, the pre-write record must not permit another edit or notice recording.
+  await app.open(`/candidates/${taxId}`);
+  await expect(page.getByTestId("candidate-notice-record")).toBeEnabled();
+  await page.getByTestId("candidate-edit").click();
+  const updatedName = "Updated Tax ID Candidate";
+  await page.getByTestId("field-candidate-full-name").fill(updatedName);
+  const taxUrl = `${createUrl}/${taxId}`;
+  let committed = false;
+  let reads = 0;
+  let releaseRecovery!: () => void;
+  let releaseReturn!: () => void;
+  const recoveryReleased = new Promise<void>((resolve) => {
+    releaseRecovery = resolve;
+  });
+  const returnReleased = new Promise<void>((resolve) => {
+    releaseReturn = resolve;
+  });
+  await page.route(taxUrl, async (route) => {
+    if (route.request().method() === "PATCH") {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      committed = true;
+      return route.fulfill({
+        status: 503,
+        contentType: "application/problem+json",
+        json: { type: "urn:talvoro:problem:outcome-unknown", title: "Outcome unknown", status: 503 },
+      });
+    }
+    if (route.request().method() !== "GET" || !committed) return route.fallback();
+    await (++reads === 1 ? recoveryReleased : returnReleased);
+    await route.continue().catch(() => undefined);
+  });
+  app.monitor.expectErrorResponse({ url: taxUrl, status: 503 });
+  try {
+    const recoveryRead = page.waitForRequest(
+      (request) => committed && request.url() === taxUrl && request.method() === "GET",
+    );
+    await page.getByTestId("candidate-edit-submit").click();
+    const recovery = await recoveryRead;
+    const cancelled = page.waitForEvent("requestfailed", (request) => request === recovery);
+    await page.getByTestId("candidate-edit-cancel").click();
+    await page.getByTestId("candidate-back").click();
+    const taxRow = page.getByTestId(`candidate-row-${taxId}`);
+    await expect(taxRow).toBeVisible();
+    releaseRecovery();
+    await cancelled;
+
+    const freshRead = page.waitForRequest((request) => request.url() === taxUrl && request.method() === "GET");
+    await taxRow.getByTestId("candidate-row-link").click();
+    await freshRead;
+    await expect(page.getByTestId("candidate-loading")).toBeVisible();
+    await expect(page.getByTestId("candidate-edit")).toHaveCount(0);
+    await expect(page.getByTestId("candidate-notice-record")).toHaveCount(0);
+    releaseReturn();
+    await expect(page.getByTestId("candidate-heading")).toHaveText(updatedName);
+    await expect(page.getByTestId("candidate-edit")).toBeEnabled();
+    await expect(page.getByTestId("candidate-notice-record")).toBeEnabled();
+    await page.getByTestId("candidate-edit").click();
+    await expect(page.getByTestId("field-candidate-full-name")).toHaveValue(updatedName);
+    await page.getByTestId("candidate-edit-cancel").click();
+  } finally {
+    releaseRecovery();
+    releaseReturn();
+    await page.unroute(taxUrl);
+  }
   expect(app.monitor.consoleErrors).toEqual([]);
   expect(app.monitor.pageErrors).toEqual([]);
   app.monitor.expectNoErrorResponses();

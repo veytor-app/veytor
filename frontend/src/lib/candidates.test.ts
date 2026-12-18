@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { describe, expect, it } from "vitest";
 
@@ -22,6 +22,14 @@ const CANDIDATE = "22222222-2222-4222-8222-222222222222";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 /** A client whose `fetch` answers each request with `answer` and records it. */
@@ -224,6 +232,100 @@ describe("candidate writes", () => {
     expect(requests.map((request) => request.method)).toEqual(["GET", method]);
     expect(cache.getQueryData(options.queryKey)).toEqual(result);
   });
+
+  it.each(writes.flatMap((write) => [false, true].map((unknown) => ({ ...write, unknown }))))(
+    "refreshes a cold active list after $name (unknown outcome: $unknown)",
+    async ({ result, method, run, unknown }) => {
+      const cache = new QueryClient();
+      const firstList = deferred();
+      const releaseList = deferred();
+      let listReads = 0;
+      const { client } = recordingClient(async (request) => {
+        if (request.method === method) {
+          return unknown
+            ? json({ type: "urn:talvoro:problem:outcome-unknown", status: 503, title: "Outcome unknown" }, 503)
+            : json(result);
+        }
+        if (new URL(request.url).pathname.endsWith(CANDIDATE)) return json(result);
+        if (++listReads === 1) {
+          firstList.resolve();
+          await releaseList.promise;
+          return json({ items: [original] });
+        }
+        return json({ items: [result] });
+      });
+      const list = candidatesQueryOptions(UNIT, client);
+      const observer = new QueryObserver(cache, list);
+      const unsubscribe = observer.subscribe(() => {});
+      try {
+        await firstList.promise;
+        expect(observer.getCurrentResult().data).toBeUndefined();
+        const write = run(cache, client).catch((error: unknown) => error);
+        // The old list read stays in flight until the write has requested a fresh list.
+        await expect.poll(() => listReads).toBe(2);
+        releaseList.resolve();
+        const outcome = await write;
+        if (unknown) expect(outcome).toMatchObject({ status: 503 });
+        else expect(outcome).toBeUndefined();
+        expect(observer.getCurrentResult().data?.items).toEqual([result]);
+      } finally {
+        releaseList.resolve();
+        unsubscribe();
+        cache.clear();
+      }
+    },
+  );
+
+  it.each(writes)(
+    "requires a fresh detail after navigation cancels $name recovery",
+    async ({ result, method, run }) => {
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const recoveryStarted = deferred();
+      const releaseRecovery = deferred();
+      const returnStarted = deferred();
+      const releaseReturn = deferred();
+      let reads = 0;
+      const { client } = recordingClient(async (request) => {
+        if (request.method === method) {
+          return json({ type: "urn:talvoro:problem:outcome-unknown", title: "Outcome unknown", status: 503 }, 503);
+        }
+        if (++reads === 1) {
+          recoveryStarted.resolve();
+          await releaseRecovery.promise;
+        } else {
+          returnStarted.resolve();
+          await releaseReturn.promise;
+        }
+        return json(result);
+      });
+      const options = candidateQueryOptions(UNIT, CANDIDATE, client);
+      cache.setQueryData(options.queryKey, original);
+      const observer = new QueryObserver(cache, { ...options, staleTime: Infinity });
+      const leave = observer.subscribe(() => {});
+      const write = run(cache, client).catch((error: unknown) => error);
+      let leaveAgain: (() => void) | undefined;
+      try {
+        await recoveryStarted.promise;
+        leave();
+        expect(await write).toMatchObject({ status: 503 });
+        releaseRecovery.resolve();
+
+        const returning = new QueryObserver(cache, options);
+        leaveAgain = returning.subscribe(() => {});
+        await returnStarted.promise;
+        expect(returning.getCurrentResult()).toMatchObject({ status: "pending", data: undefined });
+
+        releaseReturn.resolve();
+        await expect.poll(() => returning.getCurrentResult().data).toEqual(result);
+      } finally {
+        releaseRecovery.resolve();
+        releaseReturn.resolve();
+        leave();
+        leaveAgain?.();
+        cache.clear();
+      }
+    },
+  );
 
   it.each(writes)("reconciles an unknown $name outcome from a fresh GET", async ({ result, method, run }) => {
     const cache = new QueryClient();

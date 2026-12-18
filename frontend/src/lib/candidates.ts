@@ -180,32 +180,41 @@ async function writeCandidate(
   const sameIdentity = bindToIdentity();
   const detail = candidateQueryOptions(candidate.business_unit_id, candidate.id, client);
   const listKey = [...CANDIDATES_QUERY_KEY, candidate.business_unit_id, "list"];
+  async function refreshList() {
+    // Even an initial list fetch with no cached data must be superseded.
+    await sameIdentity(() => queryClient.cancelQueries({ queryKey: listKey, exact: true }));
+    await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey, exact: true }));
+  }
   let updated: Candidate;
   try {
     updated = await write();
   } catch (error) {
     if (isCandidateWriteOutcomeUnknown(error) || (reconcileConflict && isApiError(error) && error.status === 409)) {
       await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
-      // The fresh read must finish before the mutation settles. A failed read leaves the
-      // detail query in its error state, where staff can retry the read.
+      // Mark the pre-write snapshot invalid before fetching. Only a successful read
+      // clears this flag, even if cancellation resolves with the reverted cached data.
+      await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
       try {
         await sameIdentity(() => queryClient.fetchQuery(detail));
       } catch {
-        // The query retains the read error for the page to display.
+        // A failed read leaves the query in its error state for the page to display.
       } finally {
-        await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey }));
+        await sameIdentity(() => {
+          const state = queryClient.getQueryState(detail.queryKey);
+          if (state?.status === "success" && state.isInvalidated) {
+            // Navigation restored the pre-write snapshot. Returning staff must load
+            // current data before either write form becomes available again.
+            return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
+          }
+        });
+        await refreshList();
       }
     }
     throw error;
   }
   await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
   sameIdentity(() => queryClient.setQueryData(detail.queryKey, updated));
-  await sameIdentity(() =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: detail.queryKey }),
-      queryClient.invalidateQueries({ queryKey: listKey }),
-    ]),
-  );
+  await Promise.all([sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey })), refreshList()]);
 }
 
 async function refreshCandidate(
