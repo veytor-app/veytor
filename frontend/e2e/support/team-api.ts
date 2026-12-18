@@ -100,6 +100,8 @@ export class OwnerApi {
       email: string;
       locale: "en-US" | "pt-BR";
       phone?: string;
+      linkedinUrl?: string;
+      taxId?: { kind: string; value: string };
       /** The candidate's residence, such as `US` for the one-year legal hold. */
       countryCode?: string;
     },
@@ -111,6 +113,8 @@ export class OwnerApi {
           email: candidate.email,
           locale: candidate.locale,
           ...(candidate.phone ? { phone: candidate.phone } : {}),
+          ...(candidate.linkedinUrl ? { linkedin_url: candidate.linkedinUrl } : {}),
+          ...(candidate.taxId ? { tax_id: candidate.taxId } : {}),
           ...(candidate.countryCode ? { country_code: candidate.countryCode } : {}),
         },
       }),
