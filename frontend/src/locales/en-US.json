@@ -1892,6 +1892,67 @@
       "receiptId": "Receipt ID",
       "noticeTitle": "The notice you saw",
       "noticeMissing": "This version of the notice is no longer available in this release. Its hash above still identifies it."
+    },
+    "review": {
+      "title": "Ask for a review",
+      "description": "Your request changes nothing by itself. A person at the organization reads it and answers; you read the answer in this portal, and we email you when it is ready.",
+      "kindLabel": "What do you want?",
+      "kindHints": {
+        "human_review": "A person reviews an AI evaluation of your data and its outcome.",
+        "dispute": "You tell the organization that data it holds about you is wrong."
+      },
+      "evaluationLabel": "AI evaluation",
+      "evaluationHint": "Optional: choose the evaluation you want reviewed.",
+      "noEvaluations": "No AI evaluation of your data has been recorded. You can still ask for a review of how your application was handled.",
+      "anyEvaluation": "No specific evaluation",
+      "messageLabel": "Your message",
+      "messageHint": "Explain what you want reviewed or what is wrong. Up to {{max}} characters.",
+      "validation": {
+        "messageRequired": "Write a message of 1 to 2,000 characters.",
+        "messageTooLong": "Shorten your message to 2,000 characters or fewer."
+      },
+      "failed": "We could not send your request. Try again.",
+      "unconfirmed": "We could not confirm whether your request was sent. Check your requests before you try again, or send the same request again: it is stored once.",
+      "submit": "Send request",
+      "submitting": "Sending…",
+      "checkRequests": "Check your requests",
+      "sendAgain": "Send again"
+    },
+    "requestPage": {
+      "title": "Your request",
+      "description": "Your request and, once a person at the organization answers it, their answer.",
+      "loading": "Loading your request…",
+      "loadFailed": "We could not load this request.",
+      "notFoundTitle": "Request not found",
+      "notFoundDescription": "This request does not exist or belongs to someone else. Open your requests from your privacy portal.",
+      "sentTitle": "We received your request",
+      "sentDescription": "We emailed you a confirmation. A person at the organization will answer by the due date below.",
+      "status": "Status",
+      "created": "Made on",
+      "due": "Answer due by",
+      "executeAfter": "Scheduled for",
+      "completed": "Completed on",
+      "evaluation": "AI evaluation",
+      "requestId": "Request ID",
+      "messageTitle": "Your message",
+      "answerTitle": "Answer",
+      "resolution": "Outcome:",
+      "noAnswer": "No answer yet. A person at the organization will answer by {{date}}, and we will email you when the answer is ready."
+    },
+    "requests": {
+      "title": "Your requests",
+      "description": "Your privacy requests, with their status and the date by which the organization must answer.",
+      "empty": "You have not made a privacy request.",
+      "columns": {
+        "kind": "Request",
+        "status": "Status",
+        "created": "Made on",
+        "due": "Answer due by",
+        "completed": "Completed on"
+      },
+      "answered": "Answered",
+      "notCompleted": "Not yet",
+      "new": "Ask for a review or dispute"
     }
   }
 }

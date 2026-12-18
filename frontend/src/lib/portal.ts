@@ -8,7 +8,7 @@
  * - `POST /v1/portal/links` answers the same `202` whatever the account (decision B1), so the page
  *   shows the same confirmation whatever happens and this call never rejects.
  */
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
@@ -22,6 +22,18 @@ export type ConsentStatus = components["schemas"]["ConsentStatusBody"];
 export type ConsentDecisionAction = components["schemas"]["ConsentDecisionAction"];
 export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult"];
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
+export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
+export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
+export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+export type PortalRequestEntry = components["schemas"]["RequestEntry"];
+export type ReviewKind = components["schemas"]["ReviewKind"];
+export type CreateReviewRequest = components["schemas"]["CreateReviewRequest"];
+
+/** The kinds of request a candidate files in the portal (spec §7.5), in the order the form offers them. */
+export const REVIEW_KINDS = ["human_review", "dispute"] as const satisfies readonly ReviewKind[];
+
+/** A review request's message: 1 to 2,000 characters (spec §5.6). */
+export const REVIEW_MESSAGE_MAX = 2000;
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
 export const CONSENT_PURPOSES = [
@@ -86,6 +98,24 @@ export function isPortalOutcomeUnknown(error: unknown): error is ApiError {
 /** A new `Idempotency-Key`: one per submission of a privacy write, reused on each retry of it. */
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
+}
+
+/**
+ * Whether a failed review or dispute submission may have been saved: the connection was lost, the
+ * API answered `outcome-unknown`, or it failed with a status that says nothing about the write.
+ * A refusal (`4xx`) or a known rollback (`service-unavailable`) certainly saved nothing.
+ */
+export function isReviewOutcomeUncertain(error: unknown): boolean {
+  if (!isApiError(error)) {
+    return true;
+  }
+  if (error.type === OUTCOME_UNKNOWN_TYPE) {
+    return true;
+  }
+  if (error.type === SERVICE_UNAVAILABLE_TYPE) {
+    return false;
+  }
+  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 /** Whether the displayed overview belongs to another session. */
@@ -167,6 +197,50 @@ export function fetchConsentReceipt(
   });
 }
 
+/**
+ * `POST /v1/portal/requests`: a human review or a dispute (spec §7.5). The body carries the session
+ * reference of the overview the form was opened from, and `idempotencyKey` is the submission's own:
+ * the API stores one request per key, so sending the same submission again cannot make a second.
+ */
+export function createReviewRequest(
+  body: CreateReviewRequest,
+  idempotencyKey: string,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestEntry> {
+  return client.POST("/v1/portal/requests", { body, params: { header: { "Idempotency-Key": idempotencyKey } } });
+}
+
+export function portalRequestQueryKey(requestId: string) {
+  return ["portal", "request", requestId] as const;
+}
+
+/** `GET /v1/portal/requests/{id}`: the request with its message and, once resolved, the answer. */
+export function fetchPortalRequest(
+  requestId: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestDetail> {
+  return client.GET("/v1/portal/requests/{id}", {
+    params: { path: { id: requestId } },
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * A privacy request, read again each time its page opens or the tab regains focus: an answer can
+ * arrive at any time and who may read it can change. It leaves the cache as soon as no page shows it.
+ */
+export function portalRequestQuery(requestId: string, client: ApiClient = portalClient) {
+  return queryOptions({
+    queryKey: portalRequestQueryKey(requestId),
+    queryFn: ({ signal }) => fetchPortalRequest(requestId, signal, client),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
 /** `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. */
 export async function signOutOfPortal(queryClient: QueryClient, client: ApiClient = portalClient): Promise<void> {
   await client.DELETE("/v1/portal/sessions/current");
@@ -180,5 +254,6 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
  */
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
+  queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
