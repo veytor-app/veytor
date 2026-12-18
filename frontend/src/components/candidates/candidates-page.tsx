@@ -131,10 +131,17 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
           ))}
         </dl>
         {candidate.privacy_notice?.overdue ? (
-          <p className="text-destructive mt-1 text-xs font-medium" data-testid="candidate-row-notice-overdue">
+          <p
+            className="text-destructive mt-1 text-xs font-medium break-normal"
+            data-testid="candidate-row-notice-overdue"
+          >
             {t("candidates.notice.overdue")}{" "}
             {candidate.privacy_notice.due_at ? (
-              <time className={MONO_CLASSES} dateTime={candidate.privacy_notice.due_at} {...USER_CONTENT}>
+              <time
+                className={`${MONO_CLASSES} whitespace-nowrap`}
+                dateTime={candidate.privacy_notice.due_at}
+                {...USER_CONTENT}
+              >
                 {formatDate(candidate.privacy_notice.due_at)}
               </time>
             ) : null}
