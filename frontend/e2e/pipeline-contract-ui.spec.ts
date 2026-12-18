@@ -422,13 +422,15 @@ scenario(
     await page.keyboard.press("Enter");
     await expect(page.getByTestId(`pipeline-column-heading-${ids.screening}`)).toBeFocused();
     await expect(page.getByTestId(`pipeline-count-${ids.screening}`)).toHaveText("51");
+    const firstSelection = page
+      .getByTestId(`pipeline-column-${ids.screening}`)
+      .getByTestId(/^pipeline-select-/)
+      .first();
+    // The optimistic count appears before reconciliation re-enables selection.
+    await expect(firstSelection).toBeEnabled();
+    await expect(page.getByTestId(`pipeline-column-heading-${ids.screening}`)).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(
-      page
-        .getByTestId(`pipeline-column-${ids.screening}`)
-        .getByTestId(/^pipeline-select-/)
-        .first(),
-    ).toBeFocused();
+    await expect(firstSelection).toBeFocused();
     expect(writes).toBe(2);
   },
 );
