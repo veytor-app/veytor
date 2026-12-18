@@ -10,6 +10,7 @@ use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
+use crate::pipeline::automations::{self, StageEntryQueue};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition};
@@ -44,7 +45,7 @@ pub enum ApplicationError {
     Stale(Vec<StaleMove>),
 }
 
-/// Staff intake requests Enqueue. Actual stage-entry automation delivery starts in the next slice.
+/// Staff intake enqueues automations; held intake waits for release.
 pub enum Dispatch {
     Enqueue,
     Hold,
@@ -63,6 +64,7 @@ pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Intake,
+    queue: &dyn StageEntryQueue,
 ) -> Result<ApplicationId, ApplicationError> {
     let candidate = repo::candidates::get_for_update(tx, unit, input.candidate)
         .await?
@@ -95,7 +97,7 @@ pub async fn create(
     )
     .await?
     .map_err(|id| ApplicationError::Exists(ApplicationId::from_uuid(id)))?;
-    repo::applications::append_transition(
+    let transition = repo::applications::append_transition(
         tx,
         unit,
         NewTransition {
@@ -109,6 +111,9 @@ pub async fn create(
         },
     )
     .await?;
+    if matches!(input.dispatch, Dispatch::Enqueue) {
+        automations::enqueue(tx, queue, unit, transition, input.at).await?;
+    }
     record_activity(tx, unit, &candidate, input.at).await?;
     repo::audit_logs::append(
         tx,
@@ -135,14 +140,29 @@ pub async fn release(
     unit: BusinessUnitId,
     application: ApplicationId,
     at: Timestamp,
+    queue: &dyn StageEntryQueue,
 ) -> Result<bool, ApplicationError> {
     let candidate = repo::applications::candidate_of(tx, unit, application.as_uuid())
         .await?
         .ok_or(ApplicationError::NotFound)?;
-    repo::candidates::get_for_share(tx, unit, candidate)
+    let candidate = repo::candidates::get_for_share(tx, unit, candidate)
         .await?
         .ok_or(ApplicationError::NotFound)?;
-    Ok(repo::applications::release(tx, unit, application.as_uuid(), at).await?)
+    let rows = repo::applications::move_rows(tx, unit, &[application.as_uuid()], true).await?;
+    let row = rows.first().ok_or(ApplicationError::NotFound)?;
+    let released = repo::applications::release(tx, unit, application.as_uuid(), at).await?;
+    if released && candidate.anonymized_at.is_none() {
+        let history =
+            repo::applications::history(tx, unit, JobId::from_uuid(row.job_id), row.id).await?;
+        if let Some(creation) = history
+            .first()
+            .filter(|latest| latest.from_stage_id.is_none())
+        {
+            repo::applications::lock_target(tx, unit, creation.to_stage_id).await?;
+            automations::enqueue(tx, queue, unit, creation.id, at).await?;
+        }
+    }
+    Ok(released)
 }
 
 async fn record_activity(
@@ -200,6 +220,7 @@ pub async fn move_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Move,
+    queue: &dyn StageEntryQueue,
 ) -> Result<Moved, ApplicationError> {
     if !(1..=100).contains(&input.items.len()) || (input.job.is_none() && input.items.len() != 1) {
         return Err(ApplicationError::InvalidItems);
@@ -287,7 +308,7 @@ pub async fn move_stage(
     let principal = actor.to_json();
     for row in applications {
         repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
-        repo::applications::append_transition(
+        let transition = repo::applications::append_transition(
             tx,
             unit,
             NewTransition {
@@ -301,6 +322,9 @@ pub async fn move_stage(
             },
         )
         .await?;
+        if !row.automations_held {
+            automations::enqueue(tx, queue, unit, transition, at).await?;
+        }
         let candidate = &locked_candidates[&row.candidate_id];
         record_activity(tx, unit, candidate, at).await?;
         repo::audit_logs::append(

@@ -172,13 +172,14 @@ pub(crate) async fn append_transition(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     new: NewTransition<'_>,
-) -> Result<(), DbError> {
+) -> Result<StageTransitionId, DbError> {
+    let id = StageTransitionId::new();
     record_query(INSERT_TRANSITION);
     sqlx::query(INSERT_TRANSITION)
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(new.job.as_uuid())
-        .bind(StageTransitionId::new().as_uuid())
+        .bind(id.as_uuid())
         .bind(new.application)
         .bind(new.from)
         .bind(new.to)
@@ -187,7 +188,7 @@ pub(crate) async fn append_transition(
         .bind(new.bulk_move)
         .execute(tx.conn())
         .await?;
-    Ok(())
+    Ok(id)
 }
 
 pub(crate) async fn set_activity(
@@ -464,15 +465,16 @@ pub(crate) struct MoveRow {
     pub job_id: Uuid,
     pub candidate_id: Uuid,
     pub current_stage_id: Uuid,
+    pub automations_held: bool,
 }
 
 const LOCATE_APPLICATIONS: &str = "
-SELECT id, job_id, candidate_id, current_stage_id
+SELECT id, job_id, candidate_id, current_stage_id, automations_held
 FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
 ORDER BY id";
 const LOCK_APPLICATIONS: &str = "
-SELECT id, job_id, candidate_id, current_stage_id
+SELECT id, job_id, candidate_id, current_stage_id, automations_held
 FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = ANY($3)
 ORDER BY id FOR UPDATE";

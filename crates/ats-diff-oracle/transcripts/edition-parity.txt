@@ -2986,7 +2986,42 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 78. the owner adds a candidate to the open job
+## 78. configure the screening stage email
+
+> PATCH /v1/business-units/<id-9>/jobs/<id-47>/stages/<id-52>
+> cookie: session
+> {
+>   "entry_automations": [
+>     {
+>       "body": "Thank you for applying.",
+>       "subject": "Hello {{candidate_name}}",
+>       "type": "send_candidate_email"
+>     }
+>   ]
+> }
+< 200 application/json
+< {
+<   "archived_at": null,
+<   "category": "active",
+<   "created_at": "<timestamp>",
+<   "default_key": "screening",
+<   "entry_automations": [
+<     {
+<       "body": "Thank you for applying.",
+<       "id": "<id-57>",
+<       "subject": "Hello {{candidate_name}}",
+<       "type": "send_candidate_email"
+<     }
+<   ],
+<   "has_scorecard_template": false,
+<   "id": "<id-52>",
+<   "job_id": "<id-47>",
+<   "name": null,
+<   "position": "O",
+<   "updated_at": "<timestamp>"
+< }
+
+## 79. the owner adds a candidate to the open job
 
 > POST /v1/business-units/<id-9>/jobs/<id-47>/applications
 > cookie: session
@@ -2995,6 +3030,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 201 application/json
 < {
+<   "automation_runs": [],
 <   "candidate": {
 <     "anonymized": false,
 <     "email": "carla@candidates.example",
@@ -3007,7 +3043,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-57>",
+<       "id": "<id-58>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
@@ -3016,7 +3052,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "to_stage_id": "<id-51>"
 <     }
 <   ],
-<   "id": "<id-58>",
+<   "id": "<id-59>",
 <   "job_id": "<id-47>",
 <   "scorecards": {
 <     "requested": 0,
@@ -3027,9 +3063,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "unconfirmed": false
 < }
 
-## 79. the organization-wide key moves the application
+## 80. the organization-wide key moves the application
 
-> POST /v1/business-units/<id-9>/applications/<id-58>/move-stage
+> POST /v1/business-units/<id-9>/applications/<id-59>/move-stage
 > authorization: Bearer <api-key>
 > {
 >   "from_stage_id": "<id-51>",
@@ -3037,6 +3073,17 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 > }
 < 200 application/json
 < {
+<   "automation_runs": [
+<     {
+<       "automation_id": "<id-57>",
+<       "completed_at": null,
+<       "id": "<id-60>",
+<       "outcome_code": null,
+<       "status": "pending",
+<       "transition_id": "<id-61>",
+<       "type": "send_candidate_email"
+<     }
+<   ],
 <   "candidate": {
 <     "anonymized": false,
 <     "email": "carla@candidates.example",
@@ -3049,7 +3096,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": "<id-51>",
-<       "id": "<id-59>",
+<       "id": "<id-61>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-45>",
@@ -3060,7 +3107,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-57>",
+<       "id": "<id-58>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
@@ -3069,7 +3116,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "to_stage_id": "<id-51>"
 <     }
 <   ],
-<   "id": "<id-58>",
+<   "id": "<id-59>",
 <   "job_id": "<id-47>",
 <   "scorecards": {
 <     "requested": 0,
@@ -3079,8 +3126,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "stage_id": "<id-52>",
 <   "unconfirmed": false
 < }
+email to ["carla@candidates.example"]: "Hello Carla Candidate"
 
-## 80. the owner asks for the fcra pack
+## 81. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -3102,6 +3150,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/compliance-exports",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-60>",
+<   "trace_id": "<id-62>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }

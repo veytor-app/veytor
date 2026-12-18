@@ -228,6 +228,23 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         BusinessUnitRole::Interviewer,
     )
     .await;
+    let masked = testing::insert_user(
+        &pipeline.app.pool,
+        pipeline.org,
+        "masked@example.test",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::set_business_unit_state(&pipeline.app.pool, pipeline.unit, false, true).await;
+    testing::insert_membership(
+        &pipeline.app.pool,
+        pipeline.org,
+        masked,
+        pipeline.unit,
+        BusinessUnitRole::ClientReviewer,
+    )
+    .await;
     for (automation, code) in [
         (
             json!({"type": "send_candidate_email", "subject":"Hello {{unknown}}", "body":"Message"}),
@@ -235,6 +252,10 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         ),
         (
             json!({"type": "notify_users", "user_ids":[denied]}),
+            "automation.recipient_without_access",
+        ),
+        (
+            json!({"type": "notify_users", "user_ids":[masked]}),
             "automation.recipient_without_access",
         ),
     ] {
