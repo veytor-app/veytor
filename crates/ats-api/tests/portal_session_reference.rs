@@ -334,3 +334,80 @@ async fn reference_conflict_precedes_stale_notice_and_replay_but_recent_sign_in_
     assert_problem(&erase, 403, "recent-sign-in-required");
     assert_eq!(effects(&app, &sender).await, before);
 }
+
+#[tokio::test]
+async fn non_string_references_are_validated_after_authentication_and_recent_sign_in() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let target = candidate(&app, &acme, "target@example.com").await;
+    let (expired_cookie, _) = sign_in(&app, &acme, target).await;
+    app.clock.advance(ats_core::portal::SESSION_IDLE_TIMEOUT);
+    let (cookie, me) = sign_in(&app, &acme, target).await;
+    let unknown = ats_core::auth::sessions::SessionToken::generate();
+    let notice = &me["notices"]["ai_scoring"];
+    let consent = |action| json!({"action": action, "notice_version": notice["version"], "notice_sha256": notice["sha256"]});
+    let actions = [
+        (
+            "POST",
+            "/v1/portal/requests",
+            json!({"kind": "human_review", "message": "Review my application."}),
+        ),
+        (
+            "POST",
+            "/v1/portal/requests",
+            json!({"kind": "dispute", "message": "Correct my application."}),
+        ),
+        ("PUT", "/v1/portal/consents/ai_scoring", consent("grant")),
+        ("PUT", "/v1/portal/consents/ai_scoring", consent("withdraw")),
+        ("POST", "/v1/portal/erasure", json!({"confirm": true})),
+    ];
+    let non_strings = [json!(123), json!([]), json!({}), json!(true), Value::Null];
+    let before = effects(&app, &sender).await;
+    for (method, path, mut body) in actions {
+        for invalid in &non_strings {
+            body["session_reference"] = invalid.clone();
+            for invalid_cookie in [unknown.cookie_value(), expired_cookie.as_str()] {
+                let response = action(
+                    &app,
+                    method,
+                    path,
+                    invalid_cookie,
+                    Some(body.clone()),
+                    None,
+                    None,
+                )
+                .await;
+                assert_problem(&response, 401, "unauthenticated");
+            }
+            let mut cross_site =
+                unbound_portal_request(method, path, Some(&cookie), Some(&body), common::PEER);
+            cross_site
+                .headers_mut()
+                .insert("origin", "https://other.example.com".parse().unwrap());
+            let response = common::send(&app.router, cross_site).await;
+            assert_problem(&response, 403, "csrf-rejected");
+
+            let response =
+                action(&app, method, path, &cookie, Some(body.clone()), None, None).await;
+            assert_problem(&response, 422, "validation-failed");
+            assert_eq!(effects(&app, &sender).await, before, "{method} {path}");
+        }
+    }
+
+    app.clock.advance(Duration::from_secs(15 * 60 + 1));
+    for invalid in non_strings {
+        let response = action(
+            &app,
+            "POST",
+            "/v1/portal/erasure",
+            &cookie,
+            Some(json!({"confirm": true, "session_reference": invalid})),
+            None,
+            None,
+        )
+        .await;
+        assert_problem(&response, 403, "recent-sign-in-required");
+        assert_eq!(effects(&app, &sender).await, before);
+    }
+}
