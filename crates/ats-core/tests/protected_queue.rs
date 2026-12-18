@@ -142,10 +142,31 @@ impl Authority {
     async fn set_approval(&self, installation: Uuid, login: &Login, baseline: &serde_json::Value) {
         let mut connection = self.connect().await;
         sqlx::query(
-            "INSERT INTO queue_approval.approval(installation_id,login_name,revision,digest,admission_open)
-             VALUES($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')),true)",
-        ).bind(installation).bind(&login.name).bind(baseline)
+            "INSERT INTO queue_approval.approval(installation_id,login_name,revision,digest)
+             VALUES($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')))",
+        )
+        .bind(installation)
+        .bind(&login.name)
+        .bind(baseline)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO queue_approval.disposition(installation_id,login_name,state,revision,digest)
+             SELECT installation_id,login_name,'pending',revision,digest FROM queue_approval.approval
+             WHERE installation_id=$1 AND login_name=$2::name",
+        ).bind(installation).bind(&login.name)
             .execute(&mut connection).await.unwrap();
+        let reopened: bool = sqlx::query_scalar(
+            "SELECT queue_approval.reconcile($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')))",
+        )
+        .bind(installation)
+        .bind(&login.name)
+        .bind(baseline)
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        assert!(reopened);
         connection.close().await.unwrap();
     }
 
@@ -532,6 +553,158 @@ async fn a_local_approval_mirror_cannot_establish_current_authority() {
 }
 
 #[tokio::test]
+async fn authority_withdrawal_drains_readers_and_requires_exact_reconcile() {
+    let installation = Uuid::new_v4();
+    let authority = Authority::create(installation).await;
+    let login = &authority.reader.name;
+    let mut owner = authority.connect().await;
+    let mut reader = authority.reader.connect(&authority.database).await;
+    let open = "SELECT admission_open FROM queue_approval.current_approval";
+    let reconcile = "SELECT queue_approval.reconcile($1,$2::name,$3,sha256(convert_to($4,'UTF8')))";
+    sqlx::query(
+        "INSERT INTO queue_approval.approval(installation_id,login_name,revision,digest)
+         VALUES($1,$2::name,1,sha256(convert_to('baseline-a','UTF8')))",
+    )
+    .bind(installation)
+    .bind(login)
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO queue_approval.disposition(installation_id,login_name,state,revision,digest)
+         SELECT installation_id,login_name,'pending',revision,digest FROM queue_approval.approval
+         WHERE installation_id=$1 AND login_name=$2::name",
+    )
+    .bind(installation)
+    .bind(login)
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    // A pending disposition stays closed and only the exact approved digest reopens it.
+    assert!(
+        !sqlx::query_scalar::<_, bool>(reconcile)
+            .bind(installation)
+            .bind(login)
+            .bind(1_i64)
+            .bind("baseline-b")
+            .fetch_one(&mut owner)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !sqlx::query_scalar::<_, bool>(open)
+            .fetch_one(&mut reader)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(reconcile)
+            .bind(installation)
+            .bind(login)
+            .bind(1_i64)
+            .bind("baseline-a")
+            .fetch_one(&mut owner)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(open)
+            .fetch_one(&mut reader)
+            .await
+            .unwrap()
+    );
+
+    // A foreign reader holds share locks on the approval and disposition rows until commit.
+    let mut held = reader.begin().await.unwrap();
+    sqlx::query(open).execute(&mut *held).await.unwrap();
+    let mut withdrawal = owner.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '100ms'")
+        .execute(&mut *withdrawal)
+        .await
+        .unwrap();
+    let drained = sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(installation)
+        .bind(login)
+        .execute(&mut *withdrawal)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        drained.as_database_error().unwrap().code().as_deref(),
+        Some("55P03")
+    );
+    withdrawal.rollback().await.unwrap();
+    held.rollback().await.unwrap();
+    sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(installation)
+        .bind(login)
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(open)
+            .fetch_one(&mut reader)
+            .await
+            .unwrap()
+    );
+
+    // Publication of a new baseline remains pending across a failed reconcile.
+    sqlx::query(
+        "SELECT queue_approval.publish($1,$2::name,2,sha256(convert_to('baseline-c','UTF8')))",
+    )
+    .bind(installation)
+    .bind(login)
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(reconcile)
+            .bind(installation)
+            .bind(login)
+            .bind(1_i64)
+            .bind("baseline-a")
+            .fetch_one(&mut owner)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !sqlx::query_scalar::<_, bool>(open)
+            .fetch_one(&mut reader)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(reconcile)
+            .bind(installation)
+            .bind(login)
+            .bind(2_i64)
+            .bind("baseline-c")
+            .fetch_one(&mut owner)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(open)
+            .fetch_one(&mut reader)
+            .await
+            .unwrap()
+    );
+    let publish_open =
+        "SELECT queue_approval.publish($1,$2::name,3,sha256(convert_to('baseline-d','UTF8')))";
+    let denied = sqlx::query(publish_open)
+        .bind(installation)
+        .bind(login)
+        .execute(&mut owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        denied.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+    owner.close().await.unwrap();
+    reader.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn provisioning_closure_drains_shared_fence_and_commits_atomically() {
     let login = Login::create().await;
     let database = TestDatabase::create().await;
@@ -556,7 +729,13 @@ async fn provisioning_closure_drains_shared_fence_and_commits_atomically() {
         Some("42501")
     );
 
+    // A serving operation holds the shared provisioning fence, then its approval row,
+    // through commit. The exclusive closure must wait for it.
     let mut admitted = owner.begin().await.unwrap();
+    sqlx::query("SELECT * FROM queue_runtime.installation WHERE singleton FOR SHARE")
+        .execute(&mut *admitted)
+        .await
+        .unwrap();
     sqlx::query("SELECT * FROM queue_runtime.local_approval WHERE login_name = $1::name FOR SHARE")
         .bind(&login.name)
         .execute(&mut *admitted)

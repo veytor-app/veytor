@@ -18,16 +18,16 @@ CREATE TABLE queue_runtime.local_approval (
 );
 
 -- The installation administrator closes local admission and commits before the
--- independent authority can withdraw its approval. The update waits for every
--- transaction holding the corresponding shared provisioning row lock. A failed
--- or rolled-back transaction never establishes a closure.
+-- independent authority can withdraw its approval. The exclusive provisioning fence
+-- waits for every operation that read the prior approval, so a committed closure has
+-- drained them. A failed or rolled-back transaction never establishes a closure.
 CREATE FUNCTION queue_runtime.close_admission(expected_installation uuid, login name)
 RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE
     installed uuid;
 BEGIN
     SELECT i.installation_id INTO STRICT installed FROM queue_runtime.installation i
-        WHERE i.singleton FOR SHARE;
+        WHERE i.singleton FOR UPDATE;
     IF installed IS DISTINCT FROM expected_installation THEN
         RAISE EXCEPTION 'queue installation does not match' USING ERRCODE = '42501';
     END IF;
@@ -38,6 +38,92 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION queue_runtime.close_admission(uuid, name) FROM PUBLIC;
+
+-- Publishes the locally verified baseline while admission is closed. The exclusive fence
+-- serializes with every prior reader, and the digest must describe the actual grants and
+-- bindings of the login being published. This never opens admission.
+CREATE FUNCTION queue_runtime.publish_admission(expected_installation uuid, login name,
+    new_revision bigint, new_digest bytea)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    installed uuid;
+    approved queue_runtime.local_approval%ROWTYPE;
+    actual bytea;
+    baseline jsonb;
+BEGIN
+    SELECT i.installation_id INTO STRICT installed FROM queue_runtime.installation i
+        WHERE i.singleton FOR UPDATE;
+    IF installed IS DISTINCT FROM expected_installation THEN
+        RAISE EXCEPTION 'queue installation does not match' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT approved FROM queue_runtime.local_approval a
+        WHERE a.login_name = publish_admission.login FOR UPDATE;
+    IF approved.admission_open THEN
+        RAISE EXCEPTION 'queue admission must be closed before publication' USING ERRCODE = '42501';
+    END IF;
+    IF new_revision IS NULL OR new_revision <= approved.revision
+       OR new_digest IS NULL OR octet_length(new_digest) <> 32 THEN
+        RAISE EXCEPTION 'invalid queue approval' USING ERRCODE = '22023';
+    END IF;
+    baseline := queue_runtime.effective_baseline(publish_admission.login);
+    actual := sha256(convert_to(baseline::text, 'UTF8'));
+    IF actual IS DISTINCT FROM new_digest
+       OR baseline -> 'routines' IS DISTINCT FROM queue_runtime.expected_routines(publish_admission.login)
+       OR queue_runtime.has_queue_relation_access(publish_admission.login) THEN
+        RAISE EXCEPTION 'queue provisioning baseline does not match' USING ERRCODE = '42501';
+    END IF;
+    UPDATE queue_runtime.local_approval a SET revision = new_revision, digest = new_digest
+        WHERE a.login_name = publish_admission.login;
+END
+$$;
+REVOKE ALL ON FUNCTION queue_runtime.publish_admission(uuid, name, bigint, bytea) FROM PUBLIC;
+
+-- Reopens local admission only when the independent authority is open at the exact local
+-- revision and digest, and the actual effective baseline still agrees with both. A local
+-- approval mismatch or an unreachable or withdrawn authority stays closed.
+CREATE FUNCTION queue_runtime.reopen_admission(expected_installation uuid, login name)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+    approved queue_runtime.local_approval%ROWTYPE;
+    independent record;
+    actual bytea;
+    baseline jsonb;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'queue operations require read committed transactions' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT installed FROM queue_runtime.installation i
+        WHERE i.singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation
+       OR installed.cutover_revision <> 1 OR NOT installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is incomplete or incorrect' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT approved FROM queue_runtime.local_approval a
+        WHERE a.login_name = reopen_admission.login FOR UPDATE;
+    IF approved.admission_open THEN
+        RAISE EXCEPTION 'queue admission is already open' USING ERRCODE = '42501';
+    END IF;
+    IF NOT queue_runtime.valid_authority_source() THEN
+        RAISE EXCEPTION 'queue authority is not an authenticated foreign source' USING ERRCODE = '42501';
+    END IF;
+    SELECT a.revision, a.digest, a.admission_open INTO STRICT independent
+        FROM queue_runtime.current_approval a
+        WHERE a.installation_id = installed.installation_id AND a.login_name = reopen_admission.login;
+    baseline := queue_runtime.effective_baseline(reopen_admission.login);
+    actual := sha256(convert_to(baseline::text, 'UTF8'));
+    IF independent.admission_open IS DISTINCT FROM true
+       OR independent.revision IS DISTINCT FROM approved.revision
+       OR independent.digest IS DISTINCT FROM approved.digest
+       OR actual IS DISTINCT FROM approved.digest
+       OR baseline -> 'routines' IS DISTINCT FROM queue_runtime.expected_routines(reopen_admission.login)
+       OR queue_runtime.has_queue_relation_access(reopen_admission.login) THEN
+        RAISE EXCEPTION 'queue provisioning is not currently approved' USING ERRCODE = '42501';
+    END IF;
+    UPDATE queue_runtime.local_approval a SET admission_open = true WHERE a.login_name = reopen_admission.login;
+END
+$$;
+REVOKE ALL ON FUNCTION queue_runtime.reopen_admission(uuid, name) FROM PUBLIC;
 
 CREATE TABLE queue_runtime.binding (
     login_name name NOT NULL REFERENCES queue_runtime.local_approval(login_name),
