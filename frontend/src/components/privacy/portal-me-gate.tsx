@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
-import { currentPortalMe, isSignedOutOfPortal, type PortalMe } from "@/lib/portal";
+import { isSignedOutOfPortal, type PortalMe } from "@/lib/portal";
 import { isRecordedForAddress } from "@/lib/portal-session";
 
 import { usePortalMe } from "./portal-page";
@@ -47,7 +47,7 @@ export function PortalMeGate({
       </AuthCard>
     );
   }
-  const current = currentPortalMe(me);
+  const { current } = me;
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
       children(current)

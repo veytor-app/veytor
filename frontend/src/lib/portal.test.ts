@@ -44,10 +44,10 @@ describe("portal overview and erasure", () => {
   const me = { session_reference: "ref-1" } as PortalMe;
 
   it("shows an overview only after a read of the current session, and a failed read hides it", () => {
-    expect(currentPortalMe({ isError: false, isFetchedAfterMount: false, data: me })).toBeUndefined();
-    expect(currentPortalMe({ isError: false, isFetchedAfterMount: true, data: me })).toBe(me);
-    expect(currentPortalMe({ isError: true, isFetchedAfterMount: true, data: me })).toBeUndefined();
-    expect(currentPortalMe({ isError: false, isFetchedAfterMount: true, data: undefined })).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 99, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 100, data: me }, 100)).toBe(me);
+    expect(currentPortalMe({ isError: true, dataUpdatedAt: 200, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 200, data: undefined }, 100)).toBeUndefined();
   });
 
   it("sends the displayed overview's reference with the confirmation", async () => {

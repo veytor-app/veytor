@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
@@ -16,10 +18,11 @@ import { PortalRequestCard } from "./portal-request-card";
  * The overview's query, read again each time a page opens and when the tab regains focus: who may
  * read it can change at any time. It leaves the cache once no page shows it, so a later visit never
  * starts from the data of an earlier session. A `401` is an answer (no session), not a failure to
- * retry. Pages show only `currentPortalMe(query)`.
+ * retry. The hook's `current` is the overview a page may show (`currentPortalMe`).
  */
 export function usePortalMe(enabled = true) {
-  return useQuery({
+  const [mountedAt] = useState(() => Date.now());
+  const query = useQuery({
     queryKey: PORTAL_ME_QUERY_KEY,
     queryFn: ({ signal }) => fetchPortalMe(signal),
     refetchOnWindowFocus: "always",
@@ -28,6 +31,7 @@ export function usePortalMe(enabled = true) {
     retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
     enabled,
   });
+  return { ...query, current: currentPortalMe(query, mountedAt) };
 }
 
 /**
@@ -90,7 +94,7 @@ export function PortalPage() {
       </AuthCard>
     );
   }
-  const current = currentPortalMe(me);
+  const { current } = me;
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
       <PortalHome organizationSlug={organizationSlug} me={current} />

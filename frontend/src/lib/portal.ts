@@ -176,15 +176,14 @@ export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = po
 
 /**
  * The overview a page may show: only what a read of the current session answered after the page
- * opened. Data cached from before (an earlier visit, another session) never shows, and a failed
- * read hides it: the error is checked before the data.
+ * opened (`mountedAt`). Data cached from before (an earlier visit, another session) never shows,
+ * and a failed read hides it: the error is checked before the data.
  */
-export function currentPortalMe(query: {
-  isError: boolean;
-  isFetchedAfterMount: boolean;
-  data: PortalMe | undefined;
-}): PortalMe | undefined {
-  return !query.isError && query.isFetchedAfterMount ? query.data : undefined;
+export function currentPortalMe(
+  query: { isError: boolean; dataUpdatedAt: number; data: PortalMe | undefined },
+  mountedAt: number,
+): PortalMe | undefined {
+  return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
 /**
