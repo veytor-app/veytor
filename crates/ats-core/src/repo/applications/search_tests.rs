@@ -264,8 +264,15 @@ async fn explain_column(
     cursor: Option<(i64, Uuid)>,
     filters: &SearchFilters,
 ) -> Value {
-    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {COLUMN_FILTERED_SQL}");
-    sqlx::query_scalar(&sql)
+    let sql = format!(
+        "EXPLAIN (ANALYZE, FORMAT JSON) {}",
+        if filters.q.is_some() {
+            COLUMN_SEARCHED_SQL
+        } else {
+            COLUMN_FILTERED_SQL
+        }
+    );
+    let query = sqlx::query_scalar(&sql)
         .persistent(false)
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -274,13 +281,14 @@ async fn explain_column(
         .bind(8_i64)
         .bind(cursor.map(|cursor| cursor.0))
         .bind(cursor.map(|cursor| cursor.1))
-        .bind(filters.q.as_deref())
         .bind(filters.entered_after.map(micros))
         .bind(filters.entered_before.map(micros))
-        .bind(filters.scorecards.map(|status| status.as_str()))
-        .fetch_one(tx.conn())
-        .await
-        .unwrap()
+        .bind(filters.scorecards.map(|status| status.as_str()));
+    let query = match filters.q.as_deref() {
+        Some(term) => query.bind(term),
+        None => query,
+    };
+    query.fetch_one(tx.conn()).await.unwrap()
 }
 
 async fn explain_board(
@@ -289,20 +297,28 @@ async fn explain_board(
     job: JobId,
     filters: &SearchFilters,
 ) -> Value {
-    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
-    sqlx::query_scalar(&sql)
+    let sql = format!(
+        "EXPLAIN (ANALYZE, FORMAT JSON) {}",
+        if filters.q.is_some() {
+            BOARD_SEARCHED_SQL
+        } else {
+            BOARD_FILTERED_SQL
+        }
+    );
+    let query = sqlx::query_scalar(&sql)
         .persistent(false)
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(job.as_uuid())
         .bind(8_i64)
-        .bind(filters.q.as_deref())
         .bind(filters.entered_after.map(micros))
         .bind(filters.entered_before.map(micros))
-        .bind(filters.scorecards.map(|status| status.as_str()))
-        .fetch_one(tx.conn())
-        .await
-        .unwrap()
+        .bind(filters.scorecards.map(|status| status.as_str()));
+    let query = match filters.q.as_deref() {
+        Some(term) => query.bind(term),
+        None => query,
+    };
+    query.fetch_one(tx.conn()).await.unwrap()
 }
 
 #[tokio::test]
@@ -387,4 +403,220 @@ async fn filtered_reads_use_the_board_and_partial_indexes_without_a_sequential_s
         !nodes.iter().any(|node| node["Node Type"] == "Sort"),
         "{plan}"
     );
+}
+
+/// The index's scan counters as the statistics collector reports them, after a forced flush.
+async fn search_index_counters(pool: &sqlx::PgPool) -> (i64, i64, i64) {
+    let mut connection = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_stat_force_next_flush()")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    // The flush happens at the end of this statement's transaction, and the next one reads it.
+    sqlx::query_as(
+        "SELECT (SELECT idx_scan FROM pg_stat_user_indexes WHERE indexrelname = 'candidates_search_idx'),
+                (SELECT idx_tup_read FROM pg_stat_user_indexes WHERE indexrelname = 'candidates_search_idx'),
+                (SELECT seq_scan FROM pg_stat_user_tables WHERE relname = 'candidates')",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_rare_term_reads_the_trigram_index_and_never_scans_candidates() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    // The search function runs outside row-level security as the role the deployment creates
+    // (docs/deployment/database.md). Without the role the migration keeps the function under the
+    // policy, PostgreSQL cannot push the trigram match into the index, and this test fails.
+    let owner: Option<String> = sqlx::query_scalar(
+        "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname = 'talvoro_search_candidates'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        owner.as_deref(),
+        Some("talvoro_search_owner"),
+        "the search function must belong to talvoro_search_owner (a role with BYPASSRLS)"
+    );
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-q").await;
+    let (job, stage) = seed_volume(&pool, org, unit).await;
+    let filters = SearchFilters {
+        q: Some("needle".to_owned()),
+        ..SearchFilters::default()
+    };
+
+    // Production plans, captured with EXPLAIN (ANALYZE, FORMAT JSON) after ANALYZE.
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    for (label, plan) in [
+        (
+            "column",
+            explain_column(&mut tx, unit, job, stage, None, &filters).await,
+        ),
+        ("board", explain_board(&mut tx, unit, job, &filters).await),
+    ] {
+        let nodes = plan_nodes(&plan[0]["Plan"]);
+        assert!(!has_seq_scan_on(&nodes, "applications"), "{label}: {plan}");
+        assert!(!has_seq_scan_on(&nodes, "candidates"), "{label}: {plan}");
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node["Function Name"] == "talvoro_search_candidates"),
+            "{label}: {plan}"
+        );
+        let hits = nodes
+            .iter()
+            .find(|node| node["Function Name"] == "talvoro_search_candidates")
+            .unwrap();
+        assert_eq!(hits["Actual Rows"], 1, "{label}: {plan}");
+    }
+    drop(tx);
+
+    // Inside the function the plan is not visible to EXPLAIN, so the statistics prove it: the
+    // trigram index was scanned, the unit's entries were not read, and no sequential scan ran.
+    let before = search_index_counters(&pool).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let Searched::Found(Some(cards)) =
+        column_page_filtered(&mut tx, unit, job, stage, None, 9, &filters)
+            .await
+            .unwrap()
+    else {
+        panic!("the column exists");
+    };
+    assert_eq!(cards.len(), 1);
+    tx.commit().await.unwrap();
+    let after = search_index_counters(&pool).await;
+    assert!(
+        after.0 > before.0,
+        "the search index was not scanned: {before:?} {after:?}"
+    );
+    assert!(
+        after.1 - before.1 <= 10,
+        "the search read the unit's entries: {before:?} {after:?}"
+    );
+    assert_eq!(
+        after.2, before.2,
+        "candidates were scanned: {before:?} {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_search_function_never_names_another_organization_unit_or_session() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "search-a").await;
+    let (other_org, other_unit) = testing::create_organization(&pool, "search-b").await;
+    let second_unit = testing::create_business_unit(&pool, org, "Second").await;
+    let user = testing::insert_user(
+        &pool,
+        org,
+        "a@example.com",
+        crate::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let other_user = testing::insert_user(
+        &pool,
+        other_org,
+        "b@example.com",
+        crate::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let now = AT.parse().unwrap();
+    let here = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        user,
+        "Zara Here",
+        "zara@here.example",
+        now,
+    )
+    .await;
+    let second = testing::insert_candidate(
+        &pool,
+        org,
+        second_unit,
+        user,
+        "Zeno Second",
+        "zeno@second.example",
+        now,
+    )
+    .await;
+    let elsewhere = testing::insert_candidate(
+        &pool,
+        other_org,
+        other_unit,
+        other_user,
+        "Zebulon Elsewhere",
+        "zebulon@elsewhere.example",
+        now,
+    )
+    .await;
+
+    let call = |org: Uuid, unit: Uuid, term: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let mut tx =
+                testing::tenant_tx(&pool, crate::ids::OrganizationId::from_uuid(org)).await;
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT h FROM public.talvoro_search_candidates($1, $2, $3) AS h",
+            )
+            .bind(org)
+            .bind(unit)
+            .bind(term)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            ids
+        }
+    };
+    let (a, ua, b, ub, u2) = (
+        org.as_uuid(),
+        unit.as_uuid(),
+        other_org.as_uuid(),
+        other_unit.as_uuid(),
+        second_unit.as_uuid(),
+    );
+    // Its own unit, found with and without accents or case.
+    assert_eq!(call(a, ua, "ZARA").await, [here.as_uuid()]);
+    assert_eq!(call(a, u2, "zeno@second").await, [second.as_uuid()]);
+    // Another unit of the same organization, and another organization's unit, name nothing.
+    assert!(call(a, ua, "zeno").await.is_empty());
+    assert!(call(a, u2, "zara").await.is_empty());
+    assert!(call(a, ub, "zebulon").await.is_empty());
+    // Another organization's ID never works from this session, even with its own unit and name.
+    assert!(
+        call(b, ub, "zebulon").await.is_empty() == false,
+        "its own session finds it"
+    );
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let foreign: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT h FROM public.talvoro_search_candidates($1, $2, 'zebulon') AS h",
+    )
+    .bind(b)
+    .bind(ub)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    assert!(foreign.is_empty());
+    drop(tx);
+    // No tenant session, no NULL, and a term without a usable trigram return nothing.
+    let none: Vec<Uuid> =
+        sqlx::query_scalar("SELECT h FROM public.talvoro_search_candidates($1, $2, 'zara') AS h")
+            .bind(a)
+            .bind(ua)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(none.is_empty());
+    for term in ["za", "@@@", "-.-", ""] {
+        assert!(call(a, ua, term).await.is_empty(), "{term}");
+    }
+    let _ = elsewhere;
 }
