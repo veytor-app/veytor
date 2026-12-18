@@ -100,7 +100,9 @@ scenario(
     await expect(page.getByTestId("career-publish")).toBeDisabled();
     const heroEditor = page.getByTestId("career-edit-hero");
     await heroEditor.locator("summary").click();
-    await heroEditor.getByLabel(translate(appLocale, "jobs.careerSite.fields.headline")).fill("Build with our team");
+    await heroEditor
+      .getByLabel(translate(appLocale, "jobs.careerSite.fields.headline"), { exact: true })
+      .fill("Build with our team");
     await page.getByTestId("career-down-stats_strip").click();
 
     await page.getByTestId("career-save").click();
