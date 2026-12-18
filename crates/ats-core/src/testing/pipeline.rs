@@ -140,7 +140,7 @@ impl crate::pipeline::automations::StageEntryQueue for TestStageEntryQueue {
             self.0
                 .enqueue_using(connection, input)
                 .await
-                .map_err(|error| crate::db::DbError::Query(Box::new(error)))?;
+                .map_err(crate::pipeline::automations::queue_error)?;
             Ok(())
         })
     }
@@ -154,6 +154,7 @@ pub async fn stage_entry_queue(pool: &PgPool) -> TestStageEntryQueue {
                     underway::To::done()
                 },
             )
+            .retry_policy(crate::pipeline::automations::queue_retry_policy())
             .name(crate::pipeline::automations::STAGE_ENTRY_JOB)
             .pool(pool.clone())
             .build()

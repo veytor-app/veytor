@@ -22,7 +22,10 @@ pub struct StageEntrySettings {
 }
 
 #[derive(Clone)]
-pub struct StageEntryJob(Job<StageEntryInput, ()>);
+pub struct StageEntryJob {
+    job: Job<StageEntryInput, ()>,
+    execution_budget: Duration,
+}
 
 impl StageEntryQueue for StageEntryJob {
     fn enqueue<'a>(
@@ -31,10 +34,30 @@ impl StageEntryQueue for StageEntryJob {
         input: &'a StageEntryInput,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async move {
-            self.0
-                .enqueue_using(connection, input)
+            self.job
+                .enqueue_using(&mut *connection, input)
                 .await
-                .map_err(|error| DbError::Query(Box::new(error)))?;
+                .map_err(automations::queue_error)?;
+            // Underway 0.2's Job builder has no task timeout option. In the legacy
+            // layout, set the timeout on the exact row just inserted by this transaction.
+            let updated = sqlx::query(
+                "UPDATE underway.task SET timeout = $3::float8 * interval '1 second'
+                 WHERE task_queue_name = $4 AND state = 'pending'
+                   AND input -> 'step_input' ->> 'organization_id' = $1::uuid::text
+                   AND input -> 'step_input' ->> 'transition_id' = $2::uuid::text
+                   AND xmin = pg_current_xact_id()::xid",
+            )
+            .bind(input.organization_id)
+            .bind(input.transition_id)
+            .bind(self.execution_budget.as_secs_f64())
+            .bind(STAGE_ENTRY_JOB)
+            .execute(connection)
+            .await?;
+            if updated.rows_affected() != 1 {
+                return Err(DbError::Query(
+                    "stage entry queue task missing or duplicated".into(),
+                ));
+            }
             Ok(())
         })
     }
@@ -46,8 +69,10 @@ impl StageEntryJob {
         settings: StageEntrySettings,
     ) -> Result<Self, underway::job::Error> {
         let worker_pool = pool.clone();
-        Ok(Self(
-            Job::builder()
+        let execution_budget =
+            automations::transition_execution_budget(settings.send_deadline, settings.lock_timeout);
+        Ok(Self {
+            job: Job::builder()
                 .step(move |_, input: StageEntryInput| {
                     let pool = worker_pool.clone();
                     let settings = settings.clone();
@@ -70,20 +95,17 @@ impl StageEntryJob {
                         To::done()
                     }
                 })
-                .retry_policy(
-                    underway::task::RetryPolicy::builder()
-                        .max_attempts(5)
-                        .build(),
-                )
+                .retry_policy(automations::queue_retry_policy())
                 .name(STAGE_ENTRY_JOB)
                 .pool(pool)
                 .build()
                 .await?,
-        ))
+            execution_budget,
+        })
     }
 
     pub(crate) fn start(&self) -> underway::job::JobHandle {
-        self.0.start()
+        self.job.start()
     }
 }
 

@@ -53,6 +53,7 @@ pub(crate) struct Work {
     pub job_id: JobId,
     pub to_stage_id: Uuid,
     pub automation_id: Uuid,
+    pub has_recipient: bool,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
@@ -66,6 +67,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
             job_id: JobId::from_uuid(row.try_get("job_id")?),
             to_stage_id: row.try_get("to_stage_id")?,
             automation_id: row.try_get("automation_id")?,
+            has_recipient: row.try_get("has_recipient")?,
         })
     }
 }
@@ -73,7 +75,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
 pub(crate) async fn work(tx: &mut TenantTx, transition: Uuid) -> Result<Vec<Work>, DbError> {
     const QUERY: &str = "
 SELECT r.id, r.business_unit_id, r.application_id, a.candidate_id, t.job_id,
-       t.to_stage_id, r.automation_id
+       t.to_stage_id, r.automation_id, r.recipient_user_id IS NOT NULL AS has_recipient
 FROM stage_automation_runs r
 JOIN stage_transitions t ON (t.organization_id, t.business_unit_id, t.application_id, t.id) =
                             (r.organization_id, r.business_unit_id, r.application_id, r.transition_id)
@@ -306,7 +308,17 @@ WHERE /*tenant*/r.organization_id = $1
   AND NOT EXISTS (
       SELECT 1 FROM underway.task t
       WHERE t.task_queue_name = 'pipeline.stage_entry'
-        AND t.state IN ('pending', 'in_progress')
+        AND (t.state = 'pending' OR (
+            t.state = 'in_progress' AND (
+                t.last_heartbeat_at >= now() - t.heartbeat OR (
+                    t.last_heartbeat_at < now() - t.heartbeat
+                    AND (t.retry_policy).max_attempts > (
+                        SELECT count(*) FROM underway.task_attempt a
+                        WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id
+                    )
+                )
+            )
+        ))
         AND t.input -> 'step_input' ->> 'organization_id' = r.organization_id::text
         AND t.input -> 'step_input' ->> 'transition_id' = r.transition_id::text
   )
