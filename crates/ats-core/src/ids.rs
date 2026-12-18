@@ -71,6 +71,10 @@ typed_ids! {
     JobId;
     /// One opening (an approved head) of a job.
     JobOpeningId;
+    /// A messaging channel account of one organization (a WhatsApp or SMS provider account).
+    ChannelAccountId;
+    /// The screening questions of one job.
+    ScreeningQuestionSetId;
     /// One submission of a job for approval, and its decision.
     JobApprovalId;
     /// A pipeline stage of one job.

@@ -32,6 +32,8 @@ pub fn user_holds(
         // Consent and privacy spec §7.10.
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
+        // Async screening spec §7.1.
+        OrgPermission::MessagingManage => owner_or_admin,
     }
 }
 
@@ -66,6 +68,7 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::CandidatesManage => &[Recruiter],
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],
         UnitPermission::InterviewsFeedbackWrite => &[Recruiter, HiringManager, Interviewer],
+        UnitPermission::ScreeningRead => &[Recruiter, HiringManager],
     };
     granted.contains(&role)
 }
@@ -80,6 +83,7 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
             OrgPermission::ApiKeysManage
                 | OrgPermission::LlmCredentialsManage
                 | OrgPermission::PrivacyManage
+                | OrgPermission::MessagingManage
         )
 }
 

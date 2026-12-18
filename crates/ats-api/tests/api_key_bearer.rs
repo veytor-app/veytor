@@ -301,6 +301,7 @@ async fn a_valid_key_authenticates_and_me_describes_it() {
         "api_keys.manage",
         "llm_credentials.manage",
         "privacy.manage",
+        "messaging.manage",
         "owners.manage",
     ] {
         assert!(
