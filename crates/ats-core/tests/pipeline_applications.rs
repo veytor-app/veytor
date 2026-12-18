@@ -774,6 +774,104 @@ async fn revoking_recipient_access_leaves_other_runs_deliverable() {
 }
 
 #[tokio::test]
+async fn notification_claim_and_admin_demotion_are_ordered() {
+    use std::sync::Arc;
+
+    for demotion_first in [true, false] {
+        let world = Arc::new(World::new().await);
+        let admin = testing::insert_user(
+            &world.pool,
+            world.org,
+            "admin@example.test",
+            OrgRole::Admin,
+            None,
+        )
+        .await;
+        world
+            .configure(
+                world.fixture.interview_stage_id,
+                vec![notification(vec![admin])],
+            )
+            .await;
+        let input = world.move_application().await;
+        let sender = Arc::new(ats_core::email::RecordingEmailSender::new());
+        let mut barrier = world.pool.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *barrier)
+            .await
+            .unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(world.org.to_string())
+            .execute(&mut *barrier)
+            .await
+            .unwrap();
+        if demotion_first {
+            sqlx::query("SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+                .bind(world.org.as_uuid())
+                .execute(&mut *barrier)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE users SET org_role = 'member' WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(world.org.as_uuid())
+            .bind(admin.as_uuid())
+            .execute(&mut *barrier)
+            .await
+            .unwrap();
+        } else {
+            // The worker has read the user before reaching the membership query.
+            sqlx::query("LOCK TABLE business_unit_memberships IN ACCESS EXCLUSIVE MODE")
+                .execute(&mut *barrier)
+                .await
+                .unwrap();
+        }
+        let mut delivery = tokio::spawn({
+            let world = world.clone();
+            let sender = sender.clone();
+            async move { world.deliver(sender.as_ref(), input).await }
+        });
+        testing::until_waiters_on_or_done(&world.pool, pid, 1, &mut delivery).await;
+        if demotion_first {
+            barrier.commit().await.unwrap();
+            delivery.await.unwrap().unwrap();
+            assert!(sender.sent().is_empty());
+            assert_eq!(
+                world.runs(world.fixture.application_id).await[0]
+                    .outcome_code
+                    .as_deref(),
+                Some("no_recipient")
+            );
+        } else {
+            let mut demotion = tokio::spawn({
+                let world = world.clone();
+                async move {
+                    let mut tx = world.pool.begin().await.unwrap();
+                    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+                        .bind(world.org.to_string())
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    sqlx::query("SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+                        .bind(world.org.as_uuid())
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    sqlx::query("UPDATE users SET org_role = 'member' WHERE organization_id = $1 AND id = $2")
+                        .bind(world.org.as_uuid()).bind(admin.as_uuid()).execute(&mut *tx).await.unwrap();
+                    tx.commit().await.unwrap();
+                }
+            });
+            testing::until_waiters_on_or_done(&world.pool, pid, 2, &mut demotion).await;
+            barrier.commit().await.unwrap();
+            delivery.await.unwrap().unwrap();
+            demotion.await.unwrap();
+            assert_eq!(sender.sent().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn transient_failure_is_retried_with_the_same_run_key() {
     let world = World::new().await;
     world
@@ -970,6 +1068,52 @@ async fn recovery_requeues_lost_pending_and_expired_claims_after_fifteen_minutes
         let sender = ats_core::email::RecordingEmailSender::new();
         world.deliver(&sender, input).await.unwrap();
         assert_eq!(sender.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn recovery_distinguishes_live_reclaimable_and_exhausted_queue_attempts() {
+    for (stale, exhausted, expected) in [(false, true, 1), (true, false, 1), (true, true, 2)] {
+        let world = World::new().await;
+        world
+            .configure(world.fixture.interview_stage_id, vec![candidate_email()])
+            .await;
+        world.move_application().await;
+        sqlx::query(
+            "UPDATE underway.task SET state = 'in_progress', last_heartbeat_at =
+            CASE WHEN $1 THEN clock_timestamp() - heartbeat - interval '1 second'
+                 ELSE clock_timestamp() END WHERE task_queue_name = 'pipeline.stage_entry'",
+        )
+        .bind(stale)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+        if exhausted {
+            sqlx::query(
+                "INSERT INTO underway.task_attempt (task_id, task_queue_name, attempt_number)
+                SELECT t.id, t.task_queue_name, attempt FROM underway.task t
+                CROSS JOIN LATERAL generate_series(1, (t.retry_policy).max_attempts) attempt
+                WHERE t.task_queue_name = 'pipeline.stage_entry'",
+            )
+            .execute(&world.pool)
+            .await
+            .unwrap();
+        }
+        let clock = ats_core::ai::ManualClock::new(later());
+        clock.advance(std::time::Duration::from_secs(15 * 60));
+        ats_core::pipeline::automations::recover(
+            &world.pool,
+            &clock,
+            &world.queue,
+            std::time::Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            world.queue_count().await,
+            expected,
+            "stale={stale}, exhausted={exhausted}"
+        );
     }
 }
 
