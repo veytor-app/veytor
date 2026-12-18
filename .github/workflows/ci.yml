@@ -140,13 +140,18 @@ jobs:
           PGUSER: veytor
           PGPASSWORD: veytor
         run: &create-test-role |
-          # Databases the tests create copy template1, so they inherit `vector`, which the
-          # non-superuser role cannot create. talvoro_test already exists, so it gets it too.
-          psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          # The non-superuser test provisioning role cannot install these extensions.
+          # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
-            -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+          for database in template1 talvoro_test; do
+            psql -v ON_ERROR_STOP=1 -d "$database" \
+              -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+              -c 'CREATE EXTENSION IF NOT EXISTS postgres_fdw' \
+              -c 'REVOKE ALL ON FOREIGN DATA WRAPPER postgres_fdw FROM PUBLIC' \
+              -c 'GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO talvoro_app'
+          done
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
