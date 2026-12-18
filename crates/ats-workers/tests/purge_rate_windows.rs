@@ -65,9 +65,13 @@ async fn the_purge_job_deletes_windows_before_the_current_minute() {
     }
     assert!(store.take_rate_slot(org, current, 5).await.unwrap());
 
-    let workers = Workers::start_with_clock(pool.clone(), Arc::new(ManualClock::new(now)))
-        .await
-        .expect("start workers");
+    let workers = Workers::start_with_clock(
+        pool.clone(),
+        ats_core::testing::digest_keys(),
+        Arc::new(ManualClock::new(now)),
+    )
+    .await
+    .expect("start workers");
     let scheduled: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM underway.task_schedule WHERE task_queue_name = $1",
     )
@@ -220,10 +224,13 @@ async fn the_purge_job_also_deletes_expired_sessions_and_throttle_windows() {
     seed_auth_rows(&pool).await;
     seed_expired_rate_window(&pool).await;
 
-    let workers =
-        Workers::start_with_clock(pool.clone(), Arc::new(ManualClock::new(at("22:29:00"))))
-            .await
-            .expect("start workers");
+    let workers = Workers::start_with_clock(
+        pool.clone(),
+        ats_core::testing::digest_keys(),
+        Arc::new(ManualClock::new(at("22:29:00"))),
+    )
+    .await
+    .expect("start workers");
     workers
         .purge_rate_windows()
         .enqueue(&PurgeRateWindows {})

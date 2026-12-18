@@ -102,6 +102,14 @@ WHERE /*tenant*/organization_id = $1 AND id = $2
 FOR NO KEY UPDATE"
 );
 
+const GET_MANY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2)"
+);
+
 const INSERT: &str = "\
 INSERT INTO business_units (
     id, organization_id, name, country_code, tax_id, currency_code, distance_unit,
@@ -206,6 +214,26 @@ pub async fn list(
 /// another organization).
 pub async fn get(tx: &mut TenantTx, id: BusinessUnitId) -> Result<Option<BusinessUnit>, DbError> {
     fetch_unit(tx, GET, id).await
+}
+
+/// The units of the transaction's organization among `ids`, archived or not, in one statement
+/// whatever the number of IDs. An ID that is unknown, or belongs to another organization, is
+/// missing from the result.
+pub async fn get_many(
+    tx: &mut TenantTx,
+    ids: &[BusinessUnitId],
+) -> Result<Vec<BusinessUnit>, DbError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let organization_id = tx.organization_id();
+    let ids: Vec<uuid::Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
+    let rows = sqlx::query(&tenant_sql(GET_MANY))
+        .bind(organization_id.as_uuid())
+        .bind(&ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
 }
 
 /// [`get`] with a `FOR NO KEY UPDATE` lock held until the transaction ends. This waits for

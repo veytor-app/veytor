@@ -320,6 +320,102 @@
     }
   },
   "jobs": {
+    "workflow": {
+      "reviewDescription": "Revise o número de posições, a remuneração e as constatações de conformidade.",
+      "openingNumber": "Posição {{number}}",
+      "startDate": "Data prevista de início",
+      "rules": {
+        "us": {
+          "pay": {
+            "range_required": "Adicione uma faixa salarial."
+          },
+          "location": {
+            "subdivision_required": "Escolha um estado para o local de trabalho."
+          }
+        },
+        "eu": {
+          "pay": {
+            "range_required": "Adicione uma faixa salarial."
+          }
+        },
+        "br": {
+          "pay": {
+            "range_recommended": "Considere incluir uma faixa salarial."
+          }
+        }
+      },
+      "title": "Fluxo de publicação",
+      "compliance": "Constatações de conformidade",
+      "noFindings": "Nenhuma constatação na vaga salva.",
+      "findingGroups": {
+        "block": "Impedem o envio",
+        "warn": "Avisos para revisar"
+      },
+      "categories": {
+        "age": "Idade",
+        "sex_or_gender": "Sexo ou gênero",
+        "pregnancy_or_family": "Gravidez ou família",
+        "marital_status": "Estado civil",
+        "race_or_color": "Raça ou cor",
+        "national_origin_or_citizenship": "Origem nacional ou cidadania",
+        "religion": "Religião",
+        "disability": "Deficiência",
+        "sexual_orientation": "Orientação sexual",
+        "appearance": "Aparência",
+        "pay": "Transparência salarial",
+        "location": "Local de trabalho"
+      },
+      "viewField": "Ir para o campo",
+      "history": "Histórico de aprovações",
+      "loadingHistory": "Carregando histórico de aprovações",
+      "historyFailed": "Não foi possível carregar o histórico de aprovações.",
+      "emptyHistory": "Esta vaga ainda não foi enviada para aprovação.",
+      "decisions": {
+        "pending": "Pendente",
+        "approved": "Aprovado",
+        "rejected": "Rejeitado",
+        "withdrawn": "Retirado"
+      },
+      "selfApproved": "Autoaprovação pelo proprietário",
+      "submittedHeadcount": "Número de posições enviado",
+      "submittedPay": "Remuneração enviada",
+      "saveFirst": "Salve as alterações antes de enviar ou encerrar esta vaga.",
+      "publicLink": "Ver vaga pública",
+      "notReady": "Complete estes itens antes de publicar a vaga.",
+      "checkCompliance": "Revise a conformidade deste campo.",
+      "selfApprovalForbidden": "Somente um proprietário da organização pode aprovar o próprio envio.",
+      "conflict": "Esta vaga mudou. Confira os dados atualizados antes de tentar novamente.",
+      "failed": "Não foi possível atualizar a vaga. Tente novamente.",
+      "rejectTitle": "Rejeitar este envio?",
+      "rejectHint": "Explique o que precisa mudar. Seu comentário aparece no histórico de aprovações.",
+      "comment": "Comentário da rejeição",
+      "cancel": "Cancelar",
+      "openingStatuses": {
+        "open": "Aberta",
+        "filled": "Preenchida",
+        "cancelled": "Cancelada"
+      },
+      "actions": {
+        "submit": "Enviar para aprovação",
+        "withdraw": "Retirar envio",
+        "approve": "Aprovar",
+        "reject": "Rejeitar",
+        "unpublish": "Retirar publicação",
+        "close": "Encerrar vaga",
+        "fill": "Preencher posição",
+        "cancel": "Cancelar posição",
+        "reopen": "Reabrir posição"
+      }
+    },
+    "careers": {
+      "openRoles": "Vagas abertas",
+      "back": "Todas as vagas abertas",
+      "requirements": "Requisitos",
+      "loading": "Carregando página de carreiras",
+      "loadFailed": "Não foi possível carregar a página de carreiras.",
+      "notFoundTitle": "Página não encontrada",
+      "notFoundDescription": "Esta página de carreiras está indisponível."
+    },
     "empty": {
       "title": "Nenhuma vaga ainda",
       "description": "As vagas que você abrir para contratação vão aparecer aqui."
@@ -536,6 +632,72 @@
         "salaryPeriodRequired": "Escolha o período a que o salário se refere.",
         "salaryWithoutAmounts": "Informe os valores ou volte o período para nenhum."
       }
+    },
+    "architect": {
+      "open": "Redigir com IA",
+      "close": "Fechar",
+      "title": "Redigir com IA",
+      "description": "Descreva a vaga com suas palavras. A IA propõe uma descrição, critérios, perguntas eliminatórias e uma ficha de avaliação. Nada muda na vaga até você aplicar partes da proposta e salvar.",
+      "brief": {
+        "label": "Resumo",
+        "hint": "Para que serve a vaga, até {{max}} caracteres.",
+        "placeholder": "Por exemplo: uma pessoa engenheira sênior para cuidar da confiabilidade da equipe de plataforma.",
+        "count": "{{current}} de {{max}}"
+      },
+      "generate": "Gerar proposta",
+      "regenerate": "Gerar novamente",
+      "generating": "Gerando…",
+      "cancel": "Cancelar",
+      "applyAll": "Aplicar tudo",
+      "applySelected_one": "Aplicar {{count}} parte",
+      "applySelected_other": "Aplicar {{count}} partes",
+      "applied": "Partes de um rascunho de IA estão no editor. Revise-as e salve a vaga para mantê-las.",
+      "current": "Atual",
+      "proposed": "Proposto",
+      "empty": "Nada ainda.",
+      "generation": "Provedor {{provider}}, modelo {{model}}",
+      "parts": {
+        "title": "Título",
+        "description": "Descrição",
+        "criteria": "Critérios",
+        "knockout": "Perguntas eliminatórias",
+        "scorecard": "Ficha de avaliação"
+      },
+      "proposal": {
+        "title": "Proposta",
+        "notice": "Este texto foi redigido por IA. Revise-o antes de usar: você é responsável pelo que publica."
+      },
+      "findings": {
+        "none": "A proteção legal não encontrou nada nesta proposta.",
+        "warnings_one": "A proteção legal encontrou {{count}} ponto para revisar.",
+        "warnings_other": "A proteção legal encontrou {{count}} pontos para revisar.",
+        "blocking_one": "A proteção legal encontrou {{count}} ponto, e um bloqueante impede o envio desta vaga até ser corrigido.",
+        "blocking_other": "A proteção legal encontrou {{count}} pontos, e um bloqueante impede o envio desta vaga até ser corrigido.",
+        "severity": {
+          "block": "Bloqueante",
+          "warn": "Aviso"
+        },
+        "general": "Achados fora das partes"
+      },
+      "errors": {
+        "notConfigured": "A IA não está configurada para a sua organização.",
+        "notConfiguredLink": "Abrir as configurações do provedor de IA",
+        "notConfiguredAsk": "Peça a um administrador que configure um provedor de IA.",
+        "rateLimited": "Muitas solicitações de IA. Tente novamente em instantes.",
+        "rateLimitedAfter_one": "Muitas solicitações de IA. Tente novamente em {{count}} segundo.",
+        "rateLimitedAfter_other": "Muitas solicitações de IA. Tente novamente em {{count}} segundos.",
+        "upstream": "O provedor de IA não deu uma resposta utilizável.",
+        "failed": "Não foi possível gerar a proposta.",
+        "retry": "Tentar novamente",
+        "budgetExhausted": "O orçamento de uso de IA deste período acabou. Tente novamente mais tarde.",
+        "budgetExhaustedUntil": "O orçamento de uso de IA deste período acabou. Ele é renovado em {{moment}}."
+      },
+      "mustHave": "Obrigatório",
+      "link": "Avalia: {{name}}",
+      "noLink": "Não avalia nenhum critério",
+      "clearedLinks": "Esta aplicação remove o vínculo com o critério de: {{names}}.",
+      "unsavedContext": "Alguns dados da vaga têm alterações não salvas. A proposta usa os dados da vaga salva. Salve as alterações antes de gerar.",
+      "stale": "Alguns dados da vaga diferem dos usados para gerar e verificar esta proposta. Salve a vaga, se necessário, e gere novamente antes de aplicar."
     }
   },
   "candidates": {
@@ -553,32 +715,41 @@
     "anonymized": "Apagado",
     "columns": {
       "name": "Nome",
-      "email": "E-mail",
       "consent": "Consentimento",
       "retentionUntil": "Mantido até",
-      "added": "Adicionado em"
+      "added": "Adicionado em",
+      "identity": "Chaves de identificação"
     },
     "create": {
       "title": "Adicionar candidato",
-      "description": "O candidato recebe um e-mail com o aviso de privacidade e um link para o portal de privacidade, onde só ele pode dar ou retirar o consentimento.",
+      "description": "Informe um nome e pelo menos uma chave de identificação. Consulte o registro da pessoa candidata para ver a situação do aviso de privacidade.",
       "fields": {
         "fullName": "Nome completo",
         "email": "E-mail",
-        "phone": "Telefone (opcional)",
-        "phoneHint": "Formato internacional, como +5511912345678.",
+        "phone": "Telefone",
         "locale": "Idioma dos e-mails e avisos",
-        "localeHint": "O candidato lê o aviso de privacidade neste idioma."
+        "localeHint": "O candidato lê o aviso de privacidade neste idioma.",
+        "phoneCountry": "Código do país do telefone",
+        "phoneCountryHint": "Para números locais, informe o código de país de duas letras. País padrão: {{country}}.",
+        "cpf": "CPF",
+        "ssn": "Número de seguridade social (SSN)"
       },
       "submit": "Adicionar candidato",
-      "creating": "Adicionando…",
       "cancel": "Cancelar",
       "failed": "Não foi possível adicionar o candidato. Tente novamente.",
-      "emailTaken": "Um candidato desta unidade de negócio já tem este e-mail.",
       "validation": {
         "fullNameRequired": "Informe o nome do candidato.",
         "fullNameTooLong": "Use no máximo 200 caracteres.",
-        "emailInvalid": "Informe um endereço de e-mail válido.",
-        "phoneInvalid": "Informe o número no formato internacional, como +5511912345678."
+        "emailInvalid": "Informe um endereço de e-mail válido."
+      },
+      "identityKeys": "Chaves de identificação",
+      "saving": "Adicionando…",
+      "viewHolder": "Abrir registro da pessoa candidata",
+      "conflicts": {
+        "email": "Este e-mail pertence a outra pessoa candidata.",
+        "phone": "Este telefone pertence a outra pessoa candidata.",
+        "linkedin_url": "Este perfil do LinkedIn pertence a outra pessoa candidata.",
+        "tax_id": "Este número de identificação fiscal pertence a outra pessoa candidata."
       }
     },
     "detail": {
@@ -597,7 +768,9 @@
         "added": "Adicionado em",
         "lastActivity": "Última atividade",
         "retentionUntil": "Mantido até",
-        "id": "ID do candidato"
+        "id": "ID do candidato",
+        "linkedin_url": "Perfil do LinkedIn",
+        "tax_id": "Identificação fiscal da pessoa"
       },
       "consentTitle": "Consentimento",
       "consentDescription": "Só o candidato dá ou retira o consentimento, no portal de privacidade.",
@@ -623,7 +796,8 @@
         "evaluation": "Avaliação"
       },
       "aiPayloadKept": "Mantida",
-      "aiPayloadErased": "Apagada"
+      "aiPayloadErased": "Apagada",
+      "noConsentChannel": "Sem consentimento: esta pessoa candidata não tem e-mail nem telefone para acessar o portal."
     },
     "requests": {
       "kinds": {
@@ -674,6 +848,46 @@
         "responseRequired": "Escreva uma resposta ao candidato.",
         "responseTooLong": "Use no máximo 4.000 caracteres."
       }
+    },
+    "writeOutcomeUnknown": "O resultado é incerto. Feche este formulário para verificar o registro atual antes de tentar novamente.",
+    "onFile": "Em registro",
+    "edit": {
+      "title": "Editar pessoa candidata",
+      "description": "Atualize os dados da pessoa candidata. Mantenha pelo menos uma chave de identificação.",
+      "taxIdHint": "Há um número em registro. Informe um novo valor para substituí-lo.",
+      "removeTaxId": "Remover o número de identificação fiscal em registro",
+      "submit": "Salvar alterações",
+      "saving": "Salvando…",
+      "failed": "Não foi possível salvar as alterações. Tente novamente."
+    },
+    "notice": {
+      "title": "Aviso de privacidade",
+      "statuses": {
+        "pending": "Aviso de privacidade pendente",
+        "sent": "Aviso de privacidade enviado",
+        "ambiguous": "O aviso de privacidade pode não ter sido entregue. Entregue-o por outro meio.",
+        "undelivered": "Aviso de privacidade não entregue",
+        "recorded": "Entrega do aviso de privacidade registrada"
+      },
+      "reasons": {
+        "no_address": "Não há e-mail nem telefone em registro.",
+        "channel_unavailable": "A entrega por telefone está indisponível."
+      },
+      "methods": {
+        "in_person": "Pessoalmente",
+        "phone_call": "Ligação telefônica",
+        "letter": "Carta",
+        "other": "Outro meio"
+      },
+      "due": "Prazo",
+      "overdue": "Aviso de privacidade em atraso",
+      "record": "Registrar entrega do aviso",
+      "recordDescription": "Registre como e quando você entregou o aviso de privacidade.",
+      "method": "Meio de entrega",
+      "selectMethod": "Selecione um meio",
+      "date": "Data da entrega",
+      "save": "Salvar registro",
+      "failed": "Não foi possível registrar a entrega. Confira a situação atual do aviso antes de tentar novamente."
     }
   },
   "pipeline": {
@@ -1246,6 +1460,18 @@
       "backHome": "Ir para a Visão geral"
     },
     "fields": {
+      "job": {
+        "title_required": "Informe o título da vaga.",
+        "description_required": "Informe a descrição da vaga.",
+        "contract_type_required": "Escolha um tipo de contrato.",
+        "criteria_required": "Adicione pelo menos um critério.",
+        "opening_required": "Adicione pelo menos uma posição aberta."
+      },
+      "comment": {
+        "required": "Informe o motivo da rejeição.",
+        "too_long": "Use no máximo 1.000 caracteres.",
+        "control_characters": "Remova os caracteres de controle do comentário."
+      },
       "invalid": "Verifique este campo.",
       "email": {
         "invalid": "Informe um endereço de e-mail válido."
@@ -1362,7 +1588,8 @@
         "control_characters": "Remova os caracteres especiais do nome."
       },
       "phone": {
-        "invalid_format": "Informe o número no formato internacional, como +5511912345678."
+        "invalid_format": "Informe o número no formato internacional, como +5511912345678.",
+        "country_required": "Informe o código do país para este número de telefone local."
       },
       "locale": {
         "unsupported": "Escolha um dos idiomas listados."
@@ -1385,6 +1612,27 @@
       "expires_at": {
         "invalid": "Informe uma data e hora válidas.",
         "in_past": "A validade deve estar no futuro."
+      },
+      "candidate": {
+        "identity_required": "Informe pelo menos uma chave de identificação: e-mail, telefone, identificação fiscal ou perfil do LinkedIn."
+      },
+      "phone_country_code": {
+        "unknown": "Informe um código de país válido de duas letras."
+      },
+      "linkedin_url": {
+        "invalid": "Informe a URL de um perfil do LinkedIn."
+      },
+      "tax_id": {
+        "unsupported_kind": "Este tipo de identificação fiscal não está disponível para o país da pessoa candidata.",
+        "invalid_format": "Informe o número de identificação fiscal no formato habitual.",
+        "invalid_checksum": "Confira os dígitos do número de identificação fiscal.",
+        "invalid_value": "Informe um número de identificação fiscal válido."
+      },
+      "received_via": {
+        "invalid": "Selecione como o aviso foi entregue."
+      },
+      "given_on": {
+        "out_of_range": "Selecione uma data entre a criação do registro e hoje."
       }
     }
   },

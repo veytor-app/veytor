@@ -35,13 +35,21 @@ const browser = {
  * The environment of an E2E API server: one edition's listen port and the origin of the app it
  * serves, with the run's test database (`DATABASE_URL`, inherited) and Mailpit.
  */
-function apiEnvironment(listenPort: number, publicOrigin: string, smtpPort: string): Record<string, string> {
+function apiEnvironment(
+  listenPort: number,
+  publicOrigin: string,
+  peerOrigin: string,
+  smtpPort: string,
+  { fakeLlm = false } = {},
+): Record<string, string> {
   return {
     VEYTOR_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
     // One origin (ADR 0003 §3): the browser talks to the API through the static server, so
     // the API's `PUBLIC_ORIGIN` is the app's origin, its `Origin` check runs for real, and the
     // emailed links open the app under test.
     PUBLIC_ORIGIN: publicOrigin,
+    // Either worker can claim a privacy notice on the shared queue.
+    PRIVACY_NOTICE_TRUSTED_ORIGINS: peerOrigin,
     // Plain SMTP to the local Mailpit (loopback only, so no TLS).
     EMAIL_BACKEND: "smtp",
     EMAIL_FROM: "Veytor E2E <no-reply@veytor.test>",
@@ -54,9 +62,17 @@ function apiEnvironment(listenPort: number, publicOrigin: string, smtpPort: stri
     // per-address limits (20 requests per hour, spec §7.4) hold for each scenario and never
     // carry over between scenarios or runs.
     TRUSTED_PROXY_CIDRS: "127.0.0.1/32,::1/128",
+    // Both editions share the E2E database, including its identity digest key check.
+    // Keep the fallback stable across reruns of that test database.
+    IDENTITY_DIGEST_KEY: process.env.IDENTITY_DIGEST_KEY ?? Buffer.alloc(32, 0x7c).toString("base64"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
     // a BYOK key (spec §7.9). It encrypts only the E2E test database's made-up keys.
     SECRETS_ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 0x5a).toString("base64")}`,
+    // The Community API answers AI calls from the deterministic fake provider and its committed
+    // fixtures (ADR 0005 A5), with no real key: an organization without a stored configuration
+    // falls back to it. The Enterprise API has no LLM configuration, so there an organization
+    // without one is "not configured".
+    ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
   };
 }
 
@@ -72,6 +88,7 @@ function apiEnvironment(listenPort: number, publicOrigin: string, smtpPort: stri
 function localConfig(): PlaywrightTestConfig<AppOptions> {
   const { webPort: port, apiPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
+  const communityOrigin = new URL(baseURL).origin;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
   const enterpriseOrigin = enterpriseAppOrigin();
   const enterpriseApiOrigin = `http://127.0.0.1:${enterpriseApiPort}`;
@@ -95,7 +112,7 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         // The Community Edition API, built from this checkout. The first run compiles it.
         command: "cargo run --locked --quiet -p ats-api --no-default-features",
         cwd: "..",
-        env: apiEnvironment(apiPort, new URL(baseURL).origin, smtpPort),
+        env: apiEnvironment(apiPort, communityOrigin, enterpriseOrigin, smtpPort, { fakeLlm: true }),
         url: `${apiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,
@@ -117,7 +134,7 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         // compiles it.
         command: "cargo run --locked --quiet -p ats-ee --features enterprise --bin veytor-ee",
         cwd: "..",
-        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, smtpPort),
+        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, communityOrigin, smtpPort),
         url: `${enterpriseApiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,

@@ -45,8 +45,9 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 27] = [
+const KEY_ROUTES: [(&str, &str); 44] = [
     ("POST", "/v1/ai-audit-logs/verify"),
+    ("POST", "/v1/compliance-exports"),
     ("POST", "/v1/api-keys"),
     ("DELETE", "/v1/api-keys/{api_key_id}"),
     ("POST", "/v1/business-units"),
@@ -65,7 +66,35 @@ const KEY_ROUTES: [(&str, &str); 27] = [
         "POST",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
     ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+    ),
     ("POST", "/v1/business-units/{business_unit_id}/jobs"),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages",
+    ),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage",
+    ),
     (
         "PATCH",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}",
@@ -77,6 +106,42 @@ const KEY_ROUTES: [(&str, &str); 27] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/close",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
     ),
     (
         "POST",
@@ -166,11 +231,11 @@ fn matched_path(request: &Request) -> Option<&str> {
         .map(|path| path.as_str())
 }
 
-/// Whether the matched route serves the request's method, according to the OpenAPI document.
+/// Whether the matched route serves the request's method, according to the router's OpenAPI metadata.
 fn serves(request: &Request) -> bool {
     static SERVED: OnceLock<HashSet<(String, String)>> = OnceLock::new();
     let served = SERVED.get_or_init(|| {
-        crate::openapi::document()
+        crate::openapi::served_document()
             .paths
             .paths
             .iter()
@@ -305,12 +370,11 @@ mod tests {
         assert!(!cross_site_read(&headers(&[]), None));
     }
 
-    /// Every unsafe operation of the document is classified exactly once: a route added
-    /// to the document without a classification here fails this test instead of silently
-    /// accepting (or refusing) API keys.
+    /// Every unsafe route is classified exactly once. Registering a route without a
+    /// classification fails this test instead of silently accepting or refusing API keys.
     #[test]
     fn every_unsafe_operation_accepts_a_key_or_does_not() {
-        let document = crate::openapi::document();
+        let document = crate::openapi::served_document();
         let mut classified: Vec<(&str, String)> = Vec::new();
         for (path, item) in &document.paths.paths {
             for (method, operation) in [

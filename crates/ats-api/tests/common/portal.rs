@@ -147,7 +147,7 @@ pub async fn correct_email_during(
         .unwrap()
         .unwrap();
     let mut fields = before.fields().unwrap();
-    fields.email = email.to_owned();
+    fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
         org.unit,
@@ -186,7 +186,7 @@ pub async fn change_email_while_waiting(
         () = testing::until_someone_waits_on(&app.pool, pid) => {}
     }
     let mut fields = before.fields().unwrap();
-    fields.email = email.to_owned();
+    fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
         org.unit,

@@ -7,7 +7,7 @@
 
 import type { FullConfig } from "@playwright/test";
 
-import { accountFor, enterpriseAccountFor, otherAccountFor } from "./accounts";
+import { accountFor, enterpriseAccountFor, llmCredentialsAccountFor, otherAccountFor } from "./accounts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -27,13 +27,13 @@ function apiCommand(args: readonly string[], input = ""): void {
 
 export default function globalSetup(config: FullConfig): void {
   apiCommand(["migrate"]);
-  // Three organizations per project: the scenarios' own, another one for the isolation scenarios
-  // between organizations, and one for the Enterprise Edition scenarios (`editions.ts`). One test
-  // database serves both editions, so the Community command line creates all three.
+  // The provider settings scenarios change the organization's provider. Give them their own
+  // organization so the Job Architect can use the fake provider while those scenarios run.
   const accounts = config.projects.flatMap((project) => [
     accountFor(project.name),
     otherAccountFor(project.name),
     enterpriseAccountFor(project.name),
+    llmCredentialsAccountFor(project.name),
   ]);
   for (const account of accounts) {
     apiCommand(

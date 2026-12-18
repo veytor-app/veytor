@@ -7,13 +7,12 @@ use ats_api::app::{AuthConfig, LayerConfig};
 use ats_api::openapi;
 use axum::body::Body;
 use axum::http::{Method, Request};
-use serde_json::Value;
 
 /// Spec §7.1: the operations that need no credential. `DELETE /v1/auth/sessions/current` is
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 18] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -30,6 +29,11 @@ const PUBLIC: [(&str, &str); 16] = [
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
@@ -37,7 +41,7 @@ const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 #[tokio::test]
 async fn every_operation_outside_the_allowlist_requires_credentials() {
     let app = common::AuthApp::new().await;
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut checked = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -79,7 +83,7 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
 /// The allowlist names only documented operations, so it cannot hide a route.
 #[test]
 fn the_allowlist_matches_the_document() {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     for (method, path) in PUBLIC {
         assert!(doc["paths"][path][method].is_object(), "{method} {path}");
     }

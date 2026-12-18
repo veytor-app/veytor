@@ -62,10 +62,10 @@ export class OwnerApi {
   }
 
   /** Creates a business unit and returns its ID. */
-  async createUnit(name: string, { externalClient = false } = {}): Promise<string> {
+  async createUnit(name: string, { externalClient = false, countryCode = "BR" } = {}): Promise<string> {
     const unit = await ok<{ id: string }>(
       await this.context.post("/v1/business-units", {
-        data: { name, country_code: "BR", is_external_client: externalClient },
+        data: { name, country_code: countryCode, is_external_client: externalClient },
       }),
       "create a business unit",
       201,
@@ -100,6 +100,8 @@ export class OwnerApi {
       email: string;
       locale: "en-US" | "pt-BR";
       phone?: string;
+      linkedinUrl?: string;
+      taxId?: { kind: string; value: string };
       /** The candidate's residence, such as `US` for the one-year legal hold. */
       countryCode?: string;
     },
@@ -111,6 +113,8 @@ export class OwnerApi {
           email: candidate.email,
           locale: candidate.locale,
           ...(candidate.phone ? { phone: candidate.phone } : {}),
+          ...(candidate.linkedinUrl ? { linkedin_url: candidate.linkedinUrl } : {}),
+          ...(candidate.taxId ? { tax_id: candidate.taxId } : {}),
           ...(candidate.countryCode ? { country_code: candidate.countryCode } : {}),
         },
       }),

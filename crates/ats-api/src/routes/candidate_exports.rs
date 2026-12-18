@@ -40,6 +40,23 @@ pub struct CandidateExport {
     pub ai_evaluations: Vec<ExportEvaluation>,
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
+    pub applications: Vec<ExportApplication>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportApplication {
+    pub job_title: String,
+    pub stage_history: Vec<ExportStageTransition>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportStageTransition {
+    /// Null on the initial transition, which has no source stage.
+    #[schema(required = true)]
+    pub from_stage: Option<String>,
+    pub to_stage: String,
+    #[schema(format = "date-time")]
+    pub moved_at: String,
 }
 
 #[derive(ToSchema)]
@@ -49,8 +66,13 @@ pub struct ExportCandidate {
     #[schema(format = "uuid")]
     pub business_unit_id: String,
     pub full_name: String,
-    pub email: String,
+    /// `null` for a candidate who holds no email.
+    pub email: Option<String>,
     pub phone: Option<String>,
+    /// The canonical profile URL, or `null`.
+    pub linkedin_url: Option<String>,
+    /// Which kind of person tax ID is on file, never its value; `null` when none is.
+    pub tax_id: Option<ExportTaxId>,
     pub country_code: Option<String>,
     pub locale: String,
     #[schema(format = "date-time")]
@@ -59,6 +81,14 @@ pub struct ExportCandidate {
     pub last_activity_at: String,
     #[schema(format = "date-time")]
     pub retention_until: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportTaxId {
+    /// The kind of the country pack, such as `cpf`.
+    pub kind: String,
+    /// Always `true`: the value is never stored.
+    pub on_file: bool,
 }
 
 #[derive(ToSchema)]

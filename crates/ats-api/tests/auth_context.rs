@@ -43,7 +43,7 @@ fn expect(held: bool) -> Result<(), AuthError> {
 async fn require_and_require_in_follow_every_row_of_the_matrix() {
     let app = common::AuthApp::new().await;
     common::assert_rls_applies(&app.pool).await;
-    let state = AppState::new(app.pool.clone())
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(Arc::new(ManualClock::new(common::start_time())));
     let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
     let other = testing::create_business_unit(&app.pool, organization, "other").await;
@@ -138,7 +138,7 @@ async fn require_and_require_in_follow_every_row_of_the_matrix() {
 #[tokio::test]
 async fn memberships_are_read_on_every_request() {
     let app = common::AuthApp::new().await;
-    let state = AppState::new(app.pool.clone())
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(Arc::new(ManualClock::new(common::start_time())));
     let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
     let user = testing::insert_user(

@@ -140,8 +140,12 @@ test.describe("Staff candidate and privacy pages", () => {
         await page.getByTestId("candidate-create").click();
         const dialog = page.getByTestId("candidate-create-dialog");
         await expect(dialog.getByRole("heading")).toHaveText(app.t("candidates.create.title"));
-        // The form checks the email before it asks the API.
+        // A candidate needs one identity key. This journey uses email to sign in to the portal.
         await page.getByTestId("field-candidate-full-name").fill(fullName);
+        await page.getByTestId("candidate-create-submit").click();
+        await expect(page.getByTestId("candidate-create-error")).toHaveText(
+          app.t("errors.fields.candidate.identity_required"),
+        );
         await page.getByTestId("field-candidate-email").fill("not-an-email");
         await page.getByTestId("candidate-create-submit").click();
         await expect(page.getByTestId("field-candidate-email-error")).toHaveText(
@@ -170,7 +174,7 @@ test.describe("Staff candidate and privacy pages", () => {
         await expect(root).toHaveAttribute("data-candidate-id", candidateId);
         await expect(page.getByTestId("candidate-heading")).toHaveText(fullName);
         await expect(page.getByTestId("candidate-email")).toHaveText(email);
-        await expect(page.getByTestId("candidate-phone")).toHaveText(app.t("candidates.notGiven"));
+        await expect(page.getByTestId("candidate-phone")).toHaveCount(0);
         await expect(page.getByTestId("candidate-locale")).toHaveText(app.t(`jobs.languages.${app.locale}`));
         await expect(page.getByTestId("candidate-retention")).not.toBeEmpty();
         for (const purpose of ["ai_scoring", "interview_recording", "talent_pool"]) {
@@ -183,6 +187,56 @@ test.describe("Staff candidate and privacy pages", () => {
         await expect(page.getByTestId("candidate-ai-restricted")).toHaveText(app.t("candidates.detail.aiRestricted"));
         await app.expectGlobalCriteria("candidates.detail.pageTitle", { apiRequests: calls.list() });
         await screenshot(page, `candidate-new-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
+      });
+
+      await test.step("a visible duplicate email returns focus to the email field", async () => {
+        app.monitor.expectErrorResponse({ url: createUrl, status: 409 });
+        await app.open("/candidates");
+        await page.getByTestId("candidate-create").click();
+        await page.getByTestId("field-candidate-full-name").fill(fullName);
+        const emailField = page.getByTestId("field-candidate-email");
+        await emailField.fill(email);
+        expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
+          409,
+        );
+        await expect(page.getByTestId("field-candidate-email-error")).toHaveText(
+          app.t("candidates.create.conflicts.email"),
+        );
+        await expect(page.getByTestId("candidate-conflict-email")).toHaveAttribute(
+          "href",
+          `/candidates/${candidateId}`,
+        );
+        await expect(emailField).toBeFocused();
+        await expect(page.getByTestId("candidate-create-error")).toHaveCount(0);
+        await page.getByTestId("candidate-create-cancel").click();
+        // The API deliberately returns an empty list to a writer who cannot see the holder.
+        await page.route(
+          createUrl,
+          async (route) => {
+            await route.fulfill({
+              status: 409,
+              contentType: "application/problem+json",
+              json: {
+                type: "urn:talvoro:problem:candidate-key-held",
+                title: "Candidate Key Held",
+                status: 409,
+                conflicts: [],
+              },
+            });
+          },
+          { times: 1 },
+        );
+        await page.getByTestId("candidate-create").click();
+        await page.getByTestId("field-candidate-full-name").fill(fullName);
+        await emailField.fill(email);
+        expect(await answerTo(page, "POST", createUrl, () => page.getByTestId("candidate-create-submit").click())).toBe(
+          409,
+        );
+        await expect(page.getByTestId("candidate-create-error")).toHaveText(app.t("candidates.create.failed"));
+        await expect(page.getByTestId("field-candidate-email-error")).toHaveCount(0);
+        await expect(page.getByTestId("candidate-conflict-email")).toHaveCount(0);
+        await page.getByTestId("candidate-create-cancel").click();
+        await app.open(`/candidates/${candidateId}`);
       });
 
       await test.step("the candidate grants AI evaluation in the portal through the emailed link", async () => {

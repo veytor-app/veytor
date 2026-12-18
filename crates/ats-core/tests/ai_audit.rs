@@ -22,7 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::{
-    AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, FakeStep, ManualClock,
+    AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, FakeStep,
+    ManualClock, NoFurtherCheck,
 };
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::Purpose;
@@ -356,6 +357,7 @@ async fn a_proof_is_refused_in_another_transaction() {
         request_id: String::new(),
     };
     let completion = fake_gateway(w.fake.clone(), w.clock.clone())
+        .with_authorization_pool(w.pool.clone())
         .complete_for_candidate::<Value>(
             &ctx,
             &ticket,
@@ -365,6 +367,7 @@ async fn a_proof_is_refused_in_another_transaction() {
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
+            &NoFurtherCheck,
         )
         .await
         .unwrap();
@@ -415,7 +418,8 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     let ticket = proof.ticket();
     tx.commit().await.unwrap();
 
-    let gateway = fake_gateway(w.fake.clone(), w.clock.clone());
+    let gateway =
+        fake_gateway(w.fake.clone(), w.clock.clone()).with_authorization_pool(w.pool.clone());
     let request = |inputs| CandidateRequest {
         instructions: "Score.".to_owned(),
         inputs,
@@ -429,7 +433,12 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     };
     // An input of another candidate under this candidate's ticket.
     let refused = gateway
-        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own.clone(), foreign]))
+        .complete_for_candidate::<Value>(
+            &ctx(w.org),
+            &ticket,
+            request(vec![own.clone(), foreign]),
+            &NoFurtherCheck,
+        )
         .await;
     assert!(
         matches!(refused, Err(CandidateCallError::TicketMismatch)),
@@ -437,7 +446,12 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     );
     // The ticket in a call of another organization.
     let refused = gateway
-        .complete_for_candidate::<Value>(&ctx(globex), &ticket, request(vec![own.clone()]))
+        .complete_for_candidate::<Value>(
+            &ctx(globex),
+            &ticket,
+            request(vec![own.clone()]),
+            &NoFurtherCheck,
+        )
         .await;
     assert!(
         matches!(refused, Err(CandidateCallError::TicketMismatch)),
@@ -446,7 +460,7 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     assert!(w.fake.requests().is_empty(), "nothing was sent");
 
     gateway
-        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own]))
+        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own]), &NoFurtherCheck)
         .await
         .expect("its own call");
     assert_eq!(w.fake.requests().len(), 1);
@@ -723,6 +737,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
         request_id: String::new(),
     };
     let completion = fake_gateway(w.fake.clone(), w.clock.clone())
+        .with_authorization_pool(w.pool.clone())
         .complete_for_candidate::<Value>(
             &ctx,
             &proof.ticket(),
@@ -732,6 +747,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
+            &NoFurtherCheck,
         )
         .await
         .unwrap();

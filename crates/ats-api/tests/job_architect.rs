@@ -545,6 +545,7 @@ async fn a_real_provider_server_never_returns_the_fixture() {
     let mut app = AuthApp::new().await;
     let database_url = app.test_db.url();
     let lookup = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(database_url.clone()),
         "LLM_PROVIDER" => Some("openai-compatible".to_owned()),
         "LLM_BASE_URL" => Some("http://127.0.0.1:9/v1".to_owned()),
@@ -580,6 +581,9 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
     let lookup = |name: &str| {
         if name == "DATABASE_URL" {
             return Some(database_url.clone());
+        }
+        if name == "IDENTITY_DIGEST_KEY" {
+            return Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned());
         }
         env.iter()
             .find(|(key, _)| *key == name)

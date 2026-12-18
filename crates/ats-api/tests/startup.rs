@@ -11,6 +11,7 @@ use common::get;
 
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -23,6 +24,10 @@ fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
 fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ats-api"));
     command.env_clear().args(args);
+    command.env(
+        "IDENTITY_DIGEST_KEY",
+        ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+    );
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
     }
@@ -120,6 +125,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
         vec![
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
             ats_core::privacy::jobs::DELETE_OBJECTS_JOB.to_owned(),
+            ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
             ats_core::privacy::jobs::SWEEP_ORGANIZATION_JOB.to_owned(),
             ats_core::privacy::jobs::DELETE_DUE_OBJECTS_JOB.to_owned(),
@@ -137,14 +143,31 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
 }
 
 #[tokio::test]
-async fn migrate_on_start_false_skips_migrations() {
+async fn migrate_on_start_false_skips_migrations_and_needs_a_migrated_database_for_the_key_check() {
     let test_db = TestDatabase::create().await;
 
+    // Nothing applies the migrations, and the identity key check needs their table: the API
+    // refuses to start and says why, instead of serving with a key nobody checked.
+    let err = PreparedApi::prepare(&config_for(&test_db, false))
+        .await
+        .expect_err("an unmigrated database cannot hold the key check");
+    assert!(matches!(err, StartupError::IdentityKey(_)), "{err:?}");
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    assert_eq!(
+        db::latest_applied_version(&pool).await.ok().flatten(),
+        None,
+        "no migration was applied"
+    );
+    pool.close().await;
+
+    // Migrated by the operator (`ats-api migrate`), the same configuration starts and is ready.
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    db::migrate(&pool).await.expect("migrate");
+    pool.close().await;
     let api = PreparedApi::prepare(&config_for(&test_db, false))
         .await
         .expect("prepare");
-
-    assert_eq!(get(&api.router(), "/readyz").await.status, 503);
+    assert_eq!(get(&api.router(), "/readyz").await.status, 200);
 }
 
 #[tokio::test]
@@ -235,6 +258,7 @@ fn an_unknown_llm_provider_fails_at_startup() {
 #[test]
 fn llm_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -266,6 +290,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
 #[test]
 fn email_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -339,6 +364,7 @@ fn invalid_email_settings_fail_at_startup() {
 #[test]
 fn storage_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -444,5 +470,47 @@ async fn the_migrate_command_applies_migrations_and_exits() {
         db::latest_applied_version(&pool).await.expect("latest"),
         Some(db::latest_embedded_version())
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn embedded_serve_refuses_a_key_mismatch_before_starting_jobs() {
+    use ats_core::candidates::identity::{DigestKeys, KEY_VARIABLE, KeyError};
+
+    let test_db = TestDatabase::create().await;
+    let api = PreparedApi::prepare(&config_for(&test_db, true))
+        .await
+        .expect("prepare with the initial key");
+    // Change the stored check after prepare to exercise the embedded worker startup itself.
+    let pool = db::connect(&test_db.settings()).await.expect("connect");
+    sqlx::query("DELETE FROM identity_key_check")
+        .execute(&pool)
+        .await
+        .expect("replace the stored check in the test database");
+    DigestKeys::load_with(&pool, |name| {
+        (name == KEY_VARIABLE).then(|| "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned())
+    })
+    .await
+    .expect("check the replacement key");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let result = api.serve(listener, async {}).await;
+    let Err(StartupError::Workers(error)) = result else {
+        panic!("expected embedded worker startup to fail, got {result:?}");
+    };
+    assert!(
+        matches!(
+            error,
+            ats_workers::WorkerError::IdentityKey(KeyError::Mismatch)
+        ),
+        "{error:?}"
+    );
+    let queues: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task_queue")
+        .fetch_one(&pool)
+        .await
+        .expect("count queues");
+    assert_eq!(queues, 0);
     pool.close().await;
 }

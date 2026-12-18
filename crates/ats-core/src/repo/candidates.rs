@@ -12,10 +12,12 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use crate::candidates::{ListCursor, ValidCandidate};
+use crate::candidates::identity::{Digest, KeyKind, LookupQuery, ProofKind};
+use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
 use crate::ids::{ApiKeyId, BusinessUnitId, CandidateId, UserId};
+use crate::privacy::notice::{NoticeOutcome, NoticeStatus, PublicNotice};
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -47,7 +49,8 @@ impl CreatedBy {
 }
 
 /// A candidate of one business unit of the caller's organization. Every PII field is `None`
-/// once the candidate is anonymized.
+/// once the candidate is anonymized, and only then: a live candidate has a name and at least one
+/// of the four identity keys, and may have no email (ADR 0010 section 1).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub id: CandidateId,
@@ -55,8 +58,13 @@ pub struct Candidate {
     pub full_name: Option<String>,
     pub email: Option<String>,
     pub phone: Option<String>,
+    /// The kind and keyed digest of the person tax ID; the value is never stored.
+    pub tax_id: Option<StoredTaxId>,
+    pub linkedin_url: Option<String>,
     pub country: Option<CountryCode>,
     pub locale: NoticeLocale,
+    /// `None` for a candidate who was never owed a privacy notice.
+    pub privacy_notice: Option<PublicNotice>,
     pub created_by: CreatedBy,
     pub last_activity_at: Timestamp,
     pub retention_until: Timestamp,
@@ -69,15 +77,18 @@ impl Candidate {
         self.anonymized_at.is_some()
     }
 
-    /// The candidate's fields as stored, `None` once anonymized.
+    /// The candidate's fields as stored: `None` for an anonymized candidate and for nothing else.
+    /// A live candidate without an email returns `Some` (ADR 0010 section 1).
     pub fn fields(&self) -> Option<ValidCandidate> {
         if self.is_anonymized() {
             return None;
         }
         Some(ValidCandidate {
             full_name: self.full_name.clone()?,
-            email: self.email.clone()?,
+            email: self.email.clone(),
             phone: self.phone.clone(),
+            tax_id: self.tax_id.clone(),
+            linkedin_url: self.linkedin_url.clone(),
             country: self.country,
             locale: self.locale,
         })
@@ -102,8 +113,11 @@ impl fmt::Debug for Candidate {
             .field("full_name", &redacted(&self.full_name))
             .field("email", &redacted(&self.email))
             .field("phone", &redacted(&self.phone))
+            .field("tax_id", &self.tax_id)
+            .field("linkedin_url", &redacted(&self.linkedin_url))
             .field("country", &self.country)
             .field("locale", &self.locale)
+            .field("privacy_notice", &self.privacy_notice)
             .field("created_by", &self.created_by)
             .field("last_activity_at", &self.last_activity_at)
             .field("retention_until", &self.retention_until)
@@ -116,29 +130,74 @@ impl fmt::Debug for Candidate {
 /// Writing a candidate failed.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
-    /// Another candidate of the unit that is not anonymized has this email.
-    #[error("a candidate of this business unit already has this email")]
-    EmailTaken,
+    /// Another candidate of the unit that is not anonymized holds this key: the unique index of
+    /// that key fired (the backstop of two writes at the same moment, ADR 0010 section 3).
+    #[error("a candidate of this business unit already holds this key")]
+    KeyHeld(KeyKind),
     #[error(transparent)]
     Database(#[from] DbError),
+}
+
+/// The key a unique index of `candidates` guards.
+fn index_key(constraint: &str) -> Option<KeyKind> {
+    match constraint {
+        "candidates_unit_email_idx" => Some(KeyKind::Email),
+        "candidates_unit_phone_idx" => Some(KeyKind::Phone),
+        "candidates_unit_tax_id_idx" => Some(KeyKind::TaxId),
+        "candidates_unit_linkedin_idx" => Some(KeyKind::LinkedinUrl),
+        _ => None,
+    }
 }
 
 impl From<sqlx::Error> for WriteError {
     fn from(err: sqlx::Error) -> Self {
         if let sqlx::Error::Database(db) = &err
-            && db.constraint() == Some("candidates_unit_email_idx")
+            && let Some(key) = db.constraint().and_then(index_key)
         {
-            return Self::EmailTaken;
+            return Self::KeyHeld(key);
         }
         Self::Database(err.into())
+    }
+}
+
+/// A stored key of another candidate of the unit that a write would collide with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeyHolder {
+    pub key: KeyKind,
+    pub candidate_id: CandidateId,
+}
+
+/// The identity keys a write sets, as the unique indexes compare them.
+#[derive(Clone, Copy)]
+pub struct KeySet<'a> {
+    pub email: Option<&'a str>,
+    pub phone: Option<&'a str>,
+    pub tax_id_digests: &'a [Digest],
+    pub linkedin_url: Option<&'a str>,
+}
+
+impl<'a> From<&'a ValidCandidate> for KeySet<'a> {
+    fn from(candidate: &'a ValidCandidate) -> Self {
+        Self {
+            email: candidate.email.as_deref(),
+            phone: candidate.phone.as_deref(),
+            tax_id_digests: candidate
+                .tax_id
+                .as_ref()
+                .map_or(&[], |tax_id| std::slice::from_ref(&tax_id.digest)),
+            linkedin_url: candidate.linkedin_url.as_deref(),
+        }
     }
 }
 
 /// The columns every `SELECT` reads, in the shape [`read`] expects.
 macro_rules! columns {
     () => {
-        "id, business_unit_id, full_name, email, phone, country_code, locale,
-       created_by::text AS created_by,
+        "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
+       country_code, locale, created_by::text AS created_by,
+       privacy_notice_status, privacy_notice_outcome,
+       (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
+       (extract(epoch FROM privacy_notice_at) * 1000000)::bigint AS privacy_notice_at,
        (extract(epoch FROM last_activity_at) * 1000000)::bigint AS last_activity_at,
        (extract(epoch FROM retention_until) * 1000000)::bigint AS retention_until,
        (extract(epoch FROM anonymized_at) * 1000000)::bigint AS anonymized_at,
@@ -164,6 +223,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+const GET_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE"
+);
+
 const LIST: &str = concat!(
     "SELECT ",
     columns!(),
@@ -179,13 +247,14 @@ LIMIT $6"
 const INSERT: &str = "\
 INSERT INTO candidates (
     id, organization_id, business_unit_id, full_name, email, phone, country_code, locale,
-    created_by, last_activity_at, retention_until, created_at
+    created_by, last_activity_at, retention_until, created_at, tax_id_kind, tax_id_digest,
+    linkedin_url
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9::jsonb, to_timestamp($10::float8 / 1000000),
-    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000))";
+    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14)";
 
 const UPDATE: &str = "\
 WITH previous AS (
-    SELECT id, email FROM candidates
+    SELECT id, email, phone FROM candidates
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
       AND anonymized_at IS NULL
     FOR UPDATE
@@ -193,11 +262,24 @@ WITH previous AS (
 UPDATE candidates AS c
 SET full_name = $4, email = $5, phone = $6, country_code = $7, locale = $8,
     last_activity_at = to_timestamp($9::float8 / 1000000),
-    retention_until = to_timestamp($10::float8 / 1000000)
+    retention_until = to_timestamp($10::float8 / 1000000),
+    tax_id_kind = $11, tax_id_digest = $12, linkedin_url = $13
 FROM previous
 WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = previous.id
-RETURNING sha256(convert_to(previous.email, 'UTF8'))
-    IS DISTINCT FROM sha256(convert_to(c.email, 'UTF8'))";
+RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
+          previous.phone IS DISTINCT FROM c.phone AS phone_changed";
+
+/// The other candidates of the unit, not anonymized, that hold one of the keys of a write. Run in
+/// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
+/// backstop for two writes at the same moment.
+const CONFLICTS: &str = "\
+SELECT id, email = $4 AS email, phone = $5 AS phone, tax_id_digest = ANY($6::bytea[]) AS tax_id,
+       linkedin_url = $7 AS linkedin_url
+FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
+  AND ($3::uuid IS NULL OR id <> $3)
+  AND (email = $4 OR phone = $5 OR tax_id_digest = ANY($6::bytea[]) OR linkedin_url = $7)
+ORDER BY id";
 
 const COUNTRIES: &str = "\
 SELECT country_code FROM candidates
@@ -213,12 +295,13 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
 
 /// The queries of this module. The REL-01 test runs each of them through this module's
 /// functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 7] = [
+pub const UNIT_QUERIES: [&str; 8] = [
     GET,
     GET_FOR_UPDATE,
     LIST,
     INSERT,
     UPDATE,
+    CONFLICTS,
     COUNTRIES,
     SET_RETENTION,
 ];
@@ -228,16 +311,48 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
     let locale: String = row.try_get("locale")?;
     let created_by: String = row.try_get("created_by")?;
     let anonymized_at: Option<i64> = row.try_get("anonymized_at")?;
+    let tax_id_kind: Option<String> = row.try_get("tax_id_kind")?;
+    let tax_id_digest: Option<Vec<u8>> = row.try_get("tax_id_digest")?;
+    let tax_id = match (tax_id_kind, tax_id_digest) {
+        (Some(kind), Some(digest)) => Some(StoredTaxId {
+            kind,
+            digest: Digest::from_bytes(&digest).ok_or_else(|| unknown("tax_id_digest"))?,
+        }),
+        _ => None,
+    };
+    let notice_status: Option<String> = row.try_get("privacy_notice_status")?;
+    let notice_outcome: Option<String> = row.try_get("privacy_notice_outcome")?;
+    let notice_due_at: Option<i64> = row.try_get("privacy_notice_due_at")?;
+    let notice_at: Option<i64> = row.try_get("privacy_notice_at")?;
+    let privacy_notice = notice_status
+        .map(|status| {
+            Ok::<_, DbError>(PublicNotice {
+                status: NoticeStatus::parse(&status)
+                    .ok_or_else(|| unknown("privacy_notice_status"))?,
+                outcome: notice_outcome
+                    .map(|outcome| {
+                        NoticeOutcome::parse(&outcome)
+                            .ok_or_else(|| unknown("privacy_notice_outcome"))
+                    })
+                    .transpose()?,
+                due_at: notice_due_at.map(from_micros),
+                at: notice_at.map(from_micros),
+            })
+        })
+        .transpose()?;
     Ok(Candidate {
         id: CandidateId::from_uuid(row.try_get("id")?),
         business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
         full_name: row.try_get("full_name")?,
         email: row.try_get("email")?,
         phone: row.try_get("phone")?,
+        tax_id,
+        linkedin_url: row.try_get("linkedin_url")?,
         country: country
             .map(|code| CountryCode::parse(&code).ok_or_else(|| unknown("country_code")))
             .transpose()?,
         locale: NoticeLocale::parse(&locale).ok_or_else(|| unknown("locale"))?,
+        privacy_notice,
         created_by: CreatedBy::from_json(&created_by).ok_or_else(|| unknown("created_by"))?,
         last_activity_at: from_micros(row.try_get("last_activity_at")?),
         retention_until: from_micros(row.try_get("retention_until")?),
@@ -263,6 +378,15 @@ pub async fn get_for_update(
     id: CandidateId,
 ) -> Result<Option<Candidate>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Reads the row under a shared lock until the transaction ends.
+pub async fn get_for_share(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: CandidateId,
+) -> Result<Option<Candidate>, DbError> {
+    fetch_one(tx, GET_FOR_SHARE, unit, id).await
 }
 
 async fn fetch_one(
@@ -321,13 +445,21 @@ pub async fn create(
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
         .bind(&candidate.full_name)
-        .bind(&candidate.email)
+        .bind(candidate.email.as_deref())
         .bind(candidate.phone.as_deref())
         .bind(candidate.country.map(CountryCode::as_str))
         .bind(candidate.locale.as_str())
         .bind(created_by.to_json())
         .bind(micros(now))
         .bind(micros(retention_until))
+        .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
+        .bind(
+            candidate
+                .tax_id
+                .as_ref()
+                .map(|tax_id| tax_id.digest.as_bytes()),
+        )
+        .bind(candidate.linkedin_url.as_deref())
         .execute(tx.conn())
         .await?;
     Ok(get(tx, unit, id)
@@ -335,9 +467,83 @@ pub async fn create(
         .expect("the candidate was just created"))
 }
 
+/// Which contact keys an [`update`] changed, for the audit trail and the portal credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactChange {
+    pub email: bool,
+    pub phone: bool,
+}
+
+/// The other candidates of `unit` that hold a key of `keys` (one entry per key and holder), for
+/// the `409 candidate-key-held` of ADR 0010 section 3. `except` is the candidate being updated.
+/// The caller filters the list by what its viewer may see.
+pub async fn conflicts(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    except: Option<CandidateId>,
+    keys: KeySet<'_>,
+) -> Result<Vec<KeyHolder>, DbError> {
+    let organization_id = tx.organization_id();
+    let rows = sqlx::query(&tenant_sql(CONFLICTS))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(except.map(CandidateId::as_uuid))
+        .bind(keys.email)
+        .bind(keys.phone)
+        .bind(
+            keys.tax_id_digests
+                .iter()
+                .map(|digest| digest.as_bytes().to_vec())
+                .collect::<Vec<_>>(),
+        )
+        .bind(keys.linkedin_url)
+        .fetch_all(tx.conn())
+        .await?;
+    let mut holders = Vec::new();
+    for row in rows {
+        let candidate_id = CandidateId::from_uuid(row.try_get("id")?);
+        for key in KeyKind::ALL {
+            let held: Option<bool> = row.try_get(key.as_str())?;
+            if held == Some(true) {
+                holders.push(KeyHolder { key, candidate_id });
+            }
+        }
+    }
+    Ok(holders)
+}
+
+/// Lookup by key (ADR 0010 section 8): the candidates of `unit`, not anonymized, that hold the key
+/// `query` is, typed in full. The query is tried against each normalizer and matches through the
+/// unique indexes: an exact value, never a prefix. `visible` says which keys the viewer sees
+/// unmasked on a candidate of the unit; a key it does not see matches nothing, so a masked viewer
+/// cannot find out who holds a number by typing it.
+pub async fn lookup_by_key(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    query: &LookupQuery,
+    visible: impl Fn(KeyKind) -> bool,
+) -> Result<Vec<KeyHolder>, DbError> {
+    let shown = |kind: KeyKind| visible(kind);
+    let keys = KeySet {
+        email: query.email.as_deref().filter(|_| shown(KeyKind::Email)),
+        phone: query.phone.as_deref().filter(|_| shown(KeyKind::Phone)),
+        tax_id_digests: if shown(KeyKind::TaxId) {
+            &query.tax_id_digests
+        } else {
+            &[]
+        },
+        linkedin_url: query
+            .linkedin_url
+            .as_deref()
+            .filter(|_| shown(KeyKind::LinkedinUrl)),
+    };
+    conflicts(tx, unit, None, keys).await
+}
+
 /// Replaces every editable field of one candidate of `unit` that is not anonymized, and sets its
-/// last activity and retention date. An email change revokes the candidate's portal credentials
-/// under the same lock. Returns `None` when there is no such candidate.
+/// last activity and retention date. A change of the email or the phone ends the candidate's
+/// portal links and sessions that proved that key, under the same lock. Returns `None` when
+/// there is no such candidate, and otherwise which contact keys changed.
 pub async fn update(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -345,28 +551,46 @@ pub async fn update(
     candidate: &ValidCandidate,
     last_activity_at: Timestamp,
     retention_until: Timestamp,
-) -> Result<Option<Candidate>, WriteError> {
+) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
-    let email_changed: Option<bool> = sqlx::query_scalar(&tenant_sql(UPDATE))
+    let changed = sqlx::query(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(id.as_uuid())
         .bind(&candidate.full_name)
-        .bind(&candidate.email)
+        .bind(candidate.email.as_deref())
         .bind(candidate.phone.as_deref())
         .bind(candidate.country.map(CountryCode::as_str))
         .bind(candidate.locale.as_str())
         .bind(micros(last_activity_at))
         .bind(micros(retention_until))
+        .bind(candidate.tax_id.as_ref().map(|tax_id| tax_id.kind.as_str()))
+        .bind(
+            candidate
+                .tax_id
+                .as_ref()
+                .map(|tax_id| tax_id.digest.as_bytes()),
+        )
+        .bind(candidate.linkedin_url.as_deref())
         .fetch_optional(tx.conn())
         .await?;
-    let Some(email_changed) = email_changed else {
+    let Some(changed) = changed else {
         return Ok(None);
     };
-    if email_changed {
-        super::portal::revoke_sign_in(tx, unit, id).await?;
+    let change = ContactChange {
+        email: changed.try_get("email_changed").map_err(DbError::from)?,
+        phone: changed.try_get("phone_changed").map_err(DbError::from)?,
+    };
+    for (changed, kind) in [
+        (change.email, ProofKind::Email),
+        (change.phone, ProofKind::Phone),
+    ] {
+        if changed {
+            super::portal::revoke_proof(tx, unit, id, kind).await?;
+        }
     }
-    Ok(get(tx, unit, id).await?)
+    let updated = get(tx, unit, id).await?;
+    Ok(updated.map(|candidate| (candidate, change)))
 }
 
 /// Recomputes the retention date of every candidate of `unit` that is not anonymized, after an
