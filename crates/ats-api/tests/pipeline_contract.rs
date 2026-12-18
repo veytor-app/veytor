@@ -88,6 +88,8 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         "scorecards": {"requested": 1, "submitted": 0},
         "unconfirmed": false,
         "confirmed_after_move": false,
+        "automation_runs": [{ "id": id, "transition_id": id, "automation_id": id, "type": "send_candidate_email",
+            "status": "skipped", "outcome_code": "candidate_erased", "completed_at": timestamp }],
         "history": [{
             "id": id, "from_stage_id": null, "to_stage_id": id,
             "moved_by": {"kind": "api_key", "id": id}, "moved_at": timestamp, "bulk_move_id": null,

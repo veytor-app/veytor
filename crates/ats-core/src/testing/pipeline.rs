@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 use sqlx::PgPool;
+use std::{future::Future, pin::Pin};
 use uuid::Uuid;
 
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, UserId};
@@ -124,4 +125,51 @@ pub async fn insert_application(
         application_id,
         transition_id,
     }
+}
+
+#[derive(Clone)]
+pub struct TestStageEntryQueue(underway::Job<crate::pipeline::automations::StageEntryInput, ()>);
+
+impl crate::pipeline::automations::StageEntryQueue for TestStageEntryQueue {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        input: &'a crate::pipeline::automations::StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), crate::db::DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.0
+                .enqueue_using(connection, input)
+                .await
+                .map_err(|error| crate::db::DbError::Query(Box::new(error)))?;
+            Ok(())
+        })
+    }
+}
+
+pub async fn stage_entry_queue(pool: &PgPool) -> TestStageEntryQueue {
+    TestStageEntryQueue(
+        underway::Job::builder()
+            .step(
+                |_, _: crate::pipeline::automations::StageEntryInput| async {
+                    underway::To::done()
+                },
+            )
+            .name(crate::pipeline::automations::STAGE_ENTRY_JOB)
+            .pool(pool.clone())
+            .build()
+            .await
+            .unwrap(),
+    )
+}
+
+/// Reads the queue's durable stage-entry payloads without executing the jobs.
+pub async fn queued_stage_entry_jobs(pool: &PgPool) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT (input -> 'step_input' ->> 'transition_id')::uuid FROM underway.task
+         WHERE task_queue_name = $1 ORDER BY created_at, id",
+    )
+    .bind(crate::pipeline::automations::STAGE_ENTRY_JOB)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }

@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use ats_core::auth::UserStatus;
-use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::auth::permissions::UnitPermission;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
+use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
@@ -27,11 +27,11 @@ use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
     CreatePipelineStage, GetPipelineBoard, ListPipelineApplications, ListPipelineStages,
     MovePipelineApplication, MovePipelineApplications, PipelineApplication,
-    PipelineApplicationCard, PipelineApplicationPage, PipelineBoard, PipelineBoardColumn,
-    PipelineBoardJob, PipelineCandidate, PipelineFilters, PipelineIntakeConflict,
-    PipelineMoveConflict, PipelineScorecardCounts, PipelineStage, PipelineStages,
-    PipelineTransition, StageEntryAutomation, StageEntryAutomationInput, StalePipelineApplication,
-    UpdatePipelineStage,
+    PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
+    PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
+    PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
+    PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
+    StalePipelineApplication, UpdatePipelineStage,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -256,7 +256,7 @@ async fn validate_automations(
                     ));
                 }
                 for (recipient, id) in user_ids.iter().copied().enumerate() {
-                    if !recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
+                    if !automations::recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
                         return Err(ApiError::Validation(vec![FieldError::with_code(
                             format!("{pointer}/user_ids/{recipient}"),
                             "automation.recipient_without_access",
@@ -283,23 +283,6 @@ async fn validate_automations(
         automations.push(automation);
     }
     Ok(automations)
-}
-
-async fn recipient_can_read(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    id: UserId,
-) -> Result<bool, ApiError> {
-    let Some(user) = repo::users::get(tx, id).await? else {
-        return Ok(false);
-    };
-    if user.status != UserStatus::Active {
-        return Ok(false);
-    }
-    let memberships = repo::memberships::for_user(tx, id).await?;
-    let permissions = Permissions::for_user(user.org_role, &memberships);
-    Ok(permissions.has_in(unit, UnitPermission::ApplicationsRead)
-        && permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
 }
 
 fn validate_placeholders(mut text: &str, pointer: &str) -> Result<(), ApiError> {
@@ -594,7 +577,26 @@ async fn application_body(
         })
     })
     .collect::<Result<_, ApiError>>()?;
+    let automation_runs = repo::stage_automation_runs::summaries(tx, unit, application.as_uuid())
+        .await?
+        .into_iter()
+        .map(|run| {
+            Ok(PipelineAutomationRun {
+                id: run.id,
+                transition_id: run.transition_id,
+                automation_id: run.automation_id,
+                automation_type: decode(Value::String(run.automation_type))?,
+                status: decode(Value::String(run.status))?,
+                outcome_code: run
+                    .outcome_code
+                    .map(|code| decode(Value::String(code)))
+                    .transpose()?,
+                completed_at: run.completed_at.map(timestamp).transpose()?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
     Ok(PipelineApplication {
+        automation_runs,
         card: card_body(state, scope, card)?,
         history,
     })
@@ -631,6 +633,7 @@ pub async fn create_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Intake {
         job,
@@ -640,7 +643,7 @@ pub async fn create_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let application = applications::create(&mut tx, unit, input)
+    let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
@@ -910,6 +913,7 @@ pub async fn move_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: None,
@@ -922,7 +926,7 @@ pub async fn move_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    applications::move_stage(&mut tx, unit, input)
+    applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
@@ -961,6 +965,7 @@ pub async fn move_pipeline_applications(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: Some(job),
@@ -977,7 +982,7 @@ pub async fn move_pipeline_applications(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let moved = applications::move_stage(&mut tx, unit, input)
+    let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
     let mut items = Vec::with_capacity(moved.applications.len());

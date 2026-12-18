@@ -433,6 +433,11 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
     let applied = &stages["items"][0]["id"];
     let target = stages["items"][1]["id"].as_str().unwrap().to_owned();
 
+    let configured = board.call(
+        "PATCH", &format!("{path}/stages/{target}"),
+        Some(json!({"entry_automations":[{"type":"send_candidate_email","subject":"Welcome","body":"Hello"}]})),
+    ).await;
+    assert_eq!(configured.status, 200, "{}", configured.text);
     let mut items = Vec::new();
     let mut expected = Vec::new();
     for number in 0..100 {
@@ -440,6 +445,9 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
         expected.push(application["id"].as_str().unwrap().to_owned());
         items.push(json!({"application_id": application["id"], "from_stage_id": applied}));
     }
+    let before = testing::pipeline::queued_stage_entry_jobs(&board.app.pool)
+        .await
+        .len();
     let request = |items| Some(json!({"to_stage_id": target, "items": items}));
     let mut reverse = items.clone();
     reverse.reverse();
@@ -457,6 +465,14 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
     assert_eq!(won.json()["items"].as_array().unwrap().len(), 100);
     assert_eq!(stale.status, 409, "{}", stale.text);
     assert_eq!(stale.json()["items"].as_array().unwrap().len(), 100);
+
+    let jobs = testing::pipeline::queued_stage_entry_jobs(&board.app.pool).await;
+    assert_eq!(jobs.len(), before + 100);
+    let body = won.json();
+    for item in body["items"].as_array().unwrap() {
+        assert_eq!(item["automation_runs"].as_array().unwrap().len(), 1);
+        assert_eq!(item["automation_runs"][0]["status"], "pending");
+    }
 
     expected.sort_unstable();
     let mut collected = Vec::new();
