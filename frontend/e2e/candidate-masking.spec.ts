@@ -41,9 +41,18 @@ test.describe("Candidate PII masking (Enterprise)", () => {
     const email = uniqueEmail(account, "candidate");
     const phone = "+5511912345678";
 
+    const linkedinUrl = `https://www.linkedin.com/in/candidate-${suffix}`;
+    const taxId = { kind: "cpf", value: "529.982.247-25" };
     const owner = await OwnerApi.signIn(origin, account);
     const unitId = await owner.createUnit(`Client Globex ${suffix}`, { externalClient: true });
-    const candidateId = await owner.createCandidate(unitId, { fullName, email, phone, locale: app.locale });
+    const candidateId = await owner.createCandidate(unitId, {
+      fullName,
+      email,
+      phone,
+      linkedinUrl,
+      taxId,
+      locale: app.locale,
+    });
     const reviewer = await owner.createUser("client-reviewer", "member", [
       { business_unit_id: unitId, role: "client_reviewer" },
     ]);
@@ -61,6 +70,8 @@ test.describe("Candidate PII masking (Enterprise)", () => {
       expect(text).not.toContain(fullName);
       expect(text).not.toContain(`Maria${suffix}`);
       expect(text).not.toContain(phone);
+      expect(text).not.toContain(linkedinUrl);
+      expect(text).not.toContain(taxId.value);
       expect(await page.content()).not.toContain(email);
     }
 
@@ -79,7 +90,9 @@ test.describe("Candidate PII masking (Enterprise)", () => {
       // The tooltip shows the masked name too, never the full one.
       await expect(row.getByTestId("candidate-row-link")).toHaveAttribute("title", shortName);
       await expect(row.getByTestId("candidate-row-email")).toHaveText(app.t("candidates.masked"));
-      await expect(row.getByTestId("candidate-row-email")).toHaveAttribute("data-masked", "true");
+      for (const field of ["email", "phone", "linkedin_url", "tax_id"]) {
+        await expect(row.getByTestId(`candidate-row-${field}`)).toHaveAttribute("data-masked", "true");
+      }
       await expect(row.getByTestId("candidate-row-consent-ai_scoring-status")).toHaveText(
         app.t("privacy.consents.status.none"),
       );
@@ -99,7 +112,7 @@ test.describe("Candidate PII masking (Enterprise)", () => {
       await expect(root).toHaveAttribute("data-masked", "true");
       await expect(page.getByTestId("candidate-heading")).toHaveText(shortName);
       await expect(root.getByText(app.t("candidates.detail.maskedNote"))).toBeVisible();
-      for (const field of ["candidate-email", "candidate-phone"]) {
+      for (const field of ["candidate-email", "candidate-phone", "candidate-linkedin_url", "candidate-tax_id"]) {
         await expect(page.getByTestId(field)).toHaveText(app.t("candidates.masked"));
         await expect(page.getByTestId(field)).toHaveAttribute("data-masked", "true");
       }
@@ -107,7 +120,9 @@ test.describe("Candidate PII masking (Enterprise)", () => {
       await expect(page.getByTestId("candidate-requests-restricted")).toBeVisible();
       await expect(page.getByTestId("candidate-ai-restricted")).toBeVisible();
       await expectNoCandidatePii();
-      await app.expectGlobalCriteria("candidates.detail.pageTitle", { apiRequests: [...listed(), candidateUrl] });
+      await app.expectGlobalCriteria("candidates.detail.pageTitle", {
+        apiRequests: [...listed(), candidateUrl, `${candidateUrl}/applications`],
+      });
       await screenshot(page, `candidate-masked-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
     });
   });

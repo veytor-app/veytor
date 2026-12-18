@@ -2186,6 +2186,14 @@
             "maxLength": 60,
             "minLength": 1,
             "type": "string"
+          },
+          "request_key": {
+            "description": "Reuse this key to recover the stage from the same create attempt.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7189,6 +7197,14 @@
           "entry_automations": {
             "items": {
               "$ref": "#/components/schemas/StageEntryAutomationInput"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "expected_entry_automations": {
+            "description": "Compare the saved automations under the stage-write lock before replacing them.",
+            "items": {
+              "$ref": "#/components/schemas/StageEntryAutomation"
             },
             "maxItems": 5,
             "type": "array"
@@ -12362,6 +12378,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStage"
+                }
+              }
+            },
+            "description": "Replay of a stage creation with the same request key."
+          },
           "201": {
             "content": {
               "application/json": {

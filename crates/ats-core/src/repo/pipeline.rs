@@ -189,6 +189,7 @@ pub(crate) async fn insert_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
+    id: Uuid,
     name: &str,
     position: &str,
     now: Timestamp,
@@ -198,7 +199,7 @@ pub(crate) async fn insert_stage(
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(job.as_uuid())
-        .bind(Uuid::new_v4())
+        .bind(id)
         .bind(name)
         .bind(position)
         .bind(micros(now))

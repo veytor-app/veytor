@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::db::DbError;
@@ -34,7 +35,7 @@ pub enum StageError {
 }
 
 /// The versioned representation of a stage-entry automation stored in PostgreSQL.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Automation {
     SendCandidateEmail {
@@ -54,6 +55,7 @@ pub struct StagePatch {
     pub name: Option<Option<String>>,
     pub after_stage_id: Option<Option<PipelineStageId>>,
     pub entry_automations: Option<Vec<Automation>>,
+    pub expected_entry_automations: Option<Vec<Automation>>,
 }
 
 async fn lock_writable_job(
@@ -64,6 +66,10 @@ async fn lock_writable_job(
     let status = pipeline::lock_job_for_stage_write(tx, unit, job)
         .await?
         .ok_or(StageError::NotFound)?;
+    require_writable_status(status)
+}
+
+fn require_writable_status(status: JobStatus) -> Result<(), StageError> {
     if matches!(status, JobStatus::Closed | JobStatus::Filled) {
         return Err(StageError::JobState(status));
     }
@@ -141,8 +147,40 @@ pub async fn create(
     after: Option<PipelineStageId>,
     now: Timestamp,
 ) -> Result<Stage, StageError> {
+    let (stage, _) = create_idempotent(tx, unit, job, name, after, None, now).await?;
+    Ok(stage)
+}
+
+/// A caller's retry key identifies a single stage in this job, even after the stage is edited.
+pub async fn create_idempotent(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    name: &str,
+    after: Option<PipelineStageId>,
+    request_key: Option<Uuid>,
+    now: Timestamp,
+) -> Result<(Stage, bool), StageError> {
     let name = valid_name(name)?;
-    lock_writable_job(tx, unit, job).await?;
+    // Scope the key to the job so a key from another job cannot address its rows.
+    let id = request_key.map_or_else(Uuid::new_v4, |key| {
+        let mut hash = Sha256::new();
+        hash.update(b"pipeline-stage");
+        hash.update(job.as_uuid().as_bytes());
+        hash.update(key.as_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash.finalize()[..16]);
+        uuid::Builder::from_custom_bytes(bytes).into_uuid()
+    });
+    let status = pipeline::lock_job_for_stage_write(tx, unit, job)
+        .await?
+        .ok_or(StageError::NotFound)?;
+    if request_key.is_some()
+        && let Some(stage) = pipeline::get_stage(tx, unit, job, id).await?
+    {
+        return Ok((stage, false));
+    }
+    require_writable_status(status)?;
     let mut stages = ordered_active_stages(tx, unit, job).await?;
     if stages.len() >= MAX_ACTIVE_STAGES {
         return Err(StageError::Conflict(
@@ -150,7 +188,10 @@ pub async fn create(
         ));
     }
     let key = allocate_position(tx, unit, job, &mut stages, after, now).await?;
-    Ok(pipeline::insert_stage(tx, unit, job, name, &key, now).await?)
+    Ok((
+        pipeline::insert_stage(tx, unit, job, id, name, &key, now).await?,
+        true,
+    ))
 }
 
 pub async fn update(
@@ -167,6 +208,13 @@ pub async fn update(
         .ok_or(StageError::NotFound)?;
     if stage.archived_at.is_some() {
         return Err(StageError::Conflict("An archived stage cannot be edited."));
+    }
+    if let Some(expected) = patch.expected_entry_automations
+        && expected != stage.entry_automations_json.0
+    {
+        return Err(StageError::Conflict(
+            "The stage automations changed since they were loaded.",
+        ));
     }
     if let Some(name) = patch.name {
         stage.name = match name {

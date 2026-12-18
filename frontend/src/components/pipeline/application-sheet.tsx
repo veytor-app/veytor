@@ -1,0 +1,115 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { useTranslation } from "react-i18next";
+
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { applicationQuery, stagesQuery } from "@/lib/pipeline/api";
+
+import { cardName, pipelineError, stageName } from "./labels";
+
+export function ApplicationSheet({
+  unit,
+  job,
+  applicationId,
+  close,
+  restoreFocus,
+}: {
+  unit: string;
+  job: string;
+  applicationId?: string | undefined;
+  close: () => void;
+  restoreFocus: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Sheet
+      open={Boolean(applicationId)}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <SheetContent
+        closeLabel={t("pipeline.close")}
+        closeTestId="pipeline-application-close"
+        className="w-full overflow-y-auto sm:max-w-md"
+        data-testid="pipeline-application-sheet"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <SheetHeader>
+          <SheetTitle className="font-display">{t("pipeline.application")}</SheetTitle>
+          <SheetDescription>{t("pipeline.applicationDescription")}</SheetDescription>
+        </SheetHeader>
+        {applicationId && <ApplicationDetails key={applicationId} unit={unit} job={job} id={applicationId} />}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: string }) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const application = useQuery(applicationQuery(unit, id));
+  const valid = application.data?.job_id === job;
+  const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
+  if (application.isPending || (valid && stages.isPending)) {
+    return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
+  }
+  if (application.isError || stages.isError) {
+    const failed = application.isError ? application : stages;
+    return (
+      <QueryError
+        error={failed.error}
+        testId="pipeline-application-error"
+        message={pipelineError(t, failed.error)}
+        retryLabel={t("pipeline.retry")}
+        onRetry={() => void failed.refetch()}
+      />
+    );
+  }
+  if (!application.data || !valid)
+    return (
+      <p className="px-4" role="alert">
+        {t("pipeline.applicationUnavailable")}
+      </p>
+    );
+  const name = (stage: string) =>
+    stageName(
+      t,
+      stages.data?.items.find(({ id }) => id === stage),
+    );
+  return (
+    <div className="space-y-5 px-4 pb-4">
+      <div>
+        <h3 className="font-display text-lg font-semibold break-words">
+          <bdi {...USER_CONTENT}>{cardName(t, application.data)}</bdi>
+        </h3>
+        <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
+          {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
+        </p>
+      </div>
+      <div>
+        <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
+        <ol className="bg-card divide-y rounded-md border">
+          {application.data.history.map((entry) => (
+            <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
+              <span>
+                {entry.from_stage_id
+                  ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
+                  : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
+              </span>
+              <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                {formatDate(entry.moved_at)}
+              </time>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}

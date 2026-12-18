@@ -138,6 +138,10 @@ pub struct ListPipelineStages {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatePipelineStage {
+    /// Reuse this key to recover the stage from the same create attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub request_key: Option<Uuid>,
     #[schema(min_length = 1, max_length = 60)]
     pub name: String,
     /// Place the stage first when omitted or null.
@@ -172,6 +176,14 @@ pub struct UpdatePipelineStage {
     )]
     #[schema(nullable = false, max_items = 5)]
     pub entry_automations: Option<Vec<StageEntryAutomationInput>>,
+    /// Compare the saved automations under the stage-write lock before replacing them.
+    #[serde(
+        default,
+        deserialize_with = "non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, max_items = 5)]
+    pub expected_entry_automations: Option<Vec<StageEntryAutomation>>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
