@@ -4,11 +4,15 @@ mod statuses;
 pub mod templates;
 mod visibility;
 
-pub use statuses::{PanelMember, PanelUser, Status};
+pub use statuses::{
+    PanelMember, PanelUser, RequestStage, ScorecardRequest, ScorecardRequestPage, Status,
+    list_requests,
+};
 pub use visibility::provider::ExportedSubmission;
 pub(crate) use visibility::provider::PROVIDER;
 pub use visibility::{
-    ApplicationScorecards, VisibleSubmission, panel, submission, view, visible_for,
+    ApplicationScorecards, ScorecardCandidate, ScorecardJob, StageScorecards, VisibleSubmission,
+    panel, submission, view, visible_for,
 };
 
 use crate::db::DbError;
@@ -38,6 +42,8 @@ pub enum ScorecardError {
     Conflict(&'static str),
     #[error("templates cannot change in the job's current status")]
     JobState(JobStatus),
+    #[error("invalid scorecard request cursor")]
+    MalformedCursor,
     #[error("invalid scorecard fields")]
     Invalid(Vec<JobIssue>),
 }
@@ -57,8 +63,9 @@ pub struct PanelChange {
     pub trace_id: Option<TraceId>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ScorecardRecommendation)]
 pub enum Recommendation {
     StrongNo,
     No,
@@ -89,9 +96,11 @@ impl Recommendation {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(as = ScorecardRating)]
 pub struct Rating {
+    #[schema(value_type = String, format = "uuid")]
     pub attribute_id: Uuid,
     #[serde(default)]
     pub rating: Option<Recommendation>,

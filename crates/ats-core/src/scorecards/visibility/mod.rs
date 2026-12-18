@@ -31,28 +31,32 @@ use super::{
     templates::{self, Template},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct ScorecardCandidate {
+    #[schema(value_type = String, format = "uuid")]
     pub id: CandidateId,
     pub full_name: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct ScorecardJob {
+    #[schema(value_type = String, format = "uuid")]
     pub id: JobId,
     pub title: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct ApplicationScorecards {
+    #[schema(value_type = String, format = "uuid")]
     pub application_id: ApplicationId,
     pub candidate: ScorecardCandidate,
     pub job: ScorecardJob,
     pub stages: Vec<StageScorecards>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct StageScorecards {
+    #[schema(value_type = String, format = "uuid")]
     pub stage_id: PipelineStageId,
     pub template: Option<Template>,
     pub panel: Vec<PanelMember>,
@@ -61,16 +65,20 @@ pub struct StageScorecards {
 }
 
 /// Submitted content can be constructed only after the blind rule permits its reader.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct VisibleSubmission {
+    #[schema(value_type = String, format = "uuid")]
     id: ScorecardSubmissionId,
+    #[schema(value_type = String, format = "uuid")]
     application_id: ApplicationId,
+    #[schema(value_type = String, format = "uuid")]
     stage_id: PipelineStageId,
     interviewer: PanelUser,
     template_snapshot: Vec<ScorecardAttribute>,
     ratings: Vec<Rating>,
     recommendation: Recommendation,
     notes: Option<String>,
+    #[schema(format = "date-time")]
     submitted_at: String,
 }
 
@@ -155,7 +163,7 @@ pub(super) async fn user_permissions(
     )))
 }
 
-async fn staff_permissions(
+pub(super) async fn staff_permissions(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     principal: &StaffPrincipal,

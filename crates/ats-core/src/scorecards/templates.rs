@@ -15,14 +15,19 @@ use crate::tenancy::TenantTx;
 
 use super::ScorecardError;
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[schema(as = StageScorecardTemplate)]
 pub struct Template {
+    #[schema(value_type = String, format = "uuid")]
     pub id: ScorecardTemplateId,
+    #[schema(value_type = String, format = "uuid")]
     pub stage_id: PipelineStageId,
     pub attributes: Vec<ScorecardAttribute>,
     #[serde(serialize_with = "serialize_timestamp")]
+    #[schema(value_type = String, format = "date-time")]
     pub created_at: Timestamp,
     #[serde(serialize_with = "serialize_timestamp")]
+    #[schema(value_type = String, format = "date-time")]
     pub updated_at: Timestamp,
 }
 

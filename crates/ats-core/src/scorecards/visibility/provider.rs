@@ -33,12 +33,15 @@ pub(crate) static PROVIDER: Scorecards = Scorecards;
 /// use ats_core::scorecards::visibility::provider::CandidateViewer;
 /// fn forge() -> CandidateViewer { todo!() }
 /// ```
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct ExportedSubmission {
+    #[schema(value_type = String, format = "uuid")]
     application_id: ApplicationId,
+    #[schema(value_type = String, format = "uuid")]
     stage_id: PipelineStageId,
     stage: String,
     job_title: String,
+    #[schema(format = "date-time")]
     submitted_at: String,
     ratings: Vec<Rating>,
     recommendation: Recommendation,
@@ -193,7 +196,7 @@ WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
 const ERASE_NOTES: &str = "
 UPDATE scorecard_submissions s
 SET notes = NULL,
-    ratings = (SELECT jsonb_agg(rating.value - 'note' ORDER BY rating.ordinality)
+    ratings = (SELECT COALESCE(jsonb_agg(rating.value - 'note' ORDER BY rating.ordinality), '[]'::jsonb)
                FROM jsonb_array_elements(s.ratings) WITH ORDINALITY AS rating(value, ordinality))
 FROM applications a
 WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2

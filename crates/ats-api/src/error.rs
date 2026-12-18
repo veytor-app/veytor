@@ -132,6 +132,10 @@ pub enum ApiError {
     /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
     #[error("candidate key held")]
     CandidateKeyHeld { conflicts: Vec<KeyConflict> },
+    #[error("not a panelist")]
+    NotAPanelist,
+    #[error("scorecard already submitted")]
+    ScorecardAlreadySubmitted,
     #[error("pipeline conflict")]
     PipelineConflict { detail: &'static str },
     #[error("pipeline not ready")]
@@ -269,6 +273,8 @@ impl ApiError {
             Self::Conflict { .. } => &CONFLICT,
             Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
             Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
+            Self::NotAPanelist => &NOT_A_PANELIST,
+            Self::ScorecardAlreadySubmitted => &SCORECARD_ALREADY_SUBMITTED,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
@@ -495,6 +501,10 @@ kinds! {
         "The request conflicts with the current state of the resource.";
     CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
         "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
+    NOT_A_PANELIST: "not-a-panelist", FORBIDDEN, "Not a Panelist",
+        "You are not on the panel for this application stage.";
+    SCORECARD_ALREADY_SUBMITTED: "scorecard-already-submitted", CONFLICT, "Scorecard Already Submitted",
+        "A submitted scorecard is final.";
     PIPELINE_CONFLICT: "pipeline-conflict", CONFLICT, "Pipeline Conflict",
         "The request conflicts with the current state of the pipeline.";
     PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",

@@ -138,6 +138,7 @@ dependencies = [
  "tracing-subscriber",
  "underway",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 

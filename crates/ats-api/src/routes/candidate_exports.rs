@@ -42,6 +42,28 @@ pub struct CandidateExport {
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
+    pub scorecards: ScorecardExport,
+}
+
+/// Submitted content is projected for its authenticated export audience.
+#[derive(ToSchema)]
+pub struct ScorecardExport {
+    pub submissions: Vec<ScorecardExportItem>,
+    pub omitted_stages: Vec<ScorecardOmission>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ScorecardExportItem {
+    Staff(ats_core::scorecards::VisibleSubmission),
+    Candidate(ats_core::scorecards::ExportedSubmission),
+}
+
+#[derive(ToSchema)]
+pub struct ScorecardOmission {
+    #[schema(format = "uuid")]
+    pub stage_id: String,
+    pub reason: String,
 }
 
 #[derive(ToSchema)]
