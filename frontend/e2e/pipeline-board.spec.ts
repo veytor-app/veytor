@@ -15,6 +15,52 @@ async function choose(page: Page, trigger: string, option: string) {
   await page.getByTestId(option).click();
 }
 
+async function expectInsideDialog(dialog: Locator, control: Locator) {
+  await expect(control).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  const box = await control.boundingBox();
+  if (!bounds || !box) throw new Error("The intake dialog or control is missing.");
+  expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+  expect(box.y).toBeGreaterThanOrEqual(bounds.y);
+  expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+  await expect(control).toBeInViewport({ ratio: 1 });
+}
+
+async function expectUncheckedBoundary(checkbox: Locator) {
+  await expect(checkbox).toBeEnabled();
+  await expect(checkbox).not.toBeChecked();
+  const ratio = await checkbox.evaluate((element) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("No canvas context for contrast measurement.");
+    const luminance = () => {
+      const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data).map((value) => {
+        const s = value / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const paint = (color: string) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    };
+    const ancestors: Element[] = [];
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) ancestors.unshift(parent);
+    paint("white");
+    for (const ancestor of ancestors) paint(getComputedStyle(ancestor).backgroundColor);
+    const surrounding = luminance();
+    const style = getComputedStyle(element);
+    if (style.borderTopStyle === "none" || Number.parseFloat(style.borderTopWidth) === 0) return 1;
+    paint(style.backgroundColor);
+    paint(style.borderTopColor);
+    const boundary = luminance();
+    return (Math.max(surrounding, boundary) + 0.05) / (Math.min(surrounding, boundary) + 0.05);
+  });
+  expect(ratio, "unchecked control boundary contrast against surrounding surface").toBeGreaterThanOrEqual(3);
+}
+
 async function drag(page: Page, handle: Locator, target: Locator) {
   await handle.scrollIntoViewIfNeeded();
   const start = await handle.boundingBox();
@@ -89,9 +135,10 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     const interviewer = await owner.createUser("pipeline-interviewer", "member", [
       { business_unit_id: unit, role: "interviewer" },
     ]);
+    const candidateEmail = `pipeline-candidate-${randomUUID()}@recruiting-team-with-a-long-mail-domain.example.test`;
     const candidate = await owner.createCandidate(unit, {
       fullName: "Jordan Example",
-      email: uniqueEmail(account, "pipeline-candidate"),
+      email: candidateEmail,
       locale: appLocale,
     });
     const job = await openJob(app, unit, recruiter, approver);
@@ -107,8 +154,32 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await expect(page).toHaveURL(job.path);
     await expect(applied.getByRole("heading")).toHaveText(app.t("pipeline.stages.applied"));
     await page.getByTestId("pipeline-add-candidate").click();
+    const dialog = page.getByTestId("pipeline-intake-dialog");
+    const originalViewport = page.viewportSize();
+    if (!originalViewport) throw new Error("The browser has no configured viewport.");
+    const select = page.getByTestId("pipeline-candidate-select");
+    const createCandidate = page.getByTestId("pipeline-create-candidate");
+    const submit = page.getByTestId("pipeline-intake-submit");
     await choose(page, "pipeline-candidate-select", `pipeline-candidate-option-${candidate}`);
-    await page.getByTestId("pipeline-intake-submit").click();
+    await expect(select).toContainText(candidateEmail);
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 768, height: 768 },
+      { width: 390, height: 600 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await animationsFinished(page);
+      for (const control of [page.getByTestId("pipeline-candidate-search"), select, createCandidate, submit]) {
+        await expectInsideDialog(dialog, control);
+        await expect(control).toBeEnabled();
+      }
+      await createCandidate.click({ trial: true });
+      await submit.click({ trial: true });
+      await page.screenshot({ path: info.outputPath(`pipeline-intake-${viewport.width}.png`) });
+    }
+    await submit.click();
+    await page.setViewportSize(originalViewport);
     await expect(applied.getByText("Jordan Example", { exact: true })).toBeVisible();
 
     await page.getByTestId("pipeline-add-candidate").click();
@@ -126,6 +197,13 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
       .flatMap((column) => column.items)
       .find((item) => item.candidate.full_name === "Morgan Example");
     if (!first || !next) throw new Error("Intake did not create both applications.");
+    const selection = card(first.id).getByTestId(`pipeline-select-${first.id}`);
+    await expectUncheckedBoundary(selection);
+    await selection.focus();
+    await page.keyboard.press("Space");
+    await expect(selection).toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(selection).not.toBeChecked();
     await drag(page, page.getByTestId(`drag-${first.id}`), screening);
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
     const keyboardHandle = page.getByTestId(`drag-${next.id}`);
@@ -218,7 +296,12 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     expect(removedEmail.status()).toBe(200);
     await page.getByTestId("pipeline-automation-add").click();
     await choose(page, "pipeline-automation-type-1", "pipeline-automation-users-1");
-    await page.getByTestId(`pipeline-automation-recipient-1-${peer.id}`).click();
+    const recipient = page.getByTestId(`pipeline-automation-recipient-1-${peer.id}`);
+    await expect(recipient).toBeVisible();
+    await animationsFinished(page);
+    await expectUncheckedBoundary(recipient);
+    await page.screenshot({ path: info.outputPath("pipeline-recipient.png") });
+    await recipient.click();
     app.monitor.expectErrorResponse({ url: stageUrl, status: 409 });
     await page.getByTestId("pipeline-automation-save").click();
     await expect(page.getByTestId("pipeline-stage-error")).toHaveText(app.t("pipeline.error.automationChanged"));
