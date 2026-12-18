@@ -220,58 +220,89 @@ proptest! {
 
     #[test]
     fn arbitrary_panels_match_the_blind_visibility_model(
-        panelists in prop::collection::vec((0u8..5, any::<bool>()), 1..=5),
+        generated in prop::collection::vec((0u8..5, prop::option::of(any::<bool>()), prop::option::of(any::<bool>())), 0..=5),
     ) {
         runtime().block_on(async {
             let world = World::new().await;
+            // Every case includes a stage-A-only interviewer and a submitted stage-B
+            // peer. The remaining readers may belong to either, both or neither panel.
+            let mut model = vec![(4, [Some(true), None]), (4, [None, Some(true)])];
+            model.extend(generated.into_iter().map(|(role, first, second)| (role, [first, second])));
             let mut readers = Vec::new();
-            for (role, _) in &panelists { readers.push(world.user(*role).await); }
-            let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-            panel::set(&mut tx, world.unit, world.panel(1, readers.iter().map(StaffPrincipal::user_id).collect())).await.unwrap();
-            tx.commit().await.unwrap();
-            for (index, (_, submitted)) in panelists.iter().enumerate() {
-                if *submitted {
-                    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-                    submission::submit(&mut tx, world.unit, &readers[index], world.input(1, format!("canary-{index}-end"))).await.unwrap();
-                    tx.commit().await.unwrap();
+            for (role, _) in &model {
+                readers.push(world.user(*role).await);
+            }
+            for stage in 0..2 {
+                let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+                let panelists = model.iter().zip(&readers)
+                    .filter(|((_, submitted), _)| submitted[stage].is_some())
+                    .map(|(_, reader)| reader.user_id()).collect();
+                panel::set(&mut tx, world.unit, world.panel(stage, panelists)).await.unwrap();
+                tx.commit().await.unwrap();
+                for (index, (_, submitted)) in model.iter().enumerate() {
+                    if submitted[stage] == Some(true) {
+                        let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+                        submission::submit(&mut tx, world.unit, &readers[index],
+                            world.input(stage, format!("canary-{stage}-{index}-end"))).await.unwrap();
+                        tx.commit().await.unwrap();
+                    }
                 }
             }
             readers.push(world.principal(world.owner).await);
+            model.push((0, [None, None]));
             readers.push(world.user(4).await);
+            model.push((4, [None, None]));
             let provider = PROVIDERS.iter().find(|provider| provider.tables().contains(&"scorecard_submissions")).unwrap();
-            for (index, reader) in readers.iter().enumerate() {
-                let own = panelists.get(index).map(|(_, submitted)| *submitted);
-                let read_all = index == panelists.len() || panelists.get(index).is_some_and(|(role, _)| *role < 4);
-                let may_see = match own { Some(submitted) => submitted, None => read_all };
-                let expected: Vec<_> = panelists.iter().enumerate().filter(|(_, (_, submitted))| *submitted && may_see).map(|(index, _)| format!("canary-{index}-end")).collect();
+            for (reader, (role, own)) in readers.iter().zip(&model) {
+                let read_all = *role < 4;
+                let may_read = read_all || own.iter().any(Option::is_some);
                 let mut tx = testing::tenant_tx(&world.pool, world.org).await;
                 let result = view(&mut tx, world.unit, reader, world.application).await;
-                if index == panelists.len() + 1 {
-                    assert!(matches!(result, Err(ScorecardError::NotFound)));
+                let view_json = if may_read {
+                    Some(serde_json::to_value(result.unwrap()).unwrap())
                 } else {
-                    let json = serde_json::to_value(result.unwrap()).unwrap();
-                    let stage = json["stages"].as_array().unwrap().iter().find(|stage| stage["stage_id"] == world.stages[1].to_string()).unwrap();
-                    assert_eq!(stage["submissions"].as_array().unwrap().len(), expected.len());
-                    assert_eq!(stage["locked"], own == Some(false));
-                    if own == Some(false) {
-                        let serialized = stage.to_string();
-                        assert!(!serialized.contains("ratings"));
-                        assert!(!serialized.contains("recommendation"));
-                        assert!(!serialized.contains("notes"));
-                    }
-                    for (peer, _) in panelists.iter().enumerate() {
-                        let marker = format!("canary-{peer}-end");
-                        assert_eq!(stage.to_string().contains(&marker), expected.contains(&marker));
-                    }
-                }
+                    assert!(matches!(result, Err(ScorecardError::NotFound)));
+                    None
+                };
                 let export = provider.export(&mut tx, &world.reference(), &ExportAudience::Staff(reader.clone())).await.unwrap();
                 let section = &export["scorecards"];
-                assert_eq!(section["submissions"].as_array().unwrap().len(), expected.len());
-                for (peer, _) in panelists.iter().enumerate() {
-                    let marker = format!("canary-{peer}-end");
-                    assert_eq!(section.to_string().contains(&marker), expected.contains(&marker));
+                let exported = section["submissions"].as_array().unwrap();
+                let omitted = section["omitted_stages"].as_array().unwrap();
+                for stage in 0..2 {
+                    let stage_id = world.stages[stage].to_string();
+                    let may_see = match own[stage] {
+                        Some(submitted) => submitted,
+                        None => read_all,
+                    };
+                    let expected: Vec<_> = model.iter().enumerate()
+                        .filter(|(_, (_, submitted))| submitted[stage] == Some(true) && may_see)
+                        .map(|(index, _)| format!("canary-{stage}-{index}-end")).collect();
+                    let stage_export: Vec<_> = exported.iter().filter(|row| row["stage_id"] == stage_id).collect();
+                    assert_eq!(stage_export.len(), expected.len());
+                    assert_eq!(omitted.iter().any(|row| row["stage_id"] == stage_id), own[stage] == Some(false));
+                    if let Some(json) = &view_json {
+                        let stage_view = json["stages"].as_array().unwrap().iter()
+                            .find(|view| view["stage_id"] == stage_id).unwrap();
+                        assert_eq!(stage_view["submissions"].as_array().unwrap().len(), expected.len());
+                        let has_submissions = model.iter().any(|(_, submitted)| submitted[stage] == Some(true));
+                        let locked = own[stage] == Some(false) || (own[stage].is_none() && !read_all && has_submissions);
+                        assert_eq!(stage_view["locked"], locked);
+                        if locked {
+                            let serialized = stage_view.to_string();
+                            assert!(!serialized.contains("ratings"));
+                            assert!(!serialized.contains("recommendation"));
+                            assert!(!serialized.contains("notes"));
+                        }
+                        for peer in 0..model.len() {
+                            let marker = format!("canary-{stage}-{peer}-end");
+                            assert_eq!(stage_view.to_string().contains(&marker), expected.contains(&marker));
+                        }
+                    }
+                    for peer in 0..model.len() {
+                        let marker = format!("canary-{stage}-{peer}-end");
+                        assert_eq!(serde_json::to_string(&stage_export).unwrap().contains(&marker), expected.contains(&marker));
+                    }
                 }
-                assert_eq!(section["omitted_stages"].as_array().unwrap().len(), usize::from(own == Some(false)));
                 tx.commit().await.unwrap();
             }
         });

@@ -12,6 +12,50 @@ const VISIBILITY: &str = "crates/ats-core/src/scorecards/visibility/";
 const STATUS: &str = "crates/ats-core/src/scorecards/statuses.rs";
 const MIGRATION: &str = "migrations/20261227000000_blind_scorecards.sql";
 
+// Reviewed status-only statements. A change to any selected expression or a new
+// query requires review of the entire statement, including nested projections.
+const APPROVED_STATUS_SQL: &[&str] = &[
+    r#"
+SELECT s.stage_id, s.interviewer_user_id, u.display_name, s.status,
+    (extract(epoch FROM s.requested_at) * 1000000)::bigint AS requested_at,
+    (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS submitted_at
+FROM scorecard_submissions s
+JOIN users u ON u.organization_id = s.organization_id AND u.id = s.interviewer_user_id
+WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.application_id = $3
+ORDER BY s.stage_id, u.display_name COLLATE "C", s.interviewer_user_id"#,
+    r#"
+UPDATE applications a
+SET scorecards_requested = counts.requested,
+    scorecards_submitted = counts.submitted
+FROM (
+    SELECT count(id) FILTER (WHERE status = 'requested') AS requested,
+           count(id) FILTER (WHERE status = 'submitted') AS submitted
+    FROM scorecard_submissions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
+) counts
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = $3"#,
+    r#"
+SELECT s.id, s.application_id, a.candidate_id, c.full_name, s.job_id, j.title,
+    s.stage_id, stage.default_key, stage.name, s.status,
+    (extract(epoch FROM s.requested_at) * 1000000)::bigint AS requested_at,
+    (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS submitted_at
+FROM scorecard_submissions s
+JOIN applications a ON (a.organization_id, a.business_unit_id, a.job_id, a.id) =
+    (s.organization_id, s.business_unit_id, s.job_id, s.application_id)
+JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+    (a.organization_id, a.business_unit_id, a.candidate_id)
+JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
+    (s.organization_id, s.business_unit_id, s.job_id)
+JOIN pipeline_stages stage ON (stage.organization_id, stage.business_unit_id, stage.job_id, stage.id) =
+    (s.organization_id, s.business_unit_id, s.job_id, s.stage_id)
+WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.interviewer_user_id = $3
+    AND ($4::text IS NULL OR s.status = $4)
+    AND ($5::bigint IS NULL OR (s.requested_at, s.id) <
+       (to_timestamp($5::bigint / 1000000) + ($5 % 1000000) * interval '1 microsecond', $6))
+ORDER BY s.requested_at DESC, s.id DESC
+LIMIT $7"#,
+];
+
 // These exact test files contain guard fixtures, deliberately invalid schema writes,
 // independent row recounts, registry ownership assertions, or tenant-switch persistence
 // assertions. No production accessor is exempted.
@@ -61,6 +105,19 @@ impl<'ast> Visit<'ast> for Strings {
         self.literals.push(literal.value().to_ascii_lowercase());
     }
 
+    fn visit_expr_binary(&mut self, expression: &'ast syn::ExprBinary) {
+        if matches!(expression.op, syn::BinOp::Add(_)) {
+            let mut parts = Strings::default();
+            visit::visit_expr_binary(&mut parts, expression);
+            let joined = parts.literals.concat();
+            if joined.contains(TABLE) {
+                self.constructed.push(joined.clone());
+                self.literals.push(joined);
+            }
+        }
+        visit::visit_expr_binary(self, expression);
+    }
+
     fn visit_macro(&mut self, expression: &'ast syn::Macro) {
         let name = expression
             .path
@@ -92,36 +149,6 @@ fn words(text: &str) -> Vec<&str> {
     text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
         .filter(|word| !word.is_empty())
         .collect()
-}
-
-/// Whole-row projections, including the qualified and aggregate wildcard forms. Multiplication
-/// of a timestamp's epoch by a constant remains permitted.
-fn wildcard(sql: &str) -> bool {
-    let mut tokens = Vec::new();
-    let mut word = String::new();
-    for character in sql.chars() {
-        if character.is_ascii_alphanumeric() || character == '_' {
-            word.push(character);
-            continue;
-        }
-        if !word.is_empty() {
-            tokens.push(std::mem::take(&mut word));
-        }
-        if matches!(character, '*' | '.' | ',' | '(' | ')') {
-            tokens.push(character.to_string());
-        }
-    }
-    if !word.is_empty() {
-        tokens.push(word);
-    }
-    tokens.windows(2).any(|pair| {
-        (pair[1] == "*"
-            && matches!(
-                pair[0].as_str(),
-                "select" | "returning" | "distinct" | "all" | "." | "," | "("
-            ))
-            || (pair[0] == "*" && matches!(pair[1].as_str(), "from" | "," | ")"))
-    })
 }
 
 fn table_write(sql: &str) -> bool {
@@ -177,6 +204,9 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
         {
             errors.push("content-access migration object");
         }
+        if table_write(&source_lower) {
+            errors.push("content table write outside reviewed writers");
+        }
         return errors;
     }
 
@@ -200,26 +230,18 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
         if table_write(literal) && !WRITERS.contains(&path) {
             errors.push("content table write outside reviewed writers");
         }
-        if path == STATUS {
-            let tokens = words(literal);
-            if tokens.iter().any(|word| {
-                matches!(
-                    *word,
-                    "ratings"
-                        | "recommendation"
-                        | "notes"
-                        | "template_snapshot"
-                        | "row_to_json"
-                        | "to_jsonb"
-                )
-            }) || wildcard(literal)
-            {
-                errors.push("content or whole-row projection in status repository");
-            }
+        if path == STATUS
+            && !APPROVED_STATUS_SQL
+                .iter()
+                .any(|approved| approved.to_ascii_lowercase() == *literal)
+        {
+            errors.push("content or whole-row projection in status repository");
         }
     }
     if path == STATUS && !strings.constructed.is_empty() {
         errors.push("constructed column list in status repository");
+    } else if strings.constructed.iter().any(|sql| sql.contains(TABLE)) {
+        errors.push("constructed content query in visibility boundary");
     }
     errors
 }
@@ -262,6 +284,42 @@ fn the_guard_rejects_bypasses_of_each_rule() {
             STATUS,
             r#"const Q: &str = "SELECT * FROM scorecard_submissions";"#,
             "content or whole-row projection in status repository",
+        ),
+        (
+            STATUS,
+            r#"const Q: &str = "SELECT s FROM scorecard_submissions s";"#,
+            "content or whole-row projection in status repository",
+        ),
+        (
+            STATUS,
+            r#"const Q: &str = "SELECT json_agg(s) FROM scorecard_submissions s";"#,
+            "content or whole-row projection in status repository",
+        ),
+        (
+            STATUS,
+            r#"fn q() { let _q = "SELECT ".to_owned() + "ratings" + " FROM scorecard_submissions"; }"#,
+            "constructed column list in status repository",
+        ),
+        (
+            "crates/ats-core/src/scorecards/visibility/mod.rs",
+            r#"fn q() { let _q = format!("SELECT {} FROM scorecard_submissions", "ratings"); }"#,
+            "constructed content query in visibility boundary",
+        ),
+        (
+            "migrations/20261228000000_write.sql",
+            "UPDATE scorecard_submissions SET status = 'submitted';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "crates/ats-api/src/leak.rs",
+            r#"const Q: &str = "SELECT notes FROM scorecard\x5fsubmissions";"#,
+            "content table reference outside the visibility boundary",
+        ),
+        (
+            "crates/ats-api/src/leak.rs",
+            r#"const Q: &str = "SELECT notes FROM scorecard_\
+                submissions";"#,
+            "content table reference outside the visibility boundary",
         ),
         (
             STATUS,
@@ -354,5 +412,8 @@ fn the_guard_rejects_bypasses_of_each_rule() {
             "fixture escaped: {fixture}"
         );
     }
-    assert!(inspect(STATUS, r#"const Q: &str = "SELECT (extract(epoch FROM requested_at) * 1000000)::bigint, status FROM scorecard_submissions";"#).is_empty());
+    for statement in APPROVED_STATUS_SQL {
+        let source = format!("const Q: &str = {statement:?};");
+        assert!(inspect(STATUS, &source).is_empty());
+    }
 }

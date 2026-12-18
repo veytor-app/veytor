@@ -59,21 +59,35 @@ fn trait_name(ty: &Type) -> Option<String> {
     }
 }
 
+fn collect_derives(meta: &syn::Meta, traits: &mut BTreeSet<String>) {
+    let syn::Meta::List(list) = meta else {
+        return;
+    };
+    if list.path.is_ident("derive") {
+        let paths = list
+            .parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+            .unwrap();
+        traits.extend(
+            paths
+                .iter()
+                .map(|path| path.segments.last().unwrap().ident.to_string()),
+        );
+    } else if list.path.is_ident("cfg_attr") {
+        let attributes = list
+            .parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)
+            .unwrap();
+        for attribute in attributes.iter().skip(1) {
+            collect_derives(attribute, traits);
+        }
+    }
+}
+
 fn derives(attributes: &[Attribute]) -> BTreeSet<String> {
-    attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("derive"))
-        .flat_map(|attribute| {
-            attribute
-                .parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
-                .unwrap()
-        })
-        .filter_map(|path| {
-            path.segments
-                .last()
-                .map(|segment| segment.ident.to_string())
-        })
-        .collect()
+    let mut traits = BTreeSet::new();
+    for attribute in attributes {
+        collect_derives(&attribute.meta, &mut traits);
+    }
+    traits
 }
 
 impl Surface {
@@ -482,5 +496,23 @@ fn the_scan_follows_wrapped_types_and_callable_arguments_and_checks_derives() {
         surface
             .principal_traits("StaffPrincipal")
             .contains("Default")
+    );
+}
+
+#[test]
+fn conditional_derives_are_part_of_the_reviewed_principal_traits() {
+    let source = syn::parse_file(
+        r#"
+        #[cfg_attr(feature = "test-support", derive(serde::Deserialize))]
+        #[cfg_attr(feature = "enterprise", cfg_attr(unix, derive(Default)))]
+        pub struct StaffPrincipal { private: u32 }
+        "#,
+    )
+    .unwrap();
+    let mut surface = Surface::default();
+    surface.scan("fixture", &source.items);
+    assert_eq!(
+        surface.principal_traits("StaffPrincipal"),
+        BTreeSet::from(["Deserialize".to_owned(), "Default".to_owned()])
     );
 }

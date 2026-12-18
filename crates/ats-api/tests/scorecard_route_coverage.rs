@@ -33,6 +33,29 @@ fn reaches_content(document: &Value, value: &Value, visited: &mut BTreeSet<Strin
     }
 }
 
+fn response_has_non_json(
+    document: &Value,
+    response: &Value,
+    visited: &mut BTreeSet<String>,
+) -> bool {
+    if let Some(reference) = response["$ref"].as_str() {
+        assert!(
+            visited.insert(reference.to_owned()),
+            "cyclic response reference {reference}"
+        );
+        let pointer = reference
+            .strip_prefix('#')
+            .expect("external response reference requires review");
+        let target = document
+            .pointer(pointer)
+            .expect("unresolved response reference");
+        return response_has_non_json(document, target, visited);
+    }
+    response["content"]
+        .as_object()
+        .is_some_and(|media| media.keys().any(|media| media != "application/json"))
+}
+
 fn readers(document: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut content = BTreeSet::new();
     let mut other_media = BTreeSet::new();
@@ -46,10 +69,8 @@ fn readers(document: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
                 content.insert(name.clone());
             }
             for (status, response) in responses {
-                if status.starts_with('2')
-                    && response["content"]
-                        .as_object()
-                        .is_some_and(|media| media.keys().any(|media| media != "application/json"))
+                if (status.starts_with('2') || status == "default")
+                    && response_has_non_json(document, response, &mut BTreeSet::new())
                 {
                     other_media.insert(name.clone());
                 }
@@ -96,4 +117,22 @@ fn an_unlisted_fixture_route_is_detected_through_nested_references() {
     let (content, _) = readers(&document);
     assert!(content.contains("get /fixture"));
     assert_ne!(content, expected_readers());
+}
+
+#[test]
+fn unlisted_referenced_downloads_and_default_responses_are_detected() {
+    let mut document = serde_json::to_value(ats_api::openapi::document()).unwrap();
+    document["components"]["responses"] = json!({
+        "Download": {"description": "download", "content": {"application/pdf": {}}},
+        "Indirect": {"$ref": "#/components/responses/Download"}
+    });
+    document["paths"]["/fixture-download"] = json!({"get":{"responses":{
+        "200":{"$ref":"#/components/responses/Indirect"}
+    }}});
+    document["paths"]["/fixture-default"] = json!({"get":{"responses":{
+        "default":{"content":{"application/octet-stream":{}}}
+    }}});
+    let (_, media) = readers(&document);
+    assert!(media.contains("get /fixture-download"));
+    assert!(media.contains("get /fixture-default"));
 }

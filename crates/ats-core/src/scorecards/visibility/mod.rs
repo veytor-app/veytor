@@ -250,7 +250,9 @@ async fn staff_viewer(
     let permissions = staff_permissions(tx, unit, principal).await?;
     let panel = statuses::panel(tx, unit, application).await?;
     let read_all = permissions.has_in(unit, UnitPermission::ScorecardsReadAll);
-    if !read_all && !panel.iter().any(|row| row.user() == principal.user_id()) {
+    let panel_access = permissions.has_in(unit, UnitPermission::InterviewsFeedbackWrite)
+        && panel.iter().any(|row| row.user() == principal.user_id());
+    if !read_all && !panel_access {
         return Err(
             if permissions.has_in(unit, UnitPermission::ApplicationsRead) {
                 ScorecardError::Forbidden
