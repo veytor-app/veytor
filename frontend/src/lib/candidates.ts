@@ -14,14 +14,19 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, apiClient } from "./api-client";
+import { type ApiClient, type ApiError, apiClient, INVALID_RESPONSE_TYPE, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
-import { VALIDATION_FAILED_TYPE } from "./business-units";
+import { serverFieldErrors } from "./server-errors";
 import { bindToIdentity } from "./session";
 
 export type Candidate = components["schemas"]["CandidateBody"];
 export type CandidateLocale = components["schemas"]["CandidateLocale"];
 export type CreateCandidate = components["schemas"]["CreateCandidate"];
+export type UpdateCandidate = components["schemas"]["UpdateCandidate"];
+export type RecordPrivacyNotice = components["schemas"]["RecordPrivacyNotice"];
+export const CANDIDATE_KEYS = ["email", "phone", "linkedin_url", "tax_id"] as const;
+export type CandidateKey = (typeof CANDIDATE_KEYS)[number];
+
 export type ConsentState = components["schemas"]["ConsentStateBody"];
 export type PrivacyRequest = components["schemas"]["RequestEntry"];
 export type ReviewResolution = components["schemas"]["ReviewResolution"];
@@ -49,6 +54,11 @@ export const RESPONSE_MAX_LENGTH = 4000;
 const ALWAYS_STALE = { staleTime: 0 } as const;
 
 export const CANDIDATES_QUERY_KEY = ["candidates"] as const;
+
+/** Shared by both write forms, including while a form is closed or the page is revisited. */
+export function candidateWriteMutationKey(businessUnitId: string, candidateId: string) {
+  return [...CANDIDATES_QUERY_KEY, businessUnitId, "candidate", candidateId, "write"] as const;
+}
 export const PRIVACY_REQUESTS_QUERY_KEY = ["privacy-requests"] as const;
 export const AI_AUDIT_QUERY_KEY = ["ai-audit-logs"] as const;
 
@@ -113,11 +123,107 @@ export async function createCandidate(
     params: { path: { business_unit_id: businessUnitId } },
     body,
   });
-  sameIdentity(() => queryClient.setQueryData(candidateQueryOptions(businessUnitId, candidate.id).queryKey, candidate));
-  await sameIdentity(() =>
-    queryClient.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "list"] }),
-  );
+  await sameIdentity(() => refreshCandidate(queryClient, candidate, businessUnitId));
   return candidate;
+}
+
+export async function updateCandidate(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  body: UpdateCandidate,
+  client: ApiClient = apiClient,
+) {
+  await writeCandidate(queryClient, candidate, client, () =>
+    client.PATCH("/v1/business-units/{business_unit_id}/candidates/{candidate_id}", {
+      params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
+      body,
+    }),
+  );
+}
+
+export async function recordPrivacyNotice(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  body: RecordPrivacyNotice,
+  client: ApiClient = apiClient,
+) {
+  await writeCandidate(
+    queryClient,
+    candidate,
+    client,
+    () =>
+      client.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice", {
+        params: { path: { business_unit_id: candidate.business_unit_id, candidate_id: candidate.id } },
+        body,
+      }),
+    true,
+  );
+}
+
+/** A lost or unreadable response may mean the server already committed the write. */
+export function isCandidateWriteOutcomeUnknown(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    (error.type === INVALID_RESPONSE_TYPE ||
+      error.status === 0 ||
+      (error.status >= 500 && error.type !== "urn:talvoro:problem:service-unavailable"))
+  );
+}
+
+async function writeCandidate(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  client: ApiClient,
+  write: () => Promise<Candidate>,
+  reconcileConflict = false,
+) {
+  const sameIdentity = bindToIdentity();
+  const detail = candidateQueryOptions(candidate.business_unit_id, candidate.id, client);
+  const listKey = [...CANDIDATES_QUERY_KEY, candidate.business_unit_id, "list"];
+  async function refreshList() {
+    // Even an initial list fetch with no cached data must be superseded.
+    await sameIdentity(() => queryClient.cancelQueries({ queryKey: listKey, exact: true }));
+    await sameIdentity(() => queryClient.invalidateQueries({ queryKey: listKey, exact: true }));
+  }
+  let updated: Candidate;
+  try {
+    updated = await write();
+  } catch (error) {
+    if (isCandidateWriteOutcomeUnknown(error) || (reconcileConflict && isApiError(error) && error.status === 409)) {
+      await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+      // Mark the pre-write snapshot invalid before fetching. Only a successful read
+      // clears this flag, even if cancellation resolves with the reverted cached data.
+      await sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey, refetchType: "none" }));
+      try {
+        await sameIdentity(() => queryClient.fetchQuery(detail));
+      } catch {
+        // A failed read leaves the query in its error state for the page to display.
+      } finally {
+        await sameIdentity(() => {
+          const state = queryClient.getQueryState(detail.queryKey);
+          if (state?.status === "success" && state.isInvalidated) {
+            // Navigation restored the pre-write snapshot. Returning staff must load
+            // current data before either write form becomes available again.
+            return queryClient.resetQueries({ queryKey: detail.queryKey, exact: true });
+          }
+        });
+        await refreshList();
+      }
+    }
+    throw error;
+  }
+  await sameIdentity(() => queryClient.cancelQueries({ queryKey: detail.queryKey }));
+  sameIdentity(() => queryClient.setQueryData(detail.queryKey, updated));
+  await Promise.all([sameIdentity(() => queryClient.invalidateQueries({ queryKey: detail.queryKey })), refreshList()]);
+}
+
+async function refreshCandidate(
+  queryClient: QueryClient,
+  candidate: Candidate,
+  businessUnitId = candidate.business_unit_id,
+) {
+  queryClient.setQueryData(candidateQueryOptions(businessUnitId, candidate.id).queryKey, candidate);
+  await queryClient.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, businessUnitId, "list"] });
 }
 
 /** `GET /v1/business-units/{bu}/privacy-requests`: the unit's requests, overdue first. */
@@ -193,17 +299,19 @@ export async function resolveReview(
   return resolved;
 }
 
-/** The fields of the create form that a `422` can point at. */
-export const CANDIDATE_FIELDS = ["full_name", "email", "phone", "locale"] as const;
+const CANDIDATE_FIELDS = ["full_name", ...CANDIDATE_KEYS, "phone_country_code", "locale"] as const;
 export type CandidateField = (typeof CANDIDATE_FIELDS)[number];
 
-/** The form field and the code of each error of a `422 validation-failed` answer to a create. */
-export function candidateFieldErrors(error: ApiError): { field: CandidateField; code: string | undefined }[] {
-  if (error.type !== VALIDATION_FAILED_TYPE) {
+export function candidateFieldErrors(error: ApiError) {
+  return serverFieldErrors(error, CANDIDATE_FIELDS, { "/tax_id/kind": "tax_id", "/tax_id/value": "tax_id" });
+}
+
+export function candidateKeyConflicts(error: ApiError) {
+  if (error.status !== 409 || error.type !== "urn:talvoro:problem:candidate-key-held") {
     return [];
   }
-  return (error.errors ?? []).flatMap(({ pointer, code }) => {
-    const field = CANDIDATE_FIELDS.find((name) => pointer === `/${name}`);
-    return field ? [{ field, code }] : [];
+  return (error.conflicts ?? []).flatMap(({ key, candidate_id }) => {
+    const field = CANDIDATE_KEYS.find((name) => name === key);
+    return field ? [{ field, candidateId: candidate_id }] : [];
   });
 }
