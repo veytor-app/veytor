@@ -273,6 +273,12 @@ pub struct BoardColumn {
     pub status: String,
     pub stage: Option<sqlx::types::Json<crate::repo::pipeline::Stage>>,
     pub application_count: i64,
+    /// The stage's matches of a search or filter; present only in a filtered read.
+    #[sqlx(default)]
+    pub matched_count: Option<i64>,
+    /// False when the search term has no usable trigram; present only in a filtered read.
+    #[sqlx(default)]
+    pub term_usable: Option<bool>,
     pub cards: sqlx::types::Json<Vec<Card>>,
 }
 
@@ -563,5 +569,13 @@ pub(crate) async fn move_to(
     Ok(())
 }
 
+mod search;
+pub use search::{
+    BOARD_FILTERED_SQL, COLUMN_FILTERED_SQL, ScorecardStatus, SearchFilters, Searched,
+    board_filtered, column_page_filtered,
+};
+
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;

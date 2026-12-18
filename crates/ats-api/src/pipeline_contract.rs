@@ -204,14 +204,21 @@ pub enum PipelineScorecardFilter {
 #[derive(Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PipelineFilters {
-    /// Search support starts with the board search feature.
+    /// A partial match on the candidate's name or email, case- and accent-insensitive. At least
+    /// three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+    /// for a viewer who sees the name or the email masked.
     #[param(max_length = 100)]
     pub q: Option<String>,
+    /// Time in the current stage: `stage_entered_at` at or after this time.
     #[param(format = DateTime)]
     pub entered_after: Option<String>,
+    /// Time in the current stage: `stage_entered_at` before this time.
     #[param(format = DateTime)]
     pub entered_before: Option<String>,
-    pub scorecards: Option<PipelineScorecardFilter>,
+    /// Scorecard status over the application's counters, every stage included. Read as text so
+    /// that a bad value answers `422` with a pointer, never a bare rejection.
+    #[param(value_type = Option<PipelineScorecardFilter>)]
+    pub scorecards: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
