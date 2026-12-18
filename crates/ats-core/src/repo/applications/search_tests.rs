@@ -591,8 +591,9 @@ async fn the_search_function_never_names_another_organization_unit_or_session() 
     assert!(call(a, u2, "zara").await.is_empty());
     assert!(call(a, ub, "zebulon").await.is_empty());
     // Another organization's ID never works from this session, even with its own unit and name.
-    assert!(
-        call(b, ub, "zebulon").await.is_empty() == false,
+    assert_eq!(
+        call(b, ub, "zebulon").await,
+        [elsewhere.as_uuid()],
         "its own session finds it"
     );
     let mut tx = testing::tenant_tx(&pool, org).await;
@@ -618,5 +619,5 @@ async fn the_search_function_never_names_another_organization_unit_or_session() 
     for term in ["za", "@@@", "-.-", ""] {
         assert!(call(a, ua, term).await.is_empty(), "{term}");
     }
-    let _ = elsewhere;
+    assert_eq!(call(b, ub, "zebulon").await, [elsewhere.as_uuid()]);
 }
