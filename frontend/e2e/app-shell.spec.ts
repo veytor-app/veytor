@@ -41,15 +41,23 @@ test.describe("App shell", () => {
 
     const overview = page.getByTestId("page-overview");
     await expect(overview).toBeVisible();
-    await expect(overview.getByRole("heading", { level: 1 })).toHaveText(app.t("nav.overview"));
+    const { displayName } = await app.ownerNames();
+    const firstName = displayName.trim().split(/\s+/)[0] ?? "";
+    await expect(overview.getByRole("heading", { level: 1 })).toHaveText(
+      app.t("overview.greeting", { name: firstName }),
+    );
+    await expect(page.getByTestId("overview-greeting-name")).toHaveText(firstName);
     // One `main` landmark per page.
     await expect(page.getByRole("main")).toHaveCount(1);
-    await expect(page.getByRole("main")).toContainText(app.t("nav.overview"));
-    const emptyState = overview.getByTestId("empty-state");
-    await expect(emptyState).toHaveCount(1);
-    await expect(emptyState.locator("svg")).toBeVisible();
-    await expect(emptyState.getByRole("heading")).toHaveText(app.t("overview.empty.title"));
-    await expect(emptyState.getByText(app.t("overview.empty.description"))).toBeVisible();
+    await expect(page.getByRole("main")).toContainText(app.t("overview.subtitle"));
+    await expect(page.getByTestId("overview-attention")).toBeVisible();
+    await expect(page.getByTestId("overview-attention")).toContainText(app.t("overview.attention.title"));
+    const attentionEmpty = page.getByTestId("overview-attention-empty");
+    await expect(attentionEmpty).toBeVisible();
+    await expect(attentionEmpty.locator("svg")).toBeVisible();
+    await expect(attentionEmpty).toHaveText(app.t("overview.attention.empty"));
+    await expect(page.getByTestId("overview-upcoming")).toBeVisible();
+    await expect(page.getByTestId("active-business-unit")).toBeVisible();
 
     // AC-S1: the theme's mark, every Workspace link plus Settings, and the active link.
     const mark = page.getByTestId(appTheme === "dark" ? "sidebar-mark-dark-theme" : "sidebar-mark-light-theme");
@@ -150,11 +158,14 @@ test.describe("App shell", () => {
     await expect(switcher).toHaveText(app.t(`locale.${app.locale}`));
 
     // A marker on `window` survives only if the page is never reloaded.
+    const greetingName = (await page.getByTestId("overview-greeting-name").textContent()) ?? "";
     await page.evaluate(() => Object.assign(window, { __noReload: true }));
     await app.switchLocale(other);
-    const overviewHeading = translate(other, "nav.overview");
+    const overviewHeading = translate(other, "overview.greeting", { name: greetingName });
     await expect(page.getByTestId("page-overview").getByRole("heading", { level: 1 })).toHaveText(overviewHeading);
-    await expect(page).toHaveTitle(translate(other, "common.titleTemplate", { page: overviewHeading }));
+    await expect(page).toHaveTitle(
+      translate(other, "common.titleTemplate", { page: translate(other, "nav.overview") }),
+    );
     expect(await page.evaluate(() => Reflect.get(window, "__noReload"))).toBe(true);
 
     await page.reload();

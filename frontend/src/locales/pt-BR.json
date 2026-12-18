@@ -317,6 +317,48 @@
       "externalClient": "Cliente externo",
       "none": "Você ainda não faz parte de nenhuma unidade de negócio. Peça a um proprietário ou administrador para incluir você em uma.",
       "open": "Abrir unidade"
+    },
+    "greeting": "Olá, {{name}}",
+    "greetingNoName": "Olá",
+    "subtitle": "O que precisa de atenção na unidade de negócio ativa e o que vem a seguir.",
+    "attention": {
+      "title": "Precisa de atenção",
+      "description": "Somente itens que precisam de uma pessoa: vagas em rascunho, consentimento incompleto, solicitações de privacidade atrasadas e retenção vencendo em até 30 dias.",
+      "loading": "Carregando o que precisa de atenção",
+      "loadFailed": "Não foi possível carregar o que precisa de atenção.",
+      "retry": "Tentar novamente",
+      "empty": "Nada precisa da sua atenção.",
+      "items": {
+        "draftJobs": "{{count}} vagas em rascunho aguardando conclusão",
+        "incompleteConsent": "{{count}} candidatos com consentimento não concedido para todos os fins",
+        "overduePrivacy": "{{count}} solicitações de privacidade atrasadas",
+        "retentionDueSoon": "{{count}} candidatos com anonimização vencendo em até 30 dias"
+      }
+    },
+    "setup": {
+      "title": "Configure seu espaço de trabalho",
+      "description": "Conclua estas etapas para começar a contratar nesta unidade de negócio.",
+      "dismiss": "Dispensar a lista de configuração",
+      "steps": {
+        "firstJob": "Crie sua primeira vaga",
+        "firstCandidate": "Adicione seu primeiro candidato",
+        "inviteTeammate": "Convide um colega de equipe"
+      }
+    },
+    "units": {
+      "title": "Unidades por país",
+      "empty": "Nenhuma unidade de negócio ainda."
+    },
+    "upcoming": {
+      "title": "Próximas datas",
+      "loading": "Carregando as próximas datas",
+      "loadFailed": "Não foi possível carregar as próximas datas.",
+      "empty": "Nenhuma data de retenção ou expiração a seguir.",
+      "kinds": {
+        "retention": "Fim da retenção",
+        "consentExpiry": "Consentimento expira",
+        "privacyDue": "Solicitação de privacidade vence"
+      }
     }
   },
   "jobs": {

@@ -19,6 +19,8 @@ export const STORAGE_KEYS = {
   organization: "talvoro.organization",
   /** Prefix of each user's active business unit: `talvoro.activeBusinessUnit.<user ID>`. */
   activeBusinessUnit: "talvoro.activeBusinessUnit",
+  /** Prefix of the Overview setup dismissal: `talvoro.overviewSetup.<org slug>.<unit ID>`. */
+  overviewSetup: "talvoro.overviewSetup",
 } as const;
 
 export function isLocale(value: unknown): value is Locale {

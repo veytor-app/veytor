@@ -21,8 +21,8 @@ function Detail({ label, testId, value, code }: { label: string; testId: string;
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className="text-card-foreground flex min-w-0 items-baseline gap-2 text-sm" data-testid={testId}>
-        <span className="truncate" data-testid={`${testId}-name`} {...USER_CONTENT}>
+      <dd className="text-card-foreground flex min-w-0 flex-wrap items-baseline gap-2 text-sm" data-testid={testId}>
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid={`${testId}-name`} {...USER_CONTENT}>
           {value}
         </span>
         {code ? (
@@ -84,7 +84,7 @@ export function ActiveUnitCard() {
           </Button>
         </span>
       </header>
-      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid gap-4">
         <Detail label={t("overview.unit.name")} testId="active-unit-name" value={unit.name} />
         <Detail
           label={t("overview.unit.country")}

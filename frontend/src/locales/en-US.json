@@ -317,6 +317,48 @@
       "externalClient": "External client",
       "none": "You are not a member of any business unit yet. Ask an owner or admin to add you to one.",
       "open": "Open unit"
+    },
+    "greeting": "Hello, {{name}}",
+    "greetingNoName": "Hello",
+    "subtitle": "What needs attention in the active business unit, and what comes next.",
+    "attention": {
+      "title": "Needs attention",
+      "description": "Only items that need a person: drafts, incomplete consent, overdue privacy requests, and retention due within 30 days.",
+      "loading": "Loading what needs attention",
+      "loadFailed": "What needs attention could not be loaded.",
+      "retry": "Try again",
+      "empty": "Nothing needs your attention.",
+      "items": {
+        "draftJobs": "{{count}} draft jobs waiting to be finished",
+        "incompleteConsent": "{{count}} candidates with consent not granted for every purpose",
+        "overduePrivacy": "{{count}} overdue privacy requests",
+        "retentionDueSoon": "{{count}} candidates due for anonymization within 30 days"
+      }
+    },
+    "setup": {
+      "title": "Set up your workspace",
+      "description": "Finish these steps to start hiring in this business unit.",
+      "dismiss": "Dismiss setup checklist",
+      "steps": {
+        "firstJob": "Create your first job",
+        "firstCandidate": "Add your first candidate",
+        "inviteTeammate": "Invite a teammate"
+      }
+    },
+    "units": {
+      "title": "Units by country",
+      "empty": "No business units yet."
+    },
+    "upcoming": {
+      "title": "Upcoming dates",
+      "loading": "Loading upcoming dates",
+      "loadFailed": "The upcoming dates could not be loaded.",
+      "empty": "No upcoming retention or expiry dates.",
+      "kinds": {
+        "retention": "Retention ends",
+        "consentExpiry": "Consent expires",
+        "privacyDue": "Privacy request due"
+      }
     }
   },
   "jobs": {
