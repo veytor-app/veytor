@@ -30,6 +30,7 @@ import {
   updateCandidate,
 } from "@/lib/candidates";
 import { fieldErrorKey, serverErrorCodes } from "@/lib/server-errors";
+import { bindToIdentity } from "@/lib/session";
 
 const IDENTITY_REQUIRED = "errors.fields.candidate.identity_required" satisfies ParseKeys;
 
@@ -63,17 +64,22 @@ const candidateSchema = z.object({
 
 type CandidateValues = z.output<typeof candidateSchema>;
 
+type OnCandidateCreated = (candidate: Candidate, identity: ReturnType<typeof bindToIdentity>) => void;
+
 type CandidateDialogProps = {
   unit: MeBusinessUnit;
   candidate?: Candidate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: OnCandidateCreated | undefined;
 };
 
-export function CandidateDialog({ unit, candidate, open, onOpenChange }: CandidateDialogProps) {
+export function CandidateDialog({ unit, candidate, open, onOpenChange, onCreated }: CandidateDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open ? <CandidateForm unit={unit} candidate={candidate} onClose={() => onOpenChange(false)} /> : null}
+      {open ? (
+        <CandidateForm unit={unit} candidate={candidate} onClose={() => onOpenChange(false)} onCreated={onCreated} />
+      ) : null}
     </Dialog>
   );
 }
@@ -82,10 +88,12 @@ function CandidateForm({
   unit,
   candidate,
   onClose,
+  onCreated,
 }: {
   unit: MeBusinessUnit;
   candidate: Candidate | undefined;
   onClose: () => void;
+  onCreated: OnCandidateCreated | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const countryName = useCountryName();
@@ -111,34 +119,47 @@ function CandidateForm({
   const removingTaxId = form.watch("remove_tax_id");
   const mutation = useMutation({
     mutationKey: candidate ? candidateWriteMutationKey(candidate.business_unit_id, candidate.id) : undefined,
-    mutationFn: async (values: CandidateValues) => {
-      const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
-      const taxId = taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
-      if (!candidate) {
-        return createCandidate(queryClient, unit.id, {
-          full_name: values.full_name,
-          email: values.email || null,
-          phone: values.phone || null,
+    mutationFn: async ({
+      values,
+      identity,
+    }: {
+      values: CandidateValues;
+      identity: ReturnType<typeof bindToIdentity>;
+    }) =>
+      identity(async () => {
+        const phoneCountry = values.phone && values.phone_country_code ? values.phone_country_code : undefined;
+        const taxId =
+          taxKind && values.tax_id && !values.remove_tax_id ? { kind: taxKind, value: values.tax_id } : null;
+        if (!candidate) {
+          return createCandidate(queryClient, unit.id, {
+            full_name: values.full_name,
+            email: values.email || null,
+            phone: values.phone || null,
+            ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
+            ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
+            ...(taxId ? { tax_id: taxId } : {}),
+            locale: values.locale,
+          });
+        }
+        const changes = {
+          ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
+          ...(values.email !== defaults.email ? { email: values.email || null } : {}),
+          ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
           ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-          ...(values.linkedin_url ? { linkedin_url: values.linkedin_url } : {}),
-          ...(taxId ? { tax_id: taxId } : {}),
-          locale: values.locale,
-        });
-      }
-      const changes = {
-        ...(values.full_name !== defaults.full_name ? { full_name: values.full_name } : {}),
-        ...(values.email !== defaults.email ? { email: values.email || null } : {}),
-        ...(values.phone !== defaults.phone ? { phone: values.phone || null } : {}),
-        ...(phoneCountry ? { phone_country_code: phoneCountry } : {}),
-        ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
-        ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
-        ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
-      };
-      if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
-    },
-    onSuccess: (created) => {
-      onClose();
-      if (created) void navigate({ to: "/candidates/$candidateId", params: { candidateId: created.id } });
+          ...(values.linkedin_url !== defaults.linkedin_url ? { linkedin_url: values.linkedin_url || null } : {}),
+          ...(taxId || values.remove_tax_id ? { tax_id: taxId } : {}),
+          ...(values.locale !== defaults.locale ? { locale: values.locale } : {}),
+        };
+        if (Object.keys(changes).length) await updateCandidate(queryClient, candidate, changes);
+      }),
+    onSuccess: (created, { identity }) => {
+      identity(() => {
+        onClose();
+        if (created) {
+          if (onCreated) onCreated(created, identity);
+          else void navigate({ to: "/candidates/$candidateId", params: { candidateId: created.id } });
+        }
+      });
     },
     onError: (error) => {
       if (!isApiError(error)) return;
@@ -172,7 +193,7 @@ function CandidateForm({
       form.setFocus("email");
       return;
     }
-    mutation.mutate(values);
+    mutation.mutate({ values, identity: bindToIdentity() });
   });
   const { errors } = form.formState;
   const apiError = isApiError(mutation.error) ? mutation.error : undefined;
