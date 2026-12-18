@@ -14,13 +14,15 @@ import type { Page, Request } from "@playwright/test";
 
 import type { E2eAccount } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
-import { useOwnClientAddress } from "./support/client-address";
+import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, linkToken } from "./support/mailpit";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
 type Notice = { version: number; sha256: string; text: string };
 type PortalMe = {
+  session_reference: string;
+  consents: Record<string, { status: string; receipt_id: string | null }>;
   candidate: { full_name: string; email: string; locale: string };
   controller: { organization_name: string; business_unit_name: string };
   notices: { privacy: Notice; ai_scoring: Notice; interview_recording: Notice; talent_pool: Notice };
@@ -256,6 +258,7 @@ test.describe("Privacy portal consent", () => {
       action: "grant",
       notice_version: me.notices.ai_scoring.version,
       notice_sha256: me.notices.ai_scoring.sha256,
+      session_reference: me.session_reference,
     });
     await expect(aiCard.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
     await expect(aiCard).toHaveAttribute("data-status", "active");
@@ -321,7 +324,7 @@ test.describe("Privacy portal consent", () => {
     expect(
       await answerTo(page, "PUT", consentUrl, () => aiCard.getByTestId("consent-withdraw-ai_scoring").click()),
     ).toBe(200);
-    expect(body(await withdraw)).toMatchObject({ action: "withdraw" });
+    expect(body(await withdraw)).toMatchObject({ action: "withdraw", session_reference: me.session_reference });
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(aiCard.getByTestId("consent-status-ai_scoring")).toHaveText(
       app.t("privacy.consents.status.withdrawn"),
@@ -437,6 +440,75 @@ test.describe("Privacy portal consent", () => {
     );
   });
 
+  for (const decision of ["grant", "withdraw"] as const) {
+    test(`a ${decision} from a replaced session uses the displayed reference and requires a new action`, async ({
+      app,
+      page,
+      account,
+    }, testInfo) => {
+      test.setTimeout(120_000);
+      await useOwnClientAddress(page);
+      const shown = await signInToPortal(app, account);
+      const consentUrl = apiUrl(app, "v1/portal/consents/ai_scoring");
+      const meUrl = apiUrl(app, "v1/portal/me");
+      const linksUrl = apiUrl(app, "v1/portal/links");
+      const sessionsUrl = apiUrl(app, "v1/portal/sessions");
+      const headers = { Origin: app.monitor.appOrigin, "x-forwarded-for": testClientAddress() };
+      const card = page.getByTestId("consent-card-ai_scoring");
+      if (decision === "withdraw") {
+        expect(
+          await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-grant-ai_scoring").click()),
+        ).toBe(200);
+        await expect(card).toHaveAttribute("data-status", "active");
+      }
+      // Replace the cookie through the real link and session endpoints while the card stays open.
+      expect(
+        (
+          await page.request.post(linksUrl, {
+            headers,
+            data: { organization_slug: account.organizationSlug, email: shown.candidate.email },
+          })
+        ).status(),
+      ).toBe(202);
+      const link = await emailedPortalLink(shown.candidate.email, account.organizationSlug, 3);
+      const opened = await page.request.post(sessionsUrl, { headers, data: { token: linkToken(link) } });
+      expect(opened.status()).toBe(200);
+      const replacement = (await opened.json()) as PortalMe;
+      expect(replacement.session_reference).not.toBe(shown.session_reference);
+      const before = replacement.consents.ai_scoring;
+      const submitted: Record<string, unknown>[] = [];
+      page.on("request", (request) => {
+        if (request.url() === consentUrl && request.method() === "PUT") submitted.push(body(request));
+      });
+      app.monitor.expectErrorResponse({ url: consentUrl, status: 409 });
+      expect(
+        await answerTo(page, "PUT", consentUrl, () => card.getByTestId(`consent-${decision}-ai_scoring`).click()),
+      ).toBe(409);
+      await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+      await expect(page.getByTestId("privacy-portal")).toHaveCount(0);
+      await expect(page.getByTestId("consent-receipt-link-ai_scoring")).toHaveCount(0);
+      expect(submitted).toHaveLength(1);
+      expect(submitted[0]).toMatchObject({ action: decision, session_reference: shown.session_reference });
+      const after = await page.request.get(meUrl, { headers });
+      expect(after.status()).toBe(200);
+      expect(((await after.json()) as PortalMe).consents.ai_scoring).toEqual(before);
+      await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl] });
+      await screenshot(page, `privacy-${decision}-session-changed-${testInfo.project.name}.png`, (name) =>
+        testInfo.outputPath(name),
+      );
+      await page.getByTestId("privacy-refresh-overview").click();
+      await expect(card).toBeVisible();
+      expect(submitted).toHaveLength(1);
+      expect(
+        await answerTo(page, "PUT", consentUrl, () => card.getByTestId(`consent-${decision}-ai_scoring`).click()),
+      ).toBe(200);
+      expect(submitted).toHaveLength(2);
+      expect(submitted[1]).toMatchObject({ action: decision, session_reference: replacement.session_reference });
+      await expect(card).toHaveAttribute("data-status", decision === "grant" ? "active" : "withdrawn");
+      await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl] });
+    });
+  }
+
   test("a grant naming a notice that changed shows the message and reloads the notice", async ({
     app,
     page,
@@ -480,6 +552,7 @@ test.describe("Privacy portal consent", () => {
       action: "grant",
       notice_version: me.notices.ai_scoring.version,
       notice_sha256: me.notices.ai_scoring.sha256,
+      session_reference: me.session_reference,
     });
     await expect(card.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
     await expect(card.getByTestId("consent-notice-changed-ai_scoring")).toHaveCount(0);
@@ -498,7 +571,7 @@ test.describe("Privacy portal consent", () => {
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     await useOwnClientAddress(page);
     // A US resident: the one-year legal hold schedules the erasure instead of running it.
-    await signInToPortal(app, account, { countryCode: "US" });
+    const me = await signInToPortal(app, account, { countryCode: "US" });
     const card = page.getByTestId("consent-card-ai_scoring");
     expect(await answerTo(page, "PUT", consentUrl, () => card.getByTestId("consent-grant-ai_scoring").click())).toBe(
       200,
@@ -507,7 +580,7 @@ test.describe("Privacy portal consent", () => {
 
     // The candidate asks for erasure in the same session (the portal has no erasure page yet).
     const erased = await page.request.post(erasureUrl, {
-      data: { confirm: true },
+      data: { confirm: true, session_reference: me.session_reference },
       headers: { Origin: app.monitor.appOrigin },
     });
     expect(erased.status()).toBe(200);

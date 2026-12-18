@@ -56,8 +56,10 @@ async fn portal() -> Portal {
 
 /// A portal session of `candidate` opened at `now`.
 async fn session(app: &AuthApp, org: &Org, candidate: CandidateId, now: jiff::Timestamp) -> String {
-    let (_, token) =
-        testing::insert_portal_session(&app.pool, org.id, org.unit, candidate, EVIDENCE, now).await;
+    let (_, token) = common::portal::insert_portal_session(
+        &app.pool, org.id, org.unit, candidate, EVIDENCE, now,
+    )
+    .await;
     token.cookie_value().to_owned()
 }
 
@@ -354,4 +356,20 @@ async fn a_consent_decision_waiting_on_the_candidate_cannot_use_a_revoked_sessio
     assert_problem(&rejected, 401, "unauthenticated");
     assert!(p.ledger().await.is_empty());
     assert!(p.trail("consent.granted").await.is_empty());
+}
+
+#[tokio::test]
+async fn overview_reference_is_stable_and_changes_after_a_new_sign_in() {
+    let p = portal().await;
+    let overview = p.me().await;
+    let reference = overview["session_reference"]
+        .as_str()
+        .expect("session reference");
+    assert!(!reference.is_empty());
+    assert_ne!(reference, p.cookie);
+    assert_eq!(p.me().await["session_reference"], reference);
+    let replacement = session(&p.app, &p.acme, p.candidate, common::start_time()).await;
+    let next = portal_call(&p.app.router, "GET", "/v1/portal/me", &replacement, None).await;
+    assert_eq!(next.status, 200);
+    assert_ne!(next.json()["session_reference"], reference);
 }

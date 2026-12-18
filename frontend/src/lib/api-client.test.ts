@@ -254,6 +254,25 @@ describe("createApiClient", () => {
     expect(apiError.trace_id).toBeUndefined();
   });
 
+  it("keeps only validated pipeline conflict IDs for reconciliation", async () => {
+    const stage = "10000000-0000-4000-8000-000000000001";
+    const application = "10000000-0000-4000-8000-000000000002";
+    const problem = {
+      type: "urn:talvoro:problem:stage-conflict",
+      title: "Stage conflict",
+      items: [
+        { application_id: application, current_stage_id: stage, name: "Discarded candidate name" },
+        { application_id: "Arbitrary text", current_stage_id: stage },
+      ],
+    };
+    const { jobs } = clientWith(() => jsonResponse(problem, { status: 409 }, "application/problem+json"));
+    const error = await rejection(jobs.GET("/jobs"));
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).pipelineConflict).toEqual({
+      items: [{ application_id: application, current_stage_id: stage }],
+    });
+  });
+
   it("keeps the well-formed field errors of a validation-failed problem, with their codes", async () => {
     const problem = {
       type: "urn:talvoro:problem:validation-failed",

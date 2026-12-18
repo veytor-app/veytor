@@ -29,7 +29,7 @@ async fn candidate(app: &AuthApp, org: &Org, body: Value) -> CandidateId {
 }
 
 async fn portal_session(app: &AuthApp, org: &Org, id: CandidateId) -> String {
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,

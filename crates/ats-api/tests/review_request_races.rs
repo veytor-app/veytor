@@ -29,7 +29,7 @@ async fn concurrent_resolves_of_one_review_request_succeed_exactly_once() {
     let id = ats_core::ids::CandidateId::from_uuid(
         serde_json::from_value(created.json()["id"].clone()).unwrap(),
     );
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,

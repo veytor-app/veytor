@@ -183,11 +183,14 @@ fn attachment(document: Value) -> impl IntoResponse {
     path = "/v1/portal/export",
     tag = "portal",
     operation_id = "downloadPortalExport",
+    params(("Talvoro-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
-            headers(("Content-Disposition" = String, description = "An attachment."))),
+            headers(("Content-Disposition" = String, description = "An attachment."), ("Cache-Control" = String, description = "private, no-store"))),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed: the reference belongs to a different session.", body = ProblemDetails, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 422, description = "Validation Failed: the session reference header is missing or empty.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -204,6 +207,11 @@ pub async fn portal_export(
         return Err(ApiError::CsrfRejected);
     }
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
+    ctx.check_session_reference(
+        headers
+            .get("Talvoro-Portal-Session-Reference")
+            .and_then(|value| value.to_str().ok()),
+    )?;
     let document = registry::export(
         &mut tx,
         &CandidateRef {
