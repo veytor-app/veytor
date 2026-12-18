@@ -75,7 +75,22 @@ async fn a_live_candidate_without_an_email_reads_as_live_everywhere() {
     assert_eq!(me.json()["candidate"]["full_name"], "Pia Phone Souza");
 
     // The candidate's own export: every key they hold, the tax ID as a kind only.
-    let export = portal_call(&app.router, "GET", "/v1/portal/export", &cookie, None).await;
+    let mut request = common::portal::unbound_portal_request(
+        "GET",
+        "/v1/portal/export",
+        Some(&cookie),
+        None,
+        common::PEER,
+    );
+    request.headers_mut().insert(
+        "talvoro-portal-session-reference",
+        me.json()["session_reference"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    let export = common::send(&app.router, request).await;
     assert_eq!(export.status, 200, "{}", export.text);
     let candidate = &export.json()["candidate"];
     assert_eq!(candidate["email"], Value::Null);

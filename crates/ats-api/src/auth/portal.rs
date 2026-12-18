@@ -20,7 +20,7 @@ use sqlx::PgPool;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::app::AppState;
-use crate::error::ApiError;
+use crate::error::{ApiError, FieldError};
 
 /// The portal session cookie. It has the staff cookie's attributes.
 pub const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
@@ -77,6 +77,21 @@ impl fmt::Debug for PortalContext {
 }
 
 impl PortalContext {
+    /// Check the reference from the displayed overview after revalidating the principal
+    /// under the candidate lock, before any action effects.
+    pub fn check_session_reference(&self, reference: Option<&str>) -> Result<(), ApiError> {
+        let reference = reference.filter(|value| !value.is_empty()).ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::new(
+                "/session_reference",
+                "The portal session reference is required.",
+            )])
+        })?;
+        if reference != self.principal.session_id.to_string() {
+            return Err(ApiError::PortalSessionChanged);
+        }
+        Ok(())
+    }
+
     /// A tenant transaction that revalidates the session and holds the candidate lock.
     pub async fn tenant_tx(&self, access: PortalAccess) -> Result<TenantTx, ApiError> {
         self.principal

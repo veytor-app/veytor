@@ -14,6 +14,7 @@ import {
   endPortalSession,
   isErasureScheduled,
   isNoticeChanged,
+  isPortalSessionChanged,
   isSignedOutOfPortal,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
@@ -38,20 +39,25 @@ export function ConsentCard({
   state,
   notice,
   noticeLocale,
+  sessionReference,
 }: {
   organizationSlug: string;
   purpose: ConsentPurpose;
   state: PortalConsentState;
   notice: PortalNotice;
   noticeLocale: string;
+  sessionReference: string;
 }) {
   const { t } = useTranslation();
   const formatDate = useFormatDate();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const mutation = useMutation({
-    mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice),
+    mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
     onSuccess: (result) => {
+      if (queryClient.getQueryData<PortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
+        return;
+      }
       const receipt = result.receipt ?? null;
       if (receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
@@ -74,14 +80,14 @@ export function ConsentCard({
       );
     },
     onError: (error) => {
-      // An ended session: forget what the portal loaded and show the request form with the reason.
-      // Invalidating alone would keep the cached overview on screen and hide the failure.
-      if (isSignedOutOfPortal(error)) {
+      // Forget the stale overview after session expiry or replacement. Require a new overview
+      // and a new decision before submitting any other change.
+      if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
         endPortalSession(queryClient);
         void navigate({
           to: "/privacy/$organizationSlug",
           params: { organizationSlug },
-          search: { notice: "session-ended" },
+          search: { notice: isPortalSessionChanged(error) ? "session-changed" : "session-ended" },
           replace: true,
         });
         return;
@@ -97,7 +103,7 @@ export function ConsentCard({
   const action: ConsentDecisionAction = active ? "withdraw" : "grant";
   const title = t(`privacy.purposes.${purpose}.title`);
   const failure = (() => {
-    if (!mutation.isError || isSignedOutOfPortal(mutation.error)) {
+    if (!mutation.isError || isSignedOutOfPortal(mutation.error) || isPortalSessionChanged(mutation.error)) {
       return null;
     }
     if (isNoticeChanged(mutation.error)) {

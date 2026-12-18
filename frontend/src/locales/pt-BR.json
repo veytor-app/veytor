@@ -1606,7 +1606,9 @@
       "linkConsumedTitle": "Este link já foi usado",
       "linkConsumedDescription": "O link foi usado, mas não conseguimos concluir o seu acesso. Ele não funciona de novo. Peça um novo abaixo.",
       "signedOut": "Você saiu do portal de privacidade.",
-      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado."
+      "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado.",
+      "sessionChanged": "Sua sessão no portal de privacidade mudou. Sua ação não alterou nada. Carregue a visão geral atual antes de tomar uma nova decisão.",
+      "refreshOverview": "Carregar visão geral atual"
     },
     "open": {
       "title": "Abrindo o seu portal de privacidade",

@@ -51,6 +51,9 @@ impl From<ReviewKind> for RequestKind {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateReviewRequest {
+    /// Reference from the displayed overview; required after session authentication.
+    #[schema(value_type = String, required = true, min_length = 1)]
+    session_reference: Option<String>,
     kind: ReviewKind,
     /// Optional for human review. Must identify an evaluation of this candidate.
     #[schema(value_type = Option<String>, format = "uuid")]
@@ -283,7 +286,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request must carry the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The evaluation does not belong to this candidate.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: the `Idempotency-Key` was already used for a different request.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "The request is invalid, or the `Idempotency-Key` header is not a UUID.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request with the same `Idempotency-Key`. For `outcome-unknown` the connection was lost while saving: the request may exist. Retry with the same `Idempotency-Key`; it stores the request once and answers `200` with it when the first attempt had committed.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -296,12 +299,13 @@ pub async fn create_portal_request(
     ApiJson(input): ApiJson<CreateReviewRequest>,
 ) -> Result<Response, ApiError> {
     let ctx = session.admit(&state).await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
+    ctx.check_session_reference(input.session_reference.as_deref())?;
     let key = idempotency_key(&headers)?;
     let kind = RequestKind::from(input.kind);
     let unit = ctx.principal.business_unit_id;
     let candidate_id = ctx.principal.candidate_id;
     let evaluation = input.ai_audit_entry_id.map(AiAuditEntryId::from_uuid);
-    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
         .await?
         .filter(|candidate| !candidate.is_anonymized())

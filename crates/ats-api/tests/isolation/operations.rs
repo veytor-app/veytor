@@ -1810,7 +1810,7 @@ async fn run_portal_case(
         None => None,
     };
     let session = || {
-        ats_core::testing::insert_portal_session(
+        common::portal::insert_portal_session(
             &app.pool,
             own.id,
             unit,

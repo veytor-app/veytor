@@ -195,12 +195,13 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
         <div className="flex flex-col gap-4">
           {CONSENT_PURPOSES.map((purpose) => (
             <ConsentCard
-              key={purpose}
+              key={`${me.session_reference}-${purpose}`}
               organizationSlug={organizationSlug}
               purpose={purpose}
               state={consents[purpose]}
               notice={notices[purpose]}
               noticeLocale={candidate.locale}
+              sessionReference={me.session_reference}
             />
           ))}
         </div>

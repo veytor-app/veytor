@@ -72,6 +72,26 @@ fn last_token(sender: &RecordingEmailSender, slug: &str) -> String {
     common::team::recorded_token(sender, &open_path(slug))
 }
 
+/// Corrections also send key-change notices, so select the recipient's latest actual link.
+fn last_token_to(sender: &RecordingEmailSender, slug: &str, recipient: &str) -> String {
+    let path = open_path(slug);
+    let prefix = format!("{}{path}#token=", common::ORIGIN);
+    let sent = sender.sent();
+    let latest = sent
+        .iter()
+        .rev()
+        .find(|message| {
+            message
+                .email
+                .to()
+                .iter()
+                .any(|mailbox| mailbox.address() == recipient)
+                && message.email.text_body().contains(&prefix)
+        })
+        .expect("a portal link was sent to this recipient");
+    link_token(latest.email.text_body(), &path)
+}
+
 #[tokio::test]
 async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     let sender = MailpitSender::new();
@@ -128,6 +148,10 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     let read = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
     assert_eq!(read.status, 200, "{}", read.text);
     assert_eq!(read.json()["candidate"]["email"], email);
+    let reference = me["session_reference"].as_str().expect("session reference");
+    assert!(!reference.is_empty());
+    assert_ne!(reference, cookie);
+    assert_eq!(read.json()["session_reference"], reference);
 
     // Single use.
     let again = redeem(&app.router, &token).await;
@@ -374,7 +398,7 @@ async fn assert_email_corrections(
 ) {
     let original = unique_email("original");
     let id = candidate(app, acme, acme.unit, &original).await;
-    let notice = last_token(sender, "acme");
+    let notice = last_token_to(sender, "acme", &original);
     let opened = redeem(&app.router, &notice).await;
     assert_eq!(opened.status, 200, "{}", opened.text);
     let cookie = opened.portal_cookie();
@@ -384,7 +408,8 @@ async fn assert_email_corrections(
             .status,
         202
     );
-    let unused = last_token(sender, "acme");
+    let unused = last_token_to(sender, "acme", &original);
+    assert_ne!(unused, notice, "the unused link is newly issued");
 
     let path = format!("/v1/business-units/{}/candidates/{id}", acme.unit);
     let unchanged = common::call(
@@ -422,7 +447,7 @@ async fn assert_email_corrections(
             request_link(app, "acme", &email, &next_peer()).await.status,
             202
         );
-        let fresh = redeem(&app.router, &last_token(sender, "acme")).await;
+        let fresh = redeem(&app.router, &last_token_to(sender, "acme", &email)).await;
         assert_eq!(fresh.status, 200, "{}", fresh.text);
         assert_eq!(fresh.json()["candidate"]["email"], email.as_str());
     }
@@ -1176,7 +1201,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
         uuid::Uuid::parse_str(&candidate(&app, &acme, acme.unit, &unique_email("sep")).await)
             .unwrap(),
     );
-    let (_, portal) = testing::insert_portal_session(
+    let (_, portal) = common::portal::insert_portal_session(
         &app.pool,
         acme.id,
         acme.unit,
