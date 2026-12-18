@@ -481,6 +481,7 @@ impl SwitchApp {
         state.email = app.email.clone();
         state.background = app.background.clone();
         state.secrets = Some(common::test_secret_keys());
+        state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
         let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
         Self {
             pool,

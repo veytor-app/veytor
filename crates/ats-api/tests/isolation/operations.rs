@@ -2239,6 +2239,7 @@ fn every_documented_operation_has_a_request_builder() {
         },
         api_key: ats_core::ids::ApiKeyId::new(),
         account: ats_core::ids::ChannelAccountId::new(),
+        question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
     };
     let (own, target) = (tenant("own"), tenant("target"));
     let missing: Vec<_> = documented_operations()
