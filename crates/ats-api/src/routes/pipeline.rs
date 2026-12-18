@@ -67,6 +67,25 @@ impl From<Automation> for StageEntryAutomation {
     }
 }
 
+impl From<StageEntryAutomation> for Automation {
+    fn from(automation: StageEntryAutomation) -> Self {
+        match automation {
+            StageEntryAutomation::SendCandidateEmail { id, subject, body } => {
+                Self::SendCandidateEmail { id, subject, body }
+            }
+            StageEntryAutomation::NotifyUsers {
+                id,
+                user_ids,
+                message,
+            } => Self::NotifyUsers {
+                id,
+                user_ids,
+                message,
+            },
+        }
+    }
+}
+
 fn stage_body(stage: repo::pipeline::Stage) -> Result<PipelineStage, ApiError> {
     Ok(PipelineStage {
         id: stage.id,
@@ -306,6 +325,7 @@ fn validate_placeholders(mut text: &str, pointer: &str) -> Result<(), ApiError> 
     params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid")),
     request_body = CreatePipelineStage,
     responses(
+        (status = 200, description = "Replay of a stage creation with the same request key.", body = PipelineStage),
         (status = 201, description = "Created.", body = PipelineStage),
         (status = 400, description = "Malformed request.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -329,23 +349,33 @@ pub async fn create_pipeline_stage(
     scope.ctx.require_in(unit, UnitPermission::JobsManage)?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let now = state.clock.now();
-    let stage = stages::create(
+    let (stage, created) = stages::create_idempotent(
         &mut tx,
         unit,
         job,
         &request.name,
         request.after_stage_id.map(PipelineStageId::from_uuid),
+        request.request_key,
         now,
     )
     .await
     .map_err(|error| stage_error(error, state.lock_timeout))?;
-    let event = AuditEvent::PipelineStageCreated { stage_id: stage.id };
-    record_stage_change(&mut tx, &scope, job, event, &request_id, now)
-        .await
-        .map_err(|error| database_error(error, state.lock_timeout))?;
+    if created {
+        let event = AuditEvent::PipelineStageCreated { stage_id: stage.id };
+        record_stage_change(&mut tx, &scope, job, event, &request_id, now)
+            .await
+            .map_err(|error| database_error(error, state.lock_timeout))?;
+    }
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok((StatusCode::CREATED, Json(body)))
+    Ok((
+        if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        Json(body),
+    ))
 }
 
 #[utoipa::path(
@@ -405,6 +435,9 @@ pub async fn update_pipeline_stage(
             .after_stage_id
             .map(|after| after.map(PipelineStageId::from_uuid)),
         entry_automations,
+        expected_entry_automations: request
+            .expected_entry_automations
+            .map(|entries| entries.into_iter().map(Automation::from).collect()),
     };
     let stage = stages::update(
         &mut tx,

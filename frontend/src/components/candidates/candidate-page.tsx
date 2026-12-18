@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { ArrowLeft, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useCountryName } from "@/components/business-units/use-country-name";
+import { CandidateApplicationsSection } from "@/components/pipeline/intake";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "@/components/privacy/portal-format";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
@@ -18,17 +19,21 @@ import { hasOrgPermission, hasUnitPermission, useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import {
+  CANDIDATE_KEYS,
   type Candidate,
   candidateAiAuditQueryOptions,
   candidateQueryOptions,
+  candidateWriteMutationKey,
   isResolvable,
   type PrivacyRequest,
   unitPrivacyRequestsQueryOptions,
 } from "@/lib/candidates";
 
 import { useRequestLabels } from "./candidate-labels";
-import { CandidateContact, CandidateName } from "./candidate-name";
+import { CandidateContact, CandidateName, visibleCandidateKey } from "./candidate-name";
+import { CandidateNotice } from "./candidate-notice";
 import { ConsentSummary } from "./consent-summary";
+import { CandidateDialog } from "./create-candidate-dialog";
 import { PrivacyRequestStatus } from "./privacy-request-status";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
 
@@ -49,6 +54,9 @@ export function CandidatePage({ candidateId }: { candidateId: string }) {
 function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candidateId: string }) {
   const { t } = useTranslation();
   const candidate = useQuery(candidateQueryOptions(unit.id, candidateId));
+  const me = useMe();
+  const [editing, setEditing] = useState(false);
+  const writing = useIsMutating({ mutationKey: candidateWriteMutationKey(unit.id, candidateId) }) > 0;
 
   if (candidate.isPending) {
     return (
@@ -76,6 +84,11 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
     );
   }
 
+  const canManage = hasUnitPermission(me, unit.id, "candidates.manage");
+  const unmasked = candidate.data.masked_fields.length === 0;
+  const live = candidate.data.anonymized_at == null;
+  const canEdit = canManage && unmasked && live;
+
   return (
     <div
       data-testid="page-candidate"
@@ -86,23 +99,49 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
       <BackLink />
       <PageHeader
         title={<CandidateName candidate={candidate.data} testId="candidate-heading" />}
+        actions={
+          canEdit ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={writing}
+              onClick={() => setEditing(true)}
+              data-testid="candidate-edit"
+            >
+              {t("candidates.edit.title")}
+            </Button>
+          ) : null
+        }
         description={
           candidate.data.masked_fields.length > 0
             ? t("candidates.detail.maskedNote")
             : t("candidates.detail.description")
         }
       />
+      {canEdit ? (
+        <CandidateDialog unit={unit} candidate={candidate.data} open={editing} onOpenChange={setEditing} />
+      ) : null}
       <div className="flex flex-col gap-8">
         <div className="grid gap-4 lg:grid-cols-2">
-          <DetailsCard candidate={candidate.data} />
+          <DetailsCard candidate={candidate.data} canManage={canManage && live} />
           <Card
             id="candidate-consent"
             title={t("candidates.detail.consentTitle")}
             description={t("candidates.detail.consentDescription")}
           >
+            {live &&
+            unmasked &&
+            !candidate.data.email &&
+            !candidate.data.phone &&
+            Object.values(candidate.data.consents).every(({ status }) => status !== "active") ? (
+              <p className="text-muted-foreground text-sm" data-testid="candidate-no-consent-channel">
+                {t("candidates.detail.noConsentChannel")}
+              </p>
+            ) : null}
             <ConsentSummary consents={candidate.data.consents} testIdPrefix="candidate-consent" detailed />
           </Card>
         </div>
+        <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
         <PrivacyRequestsSection unit={unit} candidate={candidate.data} />
         <AiEvaluationsSection unit={unit} candidate={candidate.data} />
       </div>
@@ -171,7 +210,7 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function DetailsCard({ candidate }: { candidate: Candidate }) {
+function DetailsCard({ candidate, canManage }: { candidate: Candidate; canManage: boolean }) {
   const { t } = useTranslation();
   const formatDate = useFormatDate();
   const countryName = useCountryName();
@@ -179,12 +218,11 @@ function DetailsCard({ candidate }: { candidate: Candidate }) {
   return (
     <Card id="candidate-details" title={t("candidates.detail.detailsTitle")}>
       <dl className="grid gap-3 sm:grid-cols-2">
-        <Detail label={t("candidates.detail.fields.email")}>
-          <CandidateContact candidate={candidate} field="email" testId="candidate-email" />
-        </Detail>
-        <Detail label={t("candidates.detail.fields.phone")}>
-          <CandidateContact candidate={candidate} field="phone" testId="candidate-phone" />
-        </Detail>
+        {CANDIDATE_KEYS.filter((field) => visibleCandidateKey(candidate, field)).map((field) => (
+          <Detail key={field} label={t(`candidates.detail.fields.${field}`)}>
+            <CandidateContact candidate={candidate} field={field} testId={`candidate-${field}`} />
+          </Detail>
+        ))}
         <Detail label={t("candidates.detail.fields.locale")}>
           <span data-testid="candidate-locale">{t(`jobs.languages.${candidate.locale}`)}</span>
         </Detail>
@@ -224,6 +262,7 @@ function DetailsCard({ candidate }: { candidate: Candidate }) {
           </span>
         </Detail>
       </dl>
+      {candidate.masked_fields.length === 0 ? <CandidateNotice candidate={candidate} canManage={canManage} /> : null}
     </Card>
   );
 }

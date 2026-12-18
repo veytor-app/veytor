@@ -6,6 +6,7 @@
  */
 import { type APIRequestContext, type APIResponse, expect, type Page, request } from "@playwright/test";
 
+import type { components } from "../../src/lib/api-types.gen";
 import type { E2eAccount } from "./accounts";
 import { emailedLink, linkToken } from "./mailpit";
 import { randomUUID } from "node:crypto";
@@ -61,6 +62,14 @@ export class OwnerApi {
     await this.context.dispose();
   }
 
+  async readJobAudit(job: string, action: string): Promise<components["schemas"]["AuditLogList"]> {
+    return ok(
+      await this.context.get("/v1/audit-logs", { params: { subject_kind: "job", subject_id: job, action } }),
+      "list job audit events",
+      200,
+    );
+  }
+
   /** Creates a business unit and returns its ID. */
   async createUnit(name: string, { externalClient = false, countryCode = "BR" } = {}): Promise<string> {
     const unit = await ok<{ id: string }>(
@@ -100,6 +109,8 @@ export class OwnerApi {
       email: string;
       locale: "en-US" | "pt-BR";
       phone?: string;
+      linkedinUrl?: string;
+      taxId?: { kind: string; value: string };
       /** The candidate's residence, such as `US` for the one-year legal hold. */
       countryCode?: string;
     },
@@ -111,6 +122,8 @@ export class OwnerApi {
           email: candidate.email,
           locale: candidate.locale,
           ...(candidate.phone ? { phone: candidate.phone } : {}),
+          ...(candidate.linkedinUrl ? { linkedin_url: candidate.linkedinUrl } : {}),
+          ...(candidate.taxId ? { tax_id: candidate.taxId } : {}),
           ...(candidate.countryCode ? { country_code: candidate.countryCode } : {}),
         },
       }),

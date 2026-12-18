@@ -2718,6 +2718,11 @@ export interface components {
              */
             after_stage_id?: string | null;
             name: string;
+            /**
+             * Format: uuid
+             * @description Reuse this key to recover the stage from the same create attempt.
+             */
+            request_key?: string | null;
         };
         CreateReviewRequest: {
             /**
@@ -4493,6 +4498,8 @@ export interface components {
              */
             after_stage_id?: string | null;
             entry_automations?: components["schemas"]["StageEntryAutomationInput"][];
+            /** @description Compare the saved automations under the stage-write lock before replacing them. */
+            expected_entry_automations?: components["schemas"]["StageEntryAutomation"][];
             /** @description Omit to keep the name. Null restores the translated name of a default stage. */
             name?: string | null;
         };
@@ -8082,6 +8089,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Replay of a stage creation with the same request key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
             /** @description Created. */
             201: {
                 headers: {

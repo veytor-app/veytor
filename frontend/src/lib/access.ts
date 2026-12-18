@@ -28,6 +28,8 @@ export type UnitPermission =
   | "business_unit.read"
   | "jobs.read"
   | "jobs.manage"
+  | "applications.read"
+  | "applications.manage"
   | "jobs.approve"
   | "candidates.read"
   | "candidates.manage"
