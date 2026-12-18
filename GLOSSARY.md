@@ -195,6 +195,19 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Live board event**: an IDs-only notice that a committed change touched a job's board, after which each open board refetches what it shows.
 - **Volume run**: the shared scheduled and on-demand load test (`ats-load`) that runs each epic's scenarios on a seeded dataset and compares them with their p95 budgets; for the pipeline board, 120,000 applications on one job. A green run is a release criterion.
 
+## Interviews
+
+- **AI interviewer**: the EE public room where a candidate answers resume-anchored STAR questions by voice, evaluated on content only.
+- **Candidate-only citation**: a citation whose segment exists in the interview and was said by the candidate; any other is rejected.
+- **Content-only evaluation**: evaluation of what a candidate said, never of their face, video, voice, tone, or accent.
+- **Copilot synthesis**: the AI draft of a scorecard, per attribute, in which every evidence item cites candidate segments; a draft, never a submission.
+- **Human Interview Copilot**: the CE tool that indexes a human interview's transcript and drafts a cited scorecard for the interviewer.
+- **Interview (recorded)**: one interview of an application with a transcript in Veytor, either an uploaded human interview (`human_with_ai_copilot`) or an AI interview invitation with its attempts (`ai_autonomous_voice`).
+- **Official attempt**: one of at most two attempts of an AI interview whose transcript can become the interview's.
+- **Practice attempt**: a 2-minute attempt in the AI interview room that never counts as official and is never seen by staff.
+- **Speaker role**: `candidate`, `interviewer`, `interviewer_ai`, or `other`; staff assign it to each speaker label of an uploaded transcript.
+- **Transcript segment**: one timed piece of a transcript with its `segment_id`, speaker role, `start_ms`, `end_ms`, and text.
+
 ## Analytics and spam clusters
 
 - **Dashboard**: one of the six analytics pages (Executive; Jobs & Funnel Conversion; Sourcing & Channel Attribution; Interviews & SLA; Offers; Talent Pool & Privacy Health), computed from live data for a period and a set of business units.
