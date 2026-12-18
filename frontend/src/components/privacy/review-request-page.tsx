@@ -34,6 +34,9 @@ import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader } from "./portal-section";
 
+/** A locked field keeps its text at full contrast: the lock shows as a muted background, not as dimming. */
+const LOCKED_CLASSES = "disabled:bg-muted disabled:opacity-100";
+
 /** The evaluation select's value for a request about no evaluation in particular. */
 const NO_EVALUATION = "none";
 
@@ -168,7 +171,12 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                 name="kind"
                 render={({ field }) => (
                   <Select value={field.value} onValueChange={field.onChange} disabled={unconfirmed}>
-                    <SelectTrigger {...control} ref={field.ref} className="w-full" data-testid="field-review-kind">
+                    <SelectTrigger
+                      {...control}
+                      ref={field.ref}
+                      className={`w-full ${LOCKED_CLASSES}`}
+                      data-testid="field-review-kind"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent position="popper">
@@ -198,7 +206,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                       <SelectTrigger
                         {...control}
                         ref={field.ref}
-                        className="w-full"
+                        className={`w-full ${LOCKED_CLASSES}`}
                         data-testid="field-review-evaluation"
                       >
                         <SelectValue />
@@ -240,7 +248,13 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
             error={errors.message?.message ? t(errors.message.message as ParseKeys) : undefined}
           >
             {(control) => (
-              <Textarea {...control} rows={6} data-testid="field-review-message" {...form.register("message")} />
+              <Textarea
+                {...control}
+                rows={6}
+                className={LOCKED_CLASSES}
+                data-testid="field-review-message"
+                {...form.register("message")}
+              />
             )}
           </FieldShell>
         </fieldset>
