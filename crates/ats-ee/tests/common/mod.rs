@@ -64,7 +64,9 @@ impl EnterpriseApp {
             .to_owned();
         let email = Arc::new(RecordingEmailSender::new());
         let state = AppState::new(pool.clone())
-            .with_extensions(ats_ee::extensions())
+            .with_extensions(
+                ats_ee::extensions().expect("the Enterprise extensions are configured"),
+            )
             .with_email(email.clone())
             .with_clock(Arc::new(ManualClock::new(now())))
             .with_auth(AuthConfig {

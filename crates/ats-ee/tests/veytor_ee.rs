@@ -51,7 +51,8 @@ async fn edition_is_public_in_the_enterprise_build() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgresql://localhost/unused")
         .unwrap();
-    let state = AppState::new(pool).with_extensions(ats_ee::extensions());
+    let state = AppState::new(pool)
+        .with_extensions(ats_ee::extensions().expect("the Enterprise extensions are configured"));
     let response = router(state, LayerConfig::default())
         .oneshot(Request::get("/v1/edition").body(Body::empty()).unwrap())
         .await
@@ -84,7 +85,7 @@ async fn me_reports_the_enterprise_edition() {
     .await
     .unwrap();
     let state = AppState::new(pool.clone())
-        .with_extensions(ats_ee::extensions())
+        .with_extensions(ats_ee::extensions().expect("the Enterprise extensions are configured"))
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
             ..AuthConfig::default()

@@ -50,6 +50,13 @@ pub struct Extensions {
 }
 
 impl Extensions {
+    /// Logs the startup warnings of the composed edition extensions.
+    pub fn log_startup_warnings(&self) {
+        if let Some(provider) = &self.sso_provider {
+            provider.log_startup_warnings();
+        }
+    }
+
     /// The Community Edition: no PII is masked, as no role that triggers masking can be granted.
     pub fn community() -> Self {
         Self {

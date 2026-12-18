@@ -15,6 +15,9 @@ pub trait SsoProvider: Debug + Send + Sync {
         false
     }
 
+    /// Logs the warnings this provider wants at API start, such as an insecure setting.
+    fn log_startup_warnings(&self) {}
+
     /// Find a validated authorization endpoint. A configuration write always refreshes discovery.
     fn discover<'a>(
         &'a self,
