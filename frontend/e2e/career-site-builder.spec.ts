@@ -1,6 +1,7 @@
 import { STORAGE_KEYS } from "../src/lib/preferences";
 import type { Me } from "../src/lib/session";
 import { expect, test } from "./support/app-test";
+import { findContrastFailures } from "./support/audits";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -106,6 +107,7 @@ test("a generated career site becomes public only when published, and can be rol
       await expect(publicBlocks.nth(1)).toHaveAttribute("data-testid", "career-block-open_roles_board");
       await expect(publicPage.getByRole("link", { name: title })).toBeVisible();
       await expect(publicPage.getByTestId("app-sidebar")).toHaveCount(0);
+      expect(await findContrastFailures(publicPage, "[data-testid=career-site-renderer]")).toEqual([]);
       await publicPage.screenshot({ path: testInfo.outputPath(`public-${width}.png`) });
     }
     if (!first) throw new Error("First revision is missing.");

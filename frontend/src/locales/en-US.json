@@ -362,6 +362,7 @@
       "brand": "Brand color (hex)",
       "font": "Font pair",
       "logo": "Logo URL (HTTPS)",
+      "logoPublicOnly": "Logo appears on the public site.",
       "logoNotice": "The image host sees the IP address of each visitor.",
       "blocks": "Page sections",
       "moveUp": "Move up",

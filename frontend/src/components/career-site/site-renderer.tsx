@@ -107,7 +107,7 @@ export function RolesBoard({
             <select
               value={country}
               onChange={(event) => onCountry(event.target.value)}
-              className="rounded-md border p-2"
+              className="rounded-md border border-[var(--career-control-border)] p-2 focus-visible:outline-2 focus-visible:outline-[var(--career-primary)]"
               data-testid="career-country"
             >
               <option value="">{t("jobs.careerSite.allCountries")}</option>
@@ -125,7 +125,7 @@ export function RolesBoard({
             <select
               value={department}
               onChange={(event) => onDepartment(event.target.value)}
-              className="rounded-md border p-2"
+              className="rounded-md border border-[var(--career-control-border)] p-2 focus-visible:outline-2 focus-visible:outline-[var(--career-primary)]"
               data-testid="career-department"
             >
               <option value="">{t("jobs.careerSite.allDepartments")}</option>
@@ -181,17 +181,19 @@ export function SiteRenderer({
 }: {
   blocks: CareerBlock[];
   theme: CareerTheme;
-  language: string;
+  language: CareerLanguage;
   name: string;
   roles: (filters: RoleFilters) => ReactNode;
   standalone?: boolean;
 }) {
+  const { t } = useTranslation(undefined, { lng: language });
   const rolesId = useId();
   const surface = theme.surfaces[theme.theme_mode];
   const style = {
     "--career-surface": surface.surface,
     "--career-ink": surface.body_text,
     "--career-primary": theme.palette.primary,
+    "--career-control-border": "color-mix(in srgb, var(--career-ink) 55%, var(--career-surface))",
     "--career-on-primary": theme.palette.on_primary,
     colorScheme: theme.theme_mode,
     fontFamily: theme.font_pair === "veytor" ? "var(--font-sans)" : "system-ui, sans-serif",
@@ -204,7 +206,7 @@ export function SiteRenderer({
   } as CSSProperties;
   const heading = "font-[family-name:var(--career-heading)] font-semibold tracking-tight";
   const cta =
-    "inline-flex w-fit rounded-md bg-[var(--career-primary)] px-4 py-2 font-medium text-[var(--career-on-primary)] focus-visible:outline-2 focus-visible:outline-offset-2";
+    "inline-flex w-fit rounded-md bg-[var(--career-primary)] px-4 py-2 font-medium text-[var(--career-on-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--career-primary)]";
   return (
     <article
       lang={language}
@@ -214,7 +216,7 @@ export function SiteRenderer({
     >
       <div className={standalone ? "@container mx-auto min-h-dvh max-w-4xl" : "@container"}>
         <header className="flex items-center gap-3 border-b px-5 py-4 @lg:px-10">
-          {theme.logo_url && (
+          {theme.logo_url && standalone && (
             <img
               src={theme.logo_url}
               alt=""
@@ -223,6 +225,7 @@ export function SiteRenderer({
             />
           )}
           <span className={`${heading} text-lg`}>{name}</span>
+          {theme.logo_url && !standalone && <span className="text-xs">{t("jobs.careerSite.logoPublicOnly")}</span>}
         </header>
         {blocks.map((block) => (
           <section

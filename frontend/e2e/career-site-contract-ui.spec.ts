@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
+import { findContrastFailures } from "./support/audits";
 import { careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
 import { translate } from "./support/locale-bundles";
 
@@ -131,6 +132,8 @@ scenario(
     await expect(page.getByRole("link", { name: "Software Engineer" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Product Designer" })).toBeVisible();
     await page.getByTestId("career-country").selectOption("");
+    await expect(page.getByRole("link", { name: "Software Engineer" })).toBeVisible();
+    expect(await findContrastFailures(page, "[data-testid=career-site-renderer]")).toEqual([]);
     for (const width of [1440, 1024, 768, 390]) {
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -148,6 +151,7 @@ scenario(
     await expect(page.getByTestId(first)).toContainText(translate(appLocale, "jobs.careerSite.status.published"));
     await page.goto(publicPath);
     await expect(blocks.last()).toHaveAttribute("data-testid", board);
+    expect(await findContrastFailures(page, "[data-testid=career-site-renderer]")).toEqual([]);
     expect(errors).toEqual([]);
   },
 );
@@ -188,4 +192,11 @@ scenario("reloads the current publication when a competing publish wins", async 
   await expect(page.getByTestId("career-confirm-publish")).toHaveCount(0);
   await page.goto(publicPath);
   await expect(page.getByTestId(/^career-block-/).last()).toHaveAttribute("data-testid", board);
+});
+
+scenario("shows a translated not-found page for an unpublished site", async ({ page, appLocale, appTheme }) => {
+  await prepare(page, appLocale, appTheme);
+  await page.goto(publicPath);
+  await expect(page.getByTestId("careers-not-found")).toHaveText(translate(appLocale, "jobs.careers.notFoundTitle"));
+  await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
 });

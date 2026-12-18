@@ -362,6 +362,7 @@
       "brand": "Cor da marca (hex)",
       "font": "Combinação de fontes",
       "logo": "URL do logotipo (HTTPS)",
+      "logoPublicOnly": "O logotipo aparece no site público.",
       "logoNotice": "O host da imagem vê o endereço IP de cada visitante.",
       "blocks": "Seções da página",
       "moveUp": "Mover para cima",
