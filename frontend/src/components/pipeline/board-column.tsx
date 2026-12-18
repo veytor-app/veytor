@@ -172,9 +172,10 @@ export function BoardColumn({
           {new Intl.NumberFormat(i18n.language).format(Math.max(0, snapshot?.count ?? column.application_count))}
         </span>
       </div>
+      {/* Recycled rows and pinned focus must not become native scroll anchors. */}
       <div
         ref={scrollRef}
-        className="h-[min(61dvh,54rem)] overflow-y-auto overscroll-y-contain"
+        className="h-[min(61dvh,54rem)] overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
         data-testid={`pipeline-scroll-${stage}`}
       >
         {items.length === 0 && <p className="text-muted-foreground px-3 py-4 text-sm">{t("pipeline.emptyStage")}</p>}

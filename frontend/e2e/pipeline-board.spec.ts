@@ -488,7 +488,9 @@ test("scrolls and keyboard-navigates a 2,000-application column within the card-
       await scroll.evaluate((node) => {
         node.scrollTop = node.scrollHeight;
       });
-      await expect(column.getByText(`Volume Candidate ${index * 50}`, { exact: true })).toBeVisible();
+      const pageEnd = column.getByText(`Volume Candidate ${index * 50}`, { exact: true });
+      await expect(pageEnd).toBeVisible();
+      await expect(pageEnd).toBeInViewport();
       expect(await cards.count()).toBeLessThanOrEqual(40);
     }
     const last = cards.filter({ hasText: "Volume Candidate 2000" });
