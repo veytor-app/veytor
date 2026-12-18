@@ -8,10 +8,7 @@
 //! ended, or a caller demoted while the request was in flight, leaves nothing stored. An API key
 //! is re-read the same way: its row is locked and must still be live.
 
-use std::time::Duration;
-
 use jiff::Timestamp;
-use sqlx::PgPool;
 
 use crate::ai::Clock;
 use crate::auth::UserStatus;
@@ -19,16 +16,7 @@ use crate::auth::permissions::Permissions;
 use crate::db::DbError;
 use crate::ids::{ApiKeyId, SessionId, UserId};
 use crate::repo;
-use crate::tenancy::{TenantScope, TenantTx};
-
-/// The timing of one guarded write.
-#[derive(Clone, Copy)]
-pub struct Guard<'a> {
-    /// Read once, after the last lock is held: the decision time.
-    pub clock: &'a dyn Clock,
-    /// Bounds every lock wait (ADR 0007 §1).
-    pub lock_timeout: Duration,
-}
+use crate::tenancy::TenantTx;
 
 /// Who writes.
 #[derive(Clone, Copy)]
@@ -63,17 +51,6 @@ pub enum GuardError {
     Unauthenticated,
     #[error(transparent)]
     Db(#[from] DbError),
-}
-
-/// Begins the guarded transaction of `scope` and takes the organization lock.
-pub async fn begin(
-    pool: &PgPool,
-    scope: &TenantScope,
-    guard: Guard<'_>,
-) -> Result<TenantTx, GuardError> {
-    let mut tx = TenantTx::begin_guarded(pool, scope, guard.lock_timeout).await?;
-    repo::organizations::lock(&mut tx).await?;
-    Ok(tx)
 }
 
 /// Re-reads the caller under the locks (its `users` row, then its `sessions` row, both `FOR

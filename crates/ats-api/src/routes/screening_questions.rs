@@ -13,7 +13,7 @@ use ats_core::country_packs::{CountryPackRegistry, Severity};
 use ats_core::ids::{BusinessUnitId, JobId};
 use ats_core::jobs::JobStatus;
 use ats_core::jobs::guardrail::{ComplianceReport, Finding};
-use ats_core::messaging::guard::{self, Caller, Guard, GuardError};
+use ats_core::messaging::guard::{self, Caller, GuardError};
 use ats_core::messaging::screening::{self, CriterionInput, QuestionInput, ScreeningQuestion};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
@@ -307,11 +307,7 @@ async fn save_screening_questions(
             permissions: ctx.permissions(),
         },
     };
-    let write_guard = Guard {
-        clock: state.clock.as_ref(),
-        lock_timeout: state.lock_timeout,
-    };
-    let mut tx = ctx.guarded_tx(write_guard.lock_timeout).await?;
+    let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
     repo::organizations::lock(&mut tx)
         .await
         .map_err(|e| guard_error(e.into(), state))?;
@@ -319,7 +315,7 @@ async fn save_screening_questions(
     let job = repo::jobs::get_for_update(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let checked = guard::recheck(&mut tx, caller, write_guard.clock)
+    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
         .await
         .map_err(|e| guard_error(e, state))?;
     let current_unit = repo::business_units::get(&mut tx, unit).await?;

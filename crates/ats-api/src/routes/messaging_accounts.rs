@@ -17,7 +17,7 @@ use ats_core::messaging::accounts::{
     self, AccountCheck, AccountField, AccountPatchInput, AccountStatus, CurrentAccount,
     NewAccountInput, SecretError, TemplateLanguages, TemplateSet, Templates,
 };
-use ats_core::messaging::guard::{self, Caller, Guard, GuardError};
+use ats_core::messaging::guard::{self, Caller, GuardError};
 use ats_core::messaging::hash_key::{HashKey, HashKeyError};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
@@ -25,7 +25,7 @@ use ats_core::repo::messaging_accounts::{
     AccountChanges, AccountWriteError, NewStoredAccount, StoredAccount,
 };
 use ats_core::secret::Secret;
-use ats_core::tenancy::TenantScope;
+use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, HeaderValue};
@@ -371,8 +371,20 @@ fn caller(ctx: &AuthContext) -> Result<Caller<'static>, ApiError> {
     })
 }
 
-fn session_scope(ctx: &AuthContext) -> Result<TenantScope, ApiError> {
-    Ok(ctx.session().ok_or(ApiError::Forbidden)?.scope)
+/// Open the caller's guarded transaction through the authenticated context and lock the
+/// organization before any account or credential row.
+async fn begin_account_write(ctx: &AuthContext, state: &AppState) -> Result<TenantTx, ApiError> {
+    let mut tx = ctx
+        .guarded_tx(state.lock_timeout)
+        .await
+        .map_err(|error| match error {
+            ApiError::LockTimeout { .. } => ApiError::lock_timeout(state.lock_timeout),
+            other => other,
+        })?;
+    repo::organizations::lock(&mut tx)
+        .await
+        .map_err(|error| guard_error(error.into(), state))?;
+    Ok(tx)
 }
 
 async fn run_check(state: &AppState, check: &AccountCheck) -> Result<(), ApiError> {
@@ -520,15 +532,8 @@ async fn create_account(
             .transpose()?,
         templates: valid.templates,
     };
-    let scope = session_scope(ctx)?;
-    let write_guard = Guard {
-        clock: state.clock.as_ref(),
-        lock_timeout: state.lock_timeout,
-    };
-    let mut tx = guard::begin(&state.pool, &scope, write_guard)
-        .await
-        .map_err(|e| guard_error(e, state))?;
-    let checked = guard::recheck(&mut tx, caller, write_guard.clock)
+    let mut tx = begin_account_write(ctx, state).await?;
+    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
         .await
         .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
@@ -575,7 +580,7 @@ async fn create_account(
 }
 
 async fn append_audit(
-    tx: &mut ats_core::tenancy::TenantTx,
+    tx: &mut TenantTx,
     ctx: &AuthContext,
     request_id: &Option<Extension<RequestId>>,
     subject: Subject,
@@ -736,18 +741,11 @@ async fn update_account(
             ))
         })
         .transpose()?;
-    let scope = session_scope(ctx)?;
-    let write_guard = Guard {
-        clock: state.clock.as_ref(),
-        lock_timeout: state.lock_timeout,
-    };
-    let mut tx = guard::begin(&state.pool, &scope, write_guard)
-        .await
-        .map_err(|e| guard_error(e, state))?;
+    let mut tx = begin_account_write(ctx, state).await?;
     let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
         .await
         .map_err(|e| guard_error(e.into(), state))?;
-    let checked = guard::recheck(&mut tx, caller, write_guard.clock)
+    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
         .await
         .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
@@ -857,18 +855,11 @@ async fn disable_account(
     tx.commit().await?;
     ctx.require(OrgPermission::MessagingManage)?;
     let caller = caller(ctx)?;
-    let scope = session_scope(ctx)?;
-    let write_guard = Guard {
-        clock: state.clock.as_ref(),
-        lock_timeout: state.lock_timeout,
-    };
-    let mut tx = guard::begin(&state.pool, &scope, write_guard)
-        .await
-        .map_err(|e| guard_error(e, state))?;
+    let mut tx = begin_account_write(ctx, state).await?;
     let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
         .await
         .map_err(|e| guard_error(e.into(), state))?;
-    let checked = guard::recheck(&mut tx, caller, write_guard.clock)
+    let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
         .await
         .map_err(|e| guard_error(e, state))?;
     if !checked.permissions.has(OrgPermission::MessagingManage) {
