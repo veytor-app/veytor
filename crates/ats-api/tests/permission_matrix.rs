@@ -717,7 +717,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         .await;
         invitations.push(invitation.to_string());
     }
-    let (_, portal) = ats_core::testing::insert_portal_session(
+    let (_, portal) = common::portal::insert_portal_session(
         &app.pool,
         tenant.id,
         unit.id,
