@@ -68,6 +68,7 @@ const FIXTURES: &[&str] = &[
     "crates/ats-core/tests/scorecard_schema.rs",
     "crates/ats-core/tests/scorecard_lifecycle.rs",
     "crates/ats-core/tests/scorecard_properties.rs",
+    "crates/ats-core/tests/tenancy.rs",
     "crates/ats-api/tests/isolation/switches.rs",
 ];
 
