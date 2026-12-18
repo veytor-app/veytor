@@ -505,7 +505,9 @@ async fn scoped_worker_refuses_incomplete_cutover_and_fences_old_attempts() {
     );
     // Live operations compare the current authority even on an already connected runtime.
     let mut remote = authority.connect().await;
-    sqlx::query("UPDATE queue_approval.approval SET admission_open=false")
+    sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(installation)
+        .bind(&login.name)
         .execute(&mut remote)
         .await
         .unwrap();
