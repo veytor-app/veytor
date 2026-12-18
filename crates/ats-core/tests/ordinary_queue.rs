@@ -145,3 +145,82 @@ async fn legacy_recovery_distinguishes_live_reclaimable_and_exhausted_tasks() {
             .unwrap()
     );
 }
+
+mod lifecycle {
+    use std::time::Duration;
+
+    use ats_core::queue::{DeterministicQueue, OrdinaryQueue, QueueHandler, RunOutcome, run_one};
+    use serde_json::{Value, json};
+
+    struct Fixed(Result<bool, ()>);
+    impl QueueHandler for Fixed {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Value,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, ()>> + Send + 'a>>
+        {
+            Box::pin(async move { self.0 })
+        }
+    }
+
+    struct Hangs;
+    impl QueueHandler for Hangs {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Value,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, ()>> + Send + 'a>>
+        {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn queue() -> DeterministicQueue {
+        DeterministicQueue::new(Duration::from_millis(50), Duration::from_secs(60))
+    }
+
+    #[tokio::test]
+    async fn outcomes_map_to_complete_fail_and_defer() {
+        let q = queue();
+        assert_eq!(
+            run_one(&q, OrdinaryQueue::Noop, &Fixed(Ok(true)))
+                .await
+                .unwrap(),
+            RunOutcome::Idle
+        );
+        let done = q.enqueue(json!({}));
+        assert_eq!(
+            run_one(&q, OrdinaryQueue::Noop, &Fixed(Ok(true)))
+                .await
+                .unwrap(),
+            RunOutcome::Completed
+        );
+        assert_eq!(q.completed(), vec![done]);
+        let failed = q.enqueue(json!({}));
+        assert_eq!(
+            run_one(&q, OrdinaryQueue::Noop, &Fixed(Err(())))
+                .await
+                .unwrap(),
+            RunOutcome::Failed
+        );
+        assert_eq!(q.failed(), vec![failed]);
+        q.enqueue(json!({}));
+        assert_eq!(
+            run_one(&q, OrdinaryQueue::Noop, &Fixed(Ok(false)))
+                .await
+                .unwrap(),
+            RunOutcome::Deferred
+        );
+        assert_eq!(q.pending(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_handler_over_its_budget_fails_the_attempt() {
+        let q = queue();
+        let id = q.enqueue(json!({}));
+        assert_eq!(
+            run_one(&q, OrdinaryQueue::Noop, &Hangs).await.unwrap(),
+            RunOutcome::Failed
+        );
+        assert_eq!(q.failed(), vec![id]);
+    }
+}

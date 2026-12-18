@@ -12,6 +12,7 @@ use crate::db::DbError;
 
 mod protected;
 mod stage_entry;
+mod worker;
 pub use protected::{
     OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
 };
@@ -113,3 +114,5 @@ impl StageEntryPolicy {
             .build()
     }
 }
+
+pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};

@@ -49,14 +49,14 @@ impl OrdinaryQueue {
 /// an unguessable token. A completed or expired lease cannot mutate a replacement attempt.
 #[derive(Clone)]
 pub struct QueueLease {
-    queue: OrdinaryQueue,
-    organization: Option<Uuid>,
-    task: Uuid,
-    attempt: i32,
-    token: Uuid,
-    input: Value,
-    execution_budget: Duration,
-    heartbeat: Duration,
+    pub(super) queue: OrdinaryQueue,
+    pub(super) organization: Option<Uuid>,
+    pub(super) task: Uuid,
+    pub(super) attempt: i32,
+    pub(super) token: Uuid,
+    pub(super) input: Value,
+    pub(super) execution_budget: Duration,
+    pub(super) heartbeat: Duration,
 }
 
 impl std::fmt::Debug for QueueLease {
@@ -70,6 +70,31 @@ impl std::fmt::Debug for QueueLease {
 }
 
 impl QueueLease {
+    /// A lease for the deterministic adapter; protected leases come only from the database.
+    pub(crate) fn synthetic(
+        queue: OrdinaryQueue,
+        task: Uuid,
+        attempt: i32,
+        input: Value,
+        execution_budget: Duration,
+        heartbeat: Duration,
+    ) -> Self {
+        Self {
+            queue,
+            organization: None,
+            task,
+            attempt,
+            token: Uuid::new_v4(),
+            input,
+            execution_budget,
+            heartbeat,
+        }
+    }
+
+    pub const fn attempt(&self) -> i32 {
+        self.attempt
+    }
+
     pub fn input(&self) -> &Value {
         &self.input
     }
