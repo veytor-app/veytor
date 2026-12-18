@@ -212,6 +212,7 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await expect(keyboardHandle).toBeFocused();
     await page.keyboard.press("Space");
     await expect(page.getByRole("status").filter({ hasText: app.t("pipeline.pickedUp") })).toHaveCount(1);
+    await expect(page.getByTestId("pipeline-drag-overlay")).toBeVisible();
     await page.keyboard.press("ArrowRight");
     await expect(
       page

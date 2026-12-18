@@ -425,7 +425,10 @@ function UnitBoard({ unit, job, applicationId, showApplication }: BoardProps & {
         </div>
         <DragOverlay dropAnimation={null}>
           {active && (
-            <div className="border-ring bg-card truncate rounded-md border p-3 text-sm font-medium">
+            <div
+              data-testid="pipeline-drag-overlay"
+              className="border-ring bg-card truncate rounded-md border p-3 text-sm font-medium"
+            >
               <bdi {...USER_CONTENT}>{cardName(t, active)}</bdi>
             </div>
           )}

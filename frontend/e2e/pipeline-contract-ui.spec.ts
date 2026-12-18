@@ -84,12 +84,14 @@ scenario(
     await mouseDrag(page, page.getByTestId(`drag-${ids.application}`), screening);
     await expect(screening.getByTestId(`pipeline-card-${ids.application}`)).toBeVisible();
     const handle = page.getByTestId(`drag-${secondId}`);
+    await expect(handle).toBeEnabled();
     await handle.focus();
     await expect(handle).toBeFocused();
     await page.keyboard.press("Space");
     await expect(page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.pickedUp") })).toHaveCount(
       1,
     );
+    await expect(page.getByTestId("pipeline-drag-overlay")).toBeVisible();
     await page.keyboard.press("ArrowRight");
     await expect(
       page.getByRole("status").filter({
@@ -391,6 +393,7 @@ scenario(
       await expect(page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.pickedUp") })).toHaveCount(
         1,
       );
+      await expect(page.getByTestId("pipeline-drag-overlay")).toBeVisible();
       await page.keyboard.press("ArrowRight");
       await expect(
         page.getByRole("status").filter({
@@ -406,6 +409,7 @@ scenario(
     await expect(
       page.getByRole("status").filter({ hasText: translate(appLocale, "pipeline.dragCancelled") }),
     ).toHaveCount(1);
+    await expect(page.getByTestId("pipeline-drag-overlay")).toBeHidden();
     await expect(handle).toBeFocused();
     expect(writes).toBe(0);
     await pickUpAndTargetScreening();
