@@ -1,0 +1,209 @@
+//! Public job reads (job requisitions spec §7.6; ADR 0005 §2): one function per operation, each
+//! in a read-only transaction scoped to the organization of the slug.
+//!
+//! The handler never holds a transaction. Each function resolves the slug to an organization ID
+//! through the named system-scope lookup [`crate::organizations::public_id_by_slug`], which
+//! returns the ID only, then reads under row-level security in a
+//! [`PublicReadTx`](crate::tenancy::PublicReadTx), which only this module's functions accept.
+//! Every read selects only the public columns of `open` jobs.
+//!
+//! Missing organizations and jobs use the same [`PublicError::NotFound`]: an unknown slug, another
+//! organization's job ID, a job in any status but `open`, and an organization with no open job.
+
+use sqlx::PgPool;
+
+use crate::country_packs::CountryPackRegistry;
+use crate::db::DbError;
+use crate::ids::JobId;
+use crate::jobs::drafts::ListCursor;
+use crate::jobs::{JobLanguage, SalaryPeriod, WorkplaceType};
+use crate::repo::job_public::{self, PublicJobRow, PublicSummaryRow};
+use crate::tenancy::PublicReadTx;
+
+/// The largest page of the public list.
+pub const MAX_PAGE: u32 = 100;
+/// The page the public list returns when none is asked for.
+pub const DEFAULT_PAGE: u32 = 50;
+
+/// Why a public read found nothing to show.
+#[derive(Debug, thiserror::Error)]
+pub enum PublicError {
+    /// The one answer for every case of nothing to show.
+    #[error("not found")]
+    NotFound,
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+/// A page request: where to start, and how many (at most [`MAX_PAGE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    /// The cursor a previous page returned.
+    pub after: Option<ListCursor>,
+    pub limit: u32,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            after: None,
+            limit: DEFAULT_PAGE,
+        }
+    }
+}
+
+/// A contract type as the public sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicContractType {
+    pub id: String,
+    /// The `en-US` label of the job's pack.
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicLocation {
+    pub country_code: String,
+    pub subdivision_code: Option<String>,
+    pub city: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicSalary {
+    pub min_minor_units: i64,
+    pub max_minor_units: i64,
+    pub currency: String,
+    pub period: SalaryPeriod,
+}
+
+/// A job in the public list (spec §7.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicJobSummary {
+    pub id: JobId,
+    pub title: String,
+    pub language: JobLanguage,
+    /// The unit's public display name, else the organization's name.
+    pub business_unit_display_name: String,
+    pub location: PublicLocation,
+    pub workplace_type: WorkplaceType,
+    pub contract_type: Option<PublicContractType>,
+    pub salary: Option<PublicSalary>,
+    pub opened_at: jiff::Timestamp,
+}
+
+/// One criterion as the public sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicRequirement {
+    pub name: String,
+    pub description: String,
+    pub must_have: bool,
+}
+
+/// A job's public page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicJob {
+    pub summary: PublicJobSummary,
+    pub description: String,
+    pub requirements: Vec<PublicRequirement>,
+}
+
+/// A page of the public list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicJobList {
+    pub organization_name: String,
+    pub items: Vec<PublicJobSummary>,
+    pub next_cursor: Option<ListCursor>,
+}
+
+fn summary(row: PublicSummaryRow) -> PublicJobSummary {
+    let contract_type = row.contract_type.map(|id| {
+        let label = CountryPackRegistry::contract_types(row.country)
+            .iter()
+            .find(|kind| kind.id == id)
+            .map_or_else(|| id.clone(), |kind| kind.label.to_owned());
+        PublicContractType { id, label }
+    });
+    PublicJobSummary {
+        id: row.id,
+        title: row.title,
+        language: row.language,
+        business_unit_display_name: row.display_name,
+        location: PublicLocation {
+            country_code: row.country.as_str().to_owned(),
+            subdivision_code: row.subdivision,
+            city: row.city,
+        },
+        workplace_type: row.workplace_type,
+        contract_type,
+        salary: row.salary.map(|salary| PublicSalary {
+            min_minor_units: salary.min_minor_units,
+            max_minor_units: salary.max_minor_units,
+            currency: row.currency,
+            period: salary.period,
+        }),
+        opened_at: row.opened_at,
+    }
+}
+
+/// The open jobs of the organization with `slug`, newest `opened_at` first, one page.
+/// `NotFound` for an unknown slug and for an organization with no open job. A cursor past
+/// the last open job returns an empty terminal page while the organization still has open jobs.
+pub async fn list_open(
+    pool: &PgPool,
+    slug: &str,
+    page: Page,
+) -> Result<PublicJobList, PublicError> {
+    let organization_id = crate::organizations::public_id_by_slug(pool, slug)
+        .await?
+        .ok_or(PublicError::NotFound)?;
+    let limit = page.limit.clamp(1, MAX_PAGE);
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    // One more than the page, to know whether another page follows.
+    let mut rows = job_public::list_open(&mut tx, page.after, limit + 1).await?;
+    let organization_name = match rows.first() {
+        Some(row) => Some(row.organization_name.clone()),
+        None if page.after.is_some() => job_public::organization_with_open_jobs(&mut tx).await?,
+        None => None,
+    };
+    tx.commit().await?;
+    let organization_name = organization_name.ok_or(PublicError::NotFound)?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next_cursor = more.then(|| {
+        let last = rows
+            .last()
+            .expect("a page that has a successor is not empty");
+        ListCursor {
+            created_at: last.opened_at,
+            id: last.id,
+        }
+    });
+    Ok(PublicJobList {
+        organization_name,
+        items: rows.into_iter().map(summary).collect(),
+        next_cursor,
+    })
+}
+
+/// The open job `id` of the organization with `slug`. `NotFound` for every other case.
+pub async fn get_open(pool: &PgPool, slug: &str, id: JobId) -> Result<PublicJob, PublicError> {
+    let organization_id = crate::organizations::public_id_by_slug(pool, slug)
+        .await?
+        .ok_or(PublicError::NotFound)?;
+    let mut tx = PublicReadTx::begin(pool, organization_id).await?;
+    let row: Option<PublicJobRow> = job_public::get_open(&mut tx, id).await?;
+    tx.commit().await?;
+    let row = row.ok_or(PublicError::NotFound)?;
+    Ok(PublicJob {
+        description: row.description,
+        requirements: row
+            .requirements
+            .into_iter()
+            .map(|r| PublicRequirement {
+                name: r.name,
+                description: r.description,
+                must_have: r.must_have,
+            })
+            .collect(),
+        summary: summary(row.summary),
+    })
+}

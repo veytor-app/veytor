@@ -86,7 +86,7 @@ export function jobProfileQueryOptions(countryCode: string, client: ApiClient = 
 }
 
 /** After a write: the unit's lists, and the job's cached answer replaced by the new one. */
-async function refreshJob(
+export async function refreshJob(
   queryClient: QueryClient,
   businessUnitId: string,
   job: Job,

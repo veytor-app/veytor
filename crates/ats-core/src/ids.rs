@@ -71,6 +71,16 @@ typed_ids! {
     JobId;
     /// One opening (an approved head) of a job.
     JobOpeningId;
+    /// One submission of a job for approval, and its decision.
+    JobApprovalId;
+    /// A pipeline stage of one job.
+    PipelineStageId;
+    /// A candidate's application to one job.
+    ApplicationId;
+    /// One immutable transition in an application's stage history.
+    #[derive(sqlx::Type)]
+    #[sqlx(transparent)]
+    StageTransitionId;
 }
 
 #[cfg(test)]

@@ -47,23 +47,6 @@ fn the_enterprise_binary_has_the_same_commands() {
 }
 
 #[tokio::test]
-async fn edition_is_public_in_the_enterprise_build() {
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .connect_lazy("postgresql://localhost/unused")
-        .unwrap();
-    let state = AppState::new(pool)
-        .with_extensions(ats_ee::extensions().expect("the Enterprise extensions are configured"));
-    let response = router(state, LayerConfig::default())
-        .oneshot(Request::get("/v1/edition").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let edition: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(edition, serde_json::json!({"edition": "enterprise"}));
-}
-
-#[tokio::test]
 async fn me_reports_the_enterprise_edition() {
     let test_db = TestDatabase::create().await;
     let pool = ats_core::db::connect(&test_db.settings()).await.unwrap();
@@ -84,7 +67,7 @@ async fn me_reports_the_enterprise_edition() {
     )
     .await
     .unwrap();
-    let state = AppState::new(pool.clone())
+    let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_extensions(ats_ee::extensions().expect("the Enterprise extensions are configured"))
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),

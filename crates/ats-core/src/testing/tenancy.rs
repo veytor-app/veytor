@@ -32,7 +32,28 @@ pub fn explicit_tenant_filter_removed() -> bool {
 
 static RECORDED_QUERIES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
+#[cfg(test)]
+tokio::task_local! {
+    static QUERY_TRACE: std::cell::RefCell<Vec<&'static str>>;
+}
+
+/// Counts repeated statements as well as distinct ones in the current test task.
+#[cfg(test)]
+pub(crate) async fn with_query_trace<T>(
+    operation: impl Future<Output = T>,
+) -> (T, Vec<&'static str>) {
+    QUERY_TRACE
+        .scope(std::cell::RefCell::default(), async {
+            let result = operation.await;
+            let queries = QUERY_TRACE.with(|trace| trace.take());
+            (result, queries)
+        })
+        .await
+}
+
 pub(crate) fn record_query(query: &'static str) {
+    #[cfg(test)]
+    let _ = QUERY_TRACE.try_with(|trace| trace.borrow_mut().push(query));
     RECORDED_QUERIES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -405,20 +426,77 @@ pub async fn insert_portal_session(
     evidence_message_id: &str,
     now: jiff::Timestamp,
 ) -> (crate::ids::PortalSessionId, SessionToken) {
+    insert_bound_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence_message_id,
+        now,
+        crate::candidates::identity::ProofKind::Email,
+    )
+    .await
+}
+
+/// [`insert_portal_session`] for a candidate who proved their phone: the session is bound to the
+/// number the candidate holds. Stands in for a sign-in by code.
+pub async fn insert_phone_portal_session(
+    pool: &PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: crate::ids::CandidateId,
+    evidence_message_id: &str,
+    now: jiff::Timestamp,
+) -> (crate::ids::PortalSessionId, SessionToken) {
+    insert_bound_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence_message_id,
+        now,
+        crate::candidates::identity::ProofKind::Phone,
+    )
+    .await
+}
+
+async fn insert_bound_portal_session(
+    pool: &PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: crate::ids::CandidateId,
+    evidence_message_id: &str,
+    now: jiff::Timestamp,
+    proof: crate::candidates::identity::ProofKind,
+) -> (crate::ids::PortalSessionId, SessionToken) {
     let token = SessionToken::generate();
     let id = crate::ids::PortalSessionId::new();
     let absolute = crate::ai::clock::add(now, crate::portal::SESSION_ABSOLUTE_TIMEOUT);
     let idle = crate::ai::clock::add(now, crate::portal::SESSION_IDLE_TIMEOUT).min(absolute);
     let mut tx = SystemTx::begin(pool).await.expect("begin");
+    let key: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT {} FROM candidates
+         WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3",
+        proof.as_str()
+    ))
+    .bind(organization_id.as_uuid())
+    .bind(business_unit_id.as_uuid())
+    .bind(candidate_id.as_uuid())
+    .fetch_one(tx.conn())
+    .await
+    .expect("the session must have a candidate");
+    let digest = crate::testing::digest_keys().proof_key_digest(
+        organization_id,
+        proof,
+        &key.expect("a test session is opened for a candidate who holds the key it proves"),
+    );
     let inserted = sqlx::query(
         "INSERT INTO portal_sessions (id, organization_id, business_unit_id, candidate_id,
              token_sha256, evidence_message_id, created_at, last_seen_at, idle_expires_at,
-             absolute_expires_at, email_sha256)
-         SELECT $1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
+             absolute_expires_at, proof_kind, proof_key_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
              to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-             to_timestamp($9::float8 / 1000000), sha256(convert_to(email, 'UTF8'))
-         FROM candidates
-         WHERE organization_id = $2 AND business_unit_id = $3 AND id = $4",
+             to_timestamp($9::float8 / 1000000), $11, $10)",
     )
     .bind(id.as_uuid())
     .bind(organization_id.as_uuid())
@@ -429,6 +507,8 @@ pub async fn insert_portal_session(
     .bind(micros(now))
     .bind(micros(idle))
     .bind(micros(absolute))
+    .bind(digest.as_bytes())
+    .bind(proof.as_str())
     .execute(tx.conn())
     .await
     .expect("insert portal session")
@@ -697,7 +777,15 @@ pub async fn anonymize_candidate(
     let mut tx = SystemTx::begin(pool).await.expect("begin");
     sqlx::query(
         "UPDATE candidates
-         SET full_name = NULL, email = NULL, phone = NULL,
+         SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL,
+             tax_id_digest = NULL, linkedin_url = NULL,
+             privacy_notice_status = NULL, privacy_notice_outcome = NULL,
+             privacy_notice_due_at = NULL, privacy_notice_at = NULL,
+             privacy_notice_address_kind = NULL, privacy_notice_address_digest = NULL,
+             privacy_notice_reopened_at = NULL, privacy_notice_attempt_id = NULL,
+             privacy_notice_attempt_digest = NULL, privacy_notice_attempt_origin = NULL,
+             privacy_notice_claim_id = NULL,
+             privacy_notice_claimed_at = NULL,
              anonymized_at = to_timestamp($2::float8 / 1000000)
          WHERE id = $1",
     )

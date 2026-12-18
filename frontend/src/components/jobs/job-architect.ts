@@ -124,6 +124,8 @@ export function applyProposal(
 /** The form fields the API reads from the saved draft when it drafts and checks a proposal. */
 const CONTEXT_FIELDS = [
   "language",
+  "workplace_type",
+  "contract_type",
   "location_country_code",
   "location_subdivision_code",
   "location_city",

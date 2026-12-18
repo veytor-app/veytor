@@ -75,6 +75,25 @@
         ],
         "type": "object"
       },
+      "AiAuditLog": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceAiAuditEntry"
+            },
+            "type": "array"
+          },
+          "entries_total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries_total",
+          "entries"
+        ],
+        "type": "object"
+      },
       "AiAuditLogEntry": {
         "description": "One entry of the AI audit log. It holds no personal data: the evaluation itself is kept apart\nand erased with the candidate.",
         "properties": {
@@ -322,6 +341,173 @@
         ],
         "type": "string"
       },
+      "ApprovalBody": {
+        "description": "One submission of a job for approval, and how it ended.",
+        "properties": {
+          "comment": {
+            "description": "The approver's reason; required to reject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreatedByBody",
+                "description": "A `withdrawn` decision may name an API key; an approval or rejection names a user."
+              }
+            ]
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalDecisionName",
+                "description": "`null` while the approval is pending."
+              }
+            ]
+          },
+          "headcount": {
+            "description": "The openings that were not cancelled at submission.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rules_version": {
+            "description": "The guardrail rule set version at submission.",
+            "type": "string"
+          },
+          "salary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalSalaryBody"
+              }
+            ]
+          },
+          "self_approved": {
+            "description": "An organization owner approved their own submission.",
+            "type": "boolean"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted_by": {
+            "$ref": "#/components/schemas/CreatedByBody"
+          },
+          "warning_rule_ids": {
+            "description": "The `warn` findings the approver saw.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "submitted_by",
+          "submitted_at",
+          "headcount",
+          "rules_version",
+          "warning_rule_ids",
+          "self_approved"
+        ],
+        "type": "object"
+      },
+      "ApprovalDecisionName": {
+        "description": "How a submission ended: `approved`, `rejected`, or `withdrawn`.",
+        "enum": [
+          "approved",
+          "rejected",
+          "withdrawn"
+        ],
+        "type": "string"
+      },
+      "ApprovalList": {
+        "description": "A job's approvals.",
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ApprovalSalaryBody": {
+        "description": "The pay that was submitted for approval.",
+        "properties": {
+          "currency": {
+            "description": "ISO 4217, such as `BRL`.",
+            "type": "string"
+          },
+          "max_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "min_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "$ref": "#/components/schemas/SalaryPeriodName"
+          }
+        },
+        "required": [
+          "min_cents",
+          "max_cents",
+          "currency",
+          "period"
+        ],
+        "type": "object"
+      },
+      "ApproveRequest": {
+        "additionalProperties": false,
+        "description": "The decision on a pending submission.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "The approver's reason, at most 1,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "approval_id"
+        ],
+        "type": "object"
+      },
       "ArchitectBody": {
         "description": "The answer of the AI Job Architect operation (spec §7.7).",
         "properties": {
@@ -496,6 +682,65 @@
         ],
         "type": "string"
       },
+      "BulkPipelineMoveConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "items": {
+                "description": "Present for a stage conflict, with an entry for each stale application.",
+                "items": {
+                  "$ref": "#/components/schemas/StalePipelineApplication"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "A bulk move can return a stage or pipeline conflict."
+      },
+      "BulkStageMove": {
+        "properties": {
+          "bulk_move_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineApplication"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bulk_move_id",
+          "items"
+        ],
+        "type": "object"
+      },
+      "BulkStageMoveItem": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "from_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "from_stage_id"
+        ],
+        "type": "object"
+      },
       "BusinessUnitBody": {
         "description": "A business unit.",
         "properties": {
@@ -618,6 +863,20 @@
         ],
         "type": "string"
       },
+      "CandidateApplications": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineApplicationCard"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CandidateBody": {
         "description": "A candidate.",
         "properties": {
@@ -649,7 +908,7 @@
             "type": "string"
           },
           "email": {
-            "description": "`null` once anonymized, or when masked for the caller (listed in `masked_fields`).",
+            "description": "`null` when not given, once anonymized, or when masked for the caller (listed in\n`masked_fields`).",
             "type": [
               "string",
               "null"
@@ -671,11 +930,18 @@
             "format": "date-time",
             "type": "string"
           },
+          "linkedin_url": {
+            "description": "The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once\nanonymized, or when masked for the caller (listed in `masked_fields`). Veytor never\nrequests it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
           },
           "masked_fields": {
-            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email` and `phone` here and a `full_name` shortened to the given name and the last\nname's initial.",
+            "description": "The fields masked for the caller, written as `null`. Always empty in the Community\nEdition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets\n`email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the\ngiven name and the last name's initial.",
             "items": {
               "type": "string"
             },
@@ -688,10 +954,32 @@
               "null"
             ]
           },
+          "privacy_notice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PrivacyNoticeBody",
+                "description": "The state of the privacy notice the candidate is owed because their data was not collected\nfrom them (GDPR art. 14, LGPD art. 9); `null` for a candidate who is not owed one."
+              }
+            ]
+          },
           "retention_until": {
             "description": "When the candidate's data is due for anonymization: the effective privacy profile's\nretention after the last activity, or its legal hold when that is longer.",
             "format": "date-time",
             "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdOnFile",
+                "description": "The person tax ID on file: its kind, never its value. `null` when none is on file, once\nanonymized, or when masked for the caller (listed in `masked_fields`)."
+              }
+            ]
           }
         },
         "required": [
@@ -712,6 +1000,12 @@
           "ai_evaluations": {
             "items": {
               "$ref": "#/components/schemas/ExportEvaluation"
+            },
+            "type": "array"
+          },
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/ExportApplication"
             },
             "type": "array"
           },
@@ -762,7 +1056,8 @@
           "consents",
           "ai_evaluations",
           "requests",
-          "files"
+          "files",
+          "applications"
         ],
         "type": "object"
       },
@@ -797,6 +1092,22 @@
         ],
         "type": "string"
       },
+      "ChainHead": {
+        "properties": {
+          "chain_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "row_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain_seq",
+          "row_hash"
+        ],
+        "type": "object"
+      },
       "ChainHeadBody": {
         "description": "The chain head: the organization's last entry.",
         "properties": {
@@ -813,6 +1124,48 @@
         "required": [
           "chain_seq",
           "row_hash"
+        ],
+        "type": "object"
+      },
+      "ChainVerification": {
+        "properties": {
+          "broken_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "erased_entries": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_broken_entry_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "$ref": "#/components/schemas/ChainHead"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified",
+          "entries",
+          "erased_entries",
+          "head",
+          "first_broken_entry_id",
+          "broken_reason"
         ],
         "type": "object"
       },
@@ -840,6 +1193,115 @@
         ],
         "type": "string"
       },
+      "ComplianceAiAuditEntry": {
+        "properties": {
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "chain_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "chain_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "consent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "input_digest_comparison_only": {
+            "description": "A keyed digest for comparison only. The verifier cannot recompute it from stored data.",
+            "type": "string"
+          },
+          "llm_purpose": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "payload_digest": {
+            "type": "string"
+          },
+          "payload_erased": {
+            "type": "boolean"
+          },
+          "prev_hash": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "row_hash": {
+            "type": "string"
+          },
+          "usage_record_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "weights": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionWeight"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "business_unit_id",
+          "candidate_id",
+          "purpose",
+          "consent_id",
+          "feature",
+          "llm_purpose",
+          "provider",
+          "model",
+          "prompt_version",
+          "weights",
+          "input_digest_comparison_only",
+          "payload_digest",
+          "usage_record_id",
+          "request_id",
+          "occurred_at",
+          "chain_version",
+          "chain_seq",
+          "prev_hash",
+          "row_hash",
+          "payload_erased"
+        ],
+        "type": "object"
+      },
       "ComplianceBody": {
         "description": "The legal guardrail's findings on the job's current content, computed on every read with the\nrules of the running build.",
         "properties": {
@@ -865,6 +1327,50 @@
           "findings"
         ],
         "type": "object"
+      },
+      "ComplianceExportBody": {
+        "description": "What to export.",
+        "properties": {
+          "business_unit_id": {
+            "description": "Only this business unit. Absent: the whole organization.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "The start of the period, inclusive (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "pack": {
+            "description": "`dpo` or `eu_ai_act`. Any other value, `fcra` included, is `422`.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The end of the period, exclusive (RFC 3339). Must be after `from`.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "ComplianceExportDocument": {
+        "description": "A complete compliance pack. The `pack` field identifies the document shape.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DpoDocument"
+          },
+          {
+            "$ref": "#/components/schemas/EuAiActDocument"
+          }
+        ]
       },
       "ConsentActionBody": {
         "description": "What the candidate did, as the ledger recorded it.",
@@ -1049,6 +1555,45 @@
           "ai_scoring",
           "interview_recording",
           "talent_pool"
+        ],
+        "type": "object"
+      },
+      "ConsentTotals": {
+        "properties": {
+          "expired": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "granted": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notice_pack_id": {
+            "type": "string"
+          },
+          "notice_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "withdrawn": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purpose",
+          "notice_pack_id",
+          "notice_version",
+          "granted",
+          "withdrawn",
+          "expired"
         ],
         "type": "object"
       },
@@ -1345,12 +1890,22 @@
             ]
           },
           "email": {
-            "description": "A valid address; stored lowercased. Unique in the business unit among candidates who are\nnot anonymized.",
-            "type": "string"
+            "description": "A valid address; stored lowercased. Unique in the business unit among candidates who are\nnot anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and\n`linkedin_url`; with none the request is `422 candidate.identity_required`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "description": "1 to 200 characters after trimming.",
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its\ncanonical form and unique in the business unit among candidates who are not anonymized.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "oneOf": [
@@ -1364,16 +1919,33 @@
             ]
           },
           "phone": {
-            "description": "E.164, such as `+14155550123`.",
+            "description": "A phone number. Stored in E.164, such as `+14155550123`; a national number is read in\n`phone_country_code`, else `country_code`, else the unit's country. Unique in the\nbusiness unit among candidates who are not anonymized.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "phone_country_code": {
+            "description": "The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdRequest",
+                "description": "A person tax ID. Unique in the business unit among candidates who are not anonymized."
+              }
+            ]
           }
         },
         "required": [
-          "full_name",
-          "email"
+          "full_name"
         ],
         "type": "object"
       },
@@ -1555,6 +2127,41 @@
         ],
         "type": "object"
       },
+      "CreatePipelineApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidate_id"
+        ],
+        "type": "object"
+      },
+      "CreatePipelineStage": {
+        "additionalProperties": false,
+        "properties": {
+          "after_stage_id": {
+            "description": "Place the stage first when omitted or null.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateReviewRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1680,6 +2287,64 @@
         ],
         "type": "object"
       },
+      "CriterionWeight": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "weight"
+        ],
+        "type": "object"
+      },
+      "DeadlineAdherence": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "resolved_late": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resolved_on_time": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved_overdue": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved_within_deadline": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "resolved_on_time",
+          "resolved_late",
+          "unresolved_overdue",
+          "unresolved_within_deadline"
+        ],
+        "type": "object"
+      },
       "DisqualifyingAnswerName": {
         "description": "The answer to a knockout question that does not meet the requirement.",
         "enum": [
@@ -1693,6 +2358,52 @@
         "enum": [
           "km",
           "mi"
+        ],
+        "type": "string"
+      },
+      "DpoDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExportMetadata"
+          },
+          {
+            "properties": {
+              "consent_ledger": {
+                "items": {
+                  "$ref": "#/components/schemas/ConsentTotals"
+                },
+                "type": "array"
+              },
+              "erasures": {
+                "$ref": "#/components/schemas/ErasureReport"
+              },
+              "pack": {
+                "$ref": "#/components/schemas/DpoPack"
+              },
+              "privacy_requests": {
+                "$ref": "#/components/schemas/PrivacyRequestReport"
+              },
+              "retention_settings": {
+                "items": {
+                  "$ref": "#/components/schemas/RetentionSetting"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "pack",
+              "privacy_requests",
+              "consent_ledger",
+              "erasures",
+              "retention_settings"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DpoPack": {
+        "enum": [
+          "dpo"
         ],
         "type": "string"
       },
@@ -1750,6 +2461,95 @@
         ],
         "type": "object"
       },
+      "ErasureCount": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ErasureEvent": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "audit_entry_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objects": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "audit_entry_id",
+          "business_unit_id",
+          "action",
+          "candidate_id",
+          "request_id",
+          "objects",
+          "occurred_at"
+        ],
+        "type": "object"
+      },
+      "ErasureReport": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/ErasureCount"
+            },
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ErasureEvent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "events"
+        ],
+        "type": "object"
+      },
       "ErasureRequest": {
         "additionalProperties": false,
         "description": "The confirmation every erasure needs: erasure cannot be undone.",
@@ -1772,6 +2572,74 @@
         ],
         "type": "string"
       },
+      "EuAiActDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExportMetadata"
+          },
+          {
+            "properties": {
+              "ai_audit_log": {
+                "$ref": "#/components/schemas/AiAuditLog"
+              },
+              "ai_notice_versions": {
+                "items": {
+                  "$ref": "#/components/schemas/ConsentTotals"
+                },
+                "type": "array"
+              },
+              "chain_verification": {
+                "$ref": "#/components/schemas/ChainVerification"
+              },
+              "human_review": {
+                "$ref": "#/components/schemas/HumanReviewReport"
+              },
+              "inventory": {
+                "items": {
+                  "$ref": "#/components/schemas/InventoryItem"
+                },
+                "type": "array"
+              },
+              "pack": {
+                "$ref": "#/components/schemas/EuAiActPack"
+              }
+            },
+            "required": [
+              "pack",
+              "chain_verification",
+              "ai_audit_log",
+              "inventory",
+              "human_review",
+              "ai_notice_versions"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "EuAiActPack": {
+        "enum": [
+          "eu_ai_act"
+        ],
+        "type": "string"
+      },
+      "ExportApplication": {
+        "properties": {
+          "job_title": {
+            "type": "string"
+          },
+          "stage_history": {
+            "items": {
+              "$ref": "#/components/schemas/ExportStageTransition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_title",
+          "stage_history"
+        ],
+        "type": "object"
+      },
       "ExportCandidate": {
         "properties": {
           "business_unit_id": {
@@ -1789,7 +2657,11 @@
             "type": "string"
           },
           "email": {
-            "type": "string"
+            "description": "`null` for a candidate who holds no email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
@@ -1801,6 +2673,13 @@
           "last_activity_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "The canonical profile URL, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "type": "string"
@@ -1814,13 +2693,23 @@
           "retention_until": {
             "format": "date-time",
             "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportTaxId",
+                "description": "Which kind of person tax ID is on file, never its value; `null` when none is."
+              }
+            ]
           }
         },
         "required": [
           "id",
           "business_unit_id",
           "full_name",
-          "email",
           "locale",
           "created_at",
           "last_activity_at",
@@ -1950,6 +2839,35 @@
         ],
         "type": "object"
       },
+      "ExportMetadata": {
+        "properties": {
+          "format_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "period": {
+            "$ref": "#/components/schemas/ExportPeriod"
+          }
+        },
+        "required": [
+          "format_version",
+          "generated_at",
+          "period",
+          "notes"
+        ],
+        "type": "object"
+      },
       "ExportNoticeIdentity": {
         "properties": {
           "locale": {
@@ -1972,6 +2890,31 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "ExportPeriod": {
+        "properties": {
+          "business_unit_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "business_unit_id"
         ],
         "type": "object"
       },
@@ -2043,6 +2986,47 @@
           "requested_by",
           "created_at",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "ExportStageTransition": {
+        "properties": {
+          "from_stage": {
+            "description": "Null on the initial transition, which has no source stage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "to_stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_stage",
+          "to_stage",
+          "moved_at"
+        ],
+        "type": "object"
+      },
+      "ExportTaxId": {
+        "properties": {
+          "kind": {
+            "description": "The kind of the country pack, such as `cpf`.",
+            "type": "string"
+          },
+          "on_file": {
+            "description": "Always `true`: the value is never stored.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on_file"
         ],
         "type": "object"
       },
@@ -2182,6 +3166,81 @@
           "open",
           "filled",
           "cancelled"
+        ],
+        "type": "object"
+      },
+      "HumanReviewReport": {
+        "properties": {
+          "evaluations": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewOutcome"
+            },
+            "type": "array"
+          },
+          "share_basis_points": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "with_review_request": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "evaluations",
+          "with_review_request",
+          "share_basis_points",
+          "outcomes"
+        ],
+        "type": "object"
+      },
+      "InventoryItem": {
+        "properties": {
+          "evaluations": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "first_used": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_used": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "llm_purpose": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "llm_purpose",
+          "provider",
+          "model",
+          "prompt_version",
+          "evaluations",
+          "first_used",
+          "last_used"
         ],
         "type": "object"
       },
@@ -2476,6 +3535,25 @@
           "filled"
         ],
         "type": "string"
+      },
+      "KeyConflict": {
+        "description": "One key of a write that another candidate holds (ADR 0010 section 3).",
+        "properties": {
+          "candidate_id": {
+            "description": "The candidate that holds the key.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "`email`, `phone`, `tax_id` or `linkedin_url`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "candidate_id"
+        ],
+        "type": "object"
       },
       "KnockoutQuestionBody": {
         "description": "A yes-or-no question asked when a candidate applies.",
@@ -2900,6 +3978,46 @@
         ],
         "type": "object"
       },
+      "MovePipelineApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "from_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "to_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_stage_id",
+          "to_stage_id"
+        ],
+        "type": "object"
+      },
+      "MovePipelineApplications": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BulkStageMoveItem"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "to_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to_stage_id",
+          "items"
+        ],
+        "type": "object"
+      },
       "NoticeBody": {
         "description": "A notice in the candidate's locale.",
         "properties": {
@@ -3264,6 +4382,428 @@
         ],
         "type": "string"
       },
+      "PipelineApplication": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PipelineApplicationCard"
+          },
+          {
+            "properties": {
+              "history": {
+                "description": "Most recent transition first.",
+                "items": {
+                  "$ref": "#/components/schemas/PipelineTransition"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "history"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PipelineApplicationCard": {
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/PipelineCandidate"
+          },
+          "confirmed_after_move": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scorecards": {
+            "$ref": "#/components/schemas/PipelineScorecardCounts"
+          },
+          "stage_entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "unconfirmed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "candidate",
+          "stage_id",
+          "stage_entered_at",
+          "created_at",
+          "scorecards",
+          "unconfirmed",
+          "confirmed_after_move"
+        ],
+        "type": "object"
+      },
+      "PipelineApplicationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineApplicationCard"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "PipelineBoard": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/PipelineBoardJob"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineBoardColumn"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "job",
+          "stages"
+        ],
+        "type": "object"
+      },
+      "PipelineBoardColumn": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PipelineApplicationPage"
+          },
+          {
+            "properties": {
+              "application_count": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "matched_count": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stage": {
+                "$ref": "#/components/schemas/PipelineStage"
+              }
+            },
+            "required": [
+              "stage",
+              "application_count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PipelineBoardJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatusName"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "type": "object"
+      },
+      "PipelineCandidate": {
+        "properties": {
+          "anonymized": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name",
+          "email",
+          "anonymized"
+        ],
+        "type": "object"
+      },
+      "PipelineIntakeConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "application_id": {
+                "description": "The existing application ID, present for application-exists.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "An application intake can return a duplicate application, job state, or pipeline conflict."
+      },
+      "PipelineMoveConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "current_stage_id": {
+                "description": "Present for a stage conflict.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "An application move can return a stage or pipeline conflict."
+      },
+      "PipelinePrincipal": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PipelinePrincipalKind"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "PipelinePrincipalKind": {
+        "enum": [
+          "user",
+          "api_key"
+        ],
+        "type": "string"
+      },
+      "PipelineScorecardCounts": {
+        "properties": {
+          "requested": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "submitted": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requested",
+          "submitted"
+        ],
+        "type": "object"
+      },
+      "PipelineScorecardFilter": {
+        "enum": [
+          "pending",
+          "complete",
+          "none"
+        ],
+        "type": "string"
+      },
+      "PipelineStage": {
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "$ref": "#/components/schemas/PipelineStageCategory"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "default_key": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineStageDefaultKey"
+              }
+            ]
+          },
+          "entry_automations": {
+            "items": {
+              "$ref": "#/components/schemas/StageEntryAutomation"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "has_scorecard_template": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "category",
+          "default_key",
+          "name",
+          "position",
+          "entry_automations",
+          "has_scorecard_template",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "PipelineStageCategory": {
+        "enum": [
+          "active",
+          "hired",
+          "rejected"
+        ],
+        "type": "string"
+      },
+      "PipelineStageDefaultKey": {
+        "enum": [
+          "applied",
+          "screening",
+          "interview",
+          "offer",
+          "hired",
+          "rejected"
+        ],
+        "type": "string"
+      },
+      "PipelineStages": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineStage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PipelineTransition": {
+        "properties": {
+          "bulk_move_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from_stage_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "moved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "moved_by": {
+            "$ref": "#/components/schemas/PipelinePrincipal"
+          },
+          "to_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "from_stage_id",
+          "to_stage_id",
+          "moved_by",
+          "moved_at",
+          "bulk_move_id"
+        ],
+        "type": "object"
+      },
       "PortalAiEvaluation": {
         "description": "An AI evaluation of the candidate's data, from the AI audit log.",
         "properties": {
@@ -3302,7 +4842,11 @@
         "description": "The candidate's own record.",
         "properties": {
           "email": {
-            "type": "string"
+            "description": "`null` for a candidate who holds no email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
@@ -3313,7 +4857,6 @@
         },
         "required": [
           "full_name",
-          "email",
           "locale"
         ],
         "type": "object"
@@ -3405,8 +4948,11 @@
         "description": "A magic link request.",
         "properties": {
           "email": {
-            "description": "Compared case-insensitively after trimming.",
-            "type": "string"
+            "description": "Compared case-insensitively after trimming. A magic link goes to an email address, so a\nrequest without one is answered like an address no candidate holds: `202`, nothing sent.\nA candidate without an email signs in with a one-time code to their phone instead.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "organization_slug": {
             "description": "The organization's slug, from the portal's address.",
@@ -3414,8 +4960,7 @@
           }
         },
         "required": [
-          "organization_slug",
-          "email"
+          "organization_slug"
         ],
         "type": "object"
       },
@@ -3598,6 +5143,139 @@
         ],
         "type": "string"
       },
+      "PrivacyNoticeBody": {
+        "description": "The privacy notice of a candidate: whether it was given, and whether it is overdue.",
+        "properties": {
+          "at": {
+            "description": "When the notice was sent, or the date staff recorded that it was given.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_at": {
+            "description": "The legal deadline: the candidate's creation plus 30 days. A correction never moves it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or\n`channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overdue": {
+            "description": "Whether the person is still owed the notice and its deadline has come. A notice reopened\nafter its deadline is overdue at once and stays overdue until the replacement is accepted.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`pending` (an email not yet accepted by the provider, or a notice reopened by a correction\nof the address it went to), `sent`, `ambiguous` (a send that may or may not have reached\nthe person: give the notice another way), `undelivered`, or `recorded` (staff gave it\noutside Veytor).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "overdue"
+        ],
+        "type": "object"
+      },
+      "PrivacyRequest": {
+        "properties": {
+          "ai_audit_entry_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_status": {
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "business_unit_id",
+          "candidate_id",
+          "kind",
+          "status",
+          "resolution",
+          "requested_by",
+          "ai_audit_entry_id",
+          "created_at",
+          "due_at",
+          "completed_at",
+          "deadline_status"
+        ],
+        "type": "object"
+      },
+      "PrivacyRequestReport": {
+        "properties": {
+          "deadline_adherence": {
+            "items": {
+              "$ref": "#/components/schemas/DeadlineAdherence"
+            },
+            "type": "array"
+          },
+          "register": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacyRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "register",
+          "deadline_adherence"
+        ],
+        "type": "object"
+      },
       "ProblemDetails": {
         "description": "An RFC 7807 Problem Details body: the body of every error response\n(`application/problem+json`).",
         "properties": {
@@ -3605,6 +5283,13 @@
             "description": "The readiness check results. Only on `not-ready`.",
             "items": {
               "$ref": "#/components/schemas/Check"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "description": "The keys of the request that another candidate holds, each with that candidate, for the\nkeys the caller may see; empty when it may see none. Only on `candidate-key-held`.",
+            "items": {
+              "$ref": "#/components/schemas/KeyConflict"
             },
             "type": "array"
           },
@@ -3682,6 +5367,182 @@
           "criteria",
           "knockout_questions",
           "scorecard_template"
+        ],
+        "type": "object"
+      },
+      "PublicBusinessUnitBody": {
+        "description": "The business unit that opens a job, by its public display name only.",
+        "properties": {
+          "display_name": {
+            "description": "The unit's `branding_config.display_name`, else the organization's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "PublicContractTypeBody": {
+        "description": "A contract type of the job's pack.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "description": "The `en-US` label.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "PublicJobBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicJobSummaryBody"
+          },
+          {
+            "properties": {
+              "description": {
+                "description": "Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.\nNever HTML.",
+                "type": "string"
+              },
+              "requirements": {
+                "items": {
+                  "$ref": "#/components/schemas/PublicRequirementBody"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "description",
+              "requirements"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A job's public page."
+      },
+      "PublicJobListBody": {
+        "description": "A page of an organization's open jobs.",
+        "properties": {
+          "items": {
+            "description": "Newest `opened_at` first.",
+            "items": {
+              "$ref": "#/components/schemas/PublicJobSummaryBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "$ref": "#/components/schemas/PublicOrganizationBody"
+          }
+        },
+        "required": [
+          "organization",
+          "items"
+        ],
+        "type": "object"
+      },
+      "PublicJobSummaryBody": {
+        "description": "A job in the public list.",
+        "properties": {
+          "business_unit": {
+            "$ref": "#/components/schemas/PublicBusinessUnitBody"
+          },
+          "contract_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PublicContractTypeBody"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationBody"
+          },
+          "opened_at": {
+            "description": "When the job was approved.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "salary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryBody",
+                "description": "`null` when no salary is stated."
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "workplace_type": {
+            "$ref": "#/components/schemas/WorkplaceTypeName"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "language",
+          "business_unit",
+          "location",
+          "workplace_type",
+          "opened_at"
+        ],
+        "type": "object"
+      },
+      "PublicOrganizationBody": {
+        "description": "The organization a public page belongs to.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PublicRequirementBody": {
+        "description": "A requirement of a job: no ID and no weight.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "must_have": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "must_have"
         ],
         "type": "object"
       },
@@ -3834,6 +5695,45 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "RecordPrivacyNotice": {
+        "additionalProperties": false,
+        "description": "How and when staff gave an outstanding privacy notice outside Veytor.",
+        "properties": {
+          "given_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "example": "letter",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_via",
+          "given_on"
+        ],
+        "type": "object"
+      },
+      "RejectRequest": {
+        "additionalProperties": false,
+        "description": "The rejection of a pending submission.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "comment": {
+            "description": "Why the job is rejected: 1 to 1,000 characters, visible in the approvals list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "comment"
         ],
         "type": "object"
       },
@@ -4048,12 +5948,95 @@
         ],
         "type": "object"
       },
+      "RetentionSetting": {
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "business_unit_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "effective_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "legal_hold_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "own_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pack_default_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pack_max_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pack_min_days": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "business_unit_id",
+          "country_code",
+          "archived",
+          "own_days",
+          "pack_default_days",
+          "pack_min_days",
+          "pack_max_days",
+          "legal_hold_days",
+          "effective_days"
+        ],
+        "type": "object"
+      },
       "ReviewKind": {
         "enum": [
           "human_review",
           "dispute"
         ],
         "type": "string"
+      },
+      "ReviewOutcome": {
+        "properties": {
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "resolution",
+          "total"
+        ],
+        "type": "object"
       },
       "ReviewResolution": {
         "enum": [
@@ -4353,6 +6336,160 @@
         ],
         "type": "object"
       },
+      "StageEntryAutomation": {
+        "oneOf": [
+          {
+            "properties": {
+              "body": {
+                "maxLength": 5000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "subject": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "send_candidate_email"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "subject",
+              "body",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "message": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "notify_users"
+                ],
+                "type": "string"
+              },
+              "user_ids": {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "user_ids",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StageEntryAutomationInput": {
+        "description": "Omit the ID to let the server allocate it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "body": {
+                "maxLength": 5000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "subject": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "send_candidate_email"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "subject",
+              "body",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "message": {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "notify_users"
+                ],
+                "type": "string"
+              },
+              "user_ids": {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "user_ids",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StalePipelineApplication": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "current_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "current_stage_id"
+        ],
+        "type": "object"
+      },
       "StartSso": {
         "additionalProperties": false,
         "properties": {
@@ -4391,6 +6528,43 @@
         "required": [
           "id",
           "label"
+        ],
+        "type": "object"
+      },
+      "TaxIdOnFile": {
+        "description": "A person tax ID that is on file. The value itself is never stored.",
+        "properties": {
+          "kind": {
+            "description": "The kind of the country pack, such as `cpf`.",
+            "type": "string"
+          },
+          "on_file": {
+            "description": "Always `true`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "on_file"
+        ],
+        "type": "object"
+      },
+      "TaxIdRequest": {
+        "additionalProperties": false,
+        "description": "A tax ID to validate and keep as a keyed digest.",
+        "properties": {
+          "kind": {
+            "description": "A person tax ID kind of the country pack of the candidate's country (else the unit's),\nsuch as `cpf`.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The number, in any usual spelling. Validated by the pack, checksum included, and never\nstored or returned.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
         ],
         "type": "object"
       },
@@ -4447,7 +6621,7 @@
       },
       "UpdateCandidate": {
         "additionalProperties": false,
-        "description": "Changes to a candidate. Every member is optional; a missing member keeps its value.",
+        "description": "Changes to a candidate. Every member is optional; a missing member keeps its value, and\n`null` clears a key while another remains (`422 candidate.identity_required` otherwise).",
         "properties": {
           "country_code": {
             "description": "`null` removes the country of residence.",
@@ -4457,10 +6631,21 @@
             ]
           },
           "email": {
-            "type": "string"
+            "description": "`null` removes the email.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "full_name": {
             "type": "string"
+          },
+          "linkedin_url": {
+            "description": "`null` removes the profile URL.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
@@ -4470,6 +6655,21 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "phone_country_code": {
+            "description": "The country a national `phone` of this request is read in. Not stored.",
+            "type": "string"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaxIdRequest",
+                "description": "`null` removes the tax ID. A missing member keeps the one on file."
+              }
             ]
           }
         },
@@ -4575,6 +6775,36 @@
         "required": [
           "name"
         ],
+        "type": "object"
+      },
+      "UpdatePipelineStage": {
+        "additionalProperties": false,
+        "properties": {
+          "after_stage_id": {
+            "description": "Omit to keep the position. Null moves the stage first.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_automations": {
+            "items": {
+              "$ref": "#/components/schemas/StageEntryAutomationInput"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "name": {
+            "description": "Omit to keep the name. Null restores the translated name of a default stage.",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "UpdateUser": {
@@ -4695,6 +6925,21 @@
         },
         "required": [
           "criteria"
+        ],
+        "type": "object"
+      },
+      "WithdrawRequest": {
+        "additionalProperties": false,
+        "description": "Withdraw the submission the caller saw.",
+        "properties": {
+          "approval_id": {
+            "description": "The pending approval, as `pending_approval.id` of the job names it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id"
         ],
         "type": "object"
       },
@@ -6170,6 +8415,228 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}": {
+      "get": {
+        "description": "Read an application and its history. Requires applications.read.",
+        "operationId": "getPipelineApplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplication"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
+      "post": {
+        "description": "Move one application. Requires applications.manage.",
+        "operationId": "movePipelineApplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovePipelineApplication"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplication"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineMoveConflict"
+                }
+              }
+            },
+            "description": "stage-conflict with current_stage_id, or pipeline-conflict."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The target belongs to a different job or equals the source stage."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/archive": {
       "post": {
         "description": "Needs `business_units.manage`. Archived units are hidden from the switcher and refuse new\nmemberships; their data is kept. Archiving an archived unit changes nothing.",
@@ -6368,7 +8835,7 @@
         ]
       },
       "post": {
-        "description": "Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy\nprofile of the unit's country and the candidate's `country_code`.",
+        "description": "Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:\n`email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates\nwho are not anonymized. `retention_until` comes from the effective privacy profile of the\nunit's country and the candidate's `country_code`.",
         "operationId": "createCandidate",
         "parameters": [
           {
@@ -6441,7 +8908,7 @@
                 }
               }
             },
-            "description": "Conflict: a candidate of this unit who is not anonymized has this email."
+            "description": "Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed."
           },
           "422": {
             "content": {
@@ -6451,7 +8918,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -6462,6 +8929,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Create a candidate.",
@@ -6637,7 +9114,7 @@
                 }
               }
             },
-            "description": "Conflict: another candidate of this unit who is not anonymized has this email."
+            "description": "Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed."
           },
           "410": {
             "content": {
@@ -6668,11 +9145,102 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Update a candidate.",
         "tags": [
           "candidates"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications": {
+      "get": {
+        "description": "Read a candidate's applications. Requires applications.read.",
+        "operationId": "listCandidateApplications",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateApplications"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
         ]
       }
     },
@@ -6782,6 +9350,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
           }
         },
         "summary": "Erase a candidate's personal data.",
@@ -6888,6 +9466,139 @@
         "summary": "Generate the same candidate data export for authorized staff.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice": {
+      "post": {
+        "operationId": "recordCandidatePrivacyNotice",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordPrivacyNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateBody"
+                }
+              }
+            },
+            "description": "The candidate with the recorded notice."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks candidates.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate already received the notice or is not owed one."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid date or delivery method."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Record an outstanding privacy notice. Requires `candidates.manage` in the unit.",
+        "tags": [
+          "candidates"
         ]
       }
     },
@@ -7293,6 +10004,651 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications": {
+      "get": {
+        "description": "Read a stage's next page. Requires applications.read.",
+        "operationId": "listPipelineApplications",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque keyset cursor from the preceding page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Search support starts with the board search feature.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entered_after",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entered_before",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scorecards",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PipelineScorecardFilter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplicationPage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed cursor or query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid limit or filters, search.too_short, or search.unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "post": {
+        "description": "Create a staff application. Requires applications.manage.",
+        "operationId": "createPipelineApplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePipelineApplication"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineApplication"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineIntakeConflict"
+                }
+              }
+            },
+            "description": "application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
+      "post": {
+        "description": "Move applications in one transaction. Requires applications.manage.",
+        "operationId": "movePipelineApplications",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovePipelineApplications"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkStageMove"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPipelineMoveConflict"
+                }
+              }
+            },
+            "description": "stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid or duplicate items, or a target or application from another job."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
+      "get": {
+        "description": "Needs `jobs.read` in the unit. Every submission of the job, newest first, with who asked, who\ndecided, and the approver's comment.",
+        "operationId": "listJobApprovals",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalList"
+                }
+              }
+            },
+            "description": "The job's approvals, newest first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.read` in it."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "List a job's approvals.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve": {
+      "post": {
+        "description": "Needs `jobs.approve` in the unit; an API key never holds it. Runs the readiness check and the\nguardrail again, then opens the job. The user who submitted the job gets `403\nself-approval-not-allowed`, except an organization owner, whose own approval is recorded as\n`self_approved`. Of two concurrent decisions exactly one succeeds; the other gets `409`.",
+        "operationId": "approveJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change: `open`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or the approver is the user who submitted the job (`self-approval-not-allowed`); or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Approve a submission.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
       "post": {
         "description": "Needs `jobs.manage` in the unit, and the job must be a `draft`. The brief and the job's\nfields go to the LLM gateway as delimited untrusted input; the proposal comes back in the\njob's language with normalized weights and its guardrail report. Nothing is stored on the\njob. Every call the gateway was reached for writes one `job.ai_draft_generated` audit row\nwithout the brief or proposal text (ADR 0005 §3).",
@@ -7437,6 +10793,100 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/close": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `draft` or `open` job to `closed`, which is final;\nevery `open` opening becomes `cancelled`.",
+        "operationId": "closeJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Close a job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
       "put": {
         "description": "Needs `jobs.manage` in the unit. The body is the job's whole set of openings afterwards, 1\nto 100: an entry with the `id` of one of the job's openings keeps it (with the given target\nstart date), an entry without one adds an `open` opening, and an opening not listed is\nremoved. A `filled` opening is never removed. Only a `draft` changes.",
@@ -7549,6 +10999,1412 @@
           }
         },
         "summary": "Replace a draft job's openings.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` opening to `cancelled`, only while the job is\n`open`. A job left without an open opening becomes `filled` when another opening is filled,\nelse `closed`.",
+        "operationId": "cancelJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Cancel an opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` opening to `filled`, only while the job is\n`open`. When it was the job's last open opening, the job becomes `filled`.",
+        "operationId": "fillJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Fill an opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `filled` opening back to `open` (a hire that fell\nthrough), while the job is `open` or `filled`. A `filled` job becomes `open` again; its\nheadcount was already approved.",
+        "operationId": "reopenJobOpening",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The opening's ID.",
+            "in": "path",
+            "name": "opening_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Reopen a filled opening.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline": {
+      "get": {
+        "description": "Read the live board. Requires applications.read.",
+        "operationId": "getPipelineBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit_per_stage",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Search support starts with the board search feature.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entered_after",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entered_before",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scorecards",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PipelineScorecardFilter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineBoard"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-not-ready."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid limit or filters, search.too_short, or search.unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
+      "post": {
+        "description": "Needs `jobs.approve` in the unit; an API key never holds it. Returns the `pending_approval`\njob to `draft`. The comment is required, and it is visible in the approvals list.",
+        "operationId": "rejectJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change: `draft`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `comment` is missing (`comment.required`), too long, or holds control characters; or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Reject a submission.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
+      "get": {
+        "description": "List a job's pipeline stages in board order. Requires jobs.read.",
+        "operationId": "listPipelineStages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStages"
+                }
+              }
+            },
+            "description": "The pipeline stages."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job is outside the caller's scope or does not exist."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "post": {
+        "description": "Create a pipeline stage. Requires jobs.manage.",
+        "operationId": "createPipelineStage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePipelineStage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStage"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-conflict or job-state-conflict."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid name or placement."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}": {
+      "patch": {
+        "description": "Update a pipeline stage. Requires jobs.manage.",
+        "operationId": "updatePipelineStage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePipelineStage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-conflict or job-state-conflict."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid name, placement, or automation."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive": {
+      "post": {
+        "description": "Archive an empty pipeline stage. Requires jobs.manage.",
+        "operationId": "archivePipelineStage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-conflict or job-state-conflict."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a ready `draft` to `pending_approval` and records the\nsubmission: the headcount, the pay, the guardrail rule set version, and the `warn` rule IDs the\napprover sees. `422 job-not-ready` lists everything that is missing at once.",
+        "operationId": "submitJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Submit a job for approval.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves an `open` job back to `draft`, which hides it from the\npublic until it is approved again.",
+        "operationId": "unpublishJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Unpublish an open job.",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
+      "post": {
+        "description": "Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the\npending approval `withdrawn`. A JSON body selects the expected pending approval. If the\nrequest has no body, the current approval is withdrawn.",
+        "operationId": "withdrawJob",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawRequest"
+              }
+            }
+          },
+          "description": "Optional. Omit the body to withdraw the current pending submission."
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobBody"
+                }
+              }
+            },
+            "description": "The job after the change."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed JSON."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session or API key, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job is not pending approval, or the supplied approval ID does not match."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: a nonempty body must be JSON."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: a supplied JSON body needs a valid approval ID."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Withdraw a submission.",
         "tags": [
           "jobs"
         ]
@@ -7933,6 +12789,118 @@
         "summary": "Unarchive a business unit.",
         "tags": [
           "business-units"
+        ]
+      }
+    },
+    "/v1/compliance-exports": {
+      "post": {
+        "description": "Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin\nusers can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,\n`notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.\n\n- `dpo`: the privacy request register with deadline adherence, the consent ledger totals per\n  purpose and notice version, the erasures and retention anonymizations, and the retention\n  setting of every unit.\n- `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its\n  head, the inventory of features, providers, and models, the share of AI evaluations with a\n  human review request and their outcomes, and the AI notice versions shown. It runs a chain\n  verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5\n  runs per organization per hour. The `input_digest` of an entry is comparison only.\n\nThe response has a fixed download deadline. A download interrupted by the deadline is\nincomplete. Retry the request to obtain a complete document.\n\nEnterprise only: the Community build answers `403` with the `enterprise-feature` type.",
+        "operationId": "createComplianceExport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceExportDocument"
+                }
+              }
+            },
+            "description": "The pack as a JSON document."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: no session, or it expired or ended."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: `business_unit_id` is not a unit of the organization."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not a valid RFC 3339 period."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export."
+          }
+        },
+        "summary": "Export a compliance pack.",
+        "tags": [
+          "privacy"
         ]
       }
     },
@@ -10113,6 +15081,153 @@
         ]
       }
     },
+    "/v1/public/organizations/{organization_slug}/jobs": {
+      "get": {
+        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
+        "operationId": "listPublicJobs",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100. Default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicJobListBody"
+                }
+              }
+            },
+            "description": "A page of the organization's open jobs."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer for an unknown organization and for an organization without an open job."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An organization's open jobs.",
+        "tags": [
+          "public-jobs"
+        ]
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}": {
+      "get": {
+        "description": "Public: no credential. A job in any status but `open`, another organization's job, an unknown\njob, and an unknown organization all get the same `404`.",
+        "operationId": "getPublicJob",
+        "parameters": [
+          {
+            "description": "The organization's slug.",
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The job's ID.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicJobBody"
+                }
+              }
+            },
+            "description": "The open job."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found: the same answer whatever the cause."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An open job.",
+        "tags": [
+          "public-jobs"
+        ]
+      }
+    },
     "/v1/roles": {
       "get": {
         "description": "The built-in organization roles, business unit roles, and the permissions each holds.\nRead-only: roles cannot be edited. `client_reviewer` is listed in both editions and marked\n`enterprise`. Needs `roles.read`.",
@@ -10855,6 +15970,10 @@
       "name": "candidates"
     },
     {
+      "description": "Public job pages: the open jobs of an organization, with no credential.",
+      "name": "public-jobs"
+    },
+    {
       "description": "Job requisitions of a business unit: drafts, content, and openings.",
       "name": "jobs"
     },
@@ -10881,6 +16000,10 @@
     {
       "description": "The organization's own LLM provider configuration and key (bring your own key).",
       "name": "llm-credentials"
+    },
+    {
+      "description": "Pipeline stages, applications, and stage moves.",
+      "name": "pipeline"
     }
   ]
 }

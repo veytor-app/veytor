@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, OptionalFromRequest, Request};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -34,6 +34,16 @@ use crate::safe_cause::SafeCause;
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// One key of a write that another candidate holds (ADR 0010 section 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct KeyConflict {
+    /// `email`, `phone`, `tax_id` or `linkedin_url`.
+    pub key: String,
+    /// The candidate that holds the key.
+    #[schema(value_type = String, format = "uuid")]
+    pub candidate_id: uuid::Uuid,
+}
 
 /// One invalid field in a `validation-failed` response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -122,6 +132,22 @@ pub enum ApiError {
     /// submitted value.
     #[error("conflict")]
     Conflict { detail: &'static str },
+    /// Another candidate of the business unit that is not anonymized holds a key of the write
+    /// (ADR 0010 section 3). `conflicts` lists only the keys the caller may see.
+    #[error("candidate key held")]
+    CandidateKeyHeld { conflicts: Vec<KeyConflict> },
+    #[error("pipeline conflict")]
+    PipelineConflict { detail: &'static str },
+    #[error("pipeline not ready")]
+    PipelineNotReady,
+    #[error("application exists")]
+    ApplicationExists { application_id: uuid::Uuid },
+    #[error("stage conflict")]
+    StageConflict { current_stage: uuid::Uuid },
+    #[error("bulk stage conflict")]
+    BulkStageConflict {
+        items: Vec<crate::pipeline_contract::StalePipelineApplication>,
+    },
     /// A write targets a candidate whose personal data was erased (consent and privacy spec
     /// §4).
     #[error("candidate anonymized")]
@@ -142,6 +168,23 @@ pub enum ApiError {
     /// is not a draft (job requisitions spec §4). `detail` names the status.
     #[error("job state conflict")]
     JobStateConflict { status: ats_core::jobs::JobStatus },
+    /// A workflow transition is not allowed in the job's current status, such as approving a job
+    /// that is not pending, or the second of two racing approvals (spec §7.4). `detail` names
+    /// the status.
+    #[error("job transition conflict")]
+    JobTransitionConflict { status: ats_core::jobs::JobStatus },
+    /// An operation on an opening is not allowed in the opening's current status (spec §7.5).
+    #[error("opening state conflict")]
+    OpeningStateConflict {
+        status: ats_core::jobs::OpeningStatus,
+    },
+    /// The approver is the user who submitted the job (spec §7.4, Q1).
+    #[error("self approval not allowed")]
+    SelfApprovalNotAllowed,
+    /// The job is incomplete or has a `block` finding (spec §7.4). Each problem has a pointer
+    /// and a code, as in a validation failure.
+    #[error("job not ready")]
+    JobNotReady(Vec<FieldError>),
     #[error("rate limited")]
     RateLimited { retry_after: Duration },
     #[error("budget exhausted")]
@@ -230,11 +273,20 @@ impl ApiError {
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
             Self::InvalidToken => &INVALID_TOKEN,
             Self::Conflict { .. } => &CONFLICT,
+            Self::CandidateKeyHeld { .. } => &CANDIDATE_KEY_HELD,
+            Self::PipelineConflict { .. } => &PIPELINE_CONFLICT,
+            Self::PipelineNotReady => &PIPELINE_NOT_READY,
+            Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
-            Self::JobStateConflict { .. } => &JOB_STATE_CONFLICT,
+            Self::JobStateConflict { .. }
+            | Self::JobTransitionConflict { .. }
+            | Self::OpeningStateConflict { .. } => &JOB_STATE_CONFLICT,
+            Self::SelfApprovalNotAllowed => &SELF_APPROVAL_NOT_ALLOWED,
+            Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
             Self::BudgetExhausted { .. } => &BUDGET_EXHAUSTED,
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
@@ -251,8 +303,10 @@ impl ApiError {
     /// The `detail` member: the problem type's fixed text, or the variant's own.
     fn detail(&self) -> &'static str {
         match self {
-            Self::Conflict { detail } => detail,
+            Self::Conflict { detail } | Self::PipelineConflict { detail } => detail,
             Self::JobStateConflict { status } => job_state_detail(*status),
+            Self::JobTransitionConflict { status } => job_transition_detail(*status),
+            Self::OpeningStateConflict { status } => opening_state_detail(*status),
             _ => self.kind().detail,
         }
     }
@@ -278,6 +332,34 @@ fn job_state_detail(status: ats_core::jobs::JobStatus) -> &'static str {
         JobStatus::Open => "The job is open; only a draft job changes. Unpublish it first.",
         JobStatus::Closed => "The job is closed; only a draft job changes.",
         JobStatus::Filled => "The job is filled; only a draft job changes.",
+    }
+}
+
+/// The `detail` of `job-state-conflict` for a workflow transition: the job's current status.
+fn job_transition_detail(status: ats_core::jobs::JobStatus) -> &'static str {
+    use ats_core::jobs::JobStatus;
+    match status {
+        JobStatus::Draft => "The job is draft; this operation is not allowed in that status.",
+        JobStatus::PendingApproval => {
+            "The job is pending_approval; this operation is not allowed in that status, or the approval is not the pending one."
+        }
+        JobStatus::Open => "The job is open; this operation is not allowed in that status.",
+        JobStatus::Closed => "The job is closed; this operation is not allowed in that status.",
+        JobStatus::Filled => "The job is filled; this operation is not allowed in that status.",
+    }
+}
+
+/// The `detail` of `job-state-conflict` for an opening: the opening's current status.
+fn opening_state_detail(status: ats_core::jobs::OpeningStatus) -> &'static str {
+    use ats_core::jobs::OpeningStatus;
+    match status {
+        OpeningStatus::Open => "The opening is open; this operation is not allowed in that status.",
+        OpeningStatus::Filled => {
+            "The opening is filled; this operation is not allowed in that status."
+        }
+        OpeningStatus::Cancelled => {
+            "The opening is cancelled; this operation is not allowed in that status."
+        }
     }
 }
 
@@ -421,6 +503,16 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     CONFLICT: "conflict", CONFLICT, "Conflict",
         "The request conflicts with the current state of the resource.";
+    CANDIDATE_KEY_HELD: "candidate-key-held", CONFLICT, "Candidate Key Held",
+        "Another candidate of this business unit who is not anonymized holds one of the keys of this request.";
+    PIPELINE_CONFLICT: "pipeline-conflict", CONFLICT, "Pipeline Conflict",
+        "The request conflicts with the current state of the pipeline.";
+    PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",
+        "This job has no active stage.";
+    APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
+        "This candidate already has an application for this job.";
+    STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
+        "One or more applications changed stages. Refresh before moving them.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
@@ -431,6 +523,10 @@ kinds! {
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
         "The operation is not allowed in the job's current status.";
+    SELF_APPROVAL_NOT_ALLOWED: "self-approval-not-allowed", FORBIDDEN, "Self Approval Not Allowed",
+        "You submitted this job, so another user must approve it.";
+    JOB_NOT_READY: "job-not-ready", UNPROCESSABLE_ENTITY, "Job Not Ready",
+        "The job is incomplete or breaks a legal guardrail rule. See errors for details.";
     RATE_LIMITED: "rate-limited", TOO_MANY_REQUESTS, "Rate Limited",
         "Too many requests. Retry after the time given in the Retry-After header.";
     BUDGET_EXHAUSTED: "budget-exhausted", TOO_MANY_REQUESTS, "Budget Exhausted",
@@ -475,11 +571,21 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     errors: Option<&'a [FieldError]>,
+    /// The keys of the request that another candidate holds, each with that candidate, for the
+    /// keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    conflicts: Option<&'a [KeyConflict]>,
     /// The readiness check results. Only on `not-ready`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     checks: Option<&'a [Check]>,
 }
+
+/// The `instance` a response asks the [`problem_details`] middleware to use instead of the
+/// request path, so one answer is byte-identical whatever was asked (the public job `404`).
+#[derive(Debug, Clone, Copy)]
+pub struct FixedInstance(pub &'static str);
 
 /// Carries the error from [`ApiError::into_response`] to the [`problem_details`] middleware.
 #[derive(Clone)]
@@ -512,7 +618,11 @@ fn render(
         instance,
         trace_id,
         errors: match error {
-            ApiError::Validation(errors) => Some(errors),
+            ApiError::Validation(errors) | ApiError::JobNotReady(errors) => Some(errors),
+            _ => None,
+        },
+        conflicts: match error {
+            ApiError::CandidateKeyHeld { conflicts } => Some(conflicts),
             _ => None,
         },
         checks: match error {
@@ -520,7 +630,28 @@ fn render(
             _ => None,
         },
     };
-    let bytes = serde_json::to_vec(&body).expect("Problem Details always serialize");
+    let bytes = match error {
+        ApiError::ApplicationExists { application_id } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
+                problem: body,
+                application_id: Some(*application_id),
+            })
+        }
+        ApiError::StageConflict { current_stage } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+                problem: body,
+                current_stage_id: Some(*current_stage),
+            })
+        }
+        ApiError::BulkStageConflict { items } => {
+            serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
+                problem: body,
+                items: Some(items.clone()),
+            })
+        }
+        _ => serde_json::to_vec(&body),
+    }
+    .expect("Problem Details always serialize");
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     if let Some(retry_after) = error.retry_after() {
@@ -535,12 +666,15 @@ fn render(
 
 /// Middleware that turns every error response into complete Problem Details.
 pub async fn problem_details(request: Request, next: Next) -> Response {
-    let instance = request.uri().path().to_owned();
+    let mut instance = request.uri().path().to_owned();
     let trace_id = request
         .extensions()
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned());
     let mut response = next.run(request).await;
+    if let Some(FixedInstance(fixed)) = response.extensions_mut().remove::<FixedInstance>() {
+        fixed.clone_into(&mut instance);
+    }
 
     let error = match response.extensions_mut().remove::<PendingProblem>() {
         Some(PendingProblem(error)) => error,
@@ -649,17 +783,42 @@ where
         if !is_json(request.headers()) {
             return Err(ApiError::UnsupportedMediaType);
         }
-        let bytes = Bytes::from_request(request, state)
-            .await
-            .map_err(|rejection| {
-                if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                    ApiError::PayloadTooLarge
-                } else {
-                    ApiError::MalformedRequest
-                }
-            })?;
-        parse_json(&bytes).map(ApiJson)
+        parse_json(&request_bytes(request, state).await?).map(ApiJson)
     }
+}
+
+/// An optional JSON request can be omitted by sending zero bytes. A nonempty body still needs
+/// the right media type and must deserialize as `T`.
+impl<T, S> OptionalFromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
+        let json = is_json(request.headers());
+        let bytes = request_bytes(request, state).await?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        if !json {
+            return Err(ApiError::UnsupportedMediaType);
+        }
+        parse_json(&bytes).map(|body| Some(ApiJson(body)))
+    }
+}
+
+async fn request_bytes<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes, ApiError> {
+    Bytes::from_request(request, state)
+        .await
+        .map_err(|rejection| {
+            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiError::PayloadTooLarge
+            } else {
+                ApiError::MalformedRequest
+            }
+        })
 }
 
 fn is_json(headers: &HeaderMap) -> bool {

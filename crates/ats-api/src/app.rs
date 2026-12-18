@@ -11,6 +11,7 @@ use ats_core::ai::{
 };
 use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
+use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::config::{
     ConfigError, DatabaseSettings, env_lookup, lookup_var, parse_origin, parse_var,
 };
@@ -21,6 +22,7 @@ use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
+use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
@@ -88,6 +90,13 @@ pub struct ApiConfig {
     /// `RETENTION_SWEEP_SCHEDULE`: when the daily retention sweep runs, as a five-field cron
     /// expression in UTC. Default `0 3 * * *` (consent and privacy spec §7.8).
     pub retention_sweep_schedule: String,
+    /// `PRIVACY_NOTICE_TRUSTED_ORIGINS`: additional public origins trusted by the notice queue.
+    pub privacy_notice_trusted_origins: Vec<String>,
+    pub privacy_notice_recovery_origin: Option<String>,
+    /// `IDENTITY_DIGEST_KEY`: 32 random bytes, base64 (ADR 0010 section 2). Required: the API
+    /// refuses to start without a valid one, and refuses to run with one that is not the key the
+    /// database was first started with.
+    pub identity_digest_key: Secret<String>,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -226,6 +235,16 @@ impl ApiConfig {
                 })?;
                 schedule
             },
+            privacy_notice_trusted_origins: lookup_var(&lookup, "PRIVACY_NOTICE_TRUSTED_ORIGINS")
+                .map_or(Ok(Vec::new()), |origins| {
+                origins
+                    .split(',')
+                    .map(|origin| parse_origin(origin, "PRIVACY_NOTICE_TRUSTED_ORIGINS"))
+                    .collect()
+            })?,
+            privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
+                .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
+            identity_digest_key: DigestKeys::configured_key(&lookup)?,
         })
     }
 }
@@ -250,6 +269,7 @@ impl Default for LayerConfig {
 pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
+    pub(crate) compliance_export_admission: Arc<Semaphore>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -266,6 +286,9 @@ pub struct AppState {
     /// Work requests start without waiting for it (password reset emails). Shutdown waits for
     /// it.
     pub background: BackgroundTasks,
+    privacy_notice_trusted_origins: Vec<String>,
+    privacy_notice_recovery_origin: Option<String>,
+    pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -275,6 +298,10 @@ pub struct AppState {
     /// `VEYTOR_DB_LOCK_TIMEOUT_MS`: how long a guarded write waits for each lock before it
     /// answers a retryable `503` (ADR 0007 §1).
     pub lock_timeout: std::time::Duration,
+    /// The identity digest keys (ADR 0010 section 2), loaded and checked against the database
+    /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
+    /// from here.
+    pub digest_keys: DigestKeys,
     /// `VEYTOR_EMAIL_SEND_DEADLINE_SECS`: the end-to-end deadline of one invitation email's send
     /// (ADR 0007 §2 step 2).
     pub email_send_deadline: std::time::Duration,
@@ -304,12 +331,17 @@ impl std::fmt::Debug for AppState {
 impl AppState {
     /// Community state with the system clock, Argon2id passwords, and the default
     /// [`AuthConfig`] (no `PUBLIC_ORIGIN`), without object storage.
-    pub fn new(pool: PgPool) -> Self {
+    pub fn new(pool: PgPool, digest_keys: DigestKeys) -> Self {
         Self {
-            erasure: Erasure::new(pool.clone()),
+            erasure: Erasure::new(pool.clone(), digest_keys.clone()),
+            digest_keys,
             // Portal sign-in and signed-in requests share at most half of a multi-connection pool.
             portal_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).max(1),
+            )),
+            // Keep export transactions and temporary downloads bounded per API process.
+            compliance_export_admission: Arc::new(Semaphore::new(
+                (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
             pool,
             readiness: ReadinessConfig::default(),
@@ -320,11 +352,28 @@ impl AppState {
             auth: AuthConfig::default(),
             email: None,
             background: BackgroundTasks::new(),
+            privacy_notice_trusted_origins: Vec::new(),
+            privacy_notice_recovery_origin: None,
+            deliver_notice: None,
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
         }
+    }
+
+    /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
+    /// email sender or a `PUBLIC_ORIGIN`.
+    pub fn notice_dispatcher(&self) -> Option<ats_core::privacy::notice::Dispatcher> {
+        Some(ats_core::privacy::notice::Dispatcher {
+            pool: self.pool.clone(),
+            keys: self.digest_keys.clone(),
+            sender: self.email.clone()?,
+            clock: self.clock.clone(),
+            public_origin: self.auth.public_origin.clone()?,
+            trusted_origins: self.privacy_notice_trusted_origins.clone(),
+            recovery_origin: self.privacy_notice_recovery_origin.clone(),
+        })
     }
 
     pub fn with_llm_gateway(mut self, gateway: LlmGateway) -> Self {
@@ -452,6 +501,10 @@ pub enum StartupError {
          without SUPERUSER and BYPASSRLS, or set DATABASE_ALLOW_RLS_BYPASS=true to accept the risk"
     )]
     RlsBypass(&'static str),
+    /// `IDENTITY_DIGEST_KEY` is not the key this database was first started with, or the key
+    /// check cannot be read (ADR 0010 section 2).
+    #[error(transparent)]
+    IdentityKey(#[from] KeyError),
     /// A stored secret names a key version `SECRETS_ENCRYPTION_KEYS` does not configure
     /// (ADR 0003 §6).
     #[error(transparent)]
@@ -486,7 +539,8 @@ pub fn build_llm_gateway(
         Arc::new(resolver),
         Arc::new(PgUsageStore::new(pool.clone())),
         clock,
-    );
+    )
+    .with_authorization_pool(pool.clone());
     for kind in [
         ProviderKind::OpenAiCompatible,
         ProviderKind::Anthropic,
@@ -614,10 +668,26 @@ impl PreparedApi {
             return Err(err.into());
         }
         check_append_only_privileges(&pool).await?;
-        let mut state = AppState::new(pool)
+        let digest_keys = {
+            let raw = config.identity_digest_key.clone();
+            match DigestKeys::load_with(&pool, |name| {
+                (name == ats_core::candidates::identity::KEY_VARIABLE).then(|| raw.expose().clone())
+            })
+            .await
+            {
+                Ok(keys) => keys,
+                Err(err) => {
+                    pool.close().await;
+                    return Err(err.into());
+                }
+            }
+        };
+        let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
             .with_email_send_deadline(config.email_send_deadline);
+        state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
+        state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
@@ -649,15 +719,17 @@ impl PreparedApi {
     /// in-flight requests, stops the workers, and closes the pool. The job queue schema must
     /// exist: run the migrations first, at startup or with `ats-api migrate`.
     pub async fn serve(
-        self,
+        mut self,
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let settings = WorkerSettings {
+            digest_keys: self.state.digest_keys.clone(),
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
+            notice_dispatcher: self.state.notice_dispatcher(),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -666,6 +738,7 @@ impl PreparedApi {
                 return Err(err.into());
             }
         };
+        self.state.deliver_notice = workers.deliver_notice().cloned();
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");

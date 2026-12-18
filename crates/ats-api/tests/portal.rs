@@ -34,7 +34,7 @@ use common::portal::{
     create_candidate, open_path, portal_call, portal_request, redeem, request_link,
 };
 use common::team::{MAIL_WAIT, MailpitSender, Org, link_token, org};
-use common::{AuthApp, CapturedLogs, TestResponse};
+use common::{AuthApp, CapturedLogs, TestResponse, call};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
 
@@ -1141,7 +1141,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 18] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -1158,11 +1158,16 @@ const PUBLIC: [(&str, &str); 16] = [
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-/// AC 6, over every operation of the OpenAPI document.
+/// AC 6, over every operation registered on the router.
 #[tokio::test]
 async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let app = AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await;
@@ -1183,7 +1188,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let portal = portal.cookie_value().to_owned();
     let staff = acme.owner_token.clone();
 
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut checked = 0;
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -1346,4 +1351,54 @@ fn every_portal_session_operation_documents_the_retryable_503() {
             "{id} documents 503 as Problem Details: {response}"
         );
     }
+}
+
+#[tokio::test]
+async fn key_change_notices_reach_the_other_email_without_values_or_tokens() {
+    let sender = MailpitSender::new();
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let old_email = unique_email("old-key");
+    let new_email = unique_email("new-key");
+    let created = create_candidate(
+        &app,
+        &acme.owner_token,
+        acme.unit,
+        json!({ "full_name": "Ana Souza", "email": old_email, "phone": "+5511987654321" }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let path = format!("/v1/business-units/{}/candidates/{id}", acme.unit);
+    let updated = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &acme.owner_token,
+        Some(json!({ "email": new_email, "phone": "+5511987654322" })),
+    )
+    .await;
+    assert_eq!(updated.status, 200, "{}", updated.text);
+    app.background.idle().await;
+
+    let mut changed = Vec::new();
+    for (message_id, to) in sender.sent() {
+        let message = sender
+            .mailpit
+            .find_by_message_id(&message_id, MAIL_WAIT)
+            .await;
+        if !message.subject.contains("contact key changed") {
+            continue;
+        }
+        assert!(!message.text.contains(old_email.as_str()));
+        assert!(!message.text.contains(new_email.as_str()));
+        assert!(!message.text.contains("+5511987654322"));
+        assert!(!message.text.contains("#token"));
+        assert!(message.text.contains("/privacy/acme"));
+        changed.push(to);
+    }
+    changed.sort();
+    let mut expected = vec![old_email, new_email];
+    expected.sort();
+    assert_eq!(changed, expected);
 }

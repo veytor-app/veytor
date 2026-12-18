@@ -3,7 +3,7 @@
 //!
 //! The expected answer comes from the spec's table as written in
 //! `ats_core::testing::spec_matrix`, independently of the matrix the API uses. Every operation of
-//! the OpenAPI document needs an entry in [`requirement`], so a new route cannot skip this.
+//! the router's OpenAPI metadata needs an entry in [`requirement`], so every new route is checked.
 //! Each generated organization stores an LLM configuration first (ATS-001 S9a), so reading it
 //! succeeds whenever the role may.
 
@@ -29,9 +29,17 @@ enum Requirement {
     Nothing,
     /// An organization permission.
     Organization(OrgPermission),
+    /// An organization permission on an Enterprise-only route: a caller who holds it gets
+    /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
+    EnterpriseOrganization(OrgPermission),
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// A permission in the unit of the path whose operation changes a job's status (job
+    /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
+    /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
+    /// workflow tests cover. Each request gets a fresh draft job.
+    UnitTransition(UnitPermission),
     /// An organization permission behind the business unit scope.
     StaffExport,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
@@ -182,6 +190,15 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}",
             Some(json!({ "full_name": "Renamed {k}" })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-notice",
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+        ),
         // Job requisitions spec §7.1, on a draft job `{j}` of the caller's unit.
         ("get", "/v1/business-units/{business_unit_id}/jobs") => (
             Unit(UnitPermission::JobsRead),
@@ -219,6 +236,167 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
+        ),
+        // Job requisitions spec §7.4 and §7.5, on a fresh draft job `{jx}` with its opening `{ox}`.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/submit",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/withdraw",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/approve",
+            Some(json!({ "approval_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/reject",
+            Some(json!({
+                "approval_id": "00000000-0000-4000-8000-000000000000",
+                "comment": "Not now."
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/unpublish",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/close",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/approvals",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/fill",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/cancel",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/reopen",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            Some(json!({"name":"Phone review"})),
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => (
+            Unit(UnitPermission::JobsManage),
+            "PATCH",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{ps}",
+            Some(json!({"name":"Review"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pterminal}/archive",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/applications?stage_id={pt}",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/applications",
+            Some(json!({"candidate_id":"{c}"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
+            (
+                Unit(UnitPermission::ApplicationsRead),
+                "GET",
+                "/v1/business-units/{u}/candidates/{c}/applications",
+                None,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/move-stage",
+            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}"})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
+            (
+                UnitTransition(UnitPermission::ApplicationsManage),
+                "POST",
+                "/v1/business-units/{u}/jobs/{pj}/applications/move-stage",
+                Some(
+                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}"}]}),
+                ),
+            )
+        }
+        // Job requisitions spec §7.6: public, no credential.
+        ("get", "/v1/public/organizations/{organization_slug}/jobs") => {
+            (Nothing, "GET", "/v1/public/organizations/nobody/jobs", None)
+        }
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}",
+            None,
         ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
@@ -358,6 +536,18 @@ fn requirement(
             "/v1/ai-audit-logs/verify",
             None,
         ),
+        // The `dpo` pack needs `privacy.read`; the `eu_ai_act` pack `privacy.manage` (its own
+        // tests). The Community build refuses a caller who holds the permission.
+        ("post", "/v1/compliance-exports") => (
+            EnterpriseOrganization(OrgPermission::PrivacyRead),
+            "POST",
+            "/v1/compliance-exports",
+            Some(json!({
+                "pack": "dpo",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        ),
         ("get", "/v1/llm-credentials") => (
             Organization(OrgPermission::LlmCredentialsManage),
             "GET",
@@ -448,7 +638,7 @@ fn requirement(
 }
 
 fn documented_operations() -> Vec<(&'static str, String)> {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut operations = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -523,6 +713,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    let pipeline = ats_core::testing::pipeline::insert_application(
+        &app.pool,
+        tenant.id,
+        unit.id,
+        candidate,
+        tenant.users[0].id,
+        common::start_time(),
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        &app.pool,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::jobs::JobStatus::Open,
+        common::start_time(),
+    )
+    .await;
     let mut invitations = Vec::new();
     for kind in ["resent", "revoked"] {
         let (invitation, _) = ats_core::testing::insert_invitation(
@@ -565,6 +771,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     })
     .expect("a valid configuration");
     let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::privacy::notice::on_created(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit.id,
+        candidate,
+        None,
+        false,
+        None,
+        &ats_core::privacy::notice::AuditContext {
+            actor: ats_core::privacy::audit::Actor::System,
+            trace_id: None,
+        },
+        common::start_time(),
+    )
+    .await
+    .expect("store an outstanding notice for the matrix");
     ats_core::llm_credentials::save(
         &mut tx,
         None,
@@ -576,20 +798,44 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("store LLM credentials");
     tx.commit().await.expect("commit");
 
+    let pipeline_placeholders = |text: &str| {
+        text.replace("{pj}", &pipeline.job_id.to_string())
+            .replace("{pa}", &pipeline.application_id.to_string())
+            .replace("{ps}", &pipeline.applied_stage_id.to_string())
+            .replace("{pt}", &pipeline.interview_stage_id.to_string())
+            .replace("{pterminal}", &pipeline.applied_stage_id.to_string())
+            .replace("{c}", &candidate.to_string())
+    };
+
     for (i, (method, path)) in documented_operations().into_iter().enumerate() {
         let (needs, verb, uri, body) = requirement(method, &path).expect("a requirement");
-        let uri = uri
+        // An operation that changes a job's status gets a fresh draft job of its own.
+        let (fresh_job, fresh_opening) = if uri.contains("{jx}") {
+            let (job, opening) = ats_core::jobs::testing::insert_job(
+                &app.pool,
+                tenant.id,
+                unit.id,
+                tenant.users[0].id,
+                "Matrix Transition Job",
+                common::start_time(),
+            )
+            .await;
+            (job.to_string(), opening.to_string())
+        } else {
+            (String::new(), String::new())
+        };
+        let uri = pipeline_placeholders(uri)
+            .replace("{jx}", &fresh_job)
+            .replace("{ox}", &fresh_opening)
             .replace("{u}", &unit.id.to_string())
             .replace("{j}", &job.to_string())
-            .replace("{c}", &candidate.to_string())
             .replace("{target}", &target.to_string())
             .replace("{inv}", &invitations[0])
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string());
         let body = body.map(|body| {
-            let text = body
-                .to_string()
+            let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
                 .replace("{k}", &format!("k{n}x{i}"));
             serde_json::from_str(&text).unwrap()
@@ -615,6 +861,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             Requirement::Organization(permission) => {
                 assert_eq!(response.status == 403, !holds(permission), "{what}");
             }
+            Requirement::EnterpriseOrganization(permission) => {
+                assert_eq!(response.status, 403, "{what}");
+                let expected = if holds(permission) {
+                    "urn:talvoro:problem:enterprise-feature"
+                } else {
+                    "urn:talvoro:problem:forbidden"
+                };
+                assert_eq!(response.json()["type"], expected, "{what}");
+            }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {
                     assert_eq!(response.status, 404, "{what}");
@@ -634,11 +889,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
                             ) => 200,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+                            ) => 200,
                             ("POST", _) => 201,
                             _ => 200,
                         };
                         assert_eq!(response.status, expected, "{what}");
                     }
+                }
+            }
+            Requirement::UnitTransition(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
             Requirement::StaffErasure => {
@@ -662,7 +929,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 assert_eq!(response.status, expected, "{what}");
             }
         }
-        if response.status == 403 {
+        if response.status == 403 && !matches!(needs, Requirement::EnterpriseOrganization(_)) {
             assert_eq!(
                 response.json()["type"],
                 match needs {
@@ -672,11 +939,12 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 "{what}"
             );
         }
-        if response.status == 200 && uri.ends_with("/archive") {
-            archived = true;
-        }
-        if response.status == 200 && uri.ends_with("/unarchive") {
-            archived = false;
+        if response.status == 200 {
+            match (method, path.as_str()) {
+                ("post", "/v1/business-units/{business_unit_id}/archive") => archived = true,
+                ("post", "/v1/business-units/{business_unit_id}/unarchive") => archived = false,
+                _ => {}
+            }
         }
     }
 }

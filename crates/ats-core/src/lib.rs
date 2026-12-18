@@ -12,6 +12,8 @@ pub mod extensions;
 pub mod ids;
 pub mod jobs;
 pub mod llm_credentials;
+pub mod organizations;
+pub mod pipeline;
 pub mod portal;
 pub mod privacy;
 pub mod repo;

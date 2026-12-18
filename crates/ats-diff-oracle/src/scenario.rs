@@ -11,6 +11,7 @@
 //! portal, grants and withdraws a consent, and signs out. API keys join it with their slice.
 
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
@@ -188,6 +189,39 @@ impl Run {
         }
     }
 
+    /// Waits for the worker to settle the notice before a recorded read depends on its state.
+    async fn wait_for_notice(&self, cookie: &str, unit: &str, candidate: &str) {
+        let server = self.server.as_ref().expect("the server is running");
+        let url = format!(
+            "{}/v1/business-units/{unit}/candidates/{candidate}",
+            server.base_url
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let response = self
+                    .client
+                    .get(&url)
+                    .header(COOKIE, format!("__Host-talvoro_session={cookie}"))
+                    .send()
+                    .await
+                    .expect("read the candidate's notice")
+                    .error_for_status()
+                    .expect("the candidate is visible")
+                    .bytes()
+                    .await
+                    .expect("a candidate response");
+                let candidate: Value = serde_json::from_slice(&response).expect("a JSON candidate");
+                match candidate["privacy_notice"]["status"].as_str() {
+                    Some("sent") => break,
+                    Some("pending") => {}
+                    status => panic!("unexpected privacy notice status: {status:?}"),
+                }
+            }
+        })
+        .await
+        .expect("the notice was accepted and settled");
+    }
+
     async fn sign_in(&mut self, title: &str, slug: &str, email: &str, password: &str) -> String {
         let answer = self
             .call(
@@ -247,10 +281,11 @@ fn id(value: &Value) -> String {
 /// The token in the link of the last message sent (`…#token=<token>`).
 fn last_link_token(email: &EmailApi) -> String {
     let sent = email.sent();
-    let text = sent.last().expect("an email was sent")["text"]
-        .as_str()
-        .expect("a text body")
-        .to_owned();
+    link_token(sent.last().expect("an email was sent"))
+}
+
+fn link_token(message: &Value) -> String {
+    let text = message["text"].as_str().expect("a text body");
     let start = text.find("#token=").expect("a link with a token") + "#token=".len();
     text[start..]
         .split(|c: char| c.is_whitespace())
@@ -259,13 +294,25 @@ fn last_link_token(email: &EmailApi) -> String {
         .to_owned()
 }
 
-/// Returns once the email stand-in has received more than `count` messages. The API sends some
-/// messages after it answered (a portal link, the privacy notice of a new candidate); the
-/// stand-in runs on this runtime, so yielding lets it record them.
-async fn until_more_than(email: &EmailApi, count: usize) {
-    while email.sent().len() <= count {
-        tokio::task::yield_now().await;
-    }
+/// Waits for the recipient and message kind, even if another candidate's email was sent after it.
+async fn candidate_email(email: &EmailApi, to: &str, kind: &str) -> Value {
+    let recipient = json!([to]);
+    let tag = json!({"name": "kind", "value": kind});
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(message) = email.sent().into_iter().find(|message| {
+                message["to"] == recipient
+                    && message["tags"]
+                        .as_array()
+                        .is_some_and(|tags| tags.contains(&tag))
+            }) {
+                return message;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the recipient's email")
 }
 
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
@@ -493,8 +540,8 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     let recruiter_id = id(&accepted.body["user"]["id"]);
-    let recruiter = accepted.session_cookie.expect("a session cookie");
-    let recruiter = As::User(&recruiter);
+    let recruiter_cookie = accepted.session_cookie.expect("a session cookie");
+    let recruiter = As::User(&recruiter_cookie);
 
     run.call(
         "the recruiter reads their unit's member directory",
@@ -520,6 +567,8 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(candidate.status, 201, "{}", candidate.body);
     let candidate = id(&candidate.body["id"]);
+    run.wait_for_notice(&recruiter_cookie, &engineering, &candidate)
+        .await;
     run.call(
         "409: the same email again in the unit",
         recruiter,
@@ -528,12 +577,50 @@ pub async fn run(binary: &Binary) -> String {
         Request::json(json!({ "full_name": "Carla Again", "email": "carla@candidates.example" })),
     )
     .await;
+    // ATS-002 I1: an email is optional; each of the four keys alone identifies a candidate.
+    let phone_only = run
+        .call(
+            "the recruiter creates a candidate with only a phone (no email)",
+            recruiter,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/candidates"),
+            Request::json(json!({ "full_name": "Paulo Phone", "phone": "+1 (415) 555-0188" })),
+        )
+        .await;
+    assert_eq!(phone_only.status, 201, "{}", phone_only.body);
+    run.call(
+        "409: the same phone again, in another spelling, lists the holder",
+        recruiter,
+        Method::POST,
+        &format!("/v1/business-units/{engineering}/candidates"),
+        Request::json(json!({ "full_name": "Paulo Again", "phone": "(415) 555-0188", "phone_country_code": "US" })),
+    )
+    .await;
+    run.call(
+        "422: a candidate with no key",
+        recruiter,
+        Method::POST,
+        &format!("/v1/business-units/{engineering}/candidates"),
+        Request::json(json!({ "full_name": "Nobody" })),
+    )
+    .await;
+    run.call(
+        "422: clearing the last key of a candidate",
+        recruiter,
+        Method::PATCH,
+        &format!(
+            "/v1/business-units/{engineering}/candidates/{}",
+            id(&phone_only.body["id"])
+        ),
+        Request::json(json!({ "phone": null })),
+    )
+    .await;
     run.call(
         "422: a candidate with invalid fields",
         recruiter,
         Method::POST,
         &format!("/v1/business-units/{engineering}/candidates"),
-        Request::json(json!({ "full_name": " ", "email": "nope", "phone": "123" })),
+        Request::json(json!({ "full_name": " ", "email": "nope", "phone": "12ab34" })),
     )
     .await;
     run.call(
@@ -574,6 +661,11 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(agency_candidate.status, 201, "{}", agency_candidate.body);
+    let As::User(owner_cookie) = owner else {
+        unreachable!("the owner has a session")
+    };
+    run.wait_for_notice(owner_cookie, &agency, &id(&agency_candidate.body["id"]))
+        .await;
     run.call(
         "the owner lists the external-client unit's candidates",
         owner,
@@ -768,7 +860,6 @@ pub async fn run(binary: &Binary) -> String {
 
     // The privacy portal (ATS-002 S3): a candidate of an internal unit signs in with the link
     // emailed to them, reads the portal, grants and withdraws a consent, and signs out.
-    let before = email.sent().len();
     let portal_candidate = run
         .call(
             "the owner creates a candidate for the privacy portal",
@@ -783,9 +874,8 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(portal_candidate.status, 201, "{}", portal_candidate.body);
-    until_more_than(&email, before).await;
-    let notice_token = last_link_token(&email);
-    let before = email.sent().len();
+    let notice = candidate_email(&email, "paula@candidates.example", "privacy_notice").await;
+    let notice_token = link_token(&notice);
     run.call(
         "the candidate asks for a privacy portal link",
         As::Anonymous,
@@ -796,17 +886,13 @@ pub async fn run(binary: &Binary) -> String {
         })),
     )
     .await;
-    until_more_than(&email, before).await;
-    {
-        let sent = email.sent();
-        let message = sent.last().expect("the portal link email");
-        let _ = writeln!(
-            run.out,
-            "email to {}: {}",
-            message["to"], message["subject"]
-        );
-    }
-    let token = last_link_token(&email);
+    let message = candidate_email(&email, "paula@candidates.example", "portal_link").await;
+    let _ = writeln!(
+        run.out,
+        "email to {}: {}",
+        message["to"], message["subject"]
+    );
+    let token = link_token(&message);
     let opened = run
         .call(
             "the candidate signs in to the privacy portal",
@@ -1051,7 +1137,115 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(edition.status, 200, "{}", edition.body);
     assert_eq!(edition.body["edition"], me.body["edition"]);
+    let jobs = format!("/v1/business-units/{engineering}/jobs");
+    let created = run
+        .call(
+            "create a job draft",
+            owner,
+            Method::POST,
+            &jobs,
+            Request::json(json!({
+                "title": "Platform Engineer",
+                "description": "Build and run the services.",
+                "contract_type": "full_time",
+                "location_subdivision_code": "US-TX",
+                "requirements_json": { "criteria": [
+                    { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true },
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let job = format!("{jobs}/{}", id(&created.body["id"]));
+    let read = run
+        .call(
+            "read the job draft",
+            owner,
+            Method::GET,
+            &job,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.body["status"], "draft");
 
+    let submitted = run
+        .call(
+            "submit the job for approval",
+            owner,
+            Method::POST,
+            &format!("{job}/submit"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(submitted.status, 200, "{}", submitted.body);
+    assert_eq!(submitted.body["status"], "pending_approval");
+
+    let approved = run
+        .call(
+            "the owner approves the job",
+            owner,
+            Method::POST,
+            &format!("{job}/approve"),
+            Request::json(json!({ "approval_id": submitted.body["pending_approval"]["id"] })),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    assert_eq!(approved.body["status"], "open");
+
+    let stages = run
+        .call(
+            "list the job's default pipeline stages",
+            owner,
+            Method::GET,
+            &format!("{job}/stages"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(stages.status, 200, "{}", stages.body);
+    let applied = id(&stages.body["items"][0]["id"]);
+    let screening = id(&stages.body["items"][1]["id"]);
+    let application = run
+        .call(
+            "the owner adds a candidate to the open job",
+            owner,
+            Method::POST,
+            &format!("{job}/applications"),
+            Request::json(json!({ "candidate_id": candidate })),
+        )
+        .await;
+    assert_eq!(application.status, 201, "{}", application.body);
+    let moved = run
+        .call(
+            "the organization-wide key moves the application",
+            admin,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/move-stage",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({ "from_stage_id": applied, "to_stage_id": screening })),
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.body);
+    assert_eq!(moved.body["stage_id"], screening);
+
+    // Compliance export packs (ATS-002 S10): `fcra` is no pack in either edition. The two packs
+    // themselves differ by design: the Community build answers `403 enterprise-feature`.
+    let fcra = run
+        .call(
+            "the owner asks for the fcra pack",
+            owner,
+            Method::POST,
+            "/v1/compliance-exports",
+            Request::json(json!({
+                "pack": "fcra",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
+        )
+        .await;
+    assert_eq!(fcra.status, 422, "{}", fcra.body);
     // Stops the server.
     run.server = None;
     run.out

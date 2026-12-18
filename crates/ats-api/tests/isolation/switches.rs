@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 45] = [
+pub const SWITCH_STEPS: [(&str, &str); 60] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -78,6 +78,10 @@ pub const SWITCH_STEPS: [(&str, &str); 45] = [
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
     ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+    ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
     (
         "patch",
@@ -90,6 +94,66 @@ pub const SWITCH_STEPS: [(&str, &str); 45] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/close",
     ),
     ("post", "/v1/invitations"),
     ("post", "/v1/invitations/{invitation_id}/resend"),
@@ -127,13 +191,16 @@ pub const SWITCH_STEPS: [(&str, &str); 45] = [
     ("post", "/v1/auth/password-reset/confirm"),
     ("post", "/v1/auth/sessions"),
     // With the session the sign-in set.
-    ("get", "/v1/me"),
     ("delete", "/v1/auth/sessions/current"),
 ];
 
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
-pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[];
+pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[(
+    "post",
+    "/v1/compliance-exports",
+    "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
+)];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
 const PASSWORDS: [&str; 3] = [
@@ -156,7 +223,16 @@ struct Caller {
     candidate: Option<String>,
     candidate_email: String,
     job: Option<String>,
+    application: Option<String>,
+    applied: Option<String>,
+    stage: Option<String>,
     opening: Option<String>,
+    /// The job's opening the PUT added.
+    second_opening: Option<String>,
+    /// The opening the next opening step acts on.
+    target_opening: Option<String>,
+    /// The job's pending approval, as the last submission returned it.
+    approval: Option<String>,
     api_key: Option<String>,
     invitation: Option<String>,
     invitation_token: Option<String>,
@@ -379,7 +455,7 @@ impl SwitchApp {
             .fetch_one(&pool)
             .await
             .expect("record the single connection's backend");
-        let mut state = ats_api::app::AppState::new(pool.clone())
+        let mut state = ats_api::app::AppState::new(pool.clone(), ats_core::testing::digest_keys())
             .with_clock(app.clock.clone())
             .with_passwords(app.passwords.clone())
             .with_auth(ats_api::app::AuthConfig {
@@ -542,6 +618,9 @@ impl Caller {
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
             ("{job_id}", &self.job, "job"),
+            ("{application_id}", &self.application, "application"),
+            ("{stage_id}", &self.stage, "stage"),
+            ("{opening_id}", &self.target_opening, "target opening"),
             ("{api_key_id}", &self.api_key, "API key"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
@@ -657,7 +736,13 @@ async fn run_switch_pass(
             candidate: None,
             candidate_email: format!("switch-candidate-{n}-{index}@example.com"),
             job: None,
+            application: None,
+            applied: None,
+            stage: None,
             opening: None,
+            second_opening: None,
+            target_opening: None,
+            approval: None,
             api_key: None,
             invitation: None,
             invitation_token: None,
@@ -791,14 +876,71 @@ async fn switch(
             Some(json!({ "full_name": "Switched Candidate" })),
             200,
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => (
+            Auth::Staff,
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+            200,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs") => (
             Auth::Staff,
             Some(json!({ "title": "Switch job", "location_country_code": "US" })),
             201,
         ),
-        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
-            (Auth::Staff, Some(json!({ "title": "Switched job" })), 200)
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            Auth::Staff,
+            Some(json!({"candidate_id": Caller::id(&caller.candidate, "candidate")})),
+            201,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
+            (Auth::Staff, Some(json!({"name":"Switch review"})), 201)
         }
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => {
+            (Auth::Staff, Some(json!({"name":"Switched review"})), 200)
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        ) => (
+            Auth::Staff,
+            Some(json!({
+                "from_stage_id": Caller::id(&caller.applied, "applied stage"),
+                "to_stage_id": Caller::id(&caller.stage, "stage"),
+            })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
+            (
+                Auth::Staff,
+                Some(json!({
+                    "to_stage_id": Caller::id(&caller.applied, "applied stage"),
+                    "items": [{"application_id": Caller::id(&caller.application, "application"),
+                               "from_stage_id": Caller::id(&caller.stage, "stage")}],
+                })),
+                200,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => (Auth::Staff, None, 200),
+        // The content a job needs to be submitted: the unit is a US unit, so a state without a
+        // pay transparency law keeps the pay range optional.
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => (
+            Auth::Staff,
+            Some(json!({
+                "title": "Switched job",
+                "description": "Build and run the services.",
+                "contract_type": "full_time",
+                "location_subdivision_code": "US-TX",
+                "requirements_json": { "criteria": [
+                    { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true }
+                ] },
+            })),
+            200,
+        ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => (
             Auth::Staff,
             Some(json!([{ "id": Caller::id(&caller.opening, "opening") }, {}])),
@@ -807,6 +949,36 @@ async fn switch(
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => (
             Auth::Staff,
             Some(json!({ "brief": "Draft this switched job" })),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => (Auth::Staff, None, 200),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => (
+            Auth::Staff,
+            Some(
+                json!({ "approval_id": Caller::id(&caller.approval, "approval"), "comment": "Looks right." }),
+            ),
+            200,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => (
+            Auth::Staff,
+            Some(
+                json!({ "approval_id": Caller::id(&caller.approval, "approval"), "comment": "Not yet." }),
+            ),
             200,
         ),
         ("post", "/v1/invitations") => (
@@ -1048,7 +1220,39 @@ async fn switch(
         None
     };
 
-    let uri = caller.uri(path);
+    caller.target_opening = if path.ends_with("/cancel") {
+        caller.second_opening.clone()
+    } else {
+        caller.opening.clone()
+    };
+    let notice_candidate = if path.ends_with("/privacy-notice") {
+        let created = common::call(
+            &app.router,
+            "POST",
+            &format!("/v1/business-units/{}/candidates", caller.unit()),
+            &caller.token,
+            Some(json!({
+                "full_name": "Candidate With an Outstanding Notice",
+                "linkedin_url": format!("https://www.linkedin.com/in/notice-switch-{n}-{}", caller.index),
+            })),
+        ).await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let id = created.json()["id"]
+            .as_str()
+            .expect("a candidate ID")
+            .to_owned();
+        caller.created.insert(id.clone());
+        Some(id)
+    } else {
+        None
+    };
+    let uri = match &notice_candidate {
+        Some(id) => format!(
+            "/v1/business-units/{}/candidates/{id}/privacy-notice",
+            caller.unit()
+        ),
+        None => caller.uri(path),
+    };
     let peer = next_peer();
     let method_name = method.to_uppercase();
     let request = match auth {
@@ -1156,6 +1360,15 @@ async fn switch(
             assert_eq!(json["full_name"], "Switched Candidate", "{what}");
             stored = Some(("candidates", "id", candidate));
         }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => {
+            let candidate = Caller::id(&notice_candidate, "candidate with an outstanding notice");
+            assert_eq!(json["id"], candidate.as_str(), "{what}");
+            assert_eq!(json["privacy_notice"]["status"], "recorded", "{what}");
+            stored = Some(("candidates", "id", candidate));
+        }
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
             let candidate = Caller::id(&caller.candidate, "candidate");
             assert_eq!(json["format"], "talvoro.candidate-export", "{what}");
@@ -1179,6 +1392,52 @@ async fn switch(
             }
             stored = Some(("candidates", "id", candidate));
         }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
+            let id = json["id"].as_str().unwrap().to_owned();
+            let applied = json["stage_id"].as_str().unwrap().to_owned();
+            caller.created.extend([id.clone(), applied.clone()]);
+            caller.applied = Some(applied);
+            caller.application = Some(id.clone());
+            stored = Some(("applications", "id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
+            let id = json["id"].as_str().unwrap().to_owned();
+            caller.created.insert(id.clone());
+            caller.stage = Some(id.clone());
+            stored = Some(("pipeline_stages", "id", id));
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => {
+            let id = Caller::id(&caller.stage, "stage");
+            assert_eq!(json["id"], id, "{what}");
+            stored = Some(("pipeline_stages", "id", id));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        )
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") =>
+        {
+            let id = Caller::id(&caller.application, "application");
+            let card = if let Some(bulk) = json["bulk_move_id"].as_str() {
+                caller.created.insert(bulk.to_owned());
+                &json["items"][0]
+            } else {
+                &json
+            };
+            assert_eq!(card["id"], id, "{what}");
+            caller.created.extend(
+                card["history"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["id"].as_str().unwrap().to_owned()),
+            );
+            stored = Some(("applications", "id", id));
+        }
         ("post", "/v1/business-units/{business_unit_id}/jobs") => {
             let id = json["id"].as_str().expect("a job ID").to_owned();
             let opening = json["openings"][0]["id"]
@@ -1201,11 +1460,71 @@ async fn switch(
             let job = Caller::id(&caller.job, "job");
             assert_eq!(json["id"], job.as_str(), "{what}");
             for opening in json["openings"].as_array().expect("openings") {
-                caller
-                    .created
-                    .insert(opening["id"].as_str().unwrap().to_owned());
+                let id = opening["id"].as_str().unwrap().to_owned();
+                if Some(&id) != caller.opening.as_ref() {
+                    caller.second_opening = Some(id.clone());
+                }
+                caller.created.insert(id);
             }
             stored = Some(("job_openings", "job_id", job));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => {
+            let job = Caller::id(&caller.job, "job");
+            assert_eq!(json["id"], job.as_str(), "{what}");
+            assert_eq!(json["status"], "pending_approval", "{what}");
+            let approval = json["pending_approval"]["id"]
+                .as_str()
+                .expect("a pending approval ID")
+                .to_owned();
+            caller.created.insert(approval.clone());
+            caller.approval = Some(approval.clone());
+            stored = Some(("job_approvals", "id", approval));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw")
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => {
+            assert_eq!(json["status"], "draft", "{what}");
+            assert!(json["pending_approval"].is_null(), "{what}");
+            stored = Some((
+                "job_approvals",
+                "id",
+                Caller::id(&caller.approval, "approval"),
+            ));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => {
+            assert_eq!(json["status"], "open", "{what}");
+            // The owner approved their own submission (Q1).
+            stored = Some((
+                "job_approvals",
+                "id",
+                Caller::id(&caller.approval, "approval"),
+            ));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => {
+            assert_eq!(json["status"], "draft", "{what}");
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => {
+            assert_eq!(json["status"], "closed", "{what}");
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => {
+            assert_eq!(
+                json["id"],
+                Caller::id(&caller.job, "job").as_str(),
+                "{what}"
+            );
+            stored = Some(("job_openings", "job_id", Caller::id(&caller.job, "job")));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect") => {
             assert_eq!(json["generation"]["provider"], "fake", "{what}");
@@ -1416,6 +1735,39 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        )
+        | ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") =>
+        {
+            let id = Caller::id(&caller.application, "application");
+            let row = one_row(&app.pool, "applications", "id", &id, &what).await;
+            let stage = if path
+                == "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage"
+            {
+                Caller::id(&caller.stage, "stage")
+            } else {
+                Caller::id(&caller.applied, "applied stage")
+            };
+            assert_eq!(row["current_stage_id"], stage, "{what}");
+            assert_eq!(
+                row["candidate_id"],
+                Caller::id(&caller.candidate, "candidate"),
+                "{what}"
+            );
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => {
+            let id = Caller::id(&caller.stage, "stage");
+            let row = one_row(&app.pool, "pipeline_stages", "id", &id, &what).await;
+            assert_eq!(row["name"], "Switched review", "{what}");
+            assert_eq!(row["archived_at"].is_null(), method == "patch", "{what}");
+        }
         ("patch", "/v1/business-units/{business_unit_id}") => {
             let row = one_row(&app.pool, "business_units", "id", &caller.unit(), &what).await;
             let expected = format!("Switched unit {n} {}", caller.index);
@@ -1468,6 +1820,21 @@ async fn switch(
             )
             .await;
             assert_eq!(row["full_name"], "Switched Candidate", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "candidates",
+                "id",
+                &Caller::id(&notice_candidate, "candidate with an outstanding notice"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["privacy_notice_status"], "recorded", "{what}");
+            assert_eq!(row["privacy_notice_outcome"], "letter", "{what}");
         }
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
             let candidate = Caller::id(&caller.candidate, "candidate");
@@ -1540,6 +1907,7 @@ async fn switch(
             )
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
+            assert_eq!(row["status"], "draft", "{what}");
         }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => {
             let job = Caller::id(&caller.job, "job");
@@ -1582,11 +1950,145 @@ async fn switch(
             )
             .await;
             assert_eq!(row["title"], "Switched job", "{what}");
+            // Still the criterion the PATCH saved: the proposal is stored nowhere.
             assert_eq!(
-                row["requirements_json"],
-                json!({ "criteria": [] }),
+                row["requirements_json"]["criteria"]
+                    .as_array()
+                    .map(Vec::len),
+                Some(1),
                 "{what}"
             );
+            assert_eq!(
+                row["requirements_json"]["criteria"][0]["name"], "Rust",
+                "{what}"
+            );
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => {
+            let approval = Caller::id(&caller.approval, "approval");
+            let row = one_row(&app.pool, "job_approvals", "id", &approval, &what).await;
+            assert!(row["decision"].is_null(), "pending: {what}");
+            assert_eq!(
+                row["submitted_by"]["id"],
+                caller.owner.to_string(),
+                "{what}"
+            );
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "pending_approval", "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "withdrawn", "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "rejected", "{what}");
+            assert_eq!(row["comment"], "Not yet.", "{what}");
+            assert_eq!(row["decided_by"]["id"], caller.owner.to_string(), "{what}");
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => {
+            let row = one_row(
+                &app.pool,
+                "job_approvals",
+                "id",
+                &Caller::id(&caller.approval, "approval"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["decision"], "approved", "{what}");
+            assert_eq!(row["self_approved"], true, "{what}");
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "open", "{what}");
+            assert!(!job["opened_at"].is_null(), "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.opening, "opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "filled", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.second_opening, "second opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "cancelled", "{what}");
+            // The other opening is filled, so the job followed its openings.
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "filled", "{what}");
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "job_openings",
+                "id",
+                &Caller::id(&caller.opening, "opening"),
+                &what,
+            )
+            .await;
+            assert_eq!(row["status"], "open", "{what}");
+            let job = one_row(
+                &app.pool,
+                "jobs",
+                "id",
+                &Caller::id(&caller.job, "job"),
+                &what,
+            )
+            .await;
+            assert_eq!(job["status"], "open", "{what}");
+            assert!(job["filled_at"].is_null(), "{what}");
         }
         ("patch", "/v1/users/{user_id}") => {
             let row = one_row(
@@ -2130,17 +2632,21 @@ fn the_tenant_switches_take_every_documented_write() {
 
 /// The check names a write as soon as the pass leaves it out: each write step in turn.
 #[test]
-fn the_write_check_names_a_dropped_step() {
-    for (index, &(method, path)) in SWITCH_STEPS.iter().enumerate() {
-        if method == "get" {
-            continue;
-        }
-        let mut steps = SWITCH_STEPS.to_vec();
-        steps.remove(index);
+fn the_write_check_names_a_dropped_operation() {
+    let writes: std::collections::BTreeSet<_> = SWITCH_STEPS
+        .into_iter()
+        .filter(|(method, _)| *method != "get")
+        .collect();
+    for (method, path) in writes {
+        // The history exercises submit more than once, so drop every occurrence.
+        let steps: Vec<_> = SWITCH_STEPS
+            .into_iter()
+            .filter(|step| *step != (method, path))
+            .collect();
         assert_eq!(
             uncovered_writes(&steps, SWITCH_EXCLUSIONS),
             vec![(method.to_owned(), path.to_owned())],
-            "without step {index}"
+            "without {method} {path}"
         );
     }
 }

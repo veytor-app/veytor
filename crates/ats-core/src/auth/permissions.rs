@@ -15,9 +15,9 @@
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
 //! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
-//!   `privacy.manage`, or `sso.manage`. An organization-wide `admin` key holds the rest of the
-//!   admin row. A business unit key holds `organization.read` and its role's permissions in its
-//!   unit, nothing else.
+//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve` in any unit. An
+//!   organization-wide `admin` key holds the rest of the admin row. A business unit key holds
+//!   `organization.read` and its role's permissions in its unit, nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -53,6 +53,11 @@ pub enum UnitPermission {
     BusinessUnitRead,
     JobsRead,
     JobsManage,
+    /// Approves or rejects a job's submission (job requisitions spec §7.2). Users only, never
+    /// an API key: a person always opens the gate.
+    JobsApprove,
+    ApplicationsRead,
+    ApplicationsManage,
     CandidatesRead,
     CandidatesManage,
     CandidatesPiiRead,
@@ -108,10 +113,13 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
+        Self::JobsApprove,
+        Self::ApplicationsRead,
+        Self::ApplicationsManage,
         Self::CandidatesRead,
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
@@ -123,11 +131,20 @@ impl UnitPermission {
             Self::BusinessUnitRead => "business_unit.read",
             Self::JobsRead => "jobs.read",
             Self::JobsManage => "jobs.manage",
+            Self::JobsApprove => "jobs.approve",
+            Self::ApplicationsRead => "applications.read",
+            Self::ApplicationsManage => "applications.manage",
             Self::CandidatesRead => "candidates.read",
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
         }
+    }
+
+    /// Whether an API key can ever hold this permission: `jobs.approve` never goes to a key, so
+    /// a person always opens the approval gate (job requisitions spec §7.2).
+    pub fn available_to_api_keys(self) -> bool {
+        !matches!(self, Self::JobsApprove)
     }
 }
 
@@ -272,7 +289,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 19] = [
+pub const MATRIX: [MatrixRow; 22] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -306,6 +323,15 @@ pub const MATRIX: [MatrixRow; 19] = [
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],
     ),
     unit(UnitPermission::JobsManage, &[Recruiter]),
+    unit(UnitPermission::JobsApprove, &[HiringManager]),
+    unit(
+        UnitPermission::ApplicationsRead,
+        &[Recruiter, HiringManager, ClientReviewer],
+    ),
+    unit(
+        UnitPermission::ApplicationsManage,
+        &[Recruiter, HiringManager],
+    ),
     unit(
         UnitPermission::CandidatesRead,
         &[Recruiter, HiringManager, ClientReviewer],
@@ -446,13 +472,21 @@ impl Permissions {
         match *grant {
             ApiKeyGrant::OrganizationAdmin => {
                 let admin = Self::for_user(Admin, &BTreeMap::new());
+                let units = match admin.units {
+                    UnitGrants::Everywhere(held) => UnitGrants::Everywhere(
+                        held.into_iter()
+                            .filter(|p| p.available_to_api_keys())
+                            .collect(),
+                    ),
+                    per_unit => per_unit,
+                };
                 Self {
                     organization: admin
                         .organization
                         .into_iter()
                         .filter(|p| p.available_to_api_keys())
                         .collect(),
-                    units: admin.units,
+                    units,
                 }
             }
             ApiKeyGrant::BusinessUnit {
@@ -462,7 +496,10 @@ impl Permissions {
                 organization: BTreeSet::from([OrgPermission::OrganizationRead]),
                 units: UnitGrants::PerUnit(BTreeMap::from([(
                     business_unit_id,
-                    unit_permissions_where(|row| row.business_unit_roles.contains(&role)),
+                    unit_permissions_where(|row| row.business_unit_roles.contains(&role))
+                        .into_iter()
+                        .filter(|p| p.available_to_api_keys())
+                        .collect(),
                 )])),
             },
         }
@@ -541,7 +578,7 @@ pub fn api_key_grants(permission: Permission) -> Vec<&'static str> {
     let admin_holds = row.organization_roles.contains(&Admin)
         && match permission {
             Permission::Organization(p) => p.available_to_api_keys(),
-            Permission::BusinessUnit(_) => true,
+            Permission::BusinessUnit(p) => p.available_to_api_keys(),
         };
     if admin_holds {
         grants.push("admin");
@@ -549,7 +586,9 @@ pub fn api_key_grants(permission: Permission) -> Vec<&'static str> {
     for role in [Recruiter, HiringManager, Interviewer] {
         let holds = match permission {
             Permission::Organization(p) => p == OrgPermission::OrganizationRead,
-            Permission::BusinessUnit(_) => row.business_unit_roles.contains(&role),
+            Permission::BusinessUnit(p) => {
+                p.available_to_api_keys() && row.business_unit_roles.contains(&role)
+            }
         };
         if holds {
             grants.push(role.as_str());
