@@ -16,6 +16,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
+use serde::{Deserialize, Deserializer};
 use sqlx::PgPool;
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -74,6 +75,21 @@ impl fmt::Debug for PortalContext {
             .field("pool", &self.pool)
             .finish_non_exhaustive()
     }
+}
+
+/// Read the reference without rejecting its type during JSON extraction.
+/// Missing and non-string values reach the same required-reference check after authentication.
+pub(crate) fn deserialize_session_reference<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(reference) => Some(reference),
+        _ => None,
+    })
 }
 
 impl PortalContext {

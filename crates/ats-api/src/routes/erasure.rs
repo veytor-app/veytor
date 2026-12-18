@@ -40,6 +40,10 @@ pub struct PortalErasureRequest {
     /// Must be `true`.
     pub confirm: bool,
     /// Reference from the displayed overview; required after session authentication.
+    #[serde(
+        default,
+        deserialize_with = "crate::auth::portal::deserialize_session_reference"
+    )]
     #[schema(value_type = String, required = true, min_length = 1)]
     pub session_reference: Option<String>,
 }

@@ -393,6 +393,31 @@ async fn non_string_references_are_validated_after_authentication_and_recent_sig
             assert_problem(&response, 422, "validation-failed");
             assert_eq!(effects(&app, &sender).await, before, "{method} {path}");
         }
+
+        // Other body fields retain normal extraction-time validation.
+        body["unexpected"] = json!(true);
+        let response = action(
+            &app,
+            method,
+            path,
+            unknown.cookie_value(),
+            Some(body.clone()),
+            None,
+            None,
+        )
+        .await;
+        assert_problem(&response, 422, "validation-failed");
+        let mut malformed = unbound_portal_request(
+            method,
+            path,
+            Some(unknown.cookie_value()),
+            Some(&body),
+            common::PEER,
+        );
+        *malformed.body_mut() = axum::body::Body::from("{");
+        let response = common::send(&app.router, malformed).await;
+        assert_problem(&response, 400, "malformed-request");
+        assert_eq!(effects(&app, &sender).await, before, "{method} {path}");
     }
 
     app.clock.advance(Duration::from_secs(15 * 60 + 1));

@@ -52,6 +52,10 @@ impl From<ReviewKind> for RequestKind {
 #[serde(deny_unknown_fields)]
 pub struct CreateReviewRequest {
     /// Reference from the displayed overview; required after session authentication.
+    #[serde(
+        default,
+        deserialize_with = "crate::auth::portal::deserialize_session_reference"
+    )]
     #[schema(value_type = String, required = true, min_length = 1)]
     session_reference: Option<String>,
     kind: ReviewKind,
