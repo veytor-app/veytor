@@ -51,9 +51,14 @@ fn response_has_non_json(
             .expect("unresolved response reference");
         return response_has_non_json(document, target, visited);
     }
-    response["content"]
-        .as_object()
-        .is_some_and(|media| media.keys().any(|media| media != "application/json"))
+    response["content"].as_object().is_some_and(|media| {
+        media.keys().any(|media| {
+            !matches!(
+                media.as_str(),
+                "application/json" | "application/problem+json"
+            )
+        })
+    })
 }
 
 fn readers(document: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
@@ -68,10 +73,8 @@ fn readers(document: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
             if reaches_content(document, &operation["responses"], &mut BTreeSet::new()) {
                 content.insert(name.clone());
             }
-            for (status, response) in responses {
-                if (status.starts_with('2') || status == "default")
-                    && response_has_non_json(document, response, &mut BTreeSet::new())
-                {
+            for response in responses.values() {
+                if response_has_non_json(document, response, &mut BTreeSet::new()) {
                     other_media.insert(name.clone());
                 }
             }
@@ -132,7 +135,15 @@ fn unlisted_referenced_downloads_and_default_responses_are_detected() {
     document["paths"]["/fixture-default"] = json!({"get":{"responses":{
         "default":{"content":{"application/octet-stream":{}}}
     }}});
+    document["paths"]["/fixture-error-download"] = json!({"get":{"responses":{
+        "422":{"$ref":"#/components/responses/Download"}
+    }}});
+    document["paths"]["/fixture-problem"] = json!({"get":{"responses":{
+        "422":{"content":{"application/problem+json":{}}}
+    }}});
     let (_, media) = readers(&document);
+    assert!(media.contains("get /fixture-error-download"));
+    assert!(!media.contains("get /fixture-problem"));
     assert!(media.contains("get /fixture-download"));
     assert!(media.contains("get /fixture-default"));
 }

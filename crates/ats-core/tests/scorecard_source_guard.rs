@@ -145,18 +145,63 @@ impl<'ast> Visit<'ast> for Strings {
     }
 }
 
+// SQL comments are whitespace, including nested block comments. Keep words in
+// quoted strings and identifiers for conservative detection of embedded SQL,
+// but do not interpret comment delimiters inside those quotes as comments.
 fn words(text: &str) -> Vec<&str> {
-    text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-        .filter(|word| !word.is_empty())
-        .collect()
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    let mut quote = None;
+    while index < bytes.len() {
+        let suffix = &bytes[index..];
+        if quote.is_none() && suffix.starts_with(b"--") {
+            index += suffix
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .unwrap_or(suffix.len());
+        } else if quote.is_none() && suffix.starts_with(b"/*") {
+            index += 2;
+            let mut depth = 1;
+            while index < bytes.len() && depth > 0 {
+                if bytes[index..].starts_with(b"/*") {
+                    depth += 1;
+                    index += 2;
+                } else if bytes[index..].starts_with(b"*/") {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+        } else if bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_' {
+            let start = index;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            tokens.push(&text[start..index]);
+        } else {
+            if matches!(bytes[index], b'\'' | b'"') {
+                match quote {
+                    None => quote = Some(bytes[index]),
+                    Some(delimiter) if delimiter == bytes[index] => quote = None,
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+    }
+    tokens
 }
 
 fn table_write(sql: &str) -> bool {
     let tokens = words(sql);
     tokens.iter().enumerate().any(|(index, word)| {
         let offset = match *word {
-            "update" | "truncate" => 1,
-            "insert" if tokens.get(index + 1) == Some(&"into") => 2,
+            "update" | "truncate" | "copy" => 1,
+            "insert" | "merge" if tokens.get(index + 1) == Some(&"into") => 2,
             "delete" if tokens.get(index + 1) == Some(&"from") => 2,
             _ => return false,
         };
@@ -165,7 +210,7 @@ fn table_write(sql: &str) -> bool {
         };
         tail.iter()
             .copied()
-            .find(|token| !matches!(*token, "only" | "public"))
+            .find(|token| !matches!(*token, "only" | "public" | "table"))
             == Some(TABLE)
     })
 }
@@ -308,6 +353,26 @@ fn the_guard_rejects_bypasses_of_each_rule() {
         (
             "migrations/20261228000000_write.sql",
             "UPDATE scorecard_submissions SET status = 'submitted';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_delete.sql",
+            "DELETE FROM /* expired requests */ scorecard_submissions WHERE status = 'requested';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_update.sql",
+            "UPDATE /* backfill /* nested comment */ still comment */ scorecard_submissions SET status = 'submitted';",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_insert.sql",
+            "INSERT /* backfill */ INTO -- target table\n public.scorecard_submissions DEFAULT VALUES;",
+            "content table write outside reviewed writers",
+        ),
+        (
+            "migrations/20261228000000_truncate.sql",
+            "TRUNCATE /* remove rows */ TABLE scorecard_submissions;",
             "content table write outside reviewed writers",
         ),
         (
