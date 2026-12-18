@@ -56,6 +56,35 @@ fn base64(value: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(value)
 }
 
+/// The `application/x-www-form-urlencoded` decoding of `value`, as an RFC 6749 §2.3.1 client
+/// applies to the Basic credentials.
+fn form_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len()
+                && bytes[index + 1].is_ascii_hexdigit()
+                && bytes[index + 2].is_ascii_hexdigit() =>
+            {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap();
+                decoded.push(u8::from_str_radix(hex, 16).unwrap());
+                index += 3;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).unwrap()
+}
+
 /// What the fake identity provider's token endpoint puts in the ID token.
 #[derive(Clone)]
 struct IdTokenOptions {
@@ -104,6 +133,9 @@ struct FakeOptions {
     userinfo_email: Option<String>,
     userinfo_email_verified: Option<bool>,
     userinfo_sub: Option<String>,
+    /// The client credentials the token endpoint accepts.
+    client_id: String,
+    client_secret: String,
 }
 
 impl Default for FakeOptions {
@@ -120,6 +152,8 @@ impl Default for FakeOptions {
             userinfo_email: None,
             userinfo_email_verified: None,
             userinfo_sub: None,
+            client_id: CLIENT_ID.to_owned(),
+            client_secret: CLIENT_SECRET.to_owned(),
         }
     }
 }
@@ -257,6 +291,7 @@ async fn token(
     if let Some(verifier) = field("code_verifier") {
         *state.last_code_verifier.lock().unwrap() = Some(verifier);
     }
+    // RFC 6749 §2.3.1: the Basic credentials are form-encoded, so decode them the same way.
     let basic = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -265,11 +300,14 @@ async fn token(
             let decoded = base64::engine::general_purpose::STANDARD
                 .decode(value)
                 .unwrap();
-            String::from_utf8(decoded).unwrap()
+            let decoded = String::from_utf8(decoded).unwrap();
+            let (client_id, client_secret) =
+                decoded.split_once(':').expect("client_id:client_secret");
+            (form_decode(client_id), form_decode(client_secret))
         });
-    let authorized = basic.as_deref() == Some(&format!("{CLIENT_ID}:{CLIENT_SECRET}"))
-        || (field("client_id").as_deref() == Some(CLIENT_ID)
-            && field("client_secret").as_deref() == Some(CLIENT_SECRET));
+    let authorized = basic == Some((options.client_id.clone(), options.client_secret.clone()))
+        || (field("client_id").as_deref() == Some(options.client_id.as_str())
+            && field("client_secret").as_deref() == Some(options.client_secret.as_str()));
     if !authorized {
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
@@ -373,11 +411,22 @@ impl TestFlow {
         provider: &OidcProvider,
         now: Timestamp,
     ) -> Result<ats_core::extensions::sso::VerifiedIdentity, ExchangeError> {
+        self.exchange_with(provider, now, CLIENT_ID, CLIENT_SECRET)
+            .await
+    }
+
+    async fn exchange_with(
+        &self,
+        provider: &OidcProvider,
+        now: Timestamp,
+        client_id: &str,
+        client_secret: &str,
+    ) -> Result<ats_core::extensions::sso::VerifiedIdentity, ExchangeError> {
         provider
             .exchange(CodeExchange {
                 issuer: &self.issuer,
-                client_id: CLIENT_ID,
-                client_secret: CLIENT_SECRET,
+                client_id,
+                client_secret,
                 redirect_uri: "https://ats.veytor.test/v1/auth/sso/callback",
                 code: "test-code",
                 flow_cookie: &self.cookie,
@@ -569,6 +618,26 @@ async fn exchange_signs_in_a_verified_identity() {
     );
     assert_eq!(fake.count("token"), 1);
     assert_eq!(fake.count("jwks"), 1);
+}
+
+#[tokio::test]
+async fn client_secret_basic_form_encodes_the_client_id_and_secret() {
+    // RFC 6749 §2.3.1: the client ID and secret are `application/x-www-form-urlencoded` before
+    // Basic authentication. A secret with `+`, `=`, `&`, `%` and a space must arrive intact.
+    let fake = FakeIdentityProvider::start(now()).await;
+    let flow = TestFlow::new(&fake);
+    let client_id = "client id";
+    let client_secret = "s3cr3t+/= &%";
+    fake.modify(|options| {
+        options.client_id = client_id.to_owned();
+        options.client_secret = client_secret.to_owned();
+        options.id_token.audiences = vec![client_id.to_owned()];
+    });
+    let identity = flow
+        .exchange_with(&private_provider(), now(), client_id, client_secret)
+        .await
+        .unwrap();
+    assert_eq!(identity.email.as_deref(), Some("user@example.com"));
 }
 
 #[tokio::test]

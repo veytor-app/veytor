@@ -325,7 +325,8 @@ impl OidcProvider {
     ) -> Result<Vec<u8>, FetchError> {
         let mut request = self.http.post(url.clone()).form(form);
         if let Some((client_id, client_secret)) = basic {
-            request = request.basic_auth(client_id, Some(client_secret));
+            // RFC 6749 §2.3.1: each value is form-encoded before Basic authentication.
+            request = request.basic_auth(form_encode(client_id), Some(form_encode(client_secret)));
         }
         let response = request.send().await.map_err(|_| FetchError::Unreachable)?;
         bounded_body(response).await
@@ -508,6 +509,28 @@ impl OidcProvider {
             email_verified,
         })
     }
+}
+
+/// The `application/x-www-form-urlencoded` encoding of `value` (RFC 6749 §2.3.1): letters,
+/// digits, `*`, `-`, `.` and `_` stay as they are, a space is `+`, and every other byte is
+/// `%XX`.
+fn form_encode(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                encoded.push(byte as char);
+            }
+            b' ' => encoded.push('+'),
+            _ => {
+                encoded.push('%');
+                encoded.push(HEX[usize::from(byte >> 4)] as char);
+                encoded.push(HEX[usize::from(byte & 0x0f)] as char);
+            }
+        }
+    }
+    encoded
 }
 
 /// Reads a response, refusing a non-success status and a body over the limit.
