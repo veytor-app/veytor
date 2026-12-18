@@ -19,9 +19,15 @@ export const Route = createFileRoute("/careers/$organizationSlug/$careerSiteSlug
 function PublicSite() {
   const { organizationSlug, careerSiteSlug } = Route.useParams();
   const site = useQuery(publicCareerSite(organizationSlug, careerSiteSlug));
-  if (!site.isSuccess || site.isFetching) return <CareersStatus query={site} />;
+  if (!site.isSuccess || site.isFetching)
+    return (
+      <div className="mx-auto max-w-4xl p-6">
+        <CareersStatus query={site} />
+      </div>
+    );
   return (
     <SiteRenderer
+      standalone
       blocks={site.data.blocks}
       theme={site.data.theme}
       language={site.data.language}

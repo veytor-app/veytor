@@ -91,12 +91,14 @@ scenario(
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByTestId("career-edit-document").click();
-    await page.getByTestId("career-brand-color").fill("#FFFFFF");
+    if (appTheme === "dark") await page.getByTestId("career-theme-mode").selectOption("dark");
+    const requested = appTheme === "dark" ? "#000000" : "#FFFFFF";
+    await page.getByTestId("career-brand-color").fill(requested);
     await page.getByTestId("career-save").click();
     await expect(page.getByTestId("career-color-adjustment")).toContainText(
       translate(appLocale, "jobs.careerSite.adjusted"),
     );
-    await expect(page.getByTestId("career-color-adjustment")).toContainText("#FFFFFF");
+    await expect(page.getByTestId("career-color-adjustment")).toContainText(requested);
     await page.getByTestId("career-publish").click();
     await expect(page.getByTestId("career-publish-address")).toContainText(publicPath);
     await page.getByTestId("career-confirm-publish").click();
@@ -134,5 +136,5 @@ scenario("requires the career site permission", async ({ page, appLocale, appThe
   await page.goto("/settings/career-site");
   await expect(page.getByTestId("career-site-builder")).toHaveCount(0);
   await expect(page.getByTestId("nav-settings-career-site")).toHaveCount(0);
-  await expect(page.getByTestId("app-sidebar")).toBeVisible();
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
 });

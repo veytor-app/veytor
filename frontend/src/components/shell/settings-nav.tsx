@@ -13,13 +13,13 @@ const SUB_NAV_LINK_CLASSES =
  * The settings sub-nav, rendered once by the settings layout for every settings page (AC-R3). It
  * lists only the pages the user's permissions allow (spec §11 S5 AC 5).
  */
-export function SettingsNav() {
+export function SettingsNav({ wide = false }: { wide?: boolean }) {
   const { t } = useTranslation();
   const canAccess = useCanAccess();
 
   return (
     <nav aria-label={t("settings.navLabel")} data-testid="settings-subnav">
-      <ul className="flex flex-row flex-wrap gap-1 md:flex-col">
+      <ul className={wide ? "flex flex-row flex-wrap gap-1 xl:flex-col" : "flex flex-row flex-wrap gap-1 md:flex-col"}>
         {SETTINGS_SUB_NAV.filter((item) => canAccess(item.access)).map((item) => {
           const Icon = item.icon;
           return (

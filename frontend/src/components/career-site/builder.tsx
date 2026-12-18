@@ -142,6 +142,9 @@ function Builder({
           <h1 className="font-display text-2xl font-semibold">{t("nav.settingsCareerSite")}</h1>
           <p className="text-muted-foreground text-sm">{t("jobs.careerSite.builderDescription")}</p>
         </div>
+        <a href="#career-preview" className="text-sm underline underline-offset-4 xl:hidden">
+          {t("jobs.careerSite.preview")}
+        </a>
         <Button
           disabled={busy || !revision.data || revision.data.id === settings.published_revision_id}
           onClick={() => revision.data && confirm(revision.data.id)}
@@ -248,7 +251,7 @@ function Builder({
             />
           )}
         </div>
-        <div className="bg-card min-w-0 rounded-md border">
+        <div id="career-preview" className="bg-card min-w-0 rounded-md border">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
             <h2 className="font-display font-semibold">{t("jobs.careerSite.preview")}</h2>
             <div className="flex gap-1">
@@ -383,7 +386,7 @@ function Builder({
                     required
                     minLength={3}
                     maxLength={63}
-                    pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+                    pattern={"[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]"}
                     value={slug}
                     onChange={(event) => setSlug(event.target.value)}
                     disabled={busy}
@@ -438,7 +441,7 @@ function ManualEditor({
       )}
       <details className="mt-3">
         <summary className="cursor-pointer text-sm" data-testid="career-edit-document">
-          {t("jobs.careerSite.editText")}
+          {t("jobs.careerSite.editDocument")}
         </summary>
         <form
           className="mt-3 grid gap-3"

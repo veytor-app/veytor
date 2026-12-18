@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useMatch } from "@tanstack/react-router";
 
 import { LocaleSwitcher } from "@/components/shell/locale-switcher";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -8,6 +8,13 @@ export const Route = createFileRoute("/careers/$organizationSlug")({
 });
 
 function CareersLayout() {
+  const site = useMatch({ from: "/careers/$organizationSlug/$careerSiteSlug", shouldThrow: false });
+  if (site)
+    return (
+      <main data-testid="careers-layout">
+        <Outlet />
+      </main>
+    );
   return (
     <div className="bg-background text-foreground min-h-dvh" data-testid="careers-layout">
       <header className="bg-card border-b">
