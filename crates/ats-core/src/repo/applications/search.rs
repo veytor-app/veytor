@@ -6,7 +6,7 @@
 //! actual parameter values and never reuses a generic plan that cannot see the term.
 //!
 //! The search term is folded, checked for a usable trigram, and escaped by SQL functions only;
-//! Rust never folds. `talvoro_candidate_search_key` appears in a `WHERE` only.
+//! Rust never folds. The search key function is used in a `WHERE` only.
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -29,7 +29,7 @@ pub enum ScorecardStatus {
 }
 
 impl ScorecardStatus {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Complete => "complete",
@@ -114,8 +114,47 @@ macro_rules! filter_sql {
     };
 }
 
-const BOARD_FILTERED: &str = concat!(
-    "WITH counts AS (
+/// A grouped pass over the job: with a search term the matches come from one join with the
+/// candidates, which a per-stage count would repeat for every stage.
+macro_rules! matched_grouped {
+    () => {
+        concat!(
+            ",
+     matched AS (
+         SELECT ap.current_stage_id, count(*) AS matched_count
+         FROM applications ap
+         WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+           ",
+            filter_sql!("ap", "$5", "$6", "$7", "$8"),
+            "
+         GROUP BY ap.current_stage_id
+     )"
+        )
+    };
+}
+
+/// One count per stage, each a range of the board index (or of a partial index) with the stage
+/// as an equality, so time bounds and scorecard statuses are index conditions.
+macro_rules! matched_per_stage {
+    () => {
+        concat!(
+            "LEFT JOIN LATERAL (
+         SELECT count(*) AS matched_count
+         FROM applications ap
+         WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+           AND ap.current_stage_id = s.id
+           ",
+            filter_sql!("ap", "$5", "$6", "$7", "$8"),
+            "
+     ) matched ON true"
+        )
+    };
+}
+
+macro_rules! board_filtered_sql {
+    ($matched_cte:expr, $matched_join:expr) => {
+        concat!(
+            "WITH counts AS (
          SELECT current_stage_id, count(*) AS application_count
          FROM (
              SELECT current_stage_id FROM applications
@@ -123,16 +162,9 @@ const BOARD_FILTERED: &str = concat!(
              ORDER BY current_stage_id, stage_entered_at, id
          ) job_range
          GROUP BY current_stage_id
-     ),
-     matched AS (
-         SELECT ap.current_stage_id, count(*) AS matched_count
-         FROM applications ap
-         WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
-           ",
-    filter_sql!("ap", "$5", "$6", "$7", "$8"),
-    "
-         GROUP BY ap.current_stage_id
-     )
+     )",
+            $matched_cte,
+            "
      SELECT j.id AS job_id, j.title, j.status,
             CASE WHEN s.id IS NOT NULL THEN jsonb_build_object(
                 'id', s.id, 'job_id', s.job_id, 'category', s.category, 'default_key', s.default_key,
@@ -144,21 +176,23 @@ const BOARD_FILTERED: &str = concat!(
             coalesce(counts.application_count, 0) AS application_count,
             coalesce(matched.matched_count, 0) AS matched_count,
             ($5::text IS NULL OR ",
-    term_is_usable!("$5"),
-    ") AS term_usable,
+            term_is_usable!("$5"),
+            ") AS term_usable,
             coalesce(page.cards, '[]'::jsonb) AS cards
      FROM jobs j
      LEFT JOIN pipeline_stages s ON (s.organization_id, s.business_unit_id, s.job_id) =
                                     (j.organization_id, j.business_unit_id, j.id)
                                 AND s.archived_at IS NULL
      LEFT JOIN counts ON counts.current_stage_id = s.id
-     LEFT JOIN matched ON matched.current_stage_id = s.id
+     ",
+            $matched_join,
+            "
      LEFT JOIN LATERAL (
          SELECT jsonb_agg(to_jsonb(card) ORDER BY card.stage_entered_at, card.id) AS cards
          FROM (
              SELECT ",
-    card_columns!(),
-    "
+            card_columns!(),
+            "
              FROM (
                  SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
                         ap.current_stage_id, ap.automations_held, ap.stage_entered_at, ap.created_at,
@@ -167,8 +201,8 @@ const BOARD_FILTERED: &str = concat!(
                  WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
                    AND ap.current_stage_id = s.id
                    ",
-    filter_sql!("ap", "$5", "$6", "$7", "$8"),
-    "
+            filter_sql!("ap", "$5", "$6", "$7", "$8"),
+            "
                  ORDER BY ap.stage_entered_at, ap.id LIMIT $4
              ) a
              JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
@@ -177,7 +211,17 @@ const BOARD_FILTERED: &str = concat!(
      ) page ON true
      WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = $2 AND j.id = $3
      ORDER BY s.position, s.id"
+        )
+    };
+}
+
+/// A board with a search term: the matches are counted in one grouped pass.
+const BOARD_SEARCHED: &str = board_filtered_sql!(
+    matched_grouped!(),
+    "LEFT JOIN matched ON matched.current_stage_id = s.id"
 );
+/// A board with time bounds or a scorecard status only: the matches are counted per stage.
+const BOARD_FILTERED: &str = board_filtered_sql!("", matched_per_stage!());
 
 const COLUMN_FILTERED: &str = concat!(
     "SELECT ($8::text IS NULL OR ",
@@ -213,8 +257,10 @@ const COLUMN_FILTERED: &str = concat!(
 );
 
 /// The statements the planner tests explain, with their parameter lists in this order:
-/// the board takes `($1..$3, limit, q, after, before, scorecards)`.
+/// a board takes `($1..$3, limit, q, after, before, scorecards)`.
 pub const BOARD_FILTERED_SQL: &str = BOARD_FILTERED;
+/// The board statement that runs when a search term is present.
+pub const BOARD_SEARCHED_SQL: &str = BOARD_SEARCHED;
 /// The column takes `($1..$4, limit, cursor micros, cursor id, q, after, before, scorecards)`.
 pub const COLUMN_FILTERED_SQL: &str = COLUMN_FILTERED;
 
@@ -227,7 +273,12 @@ pub async fn board_filtered(
     limit: u16,
     filters: &SearchFilters,
 ) -> Result<Searched<Vec<BoardColumn>>, DbError> {
-    let rows: Vec<BoardColumn> = sqlx::query_as(&tenant_sql(BOARD_FILTERED))
+    let sql = if filters.q.is_some() {
+        BOARD_SEARCHED
+    } else {
+        BOARD_FILTERED
+    };
+    let rows: Vec<BoardColumn> = sqlx::query_as(&tenant_sql(sql))
         .persistent(false)
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())

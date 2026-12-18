@@ -9765,7 +9765,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -9775,6 +9775,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -9784,6 +9785,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -9793,6 +9795,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -11059,7 +11062,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -11069,6 +11072,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -11078,6 +11082,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -11087,6 +11092,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,

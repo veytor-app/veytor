@@ -280,6 +280,22 @@ fn pipeline_plans(
         format!("/v1/business-units/{foreign_unit}{suffix}"),
         body.clone(),
     )];
+    // The search and filter parameters of the board and column reads reach the same statements
+    // with another job's identifiers: they answer as the plain reads do.
+    let searched = (method == "get"
+        && (path.ends_with("/jobs/{job_id}/pipeline")
+            || path.ends_with("/jobs/{job_id}/applications")))
+    .then(|| {
+        let joiner = if suffix.contains('?') { '&' } else { '?' };
+        format!("{suffix}{joiner}q=search&scorecards=none")
+    });
+    if let Some(searched) = &searched {
+        requests.push(Plan::foreign(
+            verb,
+            format!("/v1/business-units/{foreign_unit}{searched}"),
+            None,
+        ));
+    }
     let permissions = Permissions::for_user(caller.role, &caller.memberships);
     if permissions.has_in(unit, permission) {
         let local = format!("/v1/business-units/{unit}");
@@ -288,6 +304,9 @@ fn pipeline_plans(
             format!("{local}{suffix}"),
             body.clone(),
         ));
+        if let Some(searched) = &searched {
+            requests.push(Plan::foreign(verb, format!("{local}{searched}"), None));
+        }
         match (method, path) {
             ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
                 requests.push(Plan::foreign(

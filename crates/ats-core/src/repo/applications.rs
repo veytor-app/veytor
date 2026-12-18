@@ -571,8 +571,8 @@ pub(crate) async fn move_to(
 
 mod search;
 pub use search::{
-    BOARD_FILTERED_SQL, COLUMN_FILTERED_SQL, ScorecardStatus, SearchFilters, Searched,
-    board_filtered, column_page_filtered,
+    BOARD_FILTERED_SQL, BOARD_SEARCHED_SQL, COLUMN_FILTERED_SQL, ScorecardStatus, SearchFilters,
+    Searched, board_filtered, column_page_filtered,
 };
 
 #[cfg(test)]

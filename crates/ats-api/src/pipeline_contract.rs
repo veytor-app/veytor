@@ -215,10 +215,9 @@ pub struct PipelineFilters {
     /// Time in the current stage: `stage_entered_at` before this time.
     #[param(format = DateTime)]
     pub entered_before: Option<String>,
-    /// Scorecard status over the application's counters, every stage included. Read as text so
-    /// that a bad value answers `422` with a pointer, never a bare rejection.
+    /// Scorecard status over the application's counters, every stage included.
     #[param(value_type = Option<PipelineScorecardFilter>)]
-    pub scorecards: Option<String>,
+    pub scorecards: Option<String>, // text: a bad value answers 422 with a pointer
 }
 
 #[derive(Deserialize, IntoParams)]

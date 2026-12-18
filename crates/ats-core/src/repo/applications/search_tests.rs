@@ -195,3 +195,196 @@ fn paging_under_filters_returns_every_match_exactly_once() {
         .unwrap();
     runtime.block_on(pool.close());
 }
+
+const AT: &str = "2026-01-01T00:00:00Z";
+const VOLUME: i64 = 20_000;
+
+/// One job with 20,000 applications in one stage, a rare name, and scorecard counters on 1% of
+/// the cards for each partial index, after `ANALYZE`.
+async fn seed_volume(
+    pool: &sqlx::PgPool,
+    org: crate::ids::OrganizationId,
+    unit: BusinessUnitId,
+) -> (JobId, Uuid) {
+    let job = JobId::from_uuid(testing::pipeline::insert_job(pool, org, unit).await);
+    let mut tx = testing::tenant_tx(pool, org).await;
+    let stage = stages::create(&mut tx, unit, job, "Review", None, AT.parse().unwrap())
+        .await
+        .unwrap()
+        .id;
+    sqlx::query("
+        WITH people AS (
+            INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email, created_by,
+                                    last_activity_at, retention_until, created_at)
+            SELECT gen_random_uuid(), $1, $2,
+                   CASE WHEN n = 1 THEN 'Search Needle' ELSE 'Candidate ' || n END,
+                   'candidate-' || n || '@example.com',
+                   jsonb_build_object('kind', 'user', 'id', $5::uuid),
+                   $6::text::timestamptz, $6::text::timestamptz + interval '1 year', $6::text::timestamptz
+            FROM generate_series(1, $7) AS n
+            RETURNING id, created_by, created_at, email
+        )
+        INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id,
+                                  current_stage_id, stage_entered_at, source, created_by, created_at,
+                                  updated_at, scorecards_requested, scorecards_submitted)
+        SELECT gen_random_uuid(), $1, $2, $3, id, $4,
+               created_at + make_interval(secs => n),
+               'staff', created_by, created_at, created_at,
+               CASE WHEN n % 100 = 0 THEN 1 ELSE 0 END,
+               CASE WHEN n % 100 = 1 THEN 1 ELSE 0 END
+        FROM (SELECT id, created_by, created_at, split_part(split_part(email, '@', 1), '-', 2)::integer AS n
+              FROM people) p
+    ")
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(job.as_uuid())
+    .bind(stage)
+    .bind(Uuid::nil())
+    .bind(AT)
+    .bind(VOLUME as i32)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for table in ["applications", "candidates"] {
+        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    (job, stage)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn explain_column(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    stage: Uuid,
+    cursor: Option<(i64, Uuid)>,
+    filters: &SearchFilters,
+) -> Value {
+    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {COLUMN_FILTERED_SQL}");
+    sqlx::query_scalar(&sql)
+        .persistent(false)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(stage)
+        .bind(8_i64)
+        .bind(cursor.map(|cursor| cursor.0))
+        .bind(cursor.map(|cursor| cursor.1))
+        .bind(filters.q.as_deref())
+        .bind(filters.entered_after.map(micros))
+        .bind(filters.entered_before.map(micros))
+        .bind(filters.scorecards.map(|status| status.as_str()))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+}
+
+async fn explain_board(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    filters: &SearchFilters,
+) -> Value {
+    let sql = format!("EXPLAIN (ANALYZE, FORMAT JSON) {BOARD_FILTERED_SQL}");
+    sqlx::query_scalar(&sql)
+        .persistent(false)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(8_i64)
+        .bind(filters.q.as_deref())
+        .bind(filters.entered_after.map(micros))
+        .bind(filters.entered_before.map(micros))
+        .bind(filters.scorecards.map(|status| status.as_str()))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn filtered_reads_use_the_board_and_partial_indexes_without_a_sequential_scan() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "pipeline-search-plans").await;
+    let (job, stage) = seed_volume(&pool, org, unit).await;
+    let start = Timestamp::from_second(AT.parse::<Timestamp>().unwrap().as_second() + VOLUME - 100)
+        .unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    // The board index serves the time bounds; each partial index serves its status.
+    let cases = [
+        (
+            "time bound",
+            SearchFilters {
+                entered_after: Some(start),
+                ..SearchFilters::default()
+            },
+            "applications_board_idx",
+        ),
+        (
+            "pending",
+            SearchFilters {
+                scorecards: Some(ScorecardStatus::Pending),
+                ..SearchFilters::default()
+            },
+            "applications_board_requested_idx",
+        ),
+        (
+            "complete",
+            SearchFilters {
+                scorecards: Some(ScorecardStatus::Complete),
+                ..SearchFilters::default()
+            },
+            "applications_board_submitted_idx",
+        ),
+    ];
+    for (name, filters, index) in cases {
+        for (label, plan) in [
+            (
+                "column",
+                explain_column(&mut tx, unit, job, stage, None, &filters).await,
+            ),
+            ("board", explain_board(&mut tx, unit, job, &filters).await),
+        ] {
+            let nodes = plan_nodes(&plan[0]["Plan"]);
+            assert!(
+                index_node(&nodes, index).is_some(),
+                "{name} {label}: {plan}"
+            );
+            assert!(
+                !has_seq_scan_on(&nodes, "applications"),
+                "{name} {label}: {plan}"
+            );
+            assert!(
+                !has_seq_scan_on(&nodes, "candidates"),
+                "{name} {label}: {plan}"
+            );
+        }
+    }
+
+    // Under a bound, the index node of the column page returns about a page, not the column.
+    let filters = SearchFilters {
+        entered_after: Some(start),
+        ..SearchFilters::default()
+    };
+    let plan = explain_column(&mut tx, unit, job, stage, None, &filters).await;
+    let nodes = plan_nodes(&plan[0]["Plan"]);
+    let index = index_node(&nodes, "applications_board_idx").unwrap();
+    assert!(
+        index["Index Cond"]
+            .as_str()
+            .unwrap()
+            .contains("stage_entered_at >="),
+        "{plan}"
+    );
+    assert!(index["Actual Rows"].as_i64().unwrap() <= 9, "{plan}");
+    assert!(
+        !nodes.iter().any(|node| node["Node Type"] == "Sort"),
+        "{plan}"
+    );
+}
