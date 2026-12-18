@@ -26,6 +26,37 @@ use crate::repo::stage_automation_runs::{self as runs, Run, Work};
 
 pub const STAGE_ENTRY_JOB: &str = "pipeline.stage_entry";
 
+/// The legacy Underway adapter uses six queue attempts for at most five sends per run.
+pub fn queue_retry_policy() -> underway::task::RetryPolicy {
+    underway::task::RetryPolicy::builder()
+        .max_attempts(6)
+        .initial_interval_ms(30_000)
+        .max_interval_ms(900_000)
+        .backoff_coefficient(2.0)
+        .build()
+}
+
+/// Preserve the database error classification across the Underway job wrapper.
+pub fn queue_error(error: underway::job::Error) -> DbError {
+    match error {
+        underway::job::Error::Database(error)
+        | underway::job::Error::Queue(underway::queue::Error::Database(error))
+        | underway::job::Error::Task(underway::task::Error::Database(error)) => error.into(),
+        other => DbError::Query(Box::new(other)),
+    }
+}
+
+/// Five automations with twenty recipients each, plus guard/result transaction
+/// time and the claim margin for recording each accepted send.
+pub fn transition_execution_budget(send_deadline: Duration, lock_timeout: Duration) -> Duration {
+    const MAX_RUNS: u32 = 5 * 20;
+    send_deadline
+        .saturating_add(CLAIM_MARGIN)
+        .saturating_add(lock_timeout.saturating_mul(8))
+        .saturating_mul(MAX_RUNS)
+        .saturating_add(Duration::from_secs(60))
+}
+
 /// Queue payload contains only identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageEntryInput {
@@ -130,6 +161,11 @@ async fn deliver_one(
     work: &Work,
 ) -> Result<bool, DbError> {
     let mut tx = TenantTx::begin_guarded(pool, scope, delivery.lock_timeout).await?;
+    if work.has_recipient {
+        // Team role, membership and deactivation writes hold this same lock.
+        // Take it before candidate/run locks, and hold it through the claim commit.
+        repo::organizations::lock(&mut tx).await?;
+    }
     let candidate =
         repo::candidates::get_for_share(&mut tx, work.business_unit_id, work.candidate_id)
             .await?
@@ -145,7 +181,6 @@ async fn deliver_one(
         match run.automation_json.0 {
             Automation::SendCandidateEmail { .. } if candidate.email.is_none() => Some("no_email"),
             Automation::NotifyUsers { .. } => {
-                repo::organizations::key_share(&mut tx).await?;
                 let recipient = run.recipient_user_id.map(UserId::from_uuid);
                 match recipient {
                     Some(id) if recipient_can_read(&mut tx, work.business_unit_id, id).await? => {
