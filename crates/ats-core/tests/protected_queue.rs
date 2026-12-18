@@ -212,19 +212,26 @@ async fn install(
     sqlx::raw_sql(&format!(
         "GRANT USAGE ON SCHEMA queue_runtime TO \"{0}\";
          GRANT EXECUTE ON FUNCTION queue_runtime.ready(uuid), queue_runtime.claim(text, uuid),
-            queue_runtime.reclaim(text, uuid), queue_runtime.complete(text, uuid, uuid, integer, uuid),
+            queue_runtime.reclaim(text, uuid), queue_runtime.renew(text, uuid, uuid, integer, uuid),
+            queue_runtime.complete(text, uuid, uuid, integer, uuid), queue_runtime.fail(text, uuid, uuid, integer, uuid),
+            queue_runtime.defer(text, uuid, uuid, integer, uuid),
             queue_runtime.stage_entry_recovery_eligible(uuid, uuid) TO \"{0}\";",
         login.name,
     )).execute(&mut *tx).await.unwrap();
     // An independently specified expected signature/binding list for the deterministic fixture.
     let baseline = json!({
         "routines": ["queue_runtime.claim(text, uuid)", "queue_runtime.complete(text, uuid, uuid, integer, uuid)",
-            "queue_runtime.ready(uuid)", "queue_runtime.reclaim(text, uuid)", "queue_runtime.stage_entry_recovery_eligible(uuid, uuid)"],
+            "queue_runtime.defer(text, uuid, uuid, integer, uuid)", "queue_runtime.fail(text, uuid, uuid, integer, uuid)",
+            "queue_runtime.ready(uuid)", "queue_runtime.reclaim(text, uuid)", "queue_runtime.renew(text, uuid, uuid, integer, uuid)",
+            "queue_runtime.stage_entry_recovery_eligible(uuid, uuid)"],
         "bindings": [
             {"queue":"pipeline.stage_entry", "operation":"claim", "scope":"organization", "organization_id":org},
             {"queue":"pipeline.stage_entry", "operation":"complete", "scope":"organization", "organization_id":org},
+            {"queue":"pipeline.stage_entry", "operation":"defer", "scope":"organization", "organization_id":org},
+            {"queue":"pipeline.stage_entry", "operation":"fail", "scope":"organization", "organization_id":org},
             {"queue":"pipeline.stage_entry", "operation":"reclaim", "scope":"organization", "organization_id":org},
-            {"queue":"pipeline.stage_entry", "operation":"recovery", "scope":"organization", "organization_id":org}
+            {"queue":"pipeline.stage_entry", "operation":"recovery", "scope":"organization", "organization_id":org},
+            {"queue":"pipeline.stage_entry", "operation":"renew", "scope":"organization", "organization_id":org}
         ]
     });
     sqlx::query(
@@ -236,7 +243,9 @@ async fn install(
     .execute(&mut *tx)
     .await
     .unwrap();
-    for operation in ["claim", "complete", "reclaim", "recovery"] {
+    for operation in [
+        "claim", "complete", "reclaim", "recovery", "renew", "fail", "defer",
+    ] {
         sqlx::query("INSERT INTO queue_runtime.binding (login_name, queue_name, operation, scope, organization_id)
             VALUES ($1::name, 'pipeline.stage_entry', $2, 'organization', $3)")
             .bind(&login.name).bind(operation).bind(org).execute(&mut *tx).await.unwrap();
@@ -503,6 +512,27 @@ async fn scoped_worker_refuses_incomplete_cutover_and_fences_old_attempts() {
             .await
             .is_ok()
     );
+    // The remaining lease transitions run under the serving login and stay fenced by the
+    // active attempt and token.
+    let failed_id = insert_task(&owner, org, Uuid::new_v4()).await;
+    let failed_lease = runtime
+        .claim(OrdinaryQueue::StageEntry, Some(org))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed_lease.task_id(), failed_id);
+    assert!(runtime.renew(&failed_lease).await.unwrap());
+    assert!(runtime.fail(&failed_lease).await.unwrap());
+    assert!(!runtime.complete(&failed_lease).await.unwrap());
+    let deferred_id = insert_task(&owner, org, Uuid::new_v4()).await;
+    let deferred_lease = runtime
+        .claim(OrdinaryQueue::StageEntry, Some(org))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(deferred_lease.task_id(), deferred_id);
+    assert!(runtime.defer(&deferred_lease).await.unwrap());
+    assert!(!runtime.renew(&deferred_lease).await.unwrap());
     // Live operations compare the current authority even on an already connected runtime.
     let mut remote = authority.connect().await;
     sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
