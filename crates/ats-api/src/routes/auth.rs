@@ -10,11 +10,11 @@ use ats_core::auth::sign_in::{SignInAttempt, SignInError, SignInService};
 use ats_core::extensions::Edition;
 use ats_core::repo;
 use ats_core::secret::Secret;
-use axum::Extension;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -51,6 +51,26 @@ impl std::fmt::Debug for SignInRequest {
 pub enum EditionName {
     Community,
     Enterprise,
+}
+
+/// The edition shown before sign-in.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EditionInfo {
+    pub edition: EditionName,
+}
+
+/// Report the build's edition without requiring credentials.
+#[utoipa::path(
+    get,
+    path = "/v1/edition",
+    tag = "meta",
+    operation_id = "getEdition",
+    responses((status = 200, description = "The build's edition.", body = EditionInfo)),
+)]
+pub async fn get_edition(State(state): State<AppState>) -> Json<EditionInfo> {
+    Json(EditionInfo {
+        edition: edition_name(state.extensions.edition),
+    })
 }
 
 /// An organization role.

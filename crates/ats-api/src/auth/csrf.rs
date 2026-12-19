@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 44] = [
+const KEY_ROUTES: [(&str, &str); 46] = [
     ("POST", "/v1/ai-audit-logs/verify"),
     ("POST", "/v1/compliance-exports"),
     ("POST", "/v1/api-keys"),
@@ -155,6 +155,8 @@ const KEY_ROUTES: [(&str, &str); 44] = [
     ("DELETE", "/v1/llm-credentials"),
     ("POST", "/v1/me/password"),
     ("PATCH", "/v1/organization"),
+    ("PUT", "/v1/sso/oidc"),
+    ("DELETE", "/v1/sso/oidc"),
     ("PATCH", "/v1/users/{user_id}"),
     ("POST", "/v1/users/{user_id}/deactivate"),
     ("PUT", "/v1/users/{user_id}/memberships"),
@@ -166,10 +168,11 @@ const KEY_ROUTES: [(&str, &str); 44] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 12] = [
+const NON_KEY_ROUTES: [(&str, &str); 13] = [
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
+    ("POST", "/v1/auth/sso/start"),
     ("DELETE", "/v1/auth/sessions/current"),
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),

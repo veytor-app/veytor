@@ -1173,6 +1173,17 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(made_unit.status, 201, "{}", made_unit.body);
 
+    let edition = run
+        .call(
+            "GET /v1/edition without a session",
+            As::Anonymous,
+            Method::GET,
+            "/v1/edition",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(edition.status, 200, "{}", edition.body);
+    assert_eq!(edition.body["edition"], me.body["edition"]);
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run
         .call(
@@ -1282,7 +1293,6 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(fcra.status, 422, "{}", fcra.body);
-
     // Stops the server.
     run.server = None;
     run.out

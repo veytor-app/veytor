@@ -28,7 +28,7 @@ use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
     llm_credentials, organization, password_reset, pipeline, portal, privacy_requests, public_jobs,
-    roles, users,
+    roles, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -74,6 +74,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
+        .routes(routes!(auth::get_edition))
+        .routes(routes!(sso::start::start_sign_in))
+        .routes(routes!(sso::callback::finish_sign_in))
+        .routes(routes!(
+            sso::get_configuration,
+            sso::put_configuration,
+            sso::delete_configuration
+        ))
         .routes(routes!(password_reset::change_password))
         .routes(routes!(password_reset::request_password_reset))
         .routes(routes!(password_reset::confirm_password_reset))
