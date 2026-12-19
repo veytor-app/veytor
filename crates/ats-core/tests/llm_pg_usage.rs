@@ -557,11 +557,18 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
         "portal_sessions.proof_key_digest",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
+        // ATS-001 S11a: the domain-separated hash of an OIDC sign-in cookie, which finds a
+        // single-use flow without storing the cookie.
+        "sso_sign_in_flows.lookup_key",
         "users.password_hash",
     ];
     // ATS-001 S9a stores each organization's provider key only as AES-256-GCM ciphertext, bound
     // to its organization, table, and column (ADR 0003 §6): one binary column, never text.
-    let encrypted = ["llm_credentials.api_key_ciphertext"];
+    // ATS-001 S11a stores an organization's OIDC client secret the same way.
+    let encrypted = [
+        "llm_credentials.api_key_ciphertext",
+        "sso_oidc_configurations.client_secret_ciphertext",
+    ];
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.
     let object_keys = ["object_deletions.object_key"];
