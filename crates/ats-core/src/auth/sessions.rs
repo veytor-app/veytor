@@ -73,18 +73,119 @@ impl fmt::Debug for SessionToken {
     }
 }
 
-/// An authenticated session: who the caller is and the scope to open tenant transactions with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An authenticated cookie session. Only the credential checks in this module and its
+/// siblings can construct one.
+///
+/// ```compile_fail
+/// use ats_core::{auth::sessions::SessionPrincipal, ids::UserId};
+/// fn forge(mut session: SessionPrincipal, user: UserId) {
+///     session.user_id = user;
+/// }
+/// ```
+/// ```compile_fail
+/// use ats_core::{auth::sessions::SessionPrincipal, ids::UserId};
+/// fn forge(session: SessionPrincipal, user: UserId) -> SessionPrincipal {
+///     SessionPrincipal { user_id: user, ..session }
+/// }
+/// ```
+/// ```compile_fail
+/// use ats_core::auth::sessions::SessionPrincipal;
+/// fn forge(session: SessionPrincipal) -> SessionPrincipal {
+///     SessionPrincipal {
+///         scope: *session.scope(), session_id: session.session_id(),
+///         user_id: session.user_id(), org_role: session.org_role(),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPrincipal {
-    pub scope: TenantScope,
-    pub session_id: SessionId,
-    pub user_id: UserId,
-    pub org_role: OrgRole,
+    scope: TenantScope,
+    session_id: SessionId,
+    user_id: UserId,
+    org_role: OrgRole,
 }
 
 impl SessionPrincipal {
+    pub(in crate::auth) fn new(
+        scope: TenantScope,
+        session_id: SessionId,
+        user_id: UserId,
+        org_role: OrgRole,
+    ) -> Self {
+        Self {
+            scope,
+            session_id,
+            user_id,
+            org_role,
+        }
+    }
+
     pub fn organization_id(&self) -> OrganizationId {
         self.scope.organization_id()
+    }
+
+    pub fn scope(&self) -> &TenantScope {
+        &self.scope
+    }
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+    pub fn user_id(&self) -> UserId {
+        self.user_id
+    }
+    pub fn org_role(&self) -> OrgRole {
+        self.org_role
+    }
+}
+
+/// Proof of a staff member's authenticated cookie session. A key cannot stand in for its
+/// creator, and readers must resolve the staff member's current unit permissions themselves.
+///
+/// ```compile_fail
+/// use ats_core::{auth::sessions::StaffPrincipal, ids::UserId};
+/// fn forge(mut principal: StaffPrincipal, user: UserId) {
+///     principal.user_id = user;
+/// }
+/// ```
+/// ```compile_fail
+/// use ats_core::{auth::sessions::StaffPrincipal, ids::UserId};
+/// fn forge(principal: StaffPrincipal, user: UserId) -> StaffPrincipal {
+///     StaffPrincipal { user_id: user, ..principal }
+/// }
+/// ```
+/// ```compile_fail
+/// use ats_core::auth::sessions::StaffPrincipal;
+/// fn forge(principal: StaffPrincipal) -> StaffPrincipal {
+///     StaffPrincipal {
+///         organization_id: principal.organization_id(), session_id: principal.session_id(),
+///         user_id: principal.user_id(),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffPrincipal {
+    organization_id: OrganizationId,
+    session_id: SessionId,
+    user_id: UserId,
+}
+
+impl StaffPrincipal {
+    pub(in crate::auth) fn new(session: &SessionPrincipal) -> Self {
+        Self {
+            organization_id: session.organization_id(),
+            session_id: session.session_id(),
+            user_id: session.user_id(),
+        }
+    }
+
+    pub fn organization_id(&self) -> OrganizationId {
+        self.organization_id
+    }
+    pub fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+    pub fn user_id(&self) -> UserId {
+        self.user_id
     }
 }
 
@@ -162,7 +263,7 @@ pub async fn resolve(
     pool: &PgPool,
     token: &SessionToken,
     now: Timestamp,
-) -> Result<Option<SessionPrincipal>, DbError> {
+) -> Result<Option<(SessionPrincipal, Option<StaffPrincipal>)>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let row = sqlx::query(FIND)
         .bind(&token.hash()[..])
@@ -190,12 +291,14 @@ pub async fn resolve(
     else {
         return Ok(None);
     };
-    Ok(Some(SessionPrincipal {
-        scope: TenantScope::new(OrganizationId::from_uuid(row.try_get("organization_id")?)),
-        session_id: SessionId::from_uuid(row.try_get("id")?),
-        user_id: UserId::from_uuid(row.try_get("user_id")?),
+    let session = SessionPrincipal::new(
+        TenantScope::new(OrganizationId::from_uuid(row.try_get("organization_id")?)),
+        SessionId::from_uuid(row.try_get("id")?),
+        UserId::from_uuid(row.try_get("user_id")?),
         org_role,
-    }))
+    );
+    let staff = StaffPrincipal::new(&session);
+    Ok(Some((session, Some(staff))))
 }
 
 /// Whether [`extend_guarded`] wrote the extension.

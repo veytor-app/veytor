@@ -104,15 +104,15 @@ async fn check_owner_under_lock(
     caller: &AuthContext,
 ) -> Result<Timestamp, ApiError> {
     let caller = caller.session().ok_or(ApiError::Forbidden)?;
-    let standing = repo::users::share_standing(tx, caller.user_id)
+    let standing = repo::users::share_standing(tx, caller.user_id())
         .await?
         .filter(|row| row.status == Some(UserStatus::Active))
         .ok_or(ApiError::Unauthenticated)?;
-    let session = repo::sessions::share_times(tx, caller.session_id)
+    let session = repo::sessions::share_times(tx, caller.session_id())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     let now = state.clock.now();
-    if session.user_id != caller.user_id || session.revoked_or_expired(now) {
+    if session.user_id != caller.user_id() || session.revoked_or_expired(now) {
         return Err(ApiError::Unauthenticated);
     }
     if standing.org_role != Some(OrgRole::Owner) {

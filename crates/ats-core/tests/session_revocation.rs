@@ -81,7 +81,7 @@ async fn extractor_pass(
     token: &sessions::SessionToken,
     at: Timestamp,
 ) -> Option<Extension> {
-    let principal = sessions::resolve(pool, token, at).await.unwrap()?;
+    let principal = sessions::resolve(pool, token, at).await.unwrap()?.0;
     Some(
         sessions::extend_guarded(
             pool,
@@ -105,10 +105,11 @@ async fn revoked_sessions_are_absent_on_a_skewed_clock_and_extension_never_reviv
     let principal = sessions::resolve(&reader_pool, &token, now())
         .await
         .unwrap()
-        .expect("the live session resolves");
+        .expect("the live session resolves")
+        .0;
     let idle_before = {
         let mut tx = testing::tenant_tx(&reader_pool, created.organization_id).await;
-        let times = repo::sessions::lock_times(&mut tx, principal.session_id)
+        let times = repo::sessions::lock_times(&mut tx, principal.session_id())
             .await
             .unwrap()
             .expect("the session row");
@@ -163,18 +164,18 @@ async fn revoked_sessions_are_absent_on_a_skewed_clock_and_extension_never_reviv
     );
     {
         let mut tx = testing::tenant_tx(&reader_pool, created.organization_id).await;
-        let times = repo::sessions::share_times(&mut tx, principal.session_id)
+        let times = repo::sessions::share_times(&mut tx, principal.session_id())
             .await
             .unwrap()
             .expect("the revoked row stays");
         assert_eq!(times.revoked_at, Some(now()));
         // Extension writes nothing to a revoked row and never clears the flag.
-        repo::sessions::extend_forward(&mut tx, principal.session_id, skewed(30), skewed(120))
+        repo::sessions::extend_forward(&mut tx, principal.session_id(), skewed(30), skewed(120))
             .await
             .unwrap();
         tx.commit().await.unwrap();
         let mut tx = testing::tenant_tx(&reader_pool, created.organization_id).await;
-        let times = repo::sessions::lock_times(&mut tx, principal.session_id)
+        let times = repo::sessions::lock_times(&mut tx, principal.session_id())
             .await
             .unwrap()
             .expect("the revoked row stays");
@@ -220,7 +221,8 @@ async fn revoking_writers_commit_on_sessions_whose_idle_expiry_is_still_in_the_f
                 .await
                 .unwrap()
                 .expect("live session")
-                .session_id,
+                .0
+                .session_id(),
         );
     }
     // Push every idle expiry onto its absolute expiry (idle == absolute, still

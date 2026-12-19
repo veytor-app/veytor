@@ -12,6 +12,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
 import { bindToIdentity } from "./session";
 
 export type PortalMe = components["schemas"]["PortalMe"];
@@ -22,6 +23,10 @@ export type ConsentStatus = components["schemas"]["ConsentStatusBody"];
 export type ConsentDecisionAction = components["schemas"]["ConsentDecisionAction"];
 export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult"];
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
+export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
+export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
+export type ErasureReceipt = components["schemas"]["ErasureBody"];
+export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
 export type CandidateExport = components["schemas"]["CandidateExport"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
@@ -54,6 +59,9 @@ export const NOTICE_CHANGED_TYPE = "urn:talvoro:problem:notice-changed";
 /** A grant while the candidate's erasure waits for the end of a legal hold (spec §4, §7.6). */
 export const ERASURE_SCHEDULED_TYPE = "urn:talvoro:problem:erasure-scheduled";
 
+/** An erasure in a portal session opened more than 15 minutes ago (spec §7.6). */
+export const RECENT_SIGN_IN_REQUIRED_TYPE = "urn:talvoro:problem:recent-sign-in-required";
+
 /** The name a saved export gets when the API's `Content-Disposition` names none. */
 export const EXPORT_FALLBACK_FILE_NAME = "veytor-candidate-export.json";
 
@@ -62,6 +70,10 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
+
+export function portalRequestQueryKey(requestId: string) {
+  return ["portal", "request", requestId] as const;
+}
 
 export function portalReceiptQueryKey(consentId: string) {
   return ["portal", "receipt", consentId] as const;
@@ -97,6 +109,19 @@ export function isPortalSessionChanged(error: unknown): error is ApiError {
   return isApiError(error) && error.type === PORTAL_SESSION_CHANGED_TYPE;
 }
 
+/** Whether the API refused an erasure because the portal session is older than 15 minutes. */
+export function isRecentSignInRequired(error: unknown): error is ApiError {
+  return isApiError(error) && error.type === RECENT_SIGN_IN_REQUIRED_TYPE;
+}
+
+/**
+ * Whether a failed erasure certainly erased nothing: the API refused it with a `4xx`. A lost or
+ * unreadable answer, a timeout, or a `5xx` leaves the result unknown.
+ */
+export function isErasureRefused(error: unknown): boolean {
+  return isApiError(error) && error.status >= 400 && error.status < 500;
+}
+
 /** Whether the browser holds no portal session, or one that ended. */
 export function isSignedOutOfPortal(error: unknown): error is ApiError {
   return isApiError(error) && error.status === 401;
@@ -124,21 +149,70 @@ export async function requestPortalLink(
   }
 }
 
-/** `POST /v1/portal/sessions`: redeems the link and keeps the overview it answers with. */
+/**
+ * `POST /v1/portal/sessions`: redeems the link and keeps the overview it answers with. The
+ * organization of the portal address the link opened is recorded with the session
+ * (`portal-session.ts`), so the pages that follow can check the overview against their own address.
+ */
 export async function openPortalSession(
   queryClient: QueryClient,
   token: string,
+  organizationSlug: string,
   client: ApiClient = portalClient,
 ): Promise<PortalMe> {
   const sameIdentity = bindToIdentity();
   const me = await client.POST("/v1/portal/sessions", { body: { token } });
   sameIdentity(() => queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me));
+  recordPortalSession({
+    organizationSlug,
+    organizationName: me.controller.organization_name,
+    businessUnitName: me.controller.business_unit_name,
+  });
   return me;
 }
 
-/** `GET /v1/portal/me`. A `401` means there is no portal session. */
-export function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
-  return client.GET("/v1/portal/me", signal ? { signal } : {});
+/** `GET /v1/portal/me`. A `401` means there is no portal session, and its record goes with it. */
+export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
+  try {
+    return await client.GET("/v1/portal/me", signal ? { signal } : {});
+  } catch (error) {
+    if (isSignedOutOfPortal(error)) {
+      clearPortalSessionRecord();
+    }
+    throw error;
+  }
+}
+
+/**
+ * The overview a page may show: only what a read of the current session answered after the page
+ * opened (`mountedAt`). Data cached from before (an earlier visit, another session) never shows,
+ * and a failed read hides it: the error is checked before the data.
+ */
+export function currentPortalMe(
+  query: { isError: boolean; dataUpdatedAt: number; data: PortalMe | undefined },
+  mountedAt: number,
+): PortalMe | undefined {
+  return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
+}
+
+/** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
+export function fetchPortalRequest(
+  requestId: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestDetail> {
+  return client.GET("/v1/portal/requests/{id}", {
+    params: { path: { id: requestId } },
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * `POST /v1/portal/erasure` with the confirmation and the reference of the overview the candidate
+ * saw (spec §7.6). The API answers `409 portal-session-changed` when another session is current.
+ */
+export function eraseMyData(sessionReference: string, client: ApiClient = portalClient): Promise<ErasureReceipt> {
+  return client.POST("/v1/portal/erasure", { body: { confirm: true, session_reference: sessionReference } });
 }
 
 /**
@@ -218,6 +292,7 @@ export function fetchPortalExport(
 /** `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. */
 export async function signOutOfPortal(queryClient: QueryClient, client: ApiClient = portalClient): Promise<void> {
   await client.DELETE("/v1/portal/sessions/current");
+  clearPortalSessionRecord();
   endPortalSession(queryClient);
 }
 
@@ -228,5 +303,6 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
  */
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
+  queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }

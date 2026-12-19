@@ -140,6 +140,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
 
     const expectUnavailable = async () => {
       await publicPage.goto(careers);
+      await expect(
+        publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
+      ).toBeVisible();
       await expect(publicPage.getByRole("link", { name: title, exact: true })).toHaveCount(0);
       await publicPage.goto(publicJob);
       await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
@@ -441,6 +444,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
           app.t(action === "close" ? "jobs.statuses.closed" : "jobs.statuses.draft"),
         );
         await publicPage.goto(careers);
+        await expect(
+          publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
+        ).toBeVisible();
         await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveCount(0);
         await publicPage.goto(ownerPublicJob);
         await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));

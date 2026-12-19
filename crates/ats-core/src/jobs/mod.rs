@@ -205,8 +205,9 @@ pub struct ScorecardTemplate {
 }
 
 /// One attribute of a scorecard template.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ScorecardAttribute {
+    #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     /// 1 to 120 characters, trimmed.
     pub name: String,
@@ -215,6 +216,7 @@ pub struct ScorecardAttribute {
     pub description: String,
     /// The criterion of the same job it rates, if any.
     #[serde(default)]
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
     pub criterion_id: Option<Uuid>,
 }
 
