@@ -239,6 +239,7 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await signOutElsewhere(app);
     app.monitor.expectErrorResponse({ url: /\/v1\/portal\/requests\//, status: 401 });
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByTestId("privacy-session-ended")).toBeVisible();
     await expect(page.getByTestId("privacy-request-detail-message")).toHaveCount(0);
     await expect(page.getByTestId("privacy-request-detail-response")).toHaveCount(0);
     await expect(page.getByTestId("privacy-request-detail")).toHaveCount(0);
