@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 
+pub mod cutover;
 mod protected;
 mod stage_entry;
 mod worker;

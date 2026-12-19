@@ -897,3 +897,91 @@ async fn provisioning_closure_drains_shared_fence_and_commits_atomically() {
     serving.close().await.unwrap();
     owner.close().await;
 }
+
+#[tokio::test]
+async fn cutover_promotes_verifiable_work_and_holds_the_rest_until_retired() {
+    use ats_core::queue::cutover::{complete_cutover, reconcile_legacy, retire_quarantined};
+    let login = Login::create().await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let installation = Uuid::new_v4();
+    // Legacy rows exist before the protected schema is installed.
+    sqlx::query(
+        "INSERT INTO underway.task_queue(name) VALUES ('pipeline.stage_entry'), ('legacy.unknown')",
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
+    let org = Uuid::new_v4();
+    let step = json!({"organization_id": org, "transition_id": Uuid::new_v4()});
+    let insert = "INSERT INTO underway.task (id, task_queue_name, input, state, retry_policy)
+        VALUES ($1, $2, $3, $4::underway.task_state, ROW(6,30000,900000,2.0)::underway.task_retry_policy)";
+    let envelope = |id: Uuid, step: &serde_json::Value| json!({"job_id": id, "step_index": 0, "step_input": step});
+    let (good, unknown, running, forged) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    for (id, queue, input, state) in [
+        (
+            good,
+            "pipeline.stage_entry",
+            envelope(good, &step),
+            "pending",
+        ),
+        (
+            unknown,
+            "legacy.unknown",
+            envelope(unknown, &json!({})),
+            "pending",
+        ),
+        (
+            running,
+            "pipeline.stage_entry",
+            envelope(running, &step),
+            "in_progress",
+        ),
+        // The envelope names a different step index than a canonical task may have.
+        (
+            forged,
+            "pipeline.stage_entry",
+            json!({"job_id": forged, "step_index": 3, "step_input": step}),
+            "pending",
+        ),
+    ] {
+        sqlx::query(insert)
+            .bind(id)
+            .bind(queue)
+            .bind(input)
+            .bind(state)
+            .execute(&owner)
+            .await
+            .unwrap();
+    }
+    install(&owner, &login, installation, org, None).await;
+    assert!(complete_cutover(&owner, installation, 1).await.is_err());
+    let report = reconcile_legacy(&owner, installation).await.unwrap();
+    assert_eq!((report.promoted, report.quarantined), (1, 3));
+    // Repeating changes nothing, and completion still refuses while quarantine is open.
+    let again = reconcile_legacy(&owner, installation).await.unwrap();
+    assert_eq!((again.promoted, again.quarantined), (0, 0));
+    assert!(complete_cutover(&owner, installation, 1).await.is_err());
+    assert!(
+        retire_quarantined(&owner, installation, good)
+            .await
+            .is_err()
+    );
+    for id in [unknown, running, forged] {
+        retire_quarantined(&owner, installation, id).await.unwrap();
+    }
+    assert!(complete_cutover(&owner, installation, 2).await.is_err());
+    complete_cutover(&owner, installation, 1).await.unwrap();
+    let complete: bool = sqlx::query_scalar("SELECT complete FROM queue_runtime.installation")
+        .fetch_one(&owner)
+        .await
+        .unwrap();
+    assert!(complete);
+    owner.close().await;
+}

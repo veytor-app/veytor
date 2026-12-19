@@ -714,5 +714,119 @@ BEGIN
 END
 $$;
 
+-- Legacy cutover. Only the migration identity (the owner) executes these routines; they are
+-- never granted to a serving login. Serving stays closed until `complete_cutover` commits.
+CREATE TABLE queue_runtime.quarantine (
+    task_id uuid PRIMARY KEY,
+    reason text NOT NULL,
+    resolution text CHECK (resolution IN ('retired')),
+    resolved_at timestamptz,
+    CHECK ((resolution IS NULL) = (resolved_at IS NULL))
+);
+
+CREATE FUNCTION queue_runtime.is_known_queue(queue_name text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+    SELECT queue_runtime.is_tenant_queue(queue_name) OR queue_name IN ('pipeline.stage_entry',
+        'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
+        'privacy.retention_sweep', 'storage.enqueue_due_deletions')
+$$;
+
+-- Promote each legacy pending task whose envelope proves its identity; quarantine every
+-- running, unknown or ambiguous one. Safe to repeat. Returns (promoted, quarantined).
+CREATE FUNCTION queue_runtime.reconcile_legacy(expected_installation uuid)
+RETURNS TABLE (promoted bigint, quarantined bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+    legacy underway.task%ROWTYPE;
+    step jsonb;
+    org uuid;
+BEGIN
+    promoted := 0;
+    quarantined := 0;
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation OR installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is not open for reconciliation' USING ERRCODE = '42501';
+    END IF;
+    FOR legacy IN SELECT t.* FROM underway.task t
+        WHERE t.canonical_input IS NULL AND t.state IN ('pending', 'in_progress')
+        AND NOT EXISTS (SELECT 1 FROM queue_runtime.quarantine q WHERE q.task_id = t.id)
+        ORDER BY t.created_at, t.id FOR UPDATE
+    LOOP
+        IF legacy.state = 'in_progress' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason) VALUES (legacy.id, 'running legacy task');
+            quarantined := quarantined + 1;
+            CONTINUE;
+        END IF;
+        BEGIN
+            IF NOT queue_runtime.is_known_queue(legacy.task_queue_name)
+               OR jsonb_typeof(legacy.input -> 'step_input') IS DISTINCT FROM 'object' THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            step := legacy.input -> 'step_input';
+            org := CASE WHEN queue_runtime.is_tenant_queue(legacy.task_queue_name)
+                AND queue_runtime.is_canonical_uuid(step ->> 'organization_id')
+                THEN (step ->> 'organization_id')::uuid END;
+            UPDATE underway.task SET canonical_input = step, canonical_organization_id = org
+                WHERE id = legacy.id;
+            IF NOT queue_runtime.canonical((SELECT t FROM underway.task t WHERE t.id = legacy.id)) THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            promoted := promoted + 1;
+        EXCEPTION WHEN SQLSTATE 'P0001' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason)
+                VALUES (legacy.id, 'identity, input or queue cannot be verified');
+            quarantined := quarantined + 1;
+        END;
+    END LOOP;
+    RETURN NEXT;
+END
+$$;
+
+-- Retire one quarantined task explicitly. Work is regenerated only by an authorized domain
+-- operation, never by promoting quarantined input.
+CREATE FUNCTION queue_runtime.retire_quarantined(expected_installation uuid, quarantined_task uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation OR installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is not open for reconciliation' USING ERRCODE = '42501';
+    END IF;
+    PERFORM 1 FROM queue_runtime.quarantine q
+        WHERE q.task_id = quarantined_task AND q.resolution IS NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no unresolved quarantine for the task' USING ERRCODE = '42501';
+    END IF;
+    UPDATE underway.task SET state = 'cancelled', completed_at = now(), updated_at = now()
+        WHERE id = quarantined_task AND canonical_input IS NULL;
+    UPDATE queue_runtime.quarantine SET resolution = 'retired', resolved_at = now()
+        WHERE task_id = quarantined_task;
+END
+$$;
+
+-- Commit cutover completion for the installation and revision under the exclusive fence.
+CREATE FUNCTION queue_runtime.complete_cutover(expected_installation uuid, revision bigint)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation
+       OR installed.cutover_revision IS DISTINCT FROM complete_cutover.revision THEN
+        RAISE EXCEPTION 'cutover installation or revision mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF EXISTS (SELECT 1 FROM queue_runtime.quarantine q WHERE q.resolution IS NULL)
+       OR EXISTS (SELECT 1 FROM underway.task t WHERE t.state = 'in_progress'
+            AND t.active_attempt IS NULL)
+       OR EXISTS (SELECT 1 FROM underway.task t WHERE t.state IN ('pending', 'in_progress')
+            AND NOT queue_runtime.canonical(t)) THEN
+        RAISE EXCEPTION 'queue cutover has unresolved legacy work' USING ERRCODE = '42501';
+    END IF;
+    UPDATE queue_runtime.installation SET complete = true WHERE singleton;
+END
+$$;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA queue_runtime FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA queue_runtime FROM PUBLIC;
