@@ -16,7 +16,7 @@ test-support = []
 # `rand` feature provides the operating system's random source for salts and session tokens.
 argon2 = "0.5"
 # Local download tokens (URL-safe, no padding).
-base64 = "0.22"
+base64 = "0.23"
 # AES-256-GCM for stored third-party secrets (ADR 0003 §6). Already in the tree through rustls.
 ring = "0.17"
 # Already in the tree through Underway; the LLM gateway uses it for UTC windows and timestamps.
