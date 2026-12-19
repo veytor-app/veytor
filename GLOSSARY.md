@@ -336,6 +336,25 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **`JobPosting` JSON-LD**: the structured data on a public job page that search engines read.
 - **Referral link**: an employee's personal link to an open job that attributes applications to them.
 
+## Scheduling
+
+- **Availability solver**: the pure function that computes the free slots of interviewers from their working hours, busy times, bookings, buffers, and caps.
+- **Buffer**: the minimum free time, in minutes, kept between an interview and any other busy time of the interviewer. Default 15.
+- **Calendar connection**: a user's link to their Google Calendar or Microsoft 365 calendar, through which Talvoro reads free/busy time and writes interview events; its refresh token is stored encrypted.
+- **Daily cap**: the maximum number of Talvoro interviews an interviewer takes on one day of their own time zone. Default 3.
+- **Delivery rule (scheduling)**: the order in which a scheduling message reaches a candidate: email, else WhatsApp, else SMS, else no channel, with the outcome shown to staff. An invitation by WhatsApp or SMS requires an enrolled phone.
+- **Double-booking**: two interviews of one interviewer that overlap or leave less than the buffer between them; Talvoro never creates one.
+- **Eligible interviewer**: an active pool member with interview feedback permission, an active calendar connection, and saved scheduling preferences.
+- **Interviewer lock**: the per-interviewer transaction lock that a booking, and every change of that interviewer's scheduling preferences or calendar connection, takes, so a booking re-checks eligibility on settled data.
+- **Interviewer pool**: a business unit's ordered list of interviewers among whom Talvoro chooses one for each booking, by round robin or least busy.
+- **Least busy**: allocation that picks the free pool member with the fewest interviews around the slot's date.
+- **Read cutoff**: the moment a booked scheduling link stops working, 24 hours after its interview ends.
+- **Round robin**: allocation that rotates through a pool's members in order.
+- **Scheduled event**: one booked interview at one time with one interviewer.
+- **Scheduling link**: the link a candidate receives, by email, by message, or from a staff user, to book, reschedule, or cancel one interview.
+- **Scheduling preferences**: a user's time zone, weekly working hours, buffer, and daily cap.
+- **Shared scheduling link**: a scheduling link that a staff user obtained once from Talvoro to give to the candidate by any means; sharing ends every earlier link of that scheduling link.
+
 ## Job calibration
 
 - **Job calibration**: anchoring a job's match score to 1 to 3 anonymized reference profiles, through criteria one person submits and a second person approves.
