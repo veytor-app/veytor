@@ -17,6 +17,7 @@ pub mod pipeline;
 pub mod portal;
 pub mod privacy;
 pub mod repo;
+pub mod scorecards;
 pub mod secret;
 pub mod secrets;
 pub mod storage;

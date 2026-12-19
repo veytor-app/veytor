@@ -80,4 +80,126 @@ async fn client_reviewer_cannot_read_candidate_contact_data_from_any_pipeline_su
         assert!(!response.text.contains("casey@example.com"));
         assert!(!response.text.contains("Casey Pipeline"));
     }
+    let response = app
+        .send(
+            "GET",
+            &format!("{root}/applications/{application}/scorecards"),
+            Some(&session),
+            Value::Null,
+        )
+        .await;
+    common::assert_problem(&response, 403, "forbidden");
+    assert!(!response.text.contains("Casey Pipeline"));
+}
+
+#[tokio::test]
+async fn historical_panel_membership_does_not_grant_client_reviewers_evaluation_access() {
+    let app = EnterpriseApp::new().await;
+    testing::set_business_unit_state(&app.pool, app.unit, false, true).await;
+    let (first, first_session) = app.user("first@example.com", OrgRole::Member).await;
+    let (peer, peer_session) = app.user("peer@example.com", OrgRole::Member).await;
+    for member in [first, peer] {
+        testing::insert_membership(
+            &app.pool,
+            app.organization,
+            member,
+            app.unit,
+            BusinessUnitRole::Interviewer,
+        )
+        .await;
+    }
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        app.organization,
+        app.unit,
+        app.owner,
+        "Candidate",
+        "candidate@example.com",
+        app.clock.now(),
+    )
+    .await;
+    let fixture = testing::pipeline::insert_application(
+        &app.pool,
+        app.organization,
+        app.unit,
+        candidate,
+        app.owner,
+        app.clock.now(),
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        &app.pool,
+        ats_core::ids::JobId::from_uuid(fixture.job_id),
+        ats_core::jobs::JobStatus::Open,
+        app.clock.now(),
+    )
+    .await;
+    let root = format!("/v1/business-units/{}", app.unit);
+    let stage_id = fixture.interview_stage_id;
+    let application = fixture.application_id;
+    let stage = format!("{root}/applications/{application}/stages/{stage_id}");
+    let template = format!(
+        "{root}/jobs/{}/stages/{stage_id}/scorecard-template",
+        fixture.job_id
+    );
+    let owner = Some(app.owner_session.as_str());
+    let response = app
+        .send(
+            "PUT",
+            &template,
+            owner,
+            json!({"attributes":[{"name":"Communication"}]}),
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let attribute = response.json["attributes"][0]["id"].clone();
+    assert!(attribute.is_string(), "{}", response.text);
+    let response = app
+        .send(
+            "PUT",
+            &format!("{stage}/panel"),
+            owner,
+            json!({"user_ids":[first, peer]}),
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    for (session, note) in [
+        (&first_session, "first-canary"),
+        (&peer_session, "peer-canary"),
+    ] {
+        let response = app.send("POST", &format!("{stage}/scorecard"), Some(session),
+            json!({"ratings":[{"attribute_id":attribute,"rating":"yes"}],"recommendation":"yes","notes":note})).await;
+        assert_eq!(response.status, 201, "{}", response.text);
+    }
+    let cards = format!("{root}/applications/{application}/scorecards");
+    let response = app
+        .send("GET", &cards, Some(&first_session), Value::Null)
+        .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert!(response.text.contains("peer-canary"));
+    let changed = app
+        .send(
+            "PUT",
+            &format!("/v1/users/{first}/memberships"),
+            owner,
+            json!([{"business_unit_id":app.unit,"role":"client_reviewer"}]),
+        )
+        .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let client_session =
+        testing::insert_session(&app.pool, app.organization, first, app.clock.now()).await;
+    let denied = app
+        .send(
+            "GET",
+            &cards,
+            Some(client_session.cookie_value()),
+            Value::Null,
+        )
+        .await;
+    common::assert_problem(&denied, 403, "forbidden");
+    assert!(!denied.text.contains("peer-canary"));
+    let retained = app.send("GET", &cards, owner, Value::Null).await;
+    assert_eq!(retained.status, 200, "{}", retained.text);
+    assert!(retained.text.contains("first-canary"));
+    assert!(retained.text.contains("peer-canary"));
 }

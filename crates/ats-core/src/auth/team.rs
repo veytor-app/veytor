@@ -25,7 +25,7 @@ use crate::repo;
 use crate::tenancy::TenantTx;
 
 /// The credential that authenticated a request.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Caller {
     Session(SessionPrincipal),
     ApiKey(ApiKeyPrincipal),
@@ -86,22 +86,22 @@ pub async fn recheck(
 ) -> Result<Standing, CallerError> {
     match caller {
         Caller::Session(session) => {
-            let standing = repo::users::share_standing(tx, session.user_id).await?;
-            let times = repo::sessions::share_times(tx, session.session_id).await?;
+            let standing = repo::users::share_standing(tx, session.user_id()).await?;
+            let times = repo::sessions::share_times(tx, session.session_id()).await?;
             let now = clock.now();
             let standing = standing.ok_or(CallerError::Unauthenticated)?;
             if standing.status != Some(UserStatus::Active) {
                 return Err(CallerError::Unauthenticated);
             }
             let times = times.ok_or(CallerError::Unauthenticated)?;
-            if times.user_id != session.user_id || times.revoked_or_expired(now) {
+            if times.user_id != session.user_id() || times.revoked_or_expired(now) {
                 return Err(CallerError::Unauthenticated);
             }
             let role: OrgRole = standing.org_role.ok_or(CallerError::Unauthenticated)?;
             Ok(Standing {
                 now,
-                actor: Actor::User(session.user_id),
-                responsible_user: session.user_id,
+                actor: Actor::User(session.user_id()),
+                responsible_user: session.user_id(),
                 // The organization permissions depend on the role alone (§6.2).
                 permissions: Permissions::for_user(role, &BTreeMap::new()),
             })

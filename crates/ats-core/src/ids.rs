@@ -81,6 +81,10 @@ typed_ids! {
     #[derive(sqlx::Type)]
     #[sqlx(transparent)]
     StageTransitionId;
+    /// The scorecard template for one job stage.
+    ScorecardTemplateId;
+    /// One requested or submitted scorecard of an application stage.
+    ScorecardSubmissionId;
 }
 
 #[cfg(test)]

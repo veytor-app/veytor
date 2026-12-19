@@ -28,7 +28,7 @@ use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
     llm_credentials, organization, password_reset, pipeline, portal, privacy_requests, public_jobs,
-    roles, sso, users,
+    roles, scorecards, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -129,6 +129,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))
+        .routes(routes!(scorecards::get_template, scorecards::put_template))
+        .routes(routes!(scorecards::set_panel))
+        .routes(routes!(scorecards::get_scorecards))
+        .routes(routes!(scorecards::submit_scorecard))
+        .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(public_jobs::list_public_jobs))

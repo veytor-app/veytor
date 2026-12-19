@@ -861,13 +861,14 @@ pub async fn accept_invitation(
         event = "team.invitation.accepted",
         outcome = "success",
         organization_id = %principal.organization_id(),
-        user_id = %principal.user_id,
+        user_id = %principal.user_id(),
         invitation_id = %accepted.invitation_id,
-        session_id = %principal.session_id,
+        session_id = %principal.session_id(),
         trace_id,
         "security event"
     );
-    let ctx = AuthContext::for_session(principal, state.pool.clone()).await?;
+    let ctx =
+        AuthContext::for_session(principal, accepted.staff_principal, state.pool.clone()).await?;
     let me = load_me(&ctx, state.extensions.edition).await?;
     let mut response = Json(me).into_response();
     let headers = response.headers_mut();

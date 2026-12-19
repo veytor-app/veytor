@@ -351,6 +351,71 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     )
     .await;
     let mut tx = testing::tenant_tx(pool, id).await;
+    let stage = ats_core::ids::PipelineStageId::from_uuid(pipeline.interview_stage_id);
+    let application = ats_core::ids::ApplicationId::from_uuid(pipeline.application_id);
+    let attribute = uuid::Uuid::new_v4();
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        first_unit,
+        JobId::from_uuid(pipeline.job_id),
+        stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: Some(attribute),
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .expect("seed scorecard template");
+    let panelist = users.iter().find(|user| {
+        ats_core::auth::permissions::Permissions::for_user(user.role, &user.memberships).has_in(
+            first_unit,
+            ats_core::auth::permissions::UnitPermission::InterviewsFeedbackWrite,
+        )
+    });
+    if let Some(panelist) = panelist {
+        ats_core::scorecards::panel::set(
+            &mut tx,
+            first_unit,
+            ats_core::scorecards::PanelChange {
+                application,
+                stage,
+                user_ids: vec![panelist.id],
+                requested_by: ats_core::repo::candidates::CreatedBy::User(users[0].id),
+                at: now,
+                trace_id: None,
+            },
+        )
+        .await
+        .expect("seed scorecard panel");
+        let token = testing::insert_session(pool, id, panelist.id, now).await;
+        let (_, staff) = ats_core::auth::sessions::resolve(pool, &token, now)
+            .await
+            .unwrap()
+            .unwrap();
+        ats_core::scorecards::submission::submit(
+            &mut tx,
+            first_unit,
+            &staff.unwrap(),
+            ats_core::scorecards::Submission {
+                application,
+                stage,
+                ratings: vec![ats_core::scorecards::Rating {
+                    attribute_id: attribute,
+                    rating: Some(ats_core::scorecards::Recommendation::Yes),
+                    note: None,
+                }],
+                recommendation: ats_core::scorecards::Recommendation::Yes,
+                notes: Some(id.to_string()),
+                trace_id: None,
+                at: now,
+            },
+        )
+        .await
+        .expect("seed submitted scorecard");
+    }
     let api_key = ats_core::ids::ApiKeyId::new();
     ats_core::repo::api_keys::create(
         &mut tx,

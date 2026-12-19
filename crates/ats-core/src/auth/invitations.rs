@@ -20,7 +20,7 @@ use crate::ai::Clock;
 use crate::auth::link_token::LinkToken;
 use crate::auth::password::PasswordHasher;
 use crate::auth::permissions::BusinessUnitRole;
-use crate::auth::sessions::{SessionPrincipal, SessionToken, expiries};
+use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, expiries};
 use crate::auth::validate::{self, Invalid};
 use crate::auth::{OrgRole, SessionSettings};
 use crate::db::DbError;
@@ -173,6 +173,7 @@ pub struct Accepted {
     pub invitation_id: InvitationId,
     pub token: SessionToken,
     pub principal: SessionPrincipal,
+    pub staff_principal: Option<StaffPrincipal>,
 }
 
 /// The memberships an invitation still grants at acceptance: none for owners and admins, and
@@ -294,15 +295,13 @@ pub async fn accept(
     )
     .await?;
     tx.commit().await?;
+    let principal = SessionPrincipal::new(scope, session_id, user_id, found.org_role);
+    let staff_principal = Some(StaffPrincipal::new(&principal));
     Ok(Accepted {
         invitation_id: found.id,
         token,
-        principal: SessionPrincipal {
-            scope,
-            session_id,
-            user_id,
-            org_role: found.org_role,
-        },
+        principal,
+        staff_principal,
     })
 }
 
