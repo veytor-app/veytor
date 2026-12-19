@@ -35,7 +35,7 @@ CREATE TABLE queue_approval.disposition (
 -- The authority administrator is the only role that changes an approval or its disposition.
 -- Withdrawal waits for every foreign reader of both rows before it closes admission.
 CREATE FUNCTION queue_approval.withdraw(expected_installation uuid, login name)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     approved queue_approval.approval%ROWTYPE;
 BEGIN
@@ -52,13 +52,25 @@ $$;
 -- revision and digest that the serving installation publishes locally.
 CREATE FUNCTION queue_approval.publish(expected_installation uuid, login name,
     new_revision bigint, new_digest bytea)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     approved queue_approval.approval%ROWTYPE;
 BEGIN
     IF new_revision IS NULL OR new_revision <= 0
        OR new_digest IS NULL OR octet_length(new_digest) <> 32 THEN
         RAISE EXCEPTION 'invalid queue approval' USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO queue_approval.approval (installation_id, login_name, revision, digest)
+        VALUES (expected_installation, publish.login, 1, new_digest)
+        ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+        -- First publication of this login: the new approval is published pending.
+        IF new_revision <> 1 THEN
+            RAISE EXCEPTION 'the first queue approval revision must be 1' USING ERRCODE = '22023';
+        END IF;
+        INSERT INTO queue_approval.disposition (installation_id, login_name, state, revision, digest)
+            VALUES (expected_installation, publish.login, 'pending', 1, new_digest);
+        RETURN;
     END IF;
     SELECT * INTO STRICT approved FROM queue_approval.approval a
         WHERE a.installation_id = expected_installation AND a.login_name = publish.login
@@ -84,7 +96,7 @@ $$;
 -- so a mismatched local publication stays closed even when this authority entry is open.
 CREATE FUNCTION queue_approval.reconcile(expected_installation uuid, login name,
     expected_revision bigint, expected_digest bytea)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     approved queue_approval.approval%ROWTYPE;
 BEGIN
@@ -109,7 +121,7 @@ $$;
 -- fence before modifying this authority.
 CREATE FUNCTION queue_approval.read_current() RETURNS TABLE (installation_id uuid,
     login_name name, revision bigint, digest bytea, admission_open boolean)
-LANGUAGE sql SECURITY DEFINER VOLATILE SET search_path = pg_catalog AS $$
+LANGUAGE sql SECURITY DEFINER VOLATILE SET search_path = pg_catalog, pg_temp AS $$
     SELECT a.installation_id, a.login_name, a.revision, a.digest, d.state = 'open'
     FROM queue_approval.approval a
     JOIN queue_approval.disposition d

@@ -71,6 +71,10 @@ pub async fn run_one(
     queue: OrdinaryQueue,
     handler: &dyn QueueHandler,
 ) -> Result<RunOutcome, DbError> {
+    // The budget runs from before the claim, never after it: the database clock starts the lease
+    // inside the claim, so a deadline measured from its return would fall after the lease ends
+    // and the last renewals would be refused as if the lease had been lost.
+    let begun = tokio::time::Instant::now();
     let lease = match backend.reclaim(queue).await? {
         Some(lease) => lease,
         None => match backend.claim(queue).await? {
@@ -80,7 +84,7 @@ pub async fn run_one(
     };
     let work = handler.handle(lease.input());
     tokio::pin!(work);
-    let deadline = tokio::time::sleep(lease.execution_budget());
+    let deadline = tokio::time::sleep_until(begun + lease.execution_budget());
     tokio::pin!(deadline);
     // Renew at a third of the lease so a renewal always lands before the lease expires, even
     // after a slow round trip.

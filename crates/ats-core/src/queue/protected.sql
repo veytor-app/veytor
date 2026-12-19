@@ -12,17 +12,36 @@ CREATE TABLE queue_runtime.installation (
 
 CREATE TABLE queue_runtime.local_approval (
     login_name name PRIMARY KEY,
-    revision bigint NOT NULL CHECK (revision > 0),
+    -- Revision 0 with an all-zero digest is an enrolled login that has no published baseline yet.
+    revision bigint NOT NULL CHECK (revision >= 0),
     digest bytea NOT NULL CHECK (octet_length(digest) = 32),
-    admission_open boolean NOT NULL DEFAULT false
+    admission_open boolean NOT NULL DEFAULT false CHECK (NOT admission_open OR revision > 0)
 );
+
+-- Enrolls a serving login with closed admission and no published baseline. Publication then
+-- starts at revision 1, in step with the first approval in the independent authority.
+CREATE FUNCTION queue_runtime.enroll_login(expected_installation uuid, login name)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    installed uuid;
+BEGIN
+    SELECT i.installation_id INTO STRICT installed FROM queue_runtime.installation i
+        WHERE i.singleton FOR UPDATE;
+    IF installed IS DISTINCT FROM expected_installation THEN
+        RAISE EXCEPTION 'queue installation does not match' USING ERRCODE = '42501';
+    END IF;
+    INSERT INTO queue_runtime.local_approval (login_name, revision, digest, admission_open)
+        VALUES (login, 0, '\x0000000000000000000000000000000000000000000000000000000000000000', false);
+END
+$$;
+REVOKE ALL ON FUNCTION queue_runtime.enroll_login(uuid, name) FROM PUBLIC;
 
 -- The installation administrator closes local admission and commits before the
 -- independent authority can withdraw its approval. The exclusive provisioning fence
 -- waits for every operation that read the prior approval, so a committed closure has
 -- drained them. A failed or rolled-back transaction never establishes a closure.
 CREATE FUNCTION queue_runtime.close_admission(expected_installation uuid, login name)
-RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed uuid;
 BEGIN
@@ -44,7 +63,7 @@ REVOKE ALL ON FUNCTION queue_runtime.close_admission(uuid, name) FROM PUBLIC;
 -- bindings of the login being published. This never opens admission.
 CREATE FUNCTION queue_runtime.publish_admission(expected_installation uuid, login name,
     new_revision bigint, new_digest bytea)
-RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed uuid;
     approved queue_runtime.local_approval%ROWTYPE;
@@ -82,7 +101,7 @@ REVOKE ALL ON FUNCTION queue_runtime.publish_admission(uuid, name, bigint, bytea
 -- revision and digest, and the actual effective baseline still agrees with both. A local
 -- approval mismatch or an unreachable or withdrawn authority stays closed.
 CREATE FUNCTION queue_runtime.reopen_admission(expected_installation uuid, login name)
-RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed queue_runtime.installation%ROWTYPE;
     approved queue_runtime.local_approval%ROWTYPE;
@@ -104,7 +123,7 @@ BEGIN
     IF approved.admission_open THEN
         RAISE EXCEPTION 'queue admission is already open' USING ERRCODE = '42501';
     END IF;
-    IF NOT queue_runtime.valid_authority_source() THEN
+    IF NOT queue_runtime.valid_authority_source(reopen_admission.login) THEN
         RAISE EXCEPTION 'queue authority is not an authenticated foreign source' USING ERRCODE = '42501';
     END IF;
     SELECT a.revision, a.digest, a.admission_open INTO STRICT independent
@@ -146,17 +165,17 @@ CREATE TABLE queue_runtime.binding (
 -- Canonical digest input. Independently approved grants and bindings are compared with the
 -- current effective grants, including access reachable through inherited or assumable roles.
 CREATE FUNCTION queue_runtime.effective_baseline(login name) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT jsonb_build_object(
         'routines', COALESCE((
             SELECT jsonb_agg(signature ORDER BY signature)
             FROM (
                 SELECT format('%I.%I(%s)', n.nspname, p.proname,
                               oidvectortypes(p.proargtypes)) AS signature
-                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                 WHERE n.nspname = 'queue_runtime'
                 AND EXISTS (
-                    SELECT 1 FROM pg_roles r
+                    SELECT 1 FROM pg_catalog.pg_roles r
                     WHERE pg_has_role(login, r.oid, 'MEMBER')
                     AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
                 )
@@ -175,7 +194,7 @@ $$;
 -- Fixed signatures the installer may grant for each operation. A baseline cannot authorize
 -- execution of internal verifier, signing-key, or lease mutation helpers.
 CREATE FUNCTION queue_runtime.expected_routines(login name) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     WITH inventory(operation, signature) AS (VALUES
         ('register', 'queue_runtime.register(text)'),
         ('claim', 'queue_runtime.claim(text, uuid)'),
@@ -200,20 +219,20 @@ $$;
 -- Queue relations and their dependent projections must be inaccessible even through a role
 -- that can be assumed or inherited. Column-level grants are independently checked.
 CREATE FUNCTION queue_runtime.has_queue_relation_access(login name) RETURNS boolean
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     WITH RECURSIVE protected_relation(oid) AS (
-        SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname IN ('underway', 'queue_runtime') AND c.relkind IN ('r','p','v','m','f','S')
         UNION
         SELECT w.ev_class FROM protected_relation pr
-        JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = pr.oid
-        JOIN pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND d.objid = w.oid
+        JOIN pg_catalog.pg_depend d ON d.refclassid = 'pg_class'::regclass AND d.refobjid = pr.oid
+        JOIN pg_catalog.pg_rewrite w ON d.classid = 'pg_rewrite'::regclass AND d.objid = w.oid
     ), reachable_role AS (
-        SELECT oid FROM pg_roles WHERE pg_has_role(login, oid, 'MEMBER')
+        SELECT oid FROM pg_catalog.pg_roles WHERE pg_has_role(login, oid, 'MEMBER')
     )
     SELECT EXISTS (
         SELECT 1 FROM protected_relation p CROSS JOIN reachable_role r
-        JOIN pg_class c ON c.oid = p.oid
+        JOIN pg_catalog.pg_class c ON c.oid = p.oid
         WHERE CASE WHEN c.relkind = 'S' THEN
             has_sequence_privilege(r.oid, p.oid, 'USAGE, SELECT, UPDATE')
         ELSE
@@ -221,10 +240,10 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
             OR has_any_column_privilege(r.oid, p.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
         END
     ) OR EXISTS (
-        SELECT 1 FROM reachable_role r JOIN pg_roles role ON role.oid = r.oid
+        SELECT 1 FROM reachable_role r JOIN pg_catalog.pg_roles role ON role.oid = r.oid
         WHERE role.rolsuper OR role.rolbypassrls OR role.rolcreaterole
         OR EXISTS (
-            SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('underway', 'queue_runtime')
+            SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('underway', 'queue_runtime')
             AND has_schema_privilege(r.oid, n.oid, 'CREATE')
         )
     )
@@ -233,51 +252,51 @@ $$;
 -- The authority relation must actually be an authenticated, owner-only foreign
 -- table, never a restored or locally manufactured approval mirror. The dedicated
 -- server cannot be used for another relation that reads before the provisioning fence.
-CREATE FUNCTION queue_runtime.valid_authority_source() RETURNS boolean
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+CREATE FUNCTION queue_runtime.valid_authority_source(login name) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (
         SELECT 1
-        FROM pg_foreign_table ft
-        JOIN pg_class c ON c.oid = ft.ftrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        JOIN pg_foreign_server s ON s.oid = ft.ftserver
-        JOIN pg_foreign_data_wrapper fdw ON fdw.oid = s.srvfdw
-        JOIN pg_user_mappings m ON m.srvid = s.oid AND m.umuser = c.relowner
+        FROM pg_catalog.pg_foreign_table ft
+        JOIN pg_catalog.pg_class c ON c.oid = ft.ftrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_foreign_server s ON s.oid = ft.ftserver
+        JOIN pg_catalog.pg_foreign_data_wrapper fdw ON fdw.oid = s.srvfdw
+        JOIN pg_catalog.pg_user_mappings m ON m.srvid = s.oid AND m.umuser = c.relowner
         WHERE n.nspname = 'queue_runtime' AND c.relname = 'current_approval'
-        AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        AND c.relowner = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user)
         AND s.srvowner = c.relowner AND s.srvname = 'queue_authority'
         AND fdw.fdwname = 'postgres_fdw'
-        AND NOT EXISTS (SELECT 1 FROM pg_foreign_table other
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_table other
             WHERE other.ftserver = s.oid AND other.ftrelid <> ft.ftrelid)
-        AND NOT EXISTS (SELECT 1 FROM pg_user_mappings other
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_user_mappings other
             WHERE other.srvid = s.oid AND other.umuser <> c.relowner)
-        AND NOT EXISTS (SELECT 1 FROM pg_roles r WHERE pg_has_role(session_user, r.oid, 'MEMBER')
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE pg_has_role(login, r.oid, 'MEMBER')
             AND (has_server_privilege(r.oid, s.oid, 'USAGE')
                 OR has_foreign_data_wrapper_privilege(r.oid, fdw.oid, 'USAGE')))
-        AND EXISTS (SELECT 1 FROM pg_options_to_table(ft.ftoptions)
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(ft.ftoptions)
             WHERE option_name = 'schema_name' AND option_value = 'queue_approval')
-        AND EXISTS (SELECT 1 FROM pg_options_to_table(ft.ftoptions)
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(ft.ftoptions)
             WHERE option_name = 'table_name' AND option_value = 'current_approval')
-        AND EXISTS (SELECT 1 FROM pg_options_to_table(m.umoptions)
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(m.umoptions)
             WHERE option_name = 'user' AND option_value <> '')
-        AND NOT EXISTS (SELECT 1 FROM pg_options_to_table(m.umoptions)
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(m.umoptions)
             WHERE option_name = 'password_required' AND option_value <> 'true')
         -- Network authority connections verify the provisioned endpoint's certificate.
         -- The deterministic fixture uses explicitly pinned loopback on this server
         -- and a separate database, with an authenticated reader login.
-        AND NOT EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
             WHERE option_name NOT IN ('host', 'port', 'dbname', 'sslmode', 'sslrootcert', 'connect_timeout'))
-        AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
             WHERE option_name = 'dbname' AND option_value <> current_database())
-        AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
             WHERE option_name = 'host' AND option_value <> '')
         AND (
-            EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+            EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
                 WHERE option_name = 'sslmode' AND option_value = 'verify-full')
             OR (
-                EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+                EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
                     WHERE option_name = 'host' AND option_value = '127.0.0.1')
-                AND EXISTS (SELECT 1 FROM pg_options_to_table(s.srvoptions)
+                AND EXISTS (SELECT 1 FROM pg_catalog.pg_options_to_table(s.srvoptions)
                     WHERE option_name = 'port' AND option_value = current_setting('port'))
             )
         )
@@ -289,7 +308,7 @@ $$;
 -- transaction ends. It returns installation_id, login_name, revision, digest, admission_open.
 -- Failure to reach the authority, including missing foreign mapping, aborts admission.
 CREATE FUNCTION queue_runtime.assert_current(expected_installation uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed queue_runtime.installation%ROWTYPE;
     approved queue_runtime.local_approval%ROWTYPE;
@@ -310,7 +329,7 @@ BEGIN
     IF NOT approved.admission_open THEN
         RAISE EXCEPTION 'queue provisioning admission is closed' USING ERRCODE = '42501';
     END IF;
-    IF NOT queue_runtime.valid_authority_source() THEN
+    IF NOT queue_runtime.valid_authority_source(session_user) THEN
         RAISE EXCEPTION 'queue authority is not an authenticated foreign source' USING ERRCODE = '42501';
     END IF;
     SELECT a.revision, a.digest, a.admission_open INTO STRICT independent
@@ -330,7 +349,7 @@ END
 $$;
 
 CREATE FUNCTION queue_runtime.ready(expected_installation uuid) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     PERFORM queue_runtime.assert_current(expected_installation);
     RETURN true;
@@ -339,7 +358,7 @@ $$;
 
 -- Registering the queue does not establish authority to enqueue or process its tasks.
 CREATE FUNCTION queue_runtime.register(queue_name text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installation uuid;
 BEGIN
@@ -375,7 +394,7 @@ CREATE INDEX protected_task_identity_idx
     WHERE canonical_input IS NOT NULL;
 
 CREATE FUNCTION queue_runtime.is_tenant_queue(queue_name text) RETURNS boolean
-LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_name IN ('pipeline.stage_entry', 'privacy.delete_objects', 'privacy.deliver_notice',
         'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects')
 $$;
@@ -383,7 +402,7 @@ $$;
 -- Return only after the binding, committed cutover, and current independent approval have
 -- been checked. For tenant claims, NULL organization requests explicit fleet authority.
 CREATE FUNCTION queue_runtime.assert_binding(queue_name text, operation text, organization uuid)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installation uuid;
     tenant_queue boolean;
@@ -407,12 +426,12 @@ $$;
 -- Canonical input must agree with the stored tenant identity and the Underway job envelope.
 -- Protected dispatch never returns unverified legacy input.
 CREATE FUNCTION queue_runtime.is_canonical_uuid(value text) RETURNS boolean
-LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $$
     SELECT value ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 $$;
 
 CREATE FUNCTION queue_runtime.canonical(task underway.task) RETURNS boolean
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT task.canonical_input IS NOT NULL
         AND queue_runtime.is_canonical_uuid(task.input ->> 'job_id')
         AND task.input = jsonb_build_object('job_id', task.input ->> 'job_id', 'step_index', 0,
@@ -445,7 +464,7 @@ $$;
 CREATE FUNCTION queue_runtime.acquire_task(queue_name text, organization uuid, reclaim boolean)
 RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
               execution_timeout interval, heartbeat interval)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     task underway.task%ROWTYPE;
     prior underway.task_attempt%ROWTYPE;
@@ -507,20 +526,20 @@ $$;
 CREATE FUNCTION queue_runtime.claim(queue_name text, organization uuid)
 RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
               execution_timeout interval, heartbeat interval)
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT * FROM queue_runtime.acquire_task(queue_name, organization, false)
 $$;
 
 CREATE FUNCTION queue_runtime.reclaim(queue_name text, organization uuid)
 RETURNS TABLE(task_id uuid, payload jsonb, attempt_number integer, token uuid, expires_at timestamptz,
               execution_timeout interval, heartbeat interval)
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT * FROM queue_runtime.acquire_task(queue_name, organization, true)
 $$;
 
 CREATE FUNCTION queue_runtime.change_lease(queue_name text, organization uuid, task_id uuid,
     attempt_number integer, token uuid, operation text)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     task underway.task%ROWTYPE;
     attempt underway.task_attempt%ROWTYPE;
@@ -539,7 +558,9 @@ BEGIN
         AND a.task_id = task.id AND a.attempt_number = task.active_attempt FOR UPDATE;
     IF NOT FOUND OR attempt.state <> 'in_progress' OR attempt.completed_at IS NOT NULL THEN RETURN false; END IF;
     now_at := clock_timestamp();
-    IF task.lease_expires_at <= now_at THEN RETURN false; END IF;
+    -- Only the holder of the token may fail an attempt after its lease expired (the budget ran
+    -- out): the attempt is then charged and retried with backoff instead of being reclaimed at once.
+    IF task.lease_expires_at <= now_at AND operation <> 'fail' THEN RETURN false; END IF;
     IF operation = 'renew' THEN
         UPDATE underway.task t SET lease_expires_at = least(now_at + task.heartbeat, attempt.started_at + task.timeout),
             last_heartbeat_at = now_at, updated_at = now_at WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
@@ -581,24 +602,24 @@ END
 $$;
 
 CREATE FUNCTION queue_runtime.renew(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'renew')
 $$;
 CREATE FUNCTION queue_runtime.complete(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'complete')
 $$;
 CREATE FUNCTION queue_runtime.fail(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'fail')
 $$;
 CREATE FUNCTION queue_runtime.defer(queue_name text, organization uuid, task_id uuid, attempt_number integer, token uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.change_lease(queue_name, organization, task_id, attempt_number, token, 'defer')
 $$;
 
 CREATE FUNCTION queue_runtime.stage_entry_recovery_eligible(organization uuid, transition uuid)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF organization IS NULL OR transition IS NULL THEN
         RAISE EXCEPTION 'typed identity is required' USING ERRCODE = '42501';
@@ -624,7 +645,7 @@ CREATE TABLE queue_runtime.producer_key (
     login_name name NOT NULL REFERENCES queue_runtime.local_approval(login_name),
     generation uuid NOT NULL,
     mac_key bytea NOT NULL CHECK (octet_length(mac_key) = 32),
-    PRIMARY KEY (login_name)
+    PRIMARY KEY (login_name, generation)
 );
 CREATE TABLE queue_runtime.stage_entry_permit (
     login_name name NOT NULL,
@@ -641,14 +662,22 @@ CREATE TABLE queue_runtime.stage_entry_policy (
     execution_timeout interval NOT NULL CHECK (execution_timeout > interval '0')
 );
 
+-- Owner-only. Sets the one execution budget every stage-entry task is enqueued with.
+CREATE FUNCTION queue_runtime.set_stage_entry_policy(execution_timeout interval) RETURNS void
+LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+    INSERT INTO queue_runtime.stage_entry_policy AS p (singleton, execution_timeout)
+        VALUES (true, execution_timeout)
+        ON CONFLICT (singleton) DO UPDATE SET execution_timeout = EXCLUDED.execution_timeout
+$$;
+
 CREATE FUNCTION queue_runtime.mac_field(value text) RETURNS bytea
-LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $$
     SELECT int4send(octet_length(convert_to(value, 'UTF8'))) || convert_to(value, 'UTF8')
 $$;
 
 CREATE FUNCTION queue_runtime.authorize_stage_entry(organization uuid, transition uuid, purpose text,
     generation uuid, proof bytea)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installation uuid;
     key_material bytea;
@@ -692,7 +721,7 @@ END
 $$;
 
 CREATE FUNCTION queue_runtime.enqueue_stage_entry(organization uuid, transition uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     task_id uuid;
     payload jsonb;
@@ -736,7 +765,7 @@ CREATE TABLE queue_runtime.quarantine (
 );
 
 CREATE FUNCTION queue_runtime.is_known_queue(queue_name text) RETURNS boolean
-LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
     SELECT queue_runtime.is_tenant_queue(queue_name) OR queue_name IN ('pipeline.stage_entry',
         'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
         'privacy.retention_sweep', 'storage.enqueue_due_deletions')
@@ -746,7 +775,7 @@ $$;
 -- running, unknown or ambiguous one. Safe to repeat. Returns (promoted, quarantined).
 CREATE FUNCTION queue_runtime.reconcile_legacy(expected_installation uuid)
 RETURNS TABLE (promoted bigint, quarantined bigint)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed queue_runtime.installation%ROWTYPE;
     legacy underway.task%ROWTYPE;
@@ -797,7 +826,7 @@ $$;
 -- Retire one quarantined task explicitly. Work is regenerated only by an authorized domain
 -- operation, never by promoting quarantined input.
 CREATE FUNCTION queue_runtime.retire_quarantined(expected_installation uuid, quarantined_task uuid)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed queue_runtime.installation%ROWTYPE;
 BEGIN
@@ -819,7 +848,7 @@ $$;
 
 -- Commit cutover completion for the installation and revision under the exclusive fence.
 CREATE FUNCTION queue_runtime.complete_cutover(expected_installation uuid, revision bigint)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     installed queue_runtime.installation%ROWTYPE;
 BEGIN

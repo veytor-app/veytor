@@ -282,30 +282,41 @@ before the protected API or worker starts, and keep the fleet fenced until they 
 2. **Admission.** The installation administrator approves one canonical baseline for
    each serving login: the exact `queue_runtime` routine signatures it may execute,
    its queue-operation bindings, and their organization scopes. Its digest is
-   `sha256(convert_to(queue_runtime.effective_baseline(login)::text, 'UTF8'))`. To
-   publish a revision, run `queue_runtime.close_admission`, which takes the exclusive
-   fence and drains in-flight readers, then `queue_runtime.publish_admission` with
-   the verified digest. In the authority database, run
-   `queue_approval.publish(installation, login, revision, digest)`, then
-   `queue_approval.reconcile` with the same revision and digest. Finally run
-   `queue_runtime.reopen_admission`: it re-reads the authority under the fence and
-   reopens local admission only when the authority is open at the local revision and
-   digest and the actual grants still match.
+   `sha256(convert_to(queue_runtime.effective_baseline(login)::text, 'UTF8'))`.
 
-   To withdraw, close admission locally first, then run
-   `queue_approval.withdraw` in the authority database. It waits for foreign readers
-   and moves the durable disposition to `withdrawn`. Admission stays closed across a
-   failed publication. A restored or reconnected database cannot make an older
-   approval current: reconcile the exact revision and digest again.
+   *First publication of a login.* As the installation administrator, enroll the
+   login with `queue_runtime.enroll_login(installation, login)` (closed, revision 0),
+   grant its routines, and insert its bindings. Then run
+   `queue_runtime.publish_admission(installation, login, 1, digest)`. In the authority
+   database run `queue_approval.publish(installation, login, 1, digest)`, which
+   creates the first approval and its pending disposition, then
+   `queue_approval.reconcile(installation, login, 1, digest)`. Last, once the cutover
+   is complete, run `queue_runtime.reopen_admission(installation, login)`: it
+   re-reads the authority under the fence and reopens local admission only when the
+   authority is open at the local revision and digest and the actual grants of that
+   login still match. It must run as the login that owns the foreign table.
 
-3. **Producer keys.** For each producer login, generate a random 32-byte MAC key and
-   a random key-generation UUID. Store them in the application's secret
-   configuration for that login, and insert only the verifier row
+   *A new revision.* Withdraw first: run `queue_runtime.close_admission`, which
+   takes the exclusive fence and drains in-flight readers, then
+   `queue_approval.withdraw` in the authority database. `queue_approval.publish`
+   refuses an open entry. Then publish the next revision locally and in the authority,
+   reconcile it, and reopen as above.
+
+   Admission stays closed across a failed publication. A restored or reconnected
+   database cannot make an older approval current: reconcile the exact revision and
+   digest again.
+
+3. **Producer keys and the stage-entry budget.** For each producer login, generate a
+   random 32-byte MAC key and a random key-generation UUID. Store them in the
+   application's secret configuration for that login, and insert only the verifier row
    `INSERT INTO queue_runtime.producer_key (login_name, generation, mac_key) VALUES (…)`
    as the migration identity. Serving SQL never reads the key material; the trusted
-   application mints the single-use proof with it. Rotate by adding a new generation,
-   updating the application secret, and removing the old row after the in-flight
-   transactions drain. Never log the key, the proof, or the password.
+   application mints the single-use proof with it. Rotate by inserting a new
+   generation for the same login, updating the application secret, and deleting the
+   old row after the in-flight transactions drain. Set the stage-entry execution
+   budget once with `SELECT queue_runtime.set_stage_entry_policy(interval '…')`, sized
+   as the application's `StageEntryPolicy` computes; enqueue fails until it is set.
+   Never log the key, the proof, or the password.
 
 Run the API and the workers as `talvoro_api`, and let only the owner migrate:
 
