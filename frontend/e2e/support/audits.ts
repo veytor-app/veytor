@@ -148,6 +148,11 @@ export class PageMonitor {
     return new URL("v1/me", this.apiBase).toString();
   }
 
+  /** The URL of the edition probe, `GET /v1/edition` on the API base: the sign-in page asks it to know whether to offer SSO. */
+  editionUrl(): string {
+    return new URL("v1/edition", this.apiBase).toString();
+  }
+
   /** The URL of sign-in and sign-out, `/v1/auth/sessions` and `/v1/auth/sessions/current`. */
   signInUrl(): string {
     return new URL("v1/auth/sessions", this.apiBase).toString();

@@ -1,8 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, KeyRound } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
@@ -10,12 +12,13 @@ import { Button } from "@/components/ui/button";
 import { readPreference, STORAGE_KEYS, writePreference } from "@/lib/preferences";
 import { safeRedirectPath } from "@/lib/safe-redirect";
 import { signIn } from "@/lib/session";
+import { editionQueryOptions, parseSsoError, type SsoErrorResult, startSso } from "@/lib/sso";
 
 import { AuthCard, AuthNotice } from "./auth-card";
 import { AuthLink } from "./auth-link";
 import { type SignInValues, signInSchema } from "./auth-schemas";
 import { FormField } from "./form-field";
-import { signInError } from "./sign-in-error";
+import { signInError, ssoStartError } from "./sign-in-error";
 
 /**
  * Sign-in with organization, email, and password (spec §11 S2, AC 2 and AC 3). The organization
@@ -27,12 +30,31 @@ export function SignInPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { redirect, notice } = useSearch({ from: "/auth/sign-in" });
+  const { redirect, notice, sso_error: rawSsoError } = useSearch({ from: "/auth/sign-in" });
+  // Only the four results of the callback count; anything else in the address is ignored.
+  const ssoErrorParam = parseSsoError(rawSsoError);
   const form = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
     defaultValues: { organization: readPreference(STORAGE_KEYS.organization) ?? "", email: "", password: "" },
   });
   const { errors } = form.formState;
+  // SSO is offered only when the API says it is the Enterprise build; if that cannot be read, the
+  // password form is all the page shows.
+  const edition = useQuery(editionQueryOptions());
+  const ssoOffered = edition.data === "enterprise";
+
+  // The result of an SSO sign-in shows once: it is kept here and removed from the address bar.
+  const [ssoResult, setSsoResult] = useState<SsoErrorResult | undefined>(ssoErrorParam);
+  useEffect(() => {
+    if (ssoErrorParam) {
+      setSsoResult(ssoErrorParam);
+      void navigate({
+        to: "/auth/sign-in",
+        search: { ...(redirect ? { redirect } : {}), ...(notice ? { notice } : {}) },
+        replace: true,
+      });
+    }
+  }, [ssoErrorParam, redirect, notice, navigate]);
 
   const mutation = useMutation({
     mutationFn: (values: SignInValues) =>
@@ -52,8 +74,41 @@ export function SignInPage() {
     },
   });
 
-  const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
-  const failure = mutation.isError ? signInError(mutation.error) : null;
+  const ssoMutation = useMutation({
+    mutationFn: (values: Pick<SignInValues, "organization" | "email">) => {
+      const target = safeRedirectPath(redirect);
+      return startSso({
+        organization_slug: values.organization,
+        email: values.email,
+        ...(target ? { redirect: target } : {}),
+      });
+    },
+    onSuccess: (authorizationUrl) => {
+      window.location.assign(authorizationUrl);
+    },
+  });
+
+  // SSO needs only the organization and the email: the password is not checked.
+  const onSsoClick = async () => {
+    setSsoResult(undefined);
+    mutation.reset();
+    const valid = await form.trigger(["organization", "email"]);
+    if (!valid) {
+      return;
+    }
+    const { organization, email } = form.getValues();
+    ssoMutation.mutate({ organization: organization.trim(), email: email.trim() });
+  };
+
+  const onSubmit = form.handleSubmit((values) => {
+    ssoMutation.reset();
+    mutation.mutate(values);
+  });
+  const failure = mutation.isError
+    ? signInError(mutation.error)
+    : ssoMutation.isError
+      ? ssoStartError(ssoMutation.error)
+      : null;
 
   return (
     <AuthCard
@@ -66,6 +121,13 @@ export function SignInPage() {
         <div role="status" aria-live="polite">
           <AuthNotice testId="sign-in-notice">
             <p>{t("auth.signIn.passwordResetNotice")}</p>
+          </AuthNotice>
+        </div>
+      ) : null}
+      {ssoResult ? (
+        <div role="alert" aria-live="assertive">
+          <AuthNotice testId="sso-result" tone="error">
+            <p>{t(`auth.signIn.sso.results.${ssoResult}`)}</p>
           </AuthNotice>
         </div>
       ) : null}
@@ -122,6 +184,21 @@ export function SignInPage() {
         <Button type="submit" data-testid="auth-submit" className="w-full" disabled={mutation.isPending}>
           {mutation.isPending ? t("auth.signIn.submitting") : t("auth.signIn.submit")}
         </Button>
+        {ssoOffered ? (
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="sso-sign-in"
+            className="w-full"
+            disabled={ssoMutation.isPending || ssoMutation.isSuccess}
+            onClick={() => void onSsoClick()}
+          >
+            <KeyRound size={16} strokeWidth={1.75} aria-hidden="true" />
+            {ssoMutation.isPending || ssoMutation.isSuccess
+              ? t("auth.signIn.sso.starting")
+              : t("auth.signIn.sso.action")}
+          </Button>
+        ) : null}
       </form>
     </AuthCard>
   );

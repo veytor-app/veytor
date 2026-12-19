@@ -272,6 +272,7 @@
     "settingsApiKeys": "Chaves de API",
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsAi": "Provedor de IA",
+    "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade"
   },
   "shell": {
@@ -1480,6 +1481,72 @@
       },
       "openCandidate": "Abrir candidato",
       "unknownUnit": "Outra unidade de negócio"
+    },
+    "sso": {
+      "description": "Permita que sua equipe entre com o provedor de identidade da sua organização (OpenID Connect). O login com senha continua funcionando para todos.",
+      "loading": "Carregando o login único…",
+      "loadFailed": "Não foi possível carregar as configurações de login único.",
+      "retry": "Tentar novamente",
+      "enterprise": {
+        "title": "Recurso Enterprise",
+        "description": "O login único faz parte da Edição Enterprise. Esta instalação usa a Edição Community, então não há nada para configurar aqui."
+      },
+      "status": {
+        "title": "Configuração atual",
+        "signIn": "Login com SSO",
+        "on": "Ativado",
+        "off": "Desativado",
+        "clientSecret": "Segredo do cliente",
+        "secretSet": "Segredo definido",
+        "secretNotSet": "Sem segredo",
+        "updatedAt": "Última gravação",
+        "never": "Nunca",
+        "emptyHint": "Ninguém consegue entrar com SSO até que um provedor seja salvo.",
+        "saved": "Configuração salva.",
+        "removed": "Configuração removida."
+      },
+      "form": {
+        "title": "Provedor de identidade",
+        "redirectUri": "URI de redirecionamento",
+        "redirectUriHint": "Cadastre este endereço no seu provedor de identidade como o redirecionamento de login.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "issuer": "Emissor",
+        "issuerHint": "O endereço HTTPS do seu provedor de identidade, exatamente como ele se identifica.",
+        "issuerPlaceholder": "https://login.example.com",
+        "clientId": "ID do cliente",
+        "clientSecret": "Segredo do cliente",
+        "clientSecretRequired": "Segredo do cliente",
+        "clientSecretHintRequired": "Obrigatório. O segredo é somente de escrita: fica guardado criptografado e nunca é mostrado de novo.",
+        "clientSecretHintKeep": "Há um segredo guardado. Deixe vazio para mantê-lo ou informe um novo para substituí-lo.",
+        "identityChanged": "Você mudou o emissor ou o ID do cliente. Informe o segredo do cliente de novo: um segredo guardado só é enviado ao provedor para o qual foi salvo.",
+        "domains": "Domínios de email permitidos",
+        "domainsHint": "Só quem tem email em um destes domínios pode iniciar o login com SSO. Adicione até 20.",
+        "domainPlaceholder": "example.com",
+        "domainAdd": "Adicionar",
+        "domainRemove": "Remover {{domain}}",
+        "domainRefused": "{{domain}} não é um domínio de email válido.",
+        "enabled": "Permitir login com SSO",
+        "enabledHint": "Desative para pausar o SSO sem perder a configuração.",
+        "save": "Salvar configuração",
+        "saving": "Salvando…"
+      },
+      "validation": {
+        "issuerRequired": "Informe o endereço do emissor.",
+        "clientIdRequired": "Informe o ID do cliente."
+      },
+      "remove": {
+        "action": "Remover configuração",
+        "title": "Remover o login único?",
+        "description": "O provedor e o segredo do cliente guardado são apagados. As pessoas ainda podem entrar com a senha, mas o SSO para de funcionar até que um provedor seja salvo de novo.",
+        "cancel": "Cancelar",
+        "confirm": "Remover"
+      },
+      "errors": {
+        "failed": "Não funcionou. Tente novamente em instantes.",
+        "forbidden": "Só um proprietário pode alterar o login único.",
+        "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      }
     }
   },
   "auth": {
@@ -1507,7 +1574,21 @@
         "rateLimitedLater": "Muitas tentativas de entrar. Tente novamente mais tarde.",
         "unavailable": "Não é possível entrar agora. Tente novamente em instantes."
       },
-      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha."
+      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha.",
+      "sso": {
+        "action": "Entrar com SSO",
+        "starting": "Abrindo seu provedor de identidade…",
+        "errors": {
+          "notAvailable": "O SSO não está configurado para esta organização e este email. Você ainda pode entrar com a senha.",
+          "providerUnavailable": "Não foi possível falar com seu provedor de identidade. Tente novamente em instantes ou entre com a senha."
+        },
+        "results": {
+          "cancelled": "O login com SSO foi cancelado. Tente de novo ou entre com a senha.",
+          "expired": "O login com SSO demorou demais ou já foi usado. Comece de novo.",
+          "no_account": "Seu provedor de identidade confirmou você, mas esta organização não tem uma conta ativa para você. Peça a um administrador para convidá-lo.",
+          "failed": "O login com SSO não funcionou. Tente de novo ou entre com a senha."
+        }
+      }
     },
     "forgotPassword": {
       "title": "Redefina sua senha",
@@ -1752,6 +1833,24 @@
       },
       "given_on": {
         "out_of_range": "Selecione uma data entre a criação do registro e hoje."
+      },
+      "issuer": {
+        "invalid_url": "Informe um endereço https sem credenciais, consulta ou fragmento, com até 2.048 caracteres.",
+        "private_address": "Este endereço aponta para uma rede privada ou interna, o que não é permitido.",
+        "unreachable": "O provedor de identidade não respondeu. Confira o endereço e tente novamente.",
+        "invalid_discovery": "Este endereço não descreve um provedor OpenID Connect compatível."
+      },
+      "client_id": {
+        "invalid": "Informe um ID do cliente de 1 a 255 caracteres."
+      },
+      "client_secret": {
+        "required": "Informe o segredo do cliente para salvar.",
+        "invalid": "Informe um segredo de 1 a 1.024 caracteres."
+      },
+      "allowed_email_domains": {
+        "required": "Adicione pelo menos um domínio de email.",
+        "too_many": "Use no máximo 20 domínios de email.",
+        "invalid": "Informe um domínio como example.com."
       }
     }
   },

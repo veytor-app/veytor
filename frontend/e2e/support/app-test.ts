@@ -162,6 +162,8 @@ export class AppDriver {
     const allowedApiRequests = [
       monitor.sessionUrl(),
       ...(this.layout === "app" || this.hadSession ? [monitor.readinessUrl()] : []),
+      // The sign-in page asks which edition this is, to offer SSO only in the Enterprise build.
+      ...(this.layout === "auth" ? [monitor.editionUrl()] : []),
       ...apiRequests,
     ];
     expect(

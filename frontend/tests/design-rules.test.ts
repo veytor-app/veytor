@@ -230,6 +230,7 @@ const USER_CONTENT_FILES = [
   "src/components/roles/roles-page.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/user-menu.tsx",
+  "src/components/sso/sso-settings-page.tsx",
   "src/components/team/memberships-editor.tsx",
   "src/components/team/team-page.tsx",
 ];
