@@ -156,6 +156,12 @@ jobs:
           PGUSER: veytor
           PGPASSWORD: veytor
         run: &create-test-role |
+          # postgres_fdw refuses a non-superuser mapping when the server never asks for a password,
+          # and the image trusts loopback. Require scram-sha-256 on loopback, as production does.
+          container="$(docker ps --filter publish=5432 --format '{{.ID}}' | head -n 1)"
+          docker exec "$container" sh -ec '
+            sed -i "1i host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256" "$PGDATA/pg_hba.conf"
+            psql -U veytor -d talvoro_test -c "SELECT pg_reload_conf()"'
           # The non-superuser test provisioning role cannot install these extensions.
           # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
