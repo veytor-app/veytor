@@ -57,11 +57,12 @@ CREATE DATABASE veytor OWNER talvoro_owner;
 
 The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
 the only role besides a superuser that bypasses row-level security; the migration gives it
-`SELECT` on five columns of `candidates` and nothing else. Create it as a superuser, once per
+`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
 cluster, and let the owner hand the function over:
 
 ```sql
-CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS;
+CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS;
 GRANT talvoro_search_owner TO talvoro_owner WITH INHERIT FALSE, SET TRUE;
 ```
 
