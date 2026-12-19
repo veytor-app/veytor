@@ -187,10 +187,10 @@ impl OidcProvider {
         mode: DiscoveryMode,
         now: Timestamp,
     ) -> Result<CoreProviderMetadata, DiscoveryError> {
-        if mode == DiscoveryMode::Cached {
-            if let Some(metadata) = self.cached_metadata(issuer, now) {
-                return Ok(metadata);
-            }
+        if mode == DiscoveryMode::Cached
+            && let Some(metadata) = self.cached_metadata(issuer, now)
+        {
+            return Ok(metadata);
         }
         let metadata = self.fetch_metadata(issuer).await?;
         self.store_metadata(issuer, metadata.clone(), now);
@@ -341,12 +341,11 @@ impl OidcProvider {
     ) -> Result<CoreJsonWebKeySet, ()> {
         {
             let cache = self.lock_cache();
-            if let Some(entry) = cache.get(issuer) {
-                if let Some(jwks) = &entry.jwks {
-                    if entry.jwks_fetched_at.is_some_and(|at| fresh(at, now)) {
-                        return Ok(jwks.clone());
-                    }
-                }
+            if let Some(entry) = cache.get(issuer)
+                && let Some(jwks) = &entry.jwks
+                && entry.jwks_fetched_at.is_some_and(|at| fresh(at, now))
+            {
+                return Ok(jwks.clone());
             }
         }
         let jwks = self

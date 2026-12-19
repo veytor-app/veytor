@@ -54,12 +54,11 @@ impl Normalizer {
     /// endpoint is replaced.
     pub fn body(&mut self, body: &Value) -> Value {
         let mut normalized = self.value(body);
-        if let Value::Object(object) = &mut normalized {
-            if object.contains_key("user") || object.len() == 1 {
-                if let Some(edition) = object.get_mut("edition") {
-                    *edition = Value::String("<edition>".to_owned());
-                }
-            }
+        if let Value::Object(object) = &mut normalized
+            && (object.contains_key("user") || object.len() == 1)
+            && let Some(edition) = object.get_mut("edition")
+        {
+            *edition = Value::String("<edition>".to_owned());
         }
         normalized
     }
