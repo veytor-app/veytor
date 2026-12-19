@@ -24,7 +24,7 @@ is a release criterion of that epic.
    architecture, and the CPU count) it measured on.
 
 The run fails (exit 1) on a missed budget, on any error, when the API's log lacks a request the sessions
-sent, or when the count's Heap Fetches exceed the limit. Exit 3 is a failure of the harness itself.
+sent, when the count's Heap Fetches exceed the limit, or when a scorecard counter differs from a recount of the panel rows. Exit 3 is a failure of the harness itself.
 
 ```sh
 cargo build --release -p ats-api -p ats-load

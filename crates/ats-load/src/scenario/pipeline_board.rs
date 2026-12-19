@@ -512,6 +512,26 @@ impl Session {
     }
 }
 
+/// How many applications have a scorecard counter that differs from a recount of their rows (§5.2).
+/// Moves never change a scorecard row, so after any load this is 0.
+pub async fn counter_mismatches(connection: &mut PgConnection) -> Result<i64, String> {
+    system_access(connection).await?;
+    sqlx::query_scalar(
+        "SELECT count(*) FROM applications a
+         LEFT JOIN (
+             SELECT application_id,
+                    count(*) FILTER (WHERE status = 'requested') AS requested,
+                    count(*) FILTER (WHERE status = 'submitted') AS submitted
+             FROM scorecard_submissions GROUP BY application_id
+         ) c ON c.application_id = a.id
+         WHERE a.scorecards_requested <> coalesce(c.requested, 0)
+            OR a.scorecards_submitted <> coalesce(c.submitted, 0)",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(describe)
+}
+
 /// The count of the board, run as `EXPLAIN (ANALYZE)` after the load: its Heap Fetches against the
 /// rows it counted.
 pub async fn heap_fetches(

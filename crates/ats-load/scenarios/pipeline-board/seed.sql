@@ -98,4 +98,33 @@ SELECT md5('ats-load:application:' || j || ':' || i)::uuid, md5('ats-load:org'):
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second',
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
 FROM ats_load_rows;
+-- Panel rows on 10% of the cards (spec §7.9): every row with i % 10 = 3, in every job. Half are
+-- requested (i % 20 = 3) and half submitted (i % 20 = 13). The panelist is the unit's one user, in
+-- the card's current stage, so a card holds at most one row. Ties (i % 10 = 0) never carry one.
+INSERT INTO scorecard_submissions (id, organization_id, business_unit_id, job_id, application_id,
+                                   stage_id, interviewer_user_id, status, template_snapshot, ratings,
+                                   recommendation, requested_by, requested_at, submitted_at)
+SELECT md5('ats-load:scorecard:' || r.j || ':' || r.i)::uuid, a.organization_id, a.business_unit_id,
+       a.job_id, a.id, a.current_stage_id, md5('ats-load:user')::uuid,
+       CASE WHEN r.i % 20 = 3 THEN 'requested' ELSE 'submitted' END,
+       CASE WHEN r.i % 20 = 13 THEN '[{"key":"skills","label":"Skills"}]'::jsonb END,
+       CASE WHEN r.i % 20 = 13 THEN '[{"key":"skills","score":3}]'::jsonb END,
+       CASE WHEN r.i % 20 = 13 THEN 'yes' END,
+       jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid),
+       timestamptz '2026-01-01 00:00:00+00' + r.i * interval '1 second',
+       CASE WHEN r.i % 20 = 13 THEN timestamptz '2026-01-01 00:00:00+00' + r.i * interval '1 second' END
+FROM ats_load_rows r
+JOIN applications a ON a.id = md5('ats-load:application:' || r.j || ':' || r.i)::uuid
+WHERE r.i % 10 = 3;
+
+-- The application counters (§5.2) equal a recount of those rows.
+UPDATE applications a
+SET scorecards_requested = c.requested, scorecards_submitted = c.submitted
+FROM (
+    SELECT application_id,
+           count(*) FILTER (WHERE status = 'requested') AS requested,
+           count(*) FILTER (WHERE status = 'submitted') AS submitted
+    FROM scorecard_submissions GROUP BY application_id
+) c
+WHERE a.id = c.application_id;
 DROP TABLE ats_load_rows;

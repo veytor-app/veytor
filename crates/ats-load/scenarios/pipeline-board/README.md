@@ -16,8 +16,8 @@ The first scenario of the volume harness (docs/specs/pipeline-and-scorecards.md 
   `stage_entered_at` with the 99 others of the same thousand (row index divided by 1,000), as a bulk
   move leaves them. A thousand never crosses a stage boundary, so the 100 tied rows are in one stage.
   The other jobs have no ties.
-- Not seeded: `stage_transitions` (history is not read by the board), and panel rows (they need the
-  scorecard tables of ATS-004 S3; see "Panel rows" below).
+- Not seeded: `stage_transitions` (history is not read by the board). Panel rows are seeded; see
+  "Panel rows" below.
 
 ## The partition
 
@@ -64,5 +64,9 @@ is 10) against 50 sessions.
 
 ## Panel rows
 
-The spec's dataset has panel rows on 10% of the cards, half `requested` and half `submitted`, with the
-application counters equal to them. They need the scorecard tables of ATS-004 S3.
+10% of the cards (every application whose row index `i` has `i % 10 = 3`, in every job) hold one
+scorecard row of the unit's user in the card's stage: `requested` when `i % 20 = 3`, `submitted` when
+`i % 20 = 13`. That is 17,000 rows, 8,500 of each. The seed sets `scorecards_requested` and
+`scorecards_submitted` of those applications from a recount. After the load, the run recounts the rows
+of every application and fails when any counter differs. Moves never write scorecard rows, so a
+difference means a move changed a counter.

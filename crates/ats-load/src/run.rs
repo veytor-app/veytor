@@ -150,12 +150,18 @@ async fn measure(
     let elapsed = started.elapsed();
 
     let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
+    let mismatches = pipeline_board::counter_mismatches(&mut connection).await?;
     let requests = api.stop();
     let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
     if !heap.within_limit {
         failures.push(format!(
             "the count of the board needed {} heap fetches for {} rows counted, over {}%",
             heap.heap_fetches, heap.rows_counted, heap.limit_percent
+        ));
+    }
+    if mismatches != 0 {
+        failures.push(format!(
+            "{mismatches} applications have a scorecard counter that differs from a recount of their rows"
         ));
     }
     for sample in &tally.samples {

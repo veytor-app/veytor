@@ -68,6 +68,26 @@ async fn the_seed_builds_the_reference_dataset() {
         "names include accented letters"
     );
 
+    // Panel rows on 10% of the cards, half requested and half submitted, counters equal to them.
+    assert_eq!(
+        count("SELECT count(*) FROM scorecard_submissions").await,
+        17_000
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM scorecard_submissions WHERE status = 'requested'").await,
+        8_500
+    );
+    assert_eq!(
+        count("SELECT sum(scorecards_submitted) FROM applications").await,
+        8_500
+    );
+    assert_eq!(
+        pipeline_board::counter_mismatches(&mut connection)
+            .await
+            .unwrap(),
+        0
+    );
+
     let dataset = Dataset::load(&mut connection).await.unwrap();
     let per_stage = |stage: usize| {
         dataset
