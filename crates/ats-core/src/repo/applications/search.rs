@@ -1,0 +1,434 @@
+//! The board's search and filter reads (spec `pipeline-and-scorecards` §7.11, ADR 0008 §6).
+//!
+//! Each statement is the unfiltered board or column statement with the same predicate added to
+//! the page, the count and the matched count. Every parameter is optional in SQL, so the planner
+//! sees constants: these statements run unnamed (`persistent(false)`), which plans them with the
+//! actual parameter values and never reuses a generic plan that cannot see the term.
+//!
+//! The search term is folded, checked for a usable trigram, and escaped by SQL functions only;
+//! Rust never folds. The candidates that match come from one `SECURITY DEFINER` function
+//! (`talvoro_search_candidates`, ADR 0003 section 7), because under row-level security PostgreSQL
+//! cannot push the trigram match into `candidates_search_idx`. It is called once per statement,
+//! in a materialized CTE, and returns candidate IDs only.
+
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use super::{BoardColumn, Card, Cursor};
+use crate::db::DbError;
+use crate::ids::{BusinessUnitId, JobId};
+use crate::repo::{micros, tenant_sql};
+use crate::tenancy::TenantTx;
+
+/// The scorecard status of an application over its counters, every stage included (§5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScorecardStatus {
+    /// At least one `requested` row.
+    Pending,
+    /// No `requested` row and at least one `submitted` row.
+    Complete,
+    /// No scorecard row.
+    None,
+}
+
+impl ScorecardStatus {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Complete => "complete",
+            Self::None => "none",
+        }
+    }
+}
+
+/// The parameters of §7.11, combined with `AND`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchFilters {
+    /// The term as the client sent it. SQL folds, checks, and escapes it.
+    pub q: Option<String>,
+    /// `stage_entered_at` at or after this time.
+    pub entered_after: Option<Timestamp>,
+    /// `stage_entered_at` before this time.
+    pub entered_before: Option<Timestamp>,
+    pub scorecards: Option<ScorecardStatus>,
+}
+
+impl SearchFilters {
+    /// True when no parameter is present: the unfiltered statements apply.
+    pub fn is_empty(&self) -> bool {
+        self.q.is_none()
+            && self.entered_after.is_none()
+            && self.entered_before.is_none()
+            && self.scorecards.is_none()
+    }
+}
+
+/// The answer of a filtered read.
+#[derive(Debug)]
+pub enum Searched<T> {
+    /// The term holds no run of three letters or digits after folding. Nothing was scanned.
+    TermTooShort,
+    Found(T),
+}
+
+macro_rules! micros_to_timestamp {
+    ($param:literal) => {
+        concat!(
+            "(TIMESTAMP '1970-01-01' + (",
+            $param,
+            "::bigint / 86400000000)::integer * INTERVAL '1 day' + (",
+            $param,
+            "::bigint % 86400000000) * INTERVAL '1 microsecond') AT TIME ZONE 'UTC'"
+        )
+    };
+}
+
+/// True when the term holds a run of at least 3 letters or digits after folding. Decided in SQL
+/// (the search function decides it again before it scans), and a constant once the parameter is
+/// known.
+macro_rules! term_is_usable {
+    ($q:literal) => {
+        concat!(
+            "(public.talvoro_search_fold(",
+            $q,
+            "::text) ~ '[[:alnum:]]{3}')"
+        )
+    };
+}
+
+/// The candidates of the unit that match the term, computed once per statement.
+macro_rules! hits_cte {
+    ($q:literal) => {
+        concat!(
+            "hits AS MATERIALIZED (
+         SELECT h AS id FROM public.talvoro_search_candidates($1, $2, ",
+            $q,
+            "::text) AS h
+     )"
+        )
+    };
+}
+
+/// Time in stage and scorecard status on the applications aliased `$a`.
+macro_rules! filter_sql {
+    ($a:literal, $after:literal, $before:literal, $cards:literal) => {
+        concat!(
+            "AND (",
+            $after,
+            "::bigint IS NULL OR ",
+            $a,
+            ".stage_entered_at >= ",
+            micros_to_timestamp!($after),
+            ")
+             AND (",
+            $before,
+            "::bigint IS NULL OR ",
+            $a,
+            ".stage_entered_at < ",
+            micros_to_timestamp!($before),
+            ")
+             AND (",
+            $cards,
+            "::text IS NULL
+                  OR (",
+            $cards,
+            " = 'pending' AND ",
+            $a,
+            ".scorecards_requested > 0)
+                  OR (",
+            $cards,
+            " = 'complete' AND ",
+            $a,
+            ".scorecards_requested = 0 AND ",
+            $a,
+            ".scorecards_submitted > 0)
+                  OR (",
+            $cards,
+            " = 'none' AND ",
+            $a,
+            ".scorecards_requested = 0 AND ",
+            $a,
+            ".scorecards_submitted = 0))"
+        )
+    };
+}
+
+/// The same, and the candidate is one of the `hits`.
+macro_rules! search_filter_sql {
+    ($a:literal, $after:literal, $before:literal, $cards:literal) => {
+        concat!(
+            filter_sql!($a, $after, $before, $cards),
+            "
+             AND ",
+            $a,
+            ".candidate_id IN (SELECT id FROM hits)"
+        )
+    };
+}
+
+/// A grouped pass over the job: with a search term the matches come from one join with the
+/// hits, which a per-stage count would repeat for every stage.
+macro_rules! matched_grouped {
+    () => {
+        concat!(
+            ",
+     matched AS (
+         SELECT ap.current_stage_id, count(*) AS matched_count
+         FROM applications ap
+         WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+           ",
+            search_filter_sql!("ap", "$5", "$6", "$7"),
+            "
+         GROUP BY ap.current_stage_id
+     )"
+        )
+    };
+}
+
+/// One count per stage, each a range of the board index (or of a partial index) with the stage
+/// as an equality, so time bounds and scorecard statuses are index conditions.
+macro_rules! matched_per_stage {
+    () => {
+        concat!(
+            "LEFT JOIN LATERAL (
+         SELECT count(*) AS matched_count
+         FROM applications ap
+         WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+           AND ap.current_stage_id = s.id
+           ",
+            filter_sql!("ap", "$5", "$6", "$7"),
+            "
+     ) matched ON true"
+        )
+    };
+}
+
+/// A board read. `$with` opens the statement (the hits, with a search term), `$matched_cte`
+/// adds the grouped count, `$matched_join` joins the matched count, `$filter` is the predicate of
+/// the pages, `$usable` the term check. Parameters: the organization, unit and job, the page
+/// limit, then time bounds and scorecard status, then the term when there is one.
+macro_rules! board_filtered_sql {
+    ($with:expr, $matched_cte:expr, $matched_join:expr, $filter:expr, $usable:expr) => {
+        concat!(
+            "WITH ",
+            $with,
+            "counts AS (
+         SELECT current_stage_id, count(*) AS application_count
+         FROM (
+             SELECT current_stage_id FROM applications
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
+             ORDER BY current_stage_id, stage_entered_at, id
+         ) job_range
+         GROUP BY current_stage_id
+     )",
+            $matched_cte,
+            "
+     SELECT j.id AS job_id, j.title, j.status,
+            CASE WHEN s.id IS NOT NULL THEN jsonb_build_object(
+                'id', s.id, 'job_id', s.job_id, 'category', s.category, 'default_key', s.default_key,
+                'name', s.name, 'position', s.position, 'entry_automations_json', s.entry_automations_json,
+                'archived_at', NULL,
+                'created_at', (extract(epoch FROM s.created_at) * 1000000)::bigint,
+                'updated_at', (extract(epoch FROM s.updated_at) * 1000000)::bigint
+            ) END AS stage,
+            coalesce(counts.application_count, 0) AS application_count,
+            coalesce(matched.matched_count, 0) AS matched_count,
+            ",
+            $usable,
+            " AS term_usable,
+            coalesce(page.cards, '[]'::jsonb) AS cards
+     FROM jobs j
+     LEFT JOIN pipeline_stages s ON (s.organization_id, s.business_unit_id, s.job_id) =
+                                    (j.organization_id, j.business_unit_id, j.id)
+                                AND s.archived_at IS NULL
+     LEFT JOIN counts ON counts.current_stage_id = s.id
+     ",
+            $matched_join,
+            "
+     LEFT JOIN LATERAL (
+         SELECT jsonb_agg(to_jsonb(card) ORDER BY card.stage_entered_at, card.id) AS cards
+         FROM (
+             SELECT ",
+            card_columns!(),
+            "
+             FROM (
+                 SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
+                        ap.current_stage_id, ap.automations_held, ap.stage_entered_at, ap.created_at,
+                        ap.scorecards_requested, ap.scorecards_submitted
+                 FROM applications ap
+                 WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+                   AND ap.current_stage_id = s.id
+                   ",
+            $filter,
+            "
+                 ORDER BY ap.stage_entered_at, ap.id LIMIT $4
+             ) a
+             JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+                                  (a.organization_id, a.business_unit_id, a.candidate_id)
+         ) card
+     ) page ON true
+     WHERE /*tenant*/j.organization_id = $1 AND j.business_unit_id = $2 AND j.id = $3
+     ORDER BY s.position, s.id"
+        )
+    };
+}
+
+/// A board with a search term: the term is `$8`, the matches are counted in one grouped pass.
+const BOARD_SEARCHED: &str = board_filtered_sql!(
+    concat!(hits_cte!("$8"), ",\n     "),
+    matched_grouped!(),
+    "LEFT JOIN matched ON matched.current_stage_id = s.id",
+    search_filter_sql!("ap", "$5", "$6", "$7"),
+    term_is_usable!("$8")
+);
+/// A board with time bounds or a scorecard status only: the matches are counted per stage.
+const BOARD_FILTERED: &str = board_filtered_sql!(
+    "",
+    "",
+    matched_per_stage!(),
+    filter_sql!("ap", "$5", "$6", "$7"),
+    "true"
+);
+
+/// A column read. Parameters: the organization, unit, job and stage, the page limit, the cursor
+/// (microseconds and ID, or null), then time bounds and scorecard status, then the term when
+/// there is one.
+macro_rules! column_filtered_sql {
+    ($with:expr, $filter:expr, $usable:expr) => {
+        concat!(
+            $with,
+            "SELECT ",
+            $usable,
+            " AS term_usable,
+            CASE WHEN card.id IS NOT NULL THEN to_jsonb(card) END AS card
+     FROM pipeline_stages s
+     LEFT JOIN LATERAL (
+         SELECT ",
+            card_columns!(),
+            "
+         FROM (
+             SELECT ap.id, ap.organization_id, ap.business_unit_id, ap.job_id, ap.candidate_id,
+                    ap.current_stage_id, ap.automations_held, ap.stage_entered_at, ap.created_at,
+                    ap.scorecards_requested, ap.scorecards_submitted
+             FROM applications ap
+             WHERE /*tenant*/ap.organization_id = $1 AND ap.business_unit_id = $2 AND ap.job_id = $3
+               AND ap.current_stage_id = $4
+               AND ($6::bigint IS NULL OR (ap.stage_entered_at, ap.id) > (",
+            micros_to_timestamp!("$6"),
+            ", $7::uuid))
+               ",
+            $filter,
+            "
+             ORDER BY ap.stage_entered_at, ap.id LIMIT $5
+         ) a
+         JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+                              (a.organization_id, a.business_unit_id, a.candidate_id)
+         ORDER BY a.stage_entered_at, a.id
+     ) card ON true
+     WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2
+       AND s.job_id = $3 AND s.id = $4 AND s.archived_at IS NULL"
+        )
+    };
+}
+
+/// A column with a search term: the term is `$11`.
+const COLUMN_SEARCHED: &str = column_filtered_sql!(
+    concat!("WITH ", hits_cte!("$11"), "\n     "),
+    search_filter_sql!("ap", "$8", "$9", "$10"),
+    term_is_usable!("$11")
+);
+/// A column with time bounds or a scorecard status only.
+const COLUMN_FILTERED: &str =
+    column_filtered_sql!("", filter_sql!("ap", "$8", "$9", "$10"), "true");
+
+/// The statements the plan tests explain. A board takes the organization, unit and job, the page
+/// limit, the time bounds in microseconds, the scorecard status, and, when searched, the term.
+pub const BOARD_FILTERED_SQL: &str = BOARD_FILTERED;
+pub const BOARD_SEARCHED_SQL: &str = BOARD_SEARCHED;
+/// A column takes the organization, unit, job and stage, the page limit, the cursor microseconds
+/// and ID, the time bounds in microseconds, the scorecard status, and, when searched, the term.
+pub const COLUMN_FILTERED_SQL: &str = COLUMN_FILTERED;
+pub const COLUMN_SEARCHED_SQL: &str = COLUMN_SEARCHED;
+
+/// One statement: the stages, their exact counts, their matched counts, and a bounded page of
+/// each stage's matches. An empty vector is a missing job.
+pub async fn board_filtered(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    limit: u16,
+    filters: &SearchFilters,
+) -> Result<Searched<Vec<BoardColumn>>, DbError> {
+    let sql = tenant_sql(if filters.q.is_some() {
+        BOARD_SEARCHED
+    } else {
+        BOARD_FILTERED
+    });
+    let query = sqlx::query_as(&sql)
+        .persistent(false)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(i64::from(limit))
+        .bind(filters.entered_after.map(micros))
+        .bind(filters.entered_before.map(micros))
+        .bind(filters.scorecards.map(ScorecardStatus::as_str));
+    let query = match filters.q.as_deref() {
+        Some(term) => query.bind(term),
+        None => query,
+    };
+    let rows: Vec<BoardColumn> = query.fetch_all(tx.conn()).await?;
+    if rows
+        .first()
+        .is_some_and(|row| row.term_usable == Some(false))
+    {
+        return Ok(Searched::TermTooShort);
+    }
+    Ok(Searched::Found(rows))
+}
+
+/// One statement: a keyset page of the stage's matches. `None` is a missing or archived stage.
+pub async fn column_page_filtered(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    stage: Uuid,
+    after: Option<Cursor>,
+    limit: u16,
+    filters: &SearchFilters,
+) -> Result<Searched<Option<Vec<Card>>>, DbError> {
+    let sql = tenant_sql(if filters.q.is_some() {
+        COLUMN_SEARCHED
+    } else {
+        COLUMN_FILTERED
+    });
+    let query = sqlx::query_as(&sql)
+        .persistent(false)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(stage)
+        .bind(i64::from(limit))
+        .bind(after.as_ref().map(|cursor| micros(cursor.entered_at)))
+        .bind(after.as_ref().map(|cursor| cursor.application))
+        .bind(filters.entered_after.map(micros))
+        .bind(filters.entered_before.map(micros))
+        .bind(filters.scorecards.map(ScorecardStatus::as_str));
+    let query = match filters.q.as_deref() {
+        Some(term) => query.bind(term),
+        None => query,
+    };
+    let rows: Vec<(bool, Option<sqlx::types::Json<Card>>)> = query.fetch_all(tx.conn()).await?;
+    if rows.first().is_some_and(|(usable, _)| !usable) {
+        return Ok(Searched::TermTooShort);
+    }
+    if rows.is_empty() {
+        return Ok(Searched::Found(None));
+    }
+    let mut cards: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(_, card)| card.map(|card| card.0))
+        .collect();
+    cards.sort_unstable_by_key(|card| (card.stage_entered_at, card.id));
+    Ok(Searched::Found(Some(cards)))
+}

@@ -497,6 +497,7 @@ async fn start_rejects_a_client_secret_encrypted_for_another_organization() {
         .await
         .unwrap()
         .unwrap()
+        .0
         .organization_id();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
@@ -787,7 +788,8 @@ async fn callback_failures_leave_the_existing_browser_session_untouched() {
     let principal = ats_core::auth::sessions::resolve(&pool, &session, common::start_time())
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .0;
     let deactivated = testing::insert_user(
         &pool,
         principal.organization_id(),
