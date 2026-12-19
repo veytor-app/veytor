@@ -12,7 +12,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use crate::candidates::identity::{Digest, KeyKind, LookupQuery, ProofKind};
+use crate::candidates::identity::{Digest, DigestKeys, KeyKind, LookupQuery, ProofKind};
 use crate::candidates::{ListCursor, StoredTaxId, ValidCandidate};
 use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
@@ -248,13 +248,13 @@ const INSERT: &str = "\
 INSERT INTO candidates (
     id, organization_id, business_unit_id, full_name, email, phone, country_code, locale,
     created_by, last_activity_at, retention_until, created_at, tax_id_kind, tax_id_digest,
-    linkedin_url
+    linkedin_url, phone_digest
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9::jsonb, to_timestamp($10::float8 / 1000000),
-    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14)";
+    to_timestamp($11::float8 / 1000000), to_timestamp($10::float8 / 1000000), $12, $13, $14, $15)";
 
 const UPDATE: &str = "\
 WITH previous AS (
-    SELECT id, email, phone FROM candidates
+    SELECT id, email, phone, phone_digest FROM candidates
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
       AND anonymized_at IS NULL
     FOR UPDATE
@@ -263,11 +263,18 @@ UPDATE candidates AS c
 SET full_name = $4, email = $5, phone = $6, country_code = $7, locale = $8,
     last_activity_at = to_timestamp($9::float8 / 1000000),
     retention_until = to_timestamp($10::float8 / 1000000),
-    tax_id_kind = $11, tax_id_digest = $12, linkedin_url = $13
+    tax_id_kind = $11, tax_id_digest = $12, linkedin_url = $13, phone_digest = $14,
+    -- A change of the phone ends its enrollment and counts as a new revision (ADR 0010 section 6).
+    phone_revision = c.phone_revision + (previous.phone IS DISTINCT FROM $6)::int,
+    phone_enrolled_at = CASE WHEN previous.phone IS DISTINCT FROM $6 THEN NULL
+                             ELSE c.phone_enrolled_at END,
+    phone_enrollment_seq = CASE WHEN previous.phone IS DISTINCT FROM $6 THEN NULL
+                                ELSE c.phone_enrollment_seq END
 FROM previous
 WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = previous.id
 RETURNING previous.email IS DISTINCT FROM c.email AS email_changed,
-          previous.phone IS DISTINCT FROM c.phone AS phone_changed";
+          previous.phone IS DISTINCT FROM c.phone AS phone_changed,
+          previous.phone_digest AS old_phone_digest";
 
 /// The other candidates of the unit, not anonymized, that hold one of the keys of a write. Run in
 /// the write's transaction before the write (ADR 0010 section 3); the unique indexes stay the
@@ -305,6 +312,16 @@ pub const UNIT_QUERIES: [&str; 8] = [
     COUNTRIES,
     SET_RETENTION,
 ];
+
+/// The keyed digest of a phone that a write stores beside it, so the sending job finds the holders
+/// of a number without the number (ADR 0010 section 5).
+fn phone_digest(
+    keys: &DigestKeys,
+    organization: crate::ids::OrganizationId,
+    phone: Option<&str>,
+) -> Option<Digest> {
+    phone.map(|phone| keys.proof_key_digest(organization, ProofKind::Phone, phone))
+}
 
 fn read(row: PgRow) -> Result<Candidate, DbError> {
     let country: Option<String> = row.try_get("country_code")?;
@@ -431,6 +448,7 @@ pub async fn list(
 /// `now`.
 pub async fn create(
     tx: &mut TenantTx,
+    keys: &DigestKeys,
     unit: BusinessUnitId,
     id: CandidateId,
     candidate: &ValidCandidate,
@@ -439,6 +457,7 @@ pub async fn create(
     retention_until: Timestamp,
 ) -> Result<Candidate, WriteError> {
     let organization_id = tx.organization_id();
+    let phone_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     record_query(INSERT);
     sqlx::query(INSERT)
         .bind(organization_id.as_uuid())
@@ -460,8 +479,12 @@ pub async fn create(
                 .map(|tax_id| tax_id.digest.as_bytes()),
         )
         .bind(candidate.linkedin_url.as_deref())
+        .bind(phone_digest.as_ref().map(Digest::as_bytes))
         .execute(tx.conn())
         .await?;
+    if let Some(digest) = &phone_digest {
+        super::phone_state::gained(tx, unit, digest, now).await?;
+    }
     Ok(get(tx, unit, id)
         .await?
         .expect("the candidate was just created"))
@@ -546,6 +569,7 @@ pub async fn lookup_by_key(
 /// there is no such candidate, and otherwise which contact keys changed.
 pub async fn update(
     tx: &mut TenantTx,
+    keys: &DigestKeys,
     unit: BusinessUnitId,
     id: CandidateId,
     candidate: &ValidCandidate,
@@ -553,6 +577,7 @@ pub async fn update(
     retention_until: Timestamp,
 ) -> Result<Option<(Candidate, ContactChange)>, WriteError> {
     let organization_id = tx.organization_id();
+    let new_digest = phone_digest(keys, organization_id, candidate.phone.as_deref());
     let changed = sqlx::query(&tenant_sql(UPDATE))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
@@ -572,6 +597,7 @@ pub async fn update(
                 .map(|tax_id| tax_id.digest.as_bytes()),
         )
         .bind(candidate.linkedin_url.as_deref())
+        .bind(new_digest.as_ref().map(Digest::as_bytes))
         .fetch_optional(tx.conn())
         .await?;
     let Some(changed) = changed else {
@@ -581,6 +607,15 @@ pub async fn update(
         email: changed.try_get("email_changed").map_err(DbError::from)?,
         phone: changed.try_get("phone_changed").map_err(DbError::from)?,
     };
+    if change.phone {
+        let old: Option<Vec<u8>> = changed.try_get("old_phone_digest").map_err(DbError::from)?;
+        if let Some(old) = old.and_then(|bytes| Digest::from_bytes(&bytes)) {
+            super::phone_state::lost(tx, unit, id, &old, last_activity_at).await?;
+        }
+        if let Some(digest) = &new_digest {
+            super::phone_state::gained(tx, unit, digest, last_activity_at).await?;
+        }
+    }
     for (changed, kind) in [
         (change.email, ProofKind::Email),
         (change.phone, ProofKind::Phone),

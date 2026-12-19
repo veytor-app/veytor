@@ -886,6 +886,7 @@ pub async fn create_candidate(
     }
     let candidate = match repo::candidates::create(
         &mut tx,
+        &state.digest_keys,
         scope.business_unit.id,
         CandidateId::new(),
         &valid,
@@ -1310,15 +1311,24 @@ pub async fn update_candidate(
             conflicts: visible_conflicts(&state, &scope, holders),
         });
     }
-    let (candidate, _) =
-        match repo::candidates::update(&mut tx, unit, id, &valid, now, retention_until).await {
-            Ok(updated) => updated.ok_or(ApiError::NotFound)?,
-            Err(WriteError::KeyHeld(_)) => {
-                drop(tx);
-                return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
-            }
-            Err(WriteError::Database(error)) => return Err(write_error(error)),
-        };
+    let (candidate, _) = match repo::candidates::update(
+        &mut tx,
+        &state.digest_keys,
+        unit,
+        id,
+        &valid,
+        now,
+        retention_until,
+    )
+    .await
+    {
+        Ok(updated) => updated.ok_or(ApiError::NotFound)?,
+        Err(WriteError::KeyHeld(_)) => {
+            drop(tx);
+            return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
+        }
+        Err(WriteError::Database(error)) => return Err(write_error(error)),
+    };
     audit(
         &mut tx,
         &scope,

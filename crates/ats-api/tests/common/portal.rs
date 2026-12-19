@@ -227,6 +227,7 @@ pub async fn correct_email_during(
     fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         org.unit,
         candidate,
         &fields,
@@ -266,6 +267,7 @@ pub async fn change_email_while_waiting(
     fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         org.unit,
         candidate,
         &fields,

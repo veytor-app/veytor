@@ -32,6 +32,7 @@ pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
 pub mod password_resets;
+pub(crate) mod phone_state;
 pub mod pipeline;
 pub mod portal;
 pub mod privacy_consents;
