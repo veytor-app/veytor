@@ -79,7 +79,7 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
 
     // The recruiter writes the Interview stage's scorecard template in the stage settings.
     const templateUrl = `${job.url}/stages/${interview}/scorecard-template`;
-    await page.goto(job.path);
+    await app.open(job.path);
     await page.getByTestId("pipeline-stage-settings").click();
     app.monitor.expectErrorResponse({ url: templateUrl, status: 404 });
     await page.getByTestId(`pipeline-stage-template-${interview}`).click();
@@ -150,9 +150,6 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     );
     await expect(pageB.getByTestId("scorecard-stage")).toHaveAttribute("data-locked", "true");
     await expect(pageB.getByTestId(`scorecard-submission-${interviewerA.id}`)).toHaveCount(0);
-    await animationsFinished(pageB);
-    expect(await findContrastFailures(pageB, '[data-testid="scorecard-sheet"]')).toEqual([]);
-    await pageB.screenshot({ path: info.outputPath("scorecard-locked.png") });
     expect(await pageB.content(), "B's DOM").not.toContain(secretNote);
     expect(await pageB.content(), "B's DOM").not.toContain(secretRating);
     for (const body of await Promise.all(received)) {
@@ -171,6 +168,9 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     await pageB.getByTestId(`scorecard-rating-${first.id}-yes`).click();
     await pageB.getByTestId(`scorecard-rating-${second.id}-no`).click();
     await pageB.getByTestId("scorecard-recommendation-choice-strong_yes").click();
+    await animationsFinished(pageB);
+    expect(await findContrastFailures(pageB, '[data-testid="scorecard-sheet"]')).toEqual([]);
+    await pageB.screenshot({ path: info.outputPath("scorecard-locked.png") });
     await pageB.getByTestId("scorecard-submit").click();
     await pageB.getByTestId("scorecard-confirm").click();
     expect((await listed).status()).toBe(201);
@@ -196,7 +196,7 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
 
     // The recruiter reads both scorecards, with the panel, from the application drawer.
     await page.reload();
-    await page.getByTestId(`application-open-${application.id}`).click();
+    await expect(page.getByTestId("pipeline-application-sheet")).toBeVisible();
     await page.getByTestId(`scorecard-open-${interview}`).click();
     for (const user of [interviewerA, interviewerB]) {
       await expect(page.getByTestId(`scorecard-submission-${user.id}`)).toBeVisible();

@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
+import { holdCandidateLock } from "./support/db-lock";
 import { messagesWithSubject, waitForSubject } from "./support/mailpit";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi } from "./support/team-api";
@@ -48,7 +49,7 @@ test("a stage-entry email is sent once, and a move undone at once is skipped", a
     const { organizationName } = await app.ownerNames();
 
     // The recruiter configures the automation on Screening.
-    await page.goto(job.path);
+    await app.open(job.path);
     await page.getByTestId("pipeline-stage-settings").click();
     await page.getByTestId(`pipeline-stage-automation-${screening}`).click();
     await page.getByTestId("pipeline-automation-add").click();
@@ -92,17 +93,30 @@ test("a stage-entry email is sent once, and a move undone at once is skipped", a
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("pipeline-application-sheet")).toBeHidden();
 
-    // A card moved into Screening and straight back is skipped, and no email goes out.
-    for (const [from, to] of [
-      [applied, screening],
-      [screening, applied],
-    ] as const) {
-      const moved = await page.request.post(`${unitUrl}/applications/${undoneId}/move-stage`, {
+    // A card moved into Screening and straight back is skipped, and no email goes out. Both moves
+    // wait on the candidate's row, in this order, so the worker that the first move wakes queues
+    // behind the second and finds the transition no longer the latest.
+    const organization: Schema["Me"] = await (
+      await page.request.get(new URL("v1/me", app.monitor.apiBase).toString())
+    ).json();
+    const lock = await holdCandidateLock(organization.organization.id, undone);
+    const move = (from: string, to: string) =>
+      page.request.post(`${unitUrl}/applications/${undoneId}/move-stage`, {
         headers,
         data: { from_stage_id: from, to_stage_id: to },
       });
-      expect(moved.status()).toBe(200);
+    let moves: Awaited<ReturnType<typeof move>>[] = [];
+    try {
+      const inward = move(applied, screening);
+      await expect.poll(() => lock.waiters(), { message: "the move into Screening waits for the lock" }).toBe(1);
+      const back = move(screening, applied);
+      await expect.poll(() => lock.waiters(), { message: "the move back waits for the lock" }).toBe(2);
+      await lock.release();
+      moves = await Promise.all([inward, back]);
+    } finally {
+      await lock.release().catch(() => undefined);
     }
+    expect(moves.map((response) => response.status())).toEqual([200, 200]);
     await page.reload();
     await page.getByTestId(`application-open-${undoneId}`).click();
     const skipped = page.getByTestId("pipeline-automation-runs").getByTestId(/^pipeline-automation-run-/);
