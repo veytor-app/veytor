@@ -1123,6 +1123,771 @@
         ],
         "type": "string"
       },
+      "CareerSiteBlock": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cta_label": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "headline": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "subheadline": {
+                "maxLength": 300,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "hero"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "headline",
+              "subheadline",
+              "cta_label",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteStat"
+                },
+                "maxItems": 4,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": {
+                "enum": [
+                  "stats_strip"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteFeature"
+                },
+                "maxItems": 6,
+                "minItems": 2,
+                "type": "array"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "culture_values"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteFeature"
+                },
+                "maxItems": 12,
+                "minItems": 2,
+                "type": "array"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "benefits_grid"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteTestimonial"
+                },
+                "maxItems": 6,
+                "minItems": 1,
+                "type": "array"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "team_testimonials"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "filters": {
+                "$ref": "#/components/schemas/CareerSiteRoleFilters"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "open_roles_board"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "filters",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSiteQuestion"
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              "title": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "faq_accordion"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "button_label": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "headline": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "cta_banner"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "headline",
+              "button_label",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CareerSiteDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/CareerSiteBlock"
+            },
+            "maxItems": 8,
+            "minItems": 2,
+            "type": "array"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/CareerSiteTheme"
+          },
+          "version": {
+            "format": "int32",
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "theme",
+          "blocks"
+        ],
+        "type": "object"
+      },
+      "CareerSiteFeature": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/CareerSiteIcon"
+          },
+          "title": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "icon"
+        ],
+        "type": "object"
+      },
+      "CareerSiteFontPair": {
+        "enum": [
+          "veytor",
+          "system_sans",
+          "system_serif"
+        ],
+        "type": "string"
+      },
+      "CareerSiteIcon": {
+        "enum": [
+          "award",
+          "book_open",
+          "briefcase",
+          "calendar",
+          "clock",
+          "coffee",
+          "compass",
+          "globe",
+          "graduation_cap",
+          "handshake",
+          "heart",
+          "heart_pulse",
+          "house",
+          "laptop",
+          "leaf",
+          "lightbulb",
+          "map_pin",
+          "rocket",
+          "shield",
+          "sparkles",
+          "star",
+          "target",
+          "users",
+          "wallet"
+        ],
+        "type": "string"
+      },
+      "CareerSiteJobFacets": {
+        "properties": {
+          "countries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "countries",
+          "departments"
+        ],
+        "type": "object"
+      },
+      "CareerSitePalette": {
+        "properties": {
+          "adjusted": {
+            "type": "boolean"
+          },
+          "on_primary": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "primary",
+          "on_primary",
+          "adjusted"
+        ],
+        "type": "object"
+      },
+      "CareerSitePromptEntry": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "author_user_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CareerSitePromptKind"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prompt",
+          "author_user_id",
+          "at"
+        ],
+        "type": "object"
+      },
+      "CareerSitePromptKind": {
+        "enum": [
+          "generate",
+          "refine"
+        ],
+        "type": "string"
+      },
+      "CareerSitePublishConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "current_published_revision_id": {
+                "description": "Present for a stale publication expectation. Null means no publication exists.",
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "CareerSiteQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "CareerSiteRevision": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CareerSiteRevisionMetadata"
+          },
+          {
+            "properties": {
+              "document": {
+                "$ref": "#/components/schemas/CareerSiteDocument"
+              },
+              "prompt_history": {
+                "items": {
+                  "$ref": "#/components/schemas/CareerSitePromptEntry"
+                },
+                "maxItems": 50,
+                "type": "array"
+              }
+            },
+            "required": [
+              "document",
+              "prompt_history"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CareerSiteRevisionListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CareerSiteRevisionMetadata"
+          },
+          {
+            "properties": {
+              "prompt": {
+                "description": "The prompt that produced this revision. Manual saves have no prompt.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CareerSiteRevisionMetadata": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "palette": {
+            "$ref": "#/components/schemas/CareerSitePalette"
+          },
+          "parent_revision_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/CareerSiteRevisionStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "parent_revision_id",
+          "language",
+          "palette",
+          "created_by",
+          "created_at",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "CareerSiteRevisionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CareerSiteRevisionListItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "CareerSiteRevisionStatus": {
+        "enum": [
+          "draft",
+          "published",
+          "archived"
+        ],
+        "type": "string"
+      },
+      "CareerSiteRoleFilters": {
+        "additionalProperties": false,
+        "properties": {
+          "country": {
+            "type": "boolean"
+          },
+          "department": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "country",
+          "department"
+        ],
+        "type": "object"
+      },
+      "CareerSiteSettings": {
+        "properties": {
+          "career_site_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_revision_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_url": {
+            "format": "uri",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_revision_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "surfaces": {
+            "$ref": "#/components/schemas/CareerSiteSurfaces"
+          }
+        },
+        "required": [
+          "career_site_slug",
+          "public_url",
+          "published_revision_id",
+          "latest_revision_id",
+          "surfaces"
+        ],
+        "type": "object"
+      },
+      "CareerSiteStat": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 16,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "type": "object"
+      },
+      "CareerSiteSurface": {
+        "properties": {
+          "body_text": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface",
+          "body_text"
+        ],
+        "type": "object"
+      },
+      "CareerSiteSurfaces": {
+        "properties": {
+          "dark": {
+            "$ref": "#/components/schemas/CareerSiteSurface"
+          },
+          "light": {
+            "$ref": "#/components/schemas/CareerSiteSurface"
+          }
+        },
+        "required": [
+          "light",
+          "dark"
+        ],
+        "type": "object"
+      },
+      "CareerSiteTestimonial": {
+        "additionalProperties": false,
+        "properties": {
+          "author_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "author_role": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "quote": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote",
+          "author_name",
+          "author_role"
+        ],
+        "type": "object"
+      },
+      "CareerSiteTheme": {
+        "additionalProperties": false,
+        "properties": {
+          "brand_primary_color": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "font_pair": {
+            "$ref": "#/components/schemas/CareerSiteFontPair"
+          },
+          "logo_url": {
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "theme_mode": {
+            "$ref": "#/components/schemas/CareerSiteThemeMode"
+          }
+        },
+        "required": [
+          "theme_mode",
+          "brand_primary_color",
+          "font_pair",
+          "logo_url"
+        ],
+        "type": "object"
+      },
+      "CareerSiteThemeMode": {
+        "enum": [
+          "light",
+          "dark"
+        ],
+        "type": "string"
+      },
       "ChainHead": {
         "properties": {
           "chain_seq": {
@@ -2163,6 +2928,167 @@
           "title"
         ],
         "type": "object"
+      },
+      "CreateJobCareerSitePreview": {
+        "additionalProperties": false,
+        "description": "Career site contract preview. S1 will accept this job request.",
+        "properties": {
+          "autopilot_mode": {
+            "description": "Only `off` exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contract_type": {
+            "description": "A contract type ID of the pack of `location_country_code`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "description": "ISO 4217. Default: the business unit's currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "department": {
+            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "Plain text, at most 20,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knockout_questions": {
+            "description": "At most 10.",
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionRequest"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobLanguageName",
+                "description": "Default `en-US`."
+              }
+            ]
+          },
+          "location_city": {
+            "description": "1 to 120 characters after trimming.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_country_code": {
+            "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_subdivision_code": {
+            "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "openings": {
+            "description": "1 to 100 openings. Default: one opening without a target start date.",
+            "items": {
+              "$ref": "#/components/schemas/OpeningRequest"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requirements_json": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequirementsRequest"
+              }
+            ]
+          },
+          "salary_max_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_min_cents": {
+            "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_period": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryPeriodName",
+                "description": "Required with a salary, and only with one."
+              }
+            ]
+          },
+          "scorecard_template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardTemplateRequest"
+              }
+            ]
+          },
+          "title": {
+            "description": "1 to 200 characters after trimming.",
+            "type": "string"
+          },
+          "workplace_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkplaceTypeName",
+                "description": "Default `onsite`."
+              }
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object",
+        "x-contract-only": true
       },
       "CreatePipelineApplication": {
         "additionalProperties": false,
@@ -3209,6 +4135,31 @@
         ],
         "type": "object"
       },
+      "GenerateCareerSiteRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "parent_revision_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "language"
+        ],
+        "type": "object"
+      },
       "GenerationBody": {
         "description": "How one AI Job Architect call was answered.",
         "properties": {
@@ -3484,6 +4435,14 @@
           },
           "created_by": {
             "$ref": "#/components/schemas/CreatedByBody"
+          },
+          "department": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
             "description": "Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.\nNever HTML.",
@@ -5582,6 +6541,104 @@
         ],
         "type": "object"
       },
+      "PublicCareerSite": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/CareerSiteBlock"
+            },
+            "type": "array"
+          },
+          "career_site_slug": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/PublicCareerSiteTheme"
+          }
+        },
+        "required": [
+          "career_site_slug",
+          "display_name",
+          "language",
+          "theme",
+          "blocks",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "PublicCareerSiteListing": {
+        "properties": {
+          "career_site_slug": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "career_site_slug",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "PublicCareerSiteTheme": {
+        "properties": {
+          "font_pair": {
+            "$ref": "#/components/schemas/CareerSiteFontPair"
+          },
+          "logo_url": {
+            "description": "External image URL supplied by staff. Render only as an image with no-referrer.",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "palette": {
+            "$ref": "#/components/schemas/CareerSitePalette"
+          },
+          "surfaces": {
+            "$ref": "#/components/schemas/CareerSiteSurfaces"
+          },
+          "theme_mode": {
+            "$ref": "#/components/schemas/CareerSiteThemeMode"
+          }
+        },
+        "required": [
+          "theme_mode",
+          "font_pair",
+          "logo_url",
+          "palette",
+          "surfaces"
+        ],
+        "type": "object"
+      },
+      "PublicCareerSites": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicCareerSiteListing"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PublicContractTypeBody": {
         "description": "A contract type of the job's pack.",
         "properties": {
@@ -5629,6 +6686,9 @@
       "PublicJobListBody": {
         "description": "A page of an organization's open jobs.",
         "properties": {
+          "facets": {
+            "$ref": "#/components/schemas/CareerSiteJobFacets"
+          },
           "items": {
             "description": "Newest `opened_at` first.",
             "items": {
@@ -5659,6 +6719,13 @@
           "business_unit": {
             "$ref": "#/components/schemas/PublicBusinessUnitBody"
           },
+          "career_site_slug": {
+            "description": "The unit's slug if it has a published career site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "contract_type": {
             "oneOf": [
               {
@@ -5667,6 +6734,14 @@
               {
                 "$ref": "#/components/schemas/PublicContractTypeBody"
               }
+            ]
+          },
+          "department": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
             ]
           },
           "id": {
@@ -5742,6 +6817,23 @@
           "name",
           "description",
           "must_have"
+        ],
+        "type": "object"
+      },
+      "PublishCareerSiteRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_published_revision_id": {
+            "description": "Required. Use null before the first publication.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expected_published_revision_id"
         ],
         "type": "object"
       },
@@ -6385,6 +7477,29 @@
           "hour"
         ],
         "type": "string"
+      },
+      "SaveCareerSiteRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/CareerSiteDocument"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "parent_revision_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "language",
+          "document"
+        ],
+        "type": "object"
       },
       "ScorecardAttribute": {
         "description": "One attribute of a scorecard template.",
@@ -7244,6 +8359,22 @@
         },
         "type": "object"
       },
+      "UpdateCareerSiteSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "career_site_slug": {
+            "description": "The slug is unique per organization. The value `jobs` is reserved.",
+            "maxLength": 63,
+            "minLength": 3,
+            "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "career_site_slug"
+        ],
+        "type": "object"
+      },
       "UpdateJob": {
         "additionalProperties": false,
         "description": "Changes to a draft job's content. Every member is optional; a missing member keeps its value.\nThe fields are those of `createJob`, without `openings`.",
@@ -7331,6 +8462,104 @@
           }
         },
         "type": "object"
+      },
+      "UpdateJobCareerSitePreview": {
+        "additionalProperties": false,
+        "description": "Career site contract preview. S1 will accept this job request.",
+        "properties": {
+          "autopilot_mode": {
+            "type": "string"
+          },
+          "contract_type": {
+            "description": "`null` removes the contract type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "department": {
+            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "knockout_questions": {
+            "description": "Replaces every question.",
+            "items": {
+              "$ref": "#/components/schemas/KnockoutQuestionRequest"
+            },
+            "type": "array"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "location_city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_country_code": {
+            "description": "A change keeps the contract type and the subdivision only if they belong to the new\ncountry, unless the same request changes them too.",
+            "type": "string"
+          },
+          "location_subdivision_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requirements_json": {
+            "$ref": "#/components/schemas/RequirementsRequest",
+            "description": "Replaces every criterion."
+          },
+          "salary_max_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_min_cents": {
+            "description": "`null` on both bounds (and the period) removes the salary.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_period": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryPeriodName"
+              }
+            ]
+          },
+          "scorecard_template": {
+            "$ref": "#/components/schemas/ScorecardTemplateRequest",
+            "description": "Replaces every attribute."
+          },
+          "title": {
+            "type": "string"
+          },
+          "workplace_type": {
+            "$ref": "#/components/schemas/WorkplaceTypeName"
+          }
+        },
+        "type": "object",
+        "x-contract-only": true
       },
       "UpdateOrganization": {
         "additionalProperties": false,
@@ -10604,6 +11833,729 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/career-site": {
+      "get": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "getCareerSiteSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteSettings"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      },
+      "patch": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "updateCareerSiteSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCareerSiteSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteSettings"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Career-site-conflict or slug already in use."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/career-site/revisions": {
+      "get": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "listCareerSiteRevisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteRevisionPage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      },
+      "post": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "saveCareerSiteRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCareerSiteRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteRevision"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
+      "post": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "generateCareerSiteRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateCareerSiteRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteRevision"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "AI not configured."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The rendered prompt exceeds the input limit."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The gateway rate limit or token budget is exhausted.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Provider or structured output failure."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
+      "get": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "getCareerSiteRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteRevision"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
+      "post": {
+        "description": "Career site contract preview. Requires a user session with career_site.manage.",
+        "operationId": "publishCareerSiteRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishCareerSiteRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSiteRevision"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CareerSitePublishConflict"
+                }
+              }
+            },
+            "description": "Career-site-conflict, with the current revision if the expectation was stale."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs": {
       "get": {
         "description": "Needs `jobs.read` in the unit. Newest first, `limit` per page (default 50, at most 100);\npass `next_cursor` back as `cursor` for the next page.",
@@ -10718,7 +12670,7 @@
         ]
       },
       "post": {
-        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.",
+        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.\n\nThe live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.",
         "operationId": "createJob",
         "parameters": [
           {
@@ -10894,7 +12846,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.",
+        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.\n\nThe live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.",
         "operationId": "updateJob",
         "parameters": [
           {
@@ -16488,9 +18440,119 @@
         ]
       }
     },
+    "/v1/public/organizations/{organization_slug}/career-sites": {
+      "get": {
+        "operationId": "listPublicCareerSites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCareerSites"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
+      "get": {
+        "operationId": "getPublicCareerSite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "career_site_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCareerSite"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "career-site"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/public/organizations/{organization_slug}/jobs": {
       "get": {
-        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
+        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.\n\nThe career site filters and facets are a contract preview.",
         "operationId": "listPublicJobs",
         "parameters": [
           {
@@ -16521,6 +18583,32 @@
               "maximum": 100,
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Published career site slug. When given, the response includes the site's facets.",
+            "in": "query",
+            "name": "career_site",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ISO 3166-1 alpha-2, uppercase.",
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "department",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -17411,6 +19499,10 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
+    },
+    {
+      "description": "Career site contract preview.",
+      "name": "career-site"
     }
   ]
 }
