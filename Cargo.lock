@@ -177,6 +177,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ats-load"
+version = "0.1.0"
+dependencies = [
+ "ats-core",
+ "base64 0.22.1",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ats-workers"
 version = "0.1.0"
 dependencies = [

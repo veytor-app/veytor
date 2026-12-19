@@ -1,0 +1,101 @@
+-- The pipeline board scenario's reference dataset (docs/specs/pipeline-and-scorecards.md §7.9).
+--
+-- Every value derives from the row index, never from a clock or a random function, so every run
+-- seeds the same rows. Identifiers are `md5(<label>)::uuid`; timestamps are the fixed base below
+-- plus whole seconds. The runner holds one connection with `talvoro.system_access = 'on'`, as the
+-- migrations do, because every table forces row-level security.
+--
+-- Row index. A job's applications are numbered 0, 1, 2, ... in `created_at` order. The partition of
+-- a session is the row index of the large job modulo 50: the session `s` moves the applications of
+-- the large job whose row index `i` has `i % 50 = s`. The runner reads the index back as the
+-- position in `created_at` order, so it needs no column of its own.
+
+-- One organization, one business unit, one user the API key is issued by.
+INSERT INTO organizations (id, slug, name, created_at)
+VALUES (md5('ats-load:org')::uuid, 'ats-load-volume', 'Volume Run Organization', timestamptz '2026-01-01 00:00:00+00');
+
+INSERT INTO business_units (id, organization_id, name, country_code, currency_code, distance_unit, created_at)
+VALUES (md5('ats-load:unit')::uuid, md5('ats-load:org')::uuid, 'Volume Run Unit', 'US', 'USD', 'mi',
+        timestamptz '2026-01-01 00:00:00+00');
+
+INSERT INTO users (id, organization_id, email, display_name, org_role, status, created_at)
+VALUES (md5('ats-load:user')::uuid, md5('ats-load:org')::uuid, 'owner@volume.example.test',
+        'Volume Owner', 'owner', 'active', timestamptz '2026-01-01 00:00:00+00');
+
+-- Job 0 is the large job; jobs 1 to 50 are the other jobs of the unit.
+INSERT INTO jobs (id, organization_id, business_unit_id, status, title, location_country_code,
+                  currency, created_by, created_at, updated_at, opened_at)
+SELECT md5('ats-load:job:' || j)::uuid, md5('ats-load:org')::uuid, md5('ats-load:unit')::uuid, 'open',
+       CASE WHEN j = 0 THEN 'Volume large job' ELSE 'Volume job ' || j END, 'US', 'USD',
+       jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid),
+       timestamptz '2026-01-01 00:00:00+00', timestamptz '2026-01-01 00:00:00+00',
+       timestamptz '2026-01-01 00:00:00+00'
+FROM generate_series(0, 50) AS j;
+
+-- The six default stages of every job (the positions of the migration that created them).
+INSERT INTO pipeline_stages (id, organization_id, business_unit_id, job_id, category, default_key,
+                             position, created_at, updated_at)
+SELECT md5('ats-load:stage:' || j || ':' || defaults.default_key)::uuid, md5('ats-load:org')::uuid,
+       md5('ats-load:unit')::uuid, md5('ats-load:job:' || j)::uuid, defaults.category,
+       defaults.default_key, defaults.position, timestamptz '2026-01-01 00:00:00+00',
+       timestamptz '2026-01-01 00:00:00+00'
+FROM generate_series(0, 50) AS j
+CROSS JOIN (VALUES
+    ('active', 'applied', 'C'),
+    ('active', 'screening', 'O'),
+    ('active', 'interview', 'b'),
+    ('active', 'offer', 'n'),
+    ('hired', 'hired', 'x'),
+    ('rejected', 'rejected', 'y')
+) AS defaults (category, default_key, position);
+
+-- One row per application: (job index j, row index i, stage key, stage_entered_at offset).
+--
+-- Large job: rows 0 to 99,999 are in screening; the 20,000 after them are 4,000 each in applied,
+-- interview, offer, hired, and rejected. Every tenth row (i % 10 = 0) is a tie: the 100 tied rows
+-- of the thousand i / 1000 share one stage_entered_at, as a bulk move leaves them. A thousand never
+-- crosses a stage boundary, so the 100 tied rows are always in one stage.
+--
+-- Other jobs: 1,000 rows each, the stage key cycling through the six stages by row index.
+CREATE TEMPORARY TABLE ats_load_rows AS
+SELECT j, i,
+       CASE
+           WHEN j = 0 AND i < 100000 THEN 'screening'
+           WHEN j = 0 THEN (ARRAY['applied', 'interview', 'offer', 'hired', 'rejected'])[(i - 100000) / 4000 + 1]
+           ELSE (ARRAY['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'])[i % 6 + 1]
+       END AS stage_key,
+       CASE WHEN j = 0 AND i % 10 = 0 THEN (i / 1000) * 1000 ELSE i END AS entered_offset
+FROM (
+    SELECT 0 AS j, g AS i FROM generate_series(0, 119999) AS g
+    UNION ALL
+    SELECT j, g FROM generate_series(1, 50) AS j, generate_series(0, 999) AS g
+) AS numbered;
+
+-- One candidate per application: names with accented letters, generated emails, no real person.
+INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email, created_by,
+                        last_activity_at, retention_until, created_at)
+SELECT md5('ats-load:candidate:' || j || ':' || i)::uuid, md5('ats-load:org')::uuid,
+       md5('ats-load:unit')::uuid,
+       (ARRAY['José', 'André', 'Zoë', 'Chloé', 'Søren', 'Åsa', 'Renée', 'Łukasz', 'Ülrich', 'Inês', 'Thaïs', 'Björn'])
+           [(i * 7 + j) % 12 + 1]
+       || ' ' ||
+       (ARRAY['Müller', 'Gonçalves', 'Nuñez', 'Dvořák', 'Çelik', 'Østergaard', 'Lefèvre', 'Škoda', 'Araújo', 'Fernández', 'Håkansson', 'Pérez'])
+           [(i * 13 + j * 3) % 12 + 1],
+       'candidate-' || j || '-' || i || '@volume.example.test',
+       jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid),
+       timestamptz '2026-01-01 00:00:00+00', timestamptz '2028-01-01 00:00:00+00',
+       timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
+FROM ats_load_rows;
+
+INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
+                          stage_entered_at, source, created_by, created_at, updated_at)
+SELECT md5('ats-load:application:' || j || ':' || i)::uuid, md5('ats-load:org')::uuid,
+       md5('ats-load:unit')::uuid, md5('ats-load:job:' || j)::uuid,
+       md5('ats-load:candidate:' || j || ':' || i)::uuid,
+       md5('ats-load:stage:' || j || ':' || stage_key)::uuid,
+       timestamptz '2026-01-01 00:00:00+00' + entered_offset * interval '1 second', 'staff',
+       jsonb_build_object('kind', 'user', 'id', md5('ats-load:user')::uuid),
+       timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second',
+       timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
+FROM ats_load_rows;
+DROP TABLE ats_load_rows;
