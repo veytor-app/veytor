@@ -446,6 +446,7 @@ pub async fn list(
 
 /// Creates a candidate of `unit` in the transaction's organization, with its last activity at
 /// `now`.
+#[allow(clippy::too_many_arguments)]
 pub async fn create(
     tx: &mut TenantTx,
     keys: &DigestKeys,

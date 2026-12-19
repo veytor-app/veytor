@@ -73,6 +73,10 @@ CREATE TABLE identity_deliveries (
     reserved_lane text CHECK (reserved_lane IN ('public', 'confirm', 'notice', 'recovery')),
     reserved_day date,
     send_attempts smallint NOT NULL DEFAULT 0 CHECK (send_attempts BETWEEN 0 AND 3),
+    -- The attempt that passed its final checks and may call the provider: a durable dispatch
+    -- authorization for that attempt. A claim whose worker stopped before it is not proof that a
+    -- message was sent, so verification requires `dispatched_attempt = send_attempts`.
+    dispatched_attempt smallint NOT NULL DEFAULT 0 CHECK (dispatched_attempt BETWEEN 0 AND 3),
     CHECK ((reserved_lane IS NULL) = (reserved_day IS NULL))
 );
 CREATE INDEX identity_deliveries_claimed_idx ON identity_deliveries (claimed_at)
