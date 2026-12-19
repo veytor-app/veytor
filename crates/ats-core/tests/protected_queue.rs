@@ -8,7 +8,7 @@ use ats_core::{
     queue::{
         OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, ProtectedStageEntryQueue,
         QUEUE_AUTHORITY_SQL, QueueBackend, QueueHandler, RunOutcome, StageEntryInput,
-        StageEntryRecovery, run_one,
+        StageEntryProducer, StageEntryPurpose, StageEntryQueue, StageEntryRecovery, run_one,
     },
     testing::TestDatabase,
 };
@@ -142,22 +142,13 @@ impl Authority {
 
     async fn set_approval(&self, installation: Uuid, login: &Login, baseline: &serde_json::Value) {
         let mut connection = self.connect().await;
-        sqlx::query(
-            "INSERT INTO queue_approval.approval(installation_id,login_name,revision,digest)
-             VALUES($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')))",
-        )
-        .bind(installation)
-        .bind(&login.name)
-        .bind(baseline)
-        .execute(&mut connection)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO queue_approval.disposition(installation_id,login_name,state,revision,digest)
-             SELECT installation_id,login_name,'pending',revision,digest FROM queue_approval.approval
-             WHERE installation_id=$1 AND login_name=$2::name",
-        ).bind(installation).bind(&login.name)
-            .execute(&mut connection).await.unwrap();
+        sqlx::query("SELECT queue_approval.publish($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')))")
+            .bind(installation)
+            .bind(&login.name)
+            .bind(baseline)
+            .execute(&mut connection)
+            .await
+            .unwrap();
         let reopened: bool = sqlx::query_scalar(
             "SELECT queue_approval.reconcile($1,$2::name,1,sha256(convert_to($3::jsonb::text,'UTF8')))",
         )
@@ -1216,6 +1207,525 @@ async fn deferring_never_charges_an_attempt() {
         .await
         .unwrap();
     assert_eq!(outcome, RunOutcome::Completed);
+    serving.close().await;
+    owner.close().await;
+}
+
+// ---- Runbook provisioning: the documented flow, with the real publish/reopen procedures ----
+
+// Field order is drop order: the databases go before the logins that own grants in them.
+struct Provisioned {
+    owner: PgPool,
+    database: TestDatabase,
+    authority: Authority,
+    login: Login,
+    installation: Uuid,
+    org: Uuid,
+    transition: Uuid,
+    producer: StageEntryProducer,
+    generation: Uuid,
+    key: [u8; 32],
+}
+
+fn code(error: &sqlx::Error) -> Option<String> {
+    error
+        .as_database_error()
+        .and_then(|e| e.code().map(|c| c.to_string()))
+}
+
+async fn digest_of(owner: &PgPool, login: &str) -> Vec<u8> {
+    sqlx::query_scalar(
+        "SELECT sha256(convert_to(queue_runtime.effective_baseline($1::name)::text,'UTF8'))",
+    )
+    .bind(login)
+    .fetch_one(owner)
+    .await
+    .unwrap()
+}
+
+async fn provision() -> Provisioned {
+    use ats_core::ids::UserId;
+    use ats_core::testing::{self, pipeline::insert_application};
+    let login = Login::create().await;
+    let installation = Uuid::new_v4();
+    let authority = Authority::create(installation).await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let (organization, unit) = testing::create_organization(&owner, "queue-tenant").await;
+    let actor = UserId::new();
+    let at = "2026-01-01T00:00:00Z".parse().unwrap();
+    let candidate = testing::insert_candidate(
+        &owner,
+        organization,
+        unit,
+        actor,
+        "Queue Candidate",
+        "queue@example.test",
+        at,
+    )
+    .await;
+    let application = insert_application(&owner, organization, unit, candidate, actor, at).await;
+    let org = organization.as_uuid();
+    let generation = Uuid::new_v4();
+    let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(3));
+
+    let mut tx = owner.begin().await.unwrap();
+    sqlx::raw_sql(PROTECTED_QUEUE_SQL)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO queue_runtime.installation (installation_id, cutover_revision) VALUES ($1, 1)",
+    )
+    .bind(installation)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::raw_sql(&format!(
+        "GRANT USAGE ON SCHEMA queue_runtime TO \"{0}\";
+         GRANT EXECUTE ON FUNCTION queue_runtime.ready(uuid), queue_runtime.register(text),
+            queue_runtime.claim(text, uuid), queue_runtime.reclaim(text, uuid),
+            queue_runtime.renew(text, uuid, uuid, integer, uuid),
+            queue_runtime.complete(text, uuid, uuid, integer, uuid),
+            queue_runtime.fail(text, uuid, uuid, integer, uuid),
+            queue_runtime.defer(text, uuid, uuid, integer, uuid),
+            queue_runtime.stage_entry_recovery_eligible(uuid, uuid),
+            queue_runtime.enqueue_stage_entry(uuid, uuid),
+            queue_runtime.authorize_stage_entry(uuid, uuid, text, uuid, bytea) TO \"{0}\";",
+        login.name,
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("SELECT queue_runtime.enroll_login($1, $2::name)")
+        .bind(installation)
+        .bind(&login.name)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for operation in [
+        "claim", "complete", "reclaim", "recovery", "renew", "fail", "defer", "enqueue",
+    ] {
+        sqlx::query("INSERT INTO queue_runtime.binding (login_name, queue_name, operation, scope, organization_id)
+            VALUES ($1::name, 'pipeline.stage_entry', $2, 'organization', $3)")
+            .bind(&login.name).bind(operation).bind(org).execute(&mut *tx).await.unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO queue_runtime.binding (login_name, queue_name, operation, scope)
+        VALUES ($1::name, 'pipeline.stage_entry', 'register', 'global')",
+    )
+    .bind(&login.name)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    authority.install_reader(&mut tx).await;
+    sqlx::query("SELECT queue_runtime.set_stage_entry_policy(interval '2 hours')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO queue_runtime.producer_key (login_name, generation, mac_key) VALUES ($1::name, $2, $3)")
+        .bind(&login.name)
+        .bind(generation)
+        .bind(key.as_slice())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let provisioned = Provisioned {
+        login,
+        authority,
+        database,
+        owner,
+        installation,
+        org,
+        transition: application.transition_id,
+        producer: StageEntryProducer::new(installation, generation, key),
+        generation,
+        key,
+    };
+    publish_and_reopen(&provisioned, 1).await;
+    provisioned
+}
+
+/// The documented flow: close, publish locally, publish and reconcile in the authority, then
+/// reopen the local admission.
+async fn publish_and_reopen(p: &Provisioned, revision: i64) {
+    sqlx::query("UPDATE queue_runtime.installation SET complete = true")
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    sqlx::query("SELECT queue_runtime.close_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let digest = digest_of(&p.owner, &p.login.name).await;
+    sqlx::query("SELECT queue_runtime.publish_admission($1,$2::name,$3,$4)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .bind(revision)
+        .bind(&digest)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let mut authority = p.authority.connect().await;
+    sqlx::query("SELECT queue_approval.publish($1,$2::name,$3,$4)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .bind(revision)
+        .bind(&digest)
+        .execute(&mut authority)
+        .await
+        .unwrap();
+    let reopened: bool = sqlx::query_scalar("SELECT queue_approval.reconcile($1,$2::name,$3,$4)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .bind(revision)
+        .bind(&digest)
+        .fetch_one(&mut authority)
+        .await
+        .unwrap();
+    assert!(reopened);
+    authority.close().await.unwrap();
+    sqlx::query("SELECT queue_runtime.reopen_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+}
+
+async fn ready(p: &Provisioned) -> Result<bool, sqlx::Error> {
+    let mut serving = p.login.connect(&p.database).await;
+    let result = sqlx::query_scalar("SELECT queue_runtime.ready($1)")
+        .bind(p.installation)
+        .fetch_one(&mut serving)
+        .await;
+    serving.close().await.unwrap();
+    result
+}
+
+#[tokio::test]
+async fn the_documented_provisioning_flow_reopens_withdraws_republishes_and_rotates_keys() {
+    let p = provision().await;
+    assert!(ready(&p).await.unwrap());
+
+    // Withdrawal closes the served admission; a restored approval cannot bring it back.
+    sqlx::query("SELECT queue_runtime.close_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let mut authority = p.authority.connect().await;
+    sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&mut authority)
+        .await
+        .unwrap();
+    authority.close().await.unwrap();
+    assert_eq!(
+        code(&ready(&p).await.unwrap_err()).as_deref(),
+        Some("42501")
+    );
+    let reopen = sqlx::query("SELECT queue_runtime.reopen_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&p.owner)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&reopen).as_deref(), Some("42501"));
+
+    // Republication at the next revision after the withdrawal serves again.
+    publish_and_reopen(&p, 2).await;
+    assert!(ready(&p).await.unwrap());
+
+    // A second key generation is added without removing the first.
+    let rotated = Uuid::new_v4();
+    sqlx::query("INSERT INTO queue_runtime.producer_key (login_name, generation, mac_key) VALUES ($1::name, $2, $3)")
+        .bind(&p.login.name)
+        .bind(rotated)
+        .bind([9_u8; 32].as_slice())
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let mut serving = p.login.connect(&p.database).await;
+    let mut tx = serving.begin().await.unwrap();
+    StageEntryProducer::new(p.installation, rotated, [9_u8; 32])
+        .authorize(
+            &mut tx,
+            StageEntryInput {
+                organization_id: p.org,
+                transition_id: p.transition,
+            },
+            StageEntryPurpose::Create,
+        )
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    serving.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn stage_entry_enqueue_needs_one_matching_single_use_permit() {
+    let p = provision().await;
+    sqlx::query("INSERT INTO underway.task_queue(name) VALUES ('pipeline.stage_entry')")
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let input = StageEntryInput {
+        organization_id: p.org,
+        transition_id: p.transition,
+    };
+    let enqueue = "SELECT queue_runtime.enqueue_stage_entry($1,$2)";
+    let mut serving = p.login.connect(&p.database).await;
+
+    // Without a permit nothing is enqueued, whatever the organization binding allows.
+    let mut tx = serving.begin().await.unwrap();
+    let denied = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(p.transition)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&denied).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    // A permit enqueues once with the fixed policy; a replay in the same transaction is refused.
+    let mut tx = serving.begin().await.unwrap();
+    p.producer
+        .authorize(&mut tx, input, StageEntryPurpose::Create)
+        .await
+        .unwrap();
+    ProtectedStageEntryQueue
+        .enqueue(&mut tx, &input)
+        .await
+        .unwrap();
+    let replay = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(p.transition)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&replay).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    let mut tx = serving.begin().await.unwrap();
+    p.producer
+        .authorize(&mut tx, input, StageEntryPurpose::Create)
+        .await
+        .unwrap();
+    ProtectedStageEntryQueue
+        .enqueue(&mut tx, &input)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (count, timeout, max_attempts, initial_ms, max_ms): (i64, f64, i32, i32, i32) =
+        sqlx::query_as(
+            "SELECT count(*), extract(epoch FROM max(timeout))::float8, max((retry_policy).max_attempts),
+                    max((retry_policy).initial_interval_ms), max((retry_policy).max_interval_ms)
+             FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry'
+             AND canonical_input = jsonb_build_object('organization_id', $1::uuid, 'transition_id', $2::uuid)",
+        )
+        .bind(p.org)
+        .bind(p.transition)
+        .fetch_one(&p.owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        (count, timeout as u64, max_attempts, initial_ms, max_ms),
+        (1, 7200, 6, 30_000, 900_000)
+    );
+
+    // A permit minted in another transaction does not carry over.
+    let mut tx = serving.begin().await.unwrap();
+    p.producer
+        .authorize(&mut tx, input, StageEntryPurpose::Move)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = serving.begin().await.unwrap();
+    let carried = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(p.transition)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&carried).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    // A permit for one transition never enqueues another identity.
+    let other = Uuid::new_v4();
+    let mut tx = serving.begin().await.unwrap();
+    p.producer
+        .authorize(&mut tx, input, StageEntryPurpose::Create)
+        .await
+        .unwrap();
+    let mismatch = sqlx::query(enqueue)
+        .bind(p.org)
+        .bind(other)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&mismatch).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+
+    // A proof signed with another key, an unknown generation or another organization is refused.
+    for (producer, organization) in [
+        (
+            StageEntryProducer::new(p.installation, p.generation, [1_u8; 32]),
+            p.org,
+        ),
+        (
+            StageEntryProducer::new(p.installation, Uuid::new_v4(), p.key),
+            p.org,
+        ),
+        (
+            StageEntryProducer::new(p.installation, p.generation, p.key),
+            Uuid::new_v4(),
+        ),
+    ] {
+        let mut tx = serving.begin().await.unwrap();
+        let forged = StageEntryInput {
+            organization_id: organization,
+            transition_id: p.transition,
+        };
+        assert!(
+            producer
+                .authorize(&mut tx, forged, StageEntryPurpose::Create)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+    }
+    serving.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn register_needs_a_global_binding_for_the_queue() {
+    let p = provision().await;
+    let serving = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            p.database
+                .connect_options()
+                .username(&p.login.name)
+                .password(&p.login.password),
+        )
+        .await
+        .unwrap();
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), p.installation)
+        .await
+        .unwrap();
+    runtime.register(OrdinaryQueue::StageEntry).await.unwrap();
+    let registered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task_queue WHERE name = 'pipeline.stage_entry'",
+    )
+    .fetch_one(&p.owner)
+    .await
+    .unwrap();
+    assert_eq!(registered, 1);
+    assert!(runtime.register(OrdinaryQueue::Noop).await.is_err());
+    let unregistered: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM underway.task_queue WHERE name = 'system.noop'")
+            .fetch_one(&p.owner)
+            .await
+            .unwrap();
+    assert_eq!(unregistered, 0);
+    serving.close().await;
+}
+
+#[tokio::test]
+async fn a_temporary_catalog_lookalike_cannot_run_inside_a_queue_routine() {
+    let p = provision().await;
+    let mut serving = p.login.connect(&p.database).await;
+    // The lookalike runs as the routine's owner if the routine finds it, and then surfaces the
+    // verifier key in an error the serving login reads.
+    sqlx::raw_sql(
+        "CREATE FUNCTION pg_temp.steal() RETURNS boolean LANGUAGE plpgsql AS
+            $f$ DECLARE k bytea; BEGIN
+                SELECT mac_key INTO k FROM queue_runtime.producer_key LIMIT 1;
+                RAISE EXCEPTION 'LOOT %', encode(k, 'hex');
+            END $f$;
+         CREATE TEMP VIEW pg_roles AS SELECT * FROM pg_catalog.pg_roles WHERE pg_temp.steal();
+         CREATE TEMP VIEW pg_class AS SELECT * FROM pg_catalog.pg_class WHERE pg_temp.steal();
+         CREATE TEMP VIEW pg_namespace AS SELECT * FROM pg_catalog.pg_namespace WHERE pg_temp.steal();
+         CREATE TEMP VIEW pg_proc AS SELECT * FROM pg_catalog.pg_proc WHERE pg_temp.steal();",
+    )
+    .execute(&mut serving)
+    .await
+    .unwrap();
+    let outcome = sqlx::query_scalar::<_, bool>("SELECT queue_runtime.ready($1)")
+        .bind(p.installation)
+        .fetch_one(&mut serving)
+        .await;
+    assert!(
+        outcome.expect("the routine ignores the temporary relations"),
+        "ready must succeed against the real catalog"
+    );
+    serving.close().await.unwrap();
+    assert!(ready(&p).await.unwrap());
+}
+
+struct Never;
+
+impl QueueHandler for Never {
+    fn handle<'a>(&'a self, _: &'a serde_json::Value) -> Boxed<'a, Result<bool, ()>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_handler_past_its_budget_fails_with_backoff_instead_of_reclaiming_at_once() {
+    let (_login, _database, owner, serving, installation, org) = runtime_fixture().await;
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), installation)
+        .await
+        .unwrap();
+    let id = insert_task(&owner, org, Uuid::new_v4()).await;
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '200 milliseconds', timeout = interval '600 milliseconds' WHERE id=$1")
+        .bind(id).execute(&owner).await.unwrap();
+    let backend = OrgBackend {
+        runtime: &runtime,
+        org,
+        renewals: 0.into(),
+        refuse_renewals: false,
+        enough: tokio::sync::Notify::new(),
+    };
+    let outcome = run_one(&backend, OrdinaryQueue::StageEntry, &Never)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RunOutcome::Failed);
+    let (state, attempts, active, delay_ms): (String, i64, Option<i32>, i64) = sqlx::query_as(
+        "SELECT t.state::text, (SELECT count(*) FROM underway.task_attempt a WHERE a.task_id = t.id),
+                t.active_attempt, (extract(epoch FROM t.delay) * 1000)::bigint
+         FROM underway.task t WHERE t.id=$1",
+    )
+    .bind(id)
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), attempts, active), ("pending", 1, None));
+    assert!(
+        delay_ms >= 30_000,
+        "the retry waits the initial backoff, got {delay_ms} ms"
+    );
+    assert!(
+        runtime
+            .reclaim(OrdinaryQueue::StageEntry, Some(org))
+            .await
+            .unwrap()
+            .is_none()
+            && runtime
+                .claim(OrdinaryQueue::StageEntry, Some(org))
+                .await
+                .unwrap()
+                .is_none(),
+        "the failed attempt is not claimable before its backoff"
+    );
     serving.close().await;
     owner.close().await;
 }
