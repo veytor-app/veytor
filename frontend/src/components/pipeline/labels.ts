@@ -60,3 +60,11 @@ export function pipelineError(t: TFunction, error: unknown) {
       return error.status === 422 ? t("pipeline.error.validation") : t("pipeline.error.generic");
   }
 }
+
+/** The `search.*` code of a refused search or filter, when the API refused it for that reason. */
+export function searchProblem(error: unknown): "unavailable" | "too_short" | undefined {
+  if (!isApiError(error) || error.status !== 422) return undefined;
+  if (error.errors?.some(({ code }) => code === "search.unavailable")) return "unavailable";
+  if (error.errors?.some(({ code }) => code === "search.too_short")) return "too_short";
+  return undefined;
+}
