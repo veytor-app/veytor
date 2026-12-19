@@ -1013,6 +1013,34 @@
       "unavailableRecipient": "Unavailable recipient",
       "message": "Message (optional)",
       "addAutomation": "Add automation"
+    },
+    "search": {
+      "label": "Search candidates",
+      "placeholder": "Name or email",
+      "tooShort": "Type at least 3 letters or digits to search.",
+      "matched": "{{matched}} of {{total}}",
+      "noMatch": "No applications match"
+    },
+    "filters": {
+      "column": "Column",
+      "allColumns": "All columns",
+      "entered": "Time in stage",
+      "anyTime": "Any time in stage",
+      "enteredOptions": {
+        "over-7d": "More than 7 days",
+        "over-14d": "More than 14 days",
+        "over-30d": "More than 30 days",
+        "under-7d": "Less than 7 days",
+        "under-30d": "Less than 30 days"
+      },
+      "scorecards": "Scorecards",
+      "anyScorecards": "Any scorecard status",
+      "scorecardOptions": {
+        "pending": "Pending",
+        "complete": "Complete",
+        "none": "None requested"
+      },
+      "clearAll": "Clear all"
     }
   },
   "interviews": {

@@ -1013,6 +1013,34 @@
       "unavailableRecipient": "Destinatário indisponível",
       "message": "Mensagem (opcional)",
       "addAutomation": "Adicionar automação"
+    },
+    "search": {
+      "label": "Buscar candidatos",
+      "placeholder": "Nome ou e-mail",
+      "tooShort": "Digite pelo menos 3 letras ou números para buscar.",
+      "matched": "{{matched}} de {{total}}",
+      "noMatch": "Nenhuma candidatura corresponde"
+    },
+    "filters": {
+      "column": "Coluna",
+      "allColumns": "Todas as colunas",
+      "entered": "Tempo na etapa",
+      "anyTime": "Qualquer tempo na etapa",
+      "enteredOptions": {
+        "over-7d": "Mais de 7 dias",
+        "over-14d": "Mais de 14 dias",
+        "over-30d": "Mais de 30 dias",
+        "under-7d": "Menos de 7 dias",
+        "under-30d": "Menos de 30 dias"
+      },
+      "scorecards": "Avaliações",
+      "anyScorecards": "Qualquer status de avaliação",
+      "scorecardOptions": {
+        "pending": "Pendentes",
+        "complete": "Concluídas",
+        "none": "Nenhuma solicitada"
+      },
+      "clearAll": "Limpar tudo"
     }
   },
   "interviews": {
