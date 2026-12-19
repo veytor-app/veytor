@@ -26,6 +26,7 @@ export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
 export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
 export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
 export type ErasureReceipt = components["schemas"]["ErasureBody"];
+export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
 export const CONSENT_PURPOSES = [
@@ -65,6 +66,10 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
+
+export function portalRequestQueryKey(requestId: string) {
+  return ["portal", "request", requestId] as const;
+}
 
 export function portalReceiptQueryKey(consentId: string) {
   return ["portal", "receipt", consentId] as const;
@@ -186,6 +191,18 @@ export function currentPortalMe(
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
+export function fetchPortalRequest(
+  requestId: string,
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestDetail> {
+  return client.GET("/v1/portal/requests/{id}", {
+    params: { path: { id: requestId } },
+    ...(signal ? { signal } : {}),
+  });
+}
+
 /**
  * `POST /v1/portal/erasure` with the confirmation and the reference of the overview the candidate
  * saw (spec §7.6). The API answers `409 portal-session-changed` when another session is current.
@@ -238,5 +255,6 @@ export async function signOutOfPortal(queryClient: QueryClient, client: ApiClien
  */
 export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
+  queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
