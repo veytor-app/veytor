@@ -40,6 +40,9 @@ pub enum AuditAction {
     PrivacyNoticeReopened,
     /// Staff recorded that the notice was given outside Veytor: `received_via` only.
     PrivacyNoticeRecorded,
+    /// A user with `privacy.manage` checked the person and the phone, which enrolled it:
+    /// `received_via` only, never the number (ADR 0010 section 5).
+    CandidatePhoneEnrolled,
     /// The notice of a change of a contact key reached the person's other contact key.
     KeyNoticeSent,
     /// A change of a contact key had no reachable contact key to announce it to.
@@ -96,7 +99,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -105,6 +108,7 @@ impl AuditAction {
         Self::PrivacyNoticeUndelivered,
         Self::PrivacyNoticeReopened,
         Self::PrivacyNoticeRecorded,
+        Self::CandidatePhoneEnrolled,
         Self::KeyNoticeSent,
         Self::KeyNoticeUndelivered,
         Self::KeyNoticeAmbiguous,
@@ -156,6 +160,7 @@ impl AuditAction {
             Self::PrivacyNoticeUndelivered => "privacy_notice.undelivered",
             Self::PrivacyNoticeReopened => "privacy_notice.reopened",
             Self::PrivacyNoticeRecorded => "privacy_notice.recorded",
+            Self::CandidatePhoneEnrolled => "candidate.phone_enrolled",
             Self::KeyNoticeSent => "key_notice.sent",
             Self::KeyNoticeUndelivered => "key_notice.undelivered",
             Self::KeyNoticeAmbiguous => "key_notice.ambiguous",
@@ -562,6 +567,9 @@ pub enum AuditEvent {
     PrivacyNoticeRecorded {
         received_via: ReceivedVia,
     },
+    CandidatePhoneEnrolled {
+        received_via: ReceivedVia,
+    },
     KeyNoticeSent {
         key: ContactKey,
         channel: &'static str,
@@ -704,6 +712,7 @@ impl AuditEvent {
             Self::PrivacyNoticeUndelivered { .. } => AuditAction::PrivacyNoticeUndelivered,
             Self::PrivacyNoticeReopened { .. } => AuditAction::PrivacyNoticeReopened,
             Self::PrivacyNoticeRecorded { .. } => AuditAction::PrivacyNoticeRecorded,
+            Self::CandidatePhoneEnrolled { .. } => AuditAction::CandidatePhoneEnrolled,
             Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
             Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
             Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
@@ -839,7 +848,8 @@ impl AuditEvent {
             }
             Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
             Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
-            Self::PrivacyNoticeRecorded { received_via } => {
+            Self::PrivacyNoticeRecorded { received_via }
+            | Self::CandidatePhoneEnrolled { received_via } => {
                 json!({ "received_via": received_via.as_str() })
             }
             Self::KeyNoticeSent { key, channel } => {
@@ -1105,6 +1115,7 @@ mod tests {
                 AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
                 AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
                 AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },

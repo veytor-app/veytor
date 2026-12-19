@@ -66,6 +66,11 @@ pub struct Candidate {
     /// `None` for a candidate who was never owed a privacy notice.
     pub privacy_notice: Option<PublicNotice>,
     pub created_by: CreatedBy,
+    /// Incremented by every write that changes or clears the phone (ADR 0010 section 6).
+    pub phone_revision: i32,
+    /// When the phone was enrolled or last used to sign in (ADR 0010 section 5, **Enrollment**);
+    /// `None` for a phone nobody proved or checked, and for none.
+    pub phone_enrolled_at: Option<Timestamp>,
     pub last_activity_at: Timestamp,
     pub retention_until: Timestamp,
     pub anonymized_at: Option<Timestamp>,
@@ -119,6 +124,8 @@ impl fmt::Debug for Candidate {
             .field("locale", &self.locale)
             .field("privacy_notice", &self.privacy_notice)
             .field("created_by", &self.created_by)
+            .field("phone_revision", &self.phone_revision)
+            .field("phone_enrolled_at", &self.phone_enrolled_at)
             .field("last_activity_at", &self.last_activity_at)
             .field("retention_until", &self.retention_until)
             .field("anonymized_at", &self.anonymized_at)
@@ -195,7 +202,8 @@ macro_rules! columns {
     () => {
         "id, business_unit_id, full_name, email, phone, tax_id_kind, tax_id_digest, linkedin_url,
        country_code, locale, created_by::text AS created_by,
-       privacy_notice_status, privacy_notice_outcome,
+       privacy_notice_status, privacy_notice_outcome, phone_revision,
+       (extract(epoch FROM phone_enrolled_at) * 1000000)::bigint AS phone_enrolled_at,
        (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS privacy_notice_due_at,
        (extract(epoch FROM privacy_notice_at) * 1000000)::bigint AS privacy_notice_at,
        (extract(epoch FROM last_activity_at) * 1000000)::bigint AS last_activity_at,
@@ -371,6 +379,10 @@ fn read(row: PgRow) -> Result<Candidate, DbError> {
         locale: NoticeLocale::parse(&locale).ok_or_else(|| unknown("locale"))?,
         privacy_notice,
         created_by: CreatedBy::from_json(&created_by).ok_or_else(|| unknown("created_by"))?,
+        phone_revision: row.try_get("phone_revision")?,
+        phone_enrolled_at: row
+            .try_get::<Option<i64>, _>("phone_enrolled_at")?
+            .map(from_micros),
         last_activity_at: from_micros(row.try_get("last_activity_at")?),
         retention_until: from_micros(row.try_get("retention_until")?),
         anonymized_at: anonymized_at.map(from_micros),

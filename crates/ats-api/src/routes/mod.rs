@@ -19,6 +19,7 @@ pub(crate) mod masking;
 pub mod organization;
 pub mod password_reset;
 pub(crate) mod patch;
+pub mod phone_enrollment;
 pub mod pipeline;
 pub mod portal;
 pub mod portal_codes;

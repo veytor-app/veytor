@@ -1368,6 +1368,30 @@ fn erasure_plans(
             }
             plans
         }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => {
+            let statement = Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": true, "phone_checked": true, "phone_revision": 0,
+            }));
+            let mut plans = vec![Plan::foreign(
+                "POST",
+                format!(
+                    "/v1/business-units/{foreign_unit}/candidates/{foreign_id}/phone-enrollment"
+                ),
+                statement.clone(),
+            )];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign(
+                    "POST",
+                    format!("/v1/business-units/{unit}/candidates/{foreign_id}/phone-enrollment"),
+                    statement,
+                ));
+            }
+            plans
+        }
         _ => return None,
     })
 }

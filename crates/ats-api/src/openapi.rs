@@ -27,8 +27,8 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, organization, password_reset, pipeline, portal, portal_codes,
-    privacy_requests, public_jobs, roles, scorecards, sso, users,
+    llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
+    portal_codes, privacy_requests, public_jobs, roles, scorecards, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -112,6 +112,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             candidates::update_candidate
         ))
         .routes(routes!(candidates::record_privacy_notice))
+        .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(

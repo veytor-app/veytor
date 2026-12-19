@@ -11,6 +11,7 @@
 pub mod challenge;
 pub mod channel;
 pub mod delivery;
+pub mod enroll;
 pub mod send;
 pub mod verify;
 

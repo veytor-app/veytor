@@ -696,6 +696,18 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/phone-enrollment",
+            Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",

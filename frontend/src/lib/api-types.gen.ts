@@ -569,6 +569,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enroll a candidate's phone.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity and that the
+         *     person holds the candidate's current phone, and names the `phone_revision` they saw: a revision
+         *     that is no longer current answers `409 candidate.phone_changed` and records nothing. Otherwise
+         *     the phone is enrolled, which lets a phone session opened after this point grant consent (a
+         *     session opened before never does). The statement is recorded in the audit trail by user and
+         *     `received_via`, never as text and never with the number.
+         */
+        post: operations["enrollCandidatePhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice": {
         parameters: {
             query?: never;
@@ -2410,6 +2435,18 @@ export interface components {
              *     `masked_fields`).
              */
             phone?: string | null;
+            /**
+             * Format: date-time
+             * @description When the phone was enrolled or last used to sign in. `null` for a phone that nobody proved
+             *     or checked, and without a phone. A number staff typed is not enrolled.
+             */
+            phone_enrolled_at?: string | null;
+            /**
+             * Format: int32
+             * @description Incremented by every write that changes or clears the phone. A staff statement that names
+             *     the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
+             */
+            phone_revision: number;
             privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
             /**
              * Format: date-time
@@ -2946,6 +2983,28 @@ export interface components {
          * @enum {string}
          */
         EditionName: "community" | "enterprise";
+        /** @description The identity statement of a user who checked the person and their phone. */
+        EnrollPhone: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description Must be `true`: the user checked that the person holds the candidate's current phone. */
+            phone_checked: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw on the candidate page.
+             */
+            phone_revision: number;
+            /**
+             * Format: date
+             * @description The day the person was checked, from the candidate's creation through today.
+             */
+            received_on: string;
+            /**
+             * @description `in_person`, `phone_call`, `letter`, or `other`.
+             * @example in_person
+             */
+            received_via: string;
+        };
         /** @description The erasure receipt. Erasing again returns the same receipt. */
         ErasureBody: {
             /**
@@ -6995,6 +7054,107 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    enrollCandidatePhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollPhone"];
+            };
+        };
+        responses: {
+            /** @description The candidate, with the phone enrolled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: `phone_revision` is no longer the candidate's. Nothing was recorded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate holds no phone, a statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

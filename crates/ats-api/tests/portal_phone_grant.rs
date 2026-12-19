@@ -83,20 +83,59 @@ impl Fixture {
         .await
     }
 
-    /// A staff identity check enrolls the phone: the date and a point in the order of issuance.
-    async fn enroll(&self, name: &str) {
-        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
-        testing::execute_plain(
-            &mut tx,
-            &format!(
-                "UPDATE candidates SET phone_enrolled_at = '{}'::timestamptz,
-                    phone_enrollment_seq = nextval('identity_order_seq')
-                 WHERE full_name = '{name}'",
-                self.app.clock.now()
-            ),
+    /// The candidate named `name` of the first unit: its ID and current `phone_revision`.
+    async fn find(&self, name: &str) -> (String, i64) {
+        let listed = common::call(
+            &self.app.router,
+            "GET",
+            &format!("/v1/business-units/{}/candidates", self.org.unit),
+            &self.org.owner_token,
+            None,
         )
         .await;
-        tx.commit().await.expect("commit");
+        let item = listed.json()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["full_name"] == name)
+            .cloned()
+            .expect("the candidate");
+        (
+            item["id"].as_str().unwrap().to_owned(),
+            item["phone_revision"].as_i64().unwrap(),
+        )
+    }
+
+    /// A staff identity check that names the phone, as the user saw it on the candidate page.
+    async fn enroll_with(&self, name: &str, body: impl FnOnce(i64) -> Value) -> TestResponse {
+        let (id, revision) = self.find(name).await;
+        common::call(
+            &self.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{id}/phone-enrollment",
+                self.org.unit
+            ),
+            &self.org.owner_token,
+            Some(body(revision)),
+        )
+        .await
+    }
+
+    /// A staff identity check enrolls the phone.
+    async fn enroll(&self, name: &str) {
+        let today = self.app.clock.now().to_string()[..10].to_owned();
+        let response = self
+            .enroll_with(name, |revision| {
+                json!({
+                    "received_via": "in_person", "received_on": today,
+                    "identity_checked": true, "phone_checked": true,
+                    "phone_revision": revision,
+                })
+            })
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert!(response.json()["phone_enrolled_at"].is_string());
     }
 
     async fn decide(&self, cookie: &str, me: &Value, action: &str) -> TestResponse {
@@ -344,4 +383,73 @@ async fn a_phone_session_never_exports_erases_or_reads_a_request_text() {
             "unexpected field {key}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_staff_statement_enrolls_the_phone_only_when_it_is_complete_and_current() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let today = f.app.clock.now().to_string()[..10].to_owned();
+    let statement = |revision: i64| {
+        json!({
+            "received_via": "phone_call", "received_on": today,
+            "identity_checked": true, "phone_checked": true, "phone_revision": revision,
+        })
+    };
+    // A number staff typed is not enrolled.
+    let (_, revision) = f.find("Ana").await;
+    let listed = common::call(
+        &f.app.router,
+        "GET",
+        &format!("/v1/business-units/{}/candidates", f.org.unit),
+        &f.org.owner_token,
+        None,
+    )
+    .await;
+    assert!(listed.json()["items"][0]["phone_enrolled_at"].is_null());
+
+    for (field, value) in [
+        ("identity_checked", json!(false)),
+        ("phone_checked", json!(false)),
+        ("received_via", json!("telepathy")),
+        ("received_on", json!("2999-01-01")),
+    ] {
+        let mut body = statement(revision);
+        body[field] = value;
+        let response = f.enroll_with("Ana", |_| body).await;
+        assert_eq!(response.status, 422, "{field}: {}", response.text);
+    }
+    let stale = f
+        .enroll_with("Ana", |revision| statement(revision + 1))
+        .await;
+    assert_problem(&stale, 409, "candidate.phone_changed");
+    let still = common::call(
+        &f.app.router,
+        "GET",
+        &format!("/v1/business-units/{}/candidates", f.org.unit),
+        &f.org.owner_token,
+        None,
+    )
+    .await;
+    assert!(still.json()["items"][0]["phone_enrolled_at"].is_null());
+
+    let enrolled = f.enroll_with("Ana", statement).await;
+    assert_eq!(enrolled.status, 200, "{}", enrolled.text);
+    assert!(enrolled.json()["phone_enrolled_at"].is_string());
+
+    // A correction of the number clears the enrollment and moves the revision.
+    let (id, revision) = f.find("Ana").await;
+    let changed = common::call(
+        &f.app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", f.org.unit),
+        &f.org.owner_token,
+        Some(json!({ "phone": "+14155550111" })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert!(changed.json()["phone_enrolled_at"].is_null());
+    assert_eq!(changed.json()["phone_revision"], revision + 1);
+    let late = f.enroll_with("Ana", |_| statement(revision)).await;
+    assert_problem(&late, 409, "candidate.phone_changed");
 }

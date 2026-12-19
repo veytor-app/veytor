@@ -112,6 +112,13 @@ pub struct CandidateBody {
     /// Country of residence, ISO 3166-1 alpha-2. Selects the second privacy profile.
     pub country_code: Option<String>,
     pub locale: CandidateLocale,
+    /// Incremented by every write that changes or clears the phone. A staff statement that names
+    /// the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
+    pub phone_revision: i32,
+    /// When the phone was enrolled or last used to sign in. `null` for a phone that nobody proved
+    /// or checked, and without a phone. A number staff typed is not enrolled.
+    #[schema(format = "date-time")]
+    pub phone_enrolled_at: Option<String>,
     #[schema(format = "date-time")]
     pub created_at: String,
     /// Set at creation and by every change to the record by staff.
@@ -210,6 +217,7 @@ impl fmt::Debug for CandidateBody {
             .field("linkedin_url", &"[REDACTED]")
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
+            .field("phone_revision", &self.phone_revision)
             .field("anonymized_at", &self.anonymized_at)
             .field("consents", &self.consents)
             .field("masked_fields", &self.masked_fields)
@@ -690,7 +698,7 @@ async fn enqueue_notice(
 }
 
 /// The consent summaries of `found` (candidates of the scope's unit) at `now`.
-async fn consent_summaries(
+pub(crate) async fn consent_summaries(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     found: &[Candidate],
@@ -701,7 +709,7 @@ async fn consent_summaries(
     Ok(consents::summaries(tx, scope.business_unit.id, unit_country, found, now).await?)
 }
 
-fn summary_of(
+pub(crate) fn summary_of(
     summaries: &BTreeMap<CandidateId, BTreeMap<Purpose, ConsentState>>,
     candidate: CandidateId,
 ) -> ConsentSummary {
@@ -732,7 +740,7 @@ fn retention_until(
 }
 
 /// A candidate as `scope`'s caller may see it.
-fn body(
+pub(crate) fn body(
     scope: &BusinessUnitScope,
     state: &AppState,
     candidate: Candidate,
@@ -789,6 +797,8 @@ fn body(
         linkedin_url,
         country_code: candidate.country.map(|code| code.as_str().to_owned()),
         locale: candidate.locale.into(),
+        phone_revision: candidate.phone_revision,
+        phone_enrolled_at: candidate.phone_enrolled_at.map(|at| at.to_string()),
         created_at: candidate.created_at.to_string(),
         last_activity_at: candidate.last_activity_at.to_string(),
         retention_until: candidate.retention_until.to_string(),
@@ -1419,6 +1429,8 @@ mod tests {
             linkedin_url: Some("https://www.linkedin.com/in/ana-souza".to_owned()),
             country_code: None,
             locale: CandidateLocale::EnUs,
+            phone_revision: 0,
+            phone_enrolled_at: None,
             created_at: String::new(),
             last_activity_at: String::new(),
             retention_until: String::new(),

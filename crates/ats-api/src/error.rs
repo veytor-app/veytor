@@ -167,6 +167,9 @@ pub enum ApiError {
     /// and privacy spec §4, §7.6).
     #[error("erasure scheduled")]
     ErasureScheduled,
+    /// A staff statement names a `phone_revision` that is no longer the candidate's (ADR 0010 §7).
+    #[error("phone changed")]
+    PhoneChanged,
     /// A consent grant on the proof of a phone that is not enrolled for grants (ADR 0010 §5).
     #[error("phone not enrolled")]
     PhoneNotEnrolled,
@@ -300,6 +303,7 @@ impl ApiError {
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
+            Self::PhoneChanged => &PHONE_CHANGED,
             Self::PhoneNotEnrolled => &PHONE_NOT_ENROLLED,
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
@@ -547,6 +551,8 @@ kinds! {
         "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
+    PHONE_CHANGED: "candidate.phone_changed", CONFLICT, "Phone Changed",
+        "The candidate's phone changed since you saw it. Reload the candidate and check the person again.";
     PHONE_NOT_ENROLLED: "consent.phone_not_enrolled", FORBIDDEN, "Phone Not Enrolled",
         "Sign in with the link sent to your email to give consent, or ask the organization to check your identity.";
     PHONE_SHARED_NUMBER: "consent.phone_shared_number", FORBIDDEN, "Phone Number Shared",
