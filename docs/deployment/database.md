@@ -2172,3 +2172,18 @@ WHERE grantee = current_user
 
 The API's startup log shows the same thing: with the roles above, it logs no warning about the
 append-only tables.
+
+### Stage-entry email delivery
+
+Application intake and stage moves store one automation run per email and enqueue the
+stage-entry task in the same transaction. The worker claims each run before sending and
+records its result using the claim token. Each run has at most five send attempts. Two live
+deliveries cannot send the same run concurrently. A periodic recovery job re-enqueues lost
+tasks when unfinished work is older than 15 minutes.
+
+Delivery is at least once for runs that can be sent and the provider accepts. If a claim
+expires before its result is written, a retry may repeat an email. The run ID is the
+idempotency key for every attempt, so providers that honor it can suppress duplicates.
+SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
+that has already been handed to a provider cannot be recalled, and the audit trail records
+both successful sends and potentially incomplete delivery during erasure.

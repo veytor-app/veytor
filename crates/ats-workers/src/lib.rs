@@ -7,6 +7,8 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod stage_entry;
+
 use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
@@ -190,6 +192,7 @@ pub struct WorkerSettings {
     pub retention_sweep: ZonedSchedule,
     /// Email delivery and recovery for candidate privacy notices.
     pub notice_dispatcher: Option<Dispatcher>,
+    pub stage_entry: Option<stage_entry::StageEntrySettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -212,6 +215,7 @@ impl WorkerSettings {
             storage: None,
             deletions_due: DueClock::Database,
             notice_dispatcher: None,
+            stage_entry: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
@@ -219,8 +223,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 8 jobs), and an advisory lock and a listener per scheduler of a scheduled job (3).
-pub const IDLE_CONNECTIONS: u32 = 2 * 8 + 2 * 3;
+/// worker (up to 11 jobs), and an advisory lock and a listener per scheduler of a scheduled job (4).
+pub const IDLE_CONNECTIONS: u32 = 2 * 11 + 2 * 4;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -238,6 +242,7 @@ pub struct Workers {
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
+    stage_entry: Option<stage_entry::StageEntryJob>,
     handles: Vec<JobHandle>,
 }
 
@@ -353,6 +358,18 @@ impl Workers {
         retention_sweep
             .schedule(&settings.retention_sweep, &RetentionSweep {})
             .await?;
+        let stage_entry = match settings.stage_entry {
+            Some(settings) => {
+                let queue =
+                    stage_entry::StageEntryJob::build(workers_pool.clone(), settings.clone())
+                        .await?;
+                let recovery =
+                    stage_entry::start_recovery(workers_pool.clone(), queue.clone(), settings)
+                        .await?;
+                Some((queue, recovery))
+            }
+            None => None,
+        };
         let mut handles = vec![
             noop.start(),
             purge_rate_windows.start(),
@@ -366,6 +383,11 @@ impl Workers {
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
         }
+        let stage_entry = stage_entry.map(|(queue, recovery)| {
+            handles.push(queue.start());
+            handles.push(recovery);
+            queue
+        });
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -376,6 +398,7 @@ impl Workers {
             delete_due_objects,
             enqueue_due_deletions,
             deliver_notice,
+            stage_entry,
             handles,
         })
     }
@@ -418,6 +441,10 @@ impl Workers {
     /// The queue for an attempt created by a candidate write.
     pub fn deliver_notice(&self) -> Option<&privacy_jobs::DeliverNoticeJob> {
         self.deliver_notice.as_ref()
+    }
+
+    pub fn stage_entry(&self) -> Option<&stage_entry::StageEntryJob> {
+        self.stage_entry.as_ref()
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),

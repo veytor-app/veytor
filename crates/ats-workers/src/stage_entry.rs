@@ -1,0 +1,295 @@
+//! Transactional stage-entry queue adapter and lost-job recovery.
+
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use ats_core::ai::Clock;
+use ats_core::db::DbError;
+use ats_core::email::EmailSender;
+use ats_core::pipeline::automations::{
+    self, Delivery, STAGE_ENTRY_JOB, StageEntryDispatch, StageEntryInput, StageEntryPolicy,
+    StageEntryProducer, StageEntryPurpose, StageEntryQueue, StageEntryRecovery,
+};
+use ats_core::queue::{
+    LegacyStageEntryRecovery, OrdinaryQueue, ProtectedQueueRuntime, ProtectedStageEntryQueue,
+    QueueBackend, QueueHandler, RunOutcome, run_one,
+};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgConnection, PgPool};
+use underway::{Job, To};
+
+#[derive(Clone)]
+pub struct StageEntrySettings {
+    pub sender: Option<Arc<dyn EmailSender>>,
+    pub clock: Arc<dyn Clock>,
+    pub public_origin: Option<String>,
+    pub lock_timeout: Duration,
+    pub send_deadline: Duration,
+}
+
+#[derive(Clone)]
+pub struct StageEntryJob {
+    job: Job<StageEntryInput, ()>,
+    execution_budget: Duration,
+}
+
+impl StageEntryQueue for StageEntryJob {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.job
+                .enqueue_using(&mut *connection, input)
+                .await
+                .map_err(automations::queue_error)?;
+            // Underway 0.2's Job builder has no task timeout option. In the legacy
+            // layout, set the timeout on the exact row just inserted by this transaction.
+            let updated = sqlx::query(
+                "UPDATE underway.task SET timeout = $3::float8 * interval '1 second'
+                 WHERE task_queue_name = $4 AND state = 'pending'
+                   AND input -> 'step_input' ->> 'organization_id' = $1::uuid::text
+                   AND input -> 'step_input' ->> 'transition_id' = $2::uuid::text
+                   AND xmin = pg_current_xact_id()::xid",
+            )
+            .bind(input.organization_id)
+            .bind(input.transition_id)
+            .bind(self.execution_budget.as_secs_f64())
+            .bind(STAGE_ENTRY_JOB)
+            .execute(connection)
+            .await?;
+            if updated.rows_affected() != 1 {
+                return Err(DbError::Query(
+                    "stage entry queue task missing or duplicated".into(),
+                ));
+            }
+            Ok(())
+        })
+    }
+}
+
+impl StageEntryRecovery for StageEntryJob {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        LegacyStageEntryRecovery.recovery_eligible(connection, input)
+    }
+}
+
+impl StageEntryDispatch for StageEntryJob {}
+
+impl StageEntryJob {
+    pub async fn build(
+        pool: PgPool,
+        settings: StageEntrySettings,
+    ) -> Result<Self, underway::job::Error> {
+        let worker_pool = pool.clone();
+        let policy =
+            StageEntryPolicy::new(settings.send_deadline, settings.lock_timeout).map_err(|_| {
+                underway::job::Error::Database(sqlx::Error::Protocol(
+                    "invalid stage-entry send deadline".into(),
+                ))
+            })?;
+        let execution_budget = policy.execution_budget();
+        Ok(Self {
+            job: Job::builder()
+                .step(move |_, input: StageEntryInput| {
+                    let pool = worker_pool.clone();
+                    let settings = settings.clone();
+                    async move {
+                        let delivery = Delivery {
+                            sender: settings.sender.as_deref(),
+                            clock: settings.clock.as_ref(),
+                            public_origin: settings.public_origin.as_deref(),
+                            lock_timeout: settings.lock_timeout,
+                            send_deadline: settings.send_deadline,
+                            monotonic: &std::time::Instant::now,
+                        };
+                        automations::run_transition(&pool, &delivery, input)
+                            .await
+                            .map_err(|_| {
+                                underway::task::Error::Retryable(
+                                    "stage entry delivery needs a retry".into(),
+                                )
+                            })?;
+                        To::done()
+                    }
+                })
+                .retry_policy(policy.retry_policy())
+                .name(STAGE_ENTRY_JOB)
+                .pool(pool)
+                .build()
+                .await?,
+            execution_budget,
+        })
+    }
+
+    pub(crate) fn start(&self) -> underway::job::JobHandle {
+        self.job.start()
+    }
+}
+
+const RECOVER_JOB: &str = "pipeline.stage_entry_recovery";
+const RECOVER_SCHEDULE: &str = "0 */5 * * * *[UTC]";
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Recover {}
+
+pub(crate) async fn start_recovery(
+    pool: PgPool,
+    queue: StageEntryJob,
+    settings: StageEntrySettings,
+) -> Result<underway::job::JobHandle, crate::WorkerError> {
+    let worker_pool = pool.clone();
+    let job = Job::builder()
+        .step(move |_, Recover {}| {
+            let pool = worker_pool.clone();
+            let queue = queue.clone();
+            let settings = settings.clone();
+            async move {
+                automations::recover(
+                    &pool,
+                    settings.clock.as_ref(),
+                    &queue,
+                    settings.lock_timeout,
+                )
+                .await
+                .map_err(|_| {
+                    underway::task::Error::Retryable("stage entry recovery needs a retry".into())
+                })?;
+                To::done()
+            }
+        })
+        .name(RECOVER_JOB)
+        .pool(pool)
+        .build()
+        .await?;
+    let schedule = RECOVER_SCHEDULE
+        .parse()
+        .map_err(|_| crate::WorkerError::Schedule)?;
+    job.schedule(&schedule, &Recover {}).await?;
+    Ok(job.start())
+}
+
+/// The protected-layout producer: records the single-use permit for the trusted domain
+/// operation, then enqueues through the fixed queue operation. It never touches `underway`.
+pub struct ProtectedStageEntryDispatch {
+    producer: StageEntryProducer,
+}
+
+impl ProtectedStageEntryDispatch {
+    pub const fn new(producer: StageEntryProducer) -> Self {
+        Self { producer }
+    }
+}
+
+impl StageEntryQueue for ProtectedStageEntryDispatch {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        ProtectedStageEntryQueue.enqueue(connection, input)
+    }
+}
+
+impl StageEntryRecovery for ProtectedStageEntryDispatch {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        ProtectedStageEntryQueue.recovery_eligible(connection, input)
+    }
+}
+
+impl StageEntryDispatch for ProtectedStageEntryDispatch {
+    fn authorize<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+        purpose: StageEntryPurpose,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move { self.producer.authorize(connection, *input, purpose).await })
+    }
+}
+
+/// Runs leased stage-entry tasks through the fixed queue operations.
+pub struct ProtectedStageEntryHandler {
+    pool: PgPool,
+    settings: StageEntrySettings,
+}
+
+impl ProtectedStageEntryHandler {
+    pub const fn new(pool: PgPool, settings: StageEntrySettings) -> Self {
+        Self { pool, settings }
+    }
+}
+
+impl QueueHandler for ProtectedStageEntryHandler {
+    fn handle<'a>(
+        &'a self,
+        input: &'a serde_json::Value,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ()>> + Send + 'a>> {
+        Box::pin(async move {
+            let input: StageEntryInput = serde_json::from_value(input.clone()).map_err(|_| ())?;
+            let settings = &self.settings;
+            let delivery = Delivery {
+                sender: settings.sender.as_deref(),
+                clock: settings.clock.as_ref(),
+                public_origin: settings.public_origin.as_deref(),
+                lock_timeout: settings.lock_timeout,
+                send_deadline: settings.send_deadline,
+                monotonic: &std::time::Instant::now,
+            };
+            automations::run_transition(&self.pool, &delivery, input)
+                .await
+                .map(|()| true)
+                .map_err(|_| ())
+        })
+    }
+}
+
+/// Drains every due stage-entry task on `backend`; returns how many ran.
+pub async fn drain_protected(
+    backend: &dyn QueueBackend,
+    handler: &dyn QueueHandler,
+) -> Result<usize, DbError> {
+    let mut ran = 0;
+    while run_one(backend, OrdinaryQueue::StageEntry, handler).await? != RunOutcome::Idle {
+        ran += 1;
+    }
+    Ok(ran)
+}
+
+/// Serves stage-entry work and the periodic recovery on the protected runtime until aborted.
+pub fn spawn_protected(
+    runtime: ProtectedQueueRuntime,
+    pool: PgPool,
+    dispatch: Arc<ProtectedStageEntryDispatch>,
+    settings: StageEntrySettings,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let handler = ProtectedStageEntryHandler::new(pool.clone(), settings.clone());
+        let mut poll = tokio::time::interval(Duration::from_secs(5));
+        let mut recover = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            tokio::select! {
+                _ = poll.tick() => {
+                    if let Err(error) = drain_protected(&runtime, &handler).await {
+                        tracing::error!(%error, "protected stage-entry worker failed");
+                    }
+                }
+                _ = recover.tick() => {
+                    if let Err(error) = automations::recover(
+                        &pool, settings.clock.as_ref(), dispatch.as_ref(), settings.lock_timeout,
+                    ).await {
+                        tracing::error!(%error, "protected stage-entry recovery failed");
+                    }
+                }
+            }
+        }
+    })
+}

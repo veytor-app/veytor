@@ -4563,6 +4563,12 @@
           },
           {
             "properties": {
+              "automation_runs": {
+                "items": {
+                  "$ref": "#/components/schemas/PipelineAutomationRun"
+                },
+                "type": "array"
+              },
               "history": {
                 "description": "Most recent transition first.",
                 "items": {
@@ -4572,7 +4578,8 @@
               }
             },
             "required": [
-              "history"
+              "history",
+              "automation_runs"
             ],
             "type": "object"
           }
@@ -4646,6 +4653,82 @@
           "next_cursor"
         ],
         "type": "object"
+      },
+      "PipelineAutomationOutcome": {
+        "enum": [
+          "stage_left",
+          "candidate_erased",
+          "no_email",
+          "no_recipient",
+          "send_failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationRun": {
+        "properties": {
+          "automation_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineAutomationOutcome"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PipelineAutomationStatus"
+          },
+          "transition_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PipelineAutomationType"
+          }
+        },
+        "required": [
+          "id",
+          "transition_id",
+          "automation_id",
+          "type",
+          "status",
+          "outcome_code",
+          "completed_at"
+        ],
+        "type": "object"
+      },
+      "PipelineAutomationStatus": {
+        "enum": [
+          "pending",
+          "sending",
+          "sent",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationType": {
+        "enum": [
+          "send_candidate_email",
+          "notify_users"
+        ],
+        "type": "string"
       },
       "PipelineBoard": {
         "properties": {
