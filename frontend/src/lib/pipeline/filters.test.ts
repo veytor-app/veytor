@@ -5,12 +5,12 @@ import { activeSearch, hasRequestFilters, requestFilters, searchable } from "./f
 describe("searchable", () => {
   it("needs a run of 3 letters or digits once accents are folded", () => {
     expect(searchable("jos")).toBe(true);
-    expect(searchable("José")).toBe(true);
+    expect(searchable("Jos\u00e9")).toBe(true);
     expect(searchable("a1b")).toBe(true);
     expect(searchable("ab")).toBe(false);
     expect(searchable("@@@")).toBe(false);
     expect(searchable("-.-")).toBe(false);
-    expect(searchable("éé")).toBe(false);
+    expect(searchable("\u00e9\u00e9")).toBe(false);
     expect(searchable("a b c")).toBe(false);
   });
 });

@@ -33,7 +33,7 @@ test("recruiters search and filter a board, share the view, and clear it in one 
     ]);
     const job = await openJob(app, unit, recruiter, approver);
     const people = [
-      { name: "José Álvarez", key: "jose" },
+      { name: "Jos\u00e9 \u00c1lvarez", key: "jose" },
       { name: "Maria Souza", key: "maria" },
       { name: "Ana Lima", key: "ana" },
     ];
