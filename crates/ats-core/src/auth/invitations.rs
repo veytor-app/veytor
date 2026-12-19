@@ -155,6 +155,11 @@ pub enum AcceptError {
     /// The organization has had a user with this email since the invitation was sent.
     #[error("the email is already in use in this organization")]
     EmailTaken { organization_id: OrganizationId },
+    /// The invitation intended a `client_reviewer` membership and no grant is left: its unit is
+    /// archived or is no longer an external client (ADR 0003 A4). Nothing is created and
+    /// the invitation stays valid. `422 memberships.archived_unit`.
+    #[error("a reviewer membership of the invitation can no longer be granted")]
+    ReviewerGrantLost,
     #[error("hashing the password failed")]
     Hashing,
     #[error(transparent)]
@@ -179,15 +184,17 @@ pub struct Accepted {
 /// The memberships an invitation still grants at acceptance: none for owners and admins, and
 /// for members those whose unit is still active, with a role the build grants in that unit
 /// ([`BusinessUnitRole::grantable_in`]: `client_reviewer` only in the Enterprise build and in a
-/// unit that is still an external client). A unit archived since the
-/// invitation was sent refuses new memberships, so its membership is dropped rather than
-/// failing the acceptance.
+/// unit that is still an external client). A unit archived since the invitation was sent
+/// refuses new memberships, so its membership is dropped rather than failing the acceptance,
+/// except when nothing is left and the invitation intended a `client_reviewer` grant: the member
+/// would get the `member` row, which a reviewer must not hold (ADR 0003 A4). That case is
+/// [`AcceptError::ReviewerGrantLost`].
 async fn grantable_memberships(
     tx: &mut TenantTx,
     org_role: OrgRole,
     intended: &BTreeMap<BusinessUnitId, BusinessUnitRole>,
     edition: Edition,
-) -> Result<BTreeMap<BusinessUnitId, BusinessUnitRole>, DbError> {
+) -> Result<BTreeMap<BusinessUnitId, BusinessUnitRole>, AcceptError> {
     let mut granted = BTreeMap::new();
     if org_role != OrgRole::Member || intended.is_empty() {
         return Ok(granted);
@@ -199,6 +206,15 @@ async fn grantable_memberships(
         if !unit.is_archived() && role.grantable_in(edition, unit.is_external_client).is_ok() {
             granted.insert(unit.id, role);
         }
+    }
+    // A member left with no membership gets the `member` row, which a reviewer must not hold
+    // (ADR 0003 A4): refuse instead of creating that user.
+    if granted.is_empty()
+        && intended
+            .values()
+            .any(|r| *r == BusinessUnitRole::ClientReviewer)
+    {
+        return Err(AcceptError::ReviewerGrantLost);
     }
     Ok(granted)
 }

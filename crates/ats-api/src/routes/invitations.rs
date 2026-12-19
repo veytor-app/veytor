@@ -853,6 +853,11 @@ pub async fn accept_invitation(
                 detail: EMAIL_TAKEN_SINCE,
             }
         }
+        AcceptError::ReviewerGrantLost => ApiError::Validation(vec![FieldError::with_code(
+            "/memberships",
+            "memberships.archived_unit",
+            "A reviewer membership of this invitation can no longer be granted; ask for a new invitation.",
+        )]),
         AcceptError::Hashing => ApiError::internal(AcceptError::Hashing),
         AcceptError::Database(err) => database_error(err, state.lock_timeout),
     })?;
