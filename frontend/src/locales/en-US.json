@@ -1801,7 +1801,8 @@
       "signedOut": "You signed out of the privacy portal.",
       "sessionEnded": "Your privacy portal session ended. Ask for a new link to continue. Nothing was changed.",
       "sessionChanged": "Your privacy portal session changed. Nothing was changed by your action. Load the current overview before making a new decision.",
-      "refreshOverview": "Load current overview"
+      "refreshOverview": "Load current overview",
+      "organizationMismatch": "This link is for another organization. Request a new sign-in link for this portal below."
     },
     "open": {
       "title": "Opening your privacy portal",
@@ -1868,6 +1869,14 @@
         "summary": "Lets the organization keep your data after this hiring process, for future roles."
       }
     },
+    "export": {
+      "title": "Download my data",
+      "description": "A copy of everything the organization holds about you, as a JSON file: your record, your consents, the AI evaluations of your data, and your requests.",
+      "download": "Download my data",
+      "downloading": "Preparing your data…",
+      "done": "Your data was downloaded as {{file}}.",
+      "failed": "We could not prepare your data. Try again."
+    },
     "receipt": {
       "title": "Consent receipt",
       "description": "A record of your decision and the exact notice you saw. Keep it as proof of what you agreed to.",
@@ -1892,6 +1901,83 @@
       "receiptId": "Receipt ID",
       "noticeTitle": "The notice you saw",
       "noticeMissing": "This version of the notice is no longer available in this release. Its hash above still identifies it."
+    },
+    "evaluations": {
+      "title": "AI evaluations of your data",
+      "description": "Each time AI evaluated your data with your consent, it is recorded here. AI never decides alone: you can ask a person to review any evaluation.",
+      "empty": "No AI evaluation of your data has been recorded.",
+      "purpose": "Purpose",
+      "occurredAt": "When",
+      "model": "Feature, provider, and model"
+    },
+    "requests": {
+      "title": "Your requests",
+      "description": "Your privacy requests, with their status and the date by which the organization must answer.",
+      "empty": "You have not made a privacy request.",
+      "columns": {
+        "kind": "Request",
+        "status": "Status",
+        "created": "Made on",
+        "due": "Answer due by",
+        "completed": "Completed on"
+      },
+      "answered": "Answered",
+      "notCompleted": "Not yet"
+    },
+    "erase": {
+      "title": "Erase your data",
+      "description": "Erasure removes your personal data from this organization. It cannot be undone.",
+      "removedTitle": "What is removed",
+      "removed": {
+        "record": "Your name, email, and every other personal detail of your record.",
+        "messages": "The messages of your privacy requests and the answers to them.",
+        "evaluations": "The inputs and results of the AI evaluations of your data.",
+        "files": "Your files, such as résumés.",
+        "sessions": "Your privacy portal sessions and links: you are signed out."
+      },
+      "keptTitle": "What is kept",
+      "kept": {
+        "counts": "Counts with no personal data: that a record existed, its business unit, and when it was created.",
+        "consents": "The proof of your consent decisions, without your name or email.",
+        "requests": "The record of your privacy requests and of this erasure, without their text.",
+        "audit": "The AI audit log, which holds no personal data."
+      },
+      "holdTitle": "A legal hold applies to your record",
+      "holdDescription": "The law requires the organization to keep your record until the date below. Erasing now schedules your erasure for that date and withdraws every consent at once, so no AI processing happens until then.",
+      "holdUntil": "Legal hold until:",
+      "recentSignInRule": "For your safety, erasure needs a sign-in from the last 15 minutes. If your sign-in is older, we ask you to open a new link first.",
+      "recentSignInTitle": "Sign in again to erase your data",
+      "recentSignInDescription": "You signed in more than 15 minutes ago. Ask for a new link, open it, and erase your data within 15 minutes. Nothing was erased.",
+      "newLink": "Email me a new link",
+      "linkSentDescription": "We sent a new link to the email of your record. Open it, then come back to this page to erase your data.",
+      "failed": "We could not erase your data. Nothing was erased. Try again.",
+      "start": "Erase my data",
+      "confirmTitle": "Erase your data?",
+      "confirmNow": "This cannot be undone. Your personal data is removed at once, and you are signed out of the privacy portal.",
+      "confirmScheduled": "This cannot be undone. Your erasure is scheduled for the end of the legal hold, and every consent is withdrawn now.",
+      "cancel": "Keep my data",
+      "confirm": "Yes, erase my data",
+      "erasing": "Erasing…",
+      "receiptTitle": "Your data was erased",
+      "receiptDescription": "Keep this receipt: it proves when your data was erased.",
+      "erasedAt": "Erased at",
+      "receiptSignedOut": "You are signed out. The organization no longer holds your personal data, so this portal can no longer show it.",
+      "scheduledTitle": "Your erasure is scheduled",
+      "scheduledDescription": "A legal hold requires the organization to keep your record until the date below; your data is erased on that date. Every consent was withdrawn, so no AI processing happens until then.",
+      "scheduledFor": "Erasure scheduled for",
+      "unconfirmedTitle": "We could not confirm your erasure",
+      "unconfirmedDescription": "The answer to your erasure did not arrive, so we do not know whether your data was erased. Open your privacy overview and check your requests before you try again.",
+      "unconfirmedCheck": "Check your privacy overview",
+      "unconfirmedDialog": "We could not confirm whether your data was erased. Check your privacy overview before you try again."
+    },
+    "rights": {
+      "title": "Your rights",
+      "description": "Get a copy of your data, ask a person to review a decision, or have your data erased.",
+      "erasure": {
+        "title": "Erase my data",
+        "description": "Remove your personal data from this organization. We explain what is removed and what is kept, and ask you to confirm, before anything happens.",
+        "action": "Review erasure"
+      }
     }
   }
 }

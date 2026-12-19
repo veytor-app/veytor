@@ -9,7 +9,7 @@ use sqlx::{PgPool, Row};
 use super::{FlowCookie, RedirectPath};
 use crate::ai::clock::{Clock, add};
 use crate::auth::SessionSettings;
-use crate::auth::sessions::{self, SessionToken};
+use crate::auth::sessions::{self, SessionPrincipal, SessionToken};
 use crate::db::DbError;
 use crate::ids::{OrganizationId, UserId};
 use crate::repo::sso::{self, StoredConfiguration};
@@ -199,11 +199,16 @@ impl ConsumedFlow {
         settings: &SessionSettings,
     ) -> Result<Option<(UserId, SessionToken)>, DbError> {
         let previous = match browser_session {
-            Some(token) => sessions::resolve(pool, token, clock.now()).await?,
+            Some(token) => sessions::resolve(pool, token, clock.now())
+                .await?
+                .map(|(session, _staff)| session),
             None => None,
         };
         let scope = TenantScope::new(self.organization_id);
-        if let Some(previous) = previous.filter(|previous| previous.scope != scope) {
+        if let Some(previous) = previous
+            .as_ref()
+            .filter(|previous| *previous.scope() != scope)
+        {
             // Check the new account before ending the old one, then release the tenant
             // connection before opening the previous credential's tenant.
             let mut tx = TenantTx::begin(pool, &scope).await?;
@@ -211,16 +216,17 @@ impl ConsumedFlow {
                 return Ok(None);
             }
             tx.commit().await?;
-            let mut previous_tx = TenantTx::begin(pool, &previous.scope).await?;
-            repo::authorization::lock_user(&mut previous_tx, previous.user_id).await?;
-            repo::sessions::revoke(&mut previous_tx, previous.session_id, clock.now()).await?;
+            let mut previous_tx = TenantTx::begin(pool, previous.scope()).await?;
+            repo::authorization::lock_user(&mut previous_tx, previous.user_id()).await?;
+            repo::sessions::revoke(&mut previous_tx, previous.session_id(), clock.now()).await?;
             previous_tx.commit().await?;
         }
 
         let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
-        let previous = previous.filter(|previous| previous.scope == scope);
-        if let Some(previous) = previous {
-            repo::authorization::lock_user(&mut tx, previous.user_id).await?;
+        let previous = previous.filter(|previous| *previous.scope() == scope);
+        let previous_session = previous.as_ref().map(SessionPrincipal::session_id);
+        if let Some(previous) = &previous {
+            repo::authorization::lock_user(&mut tx, previous.user_id()).await?;
         }
         if !repo::organizations::key_share(&mut tx).await? {
             return Ok(None);
@@ -229,8 +235,8 @@ impl ConsumedFlow {
             return Ok(None);
         };
         let now = clock.now();
-        if let Some(previous) = previous {
-            repo::sessions::revoke(&mut tx, previous.session_id, now).await?;
+        if let Some(previous_session) = previous_session {
+            repo::sessions::revoke(&mut tx, previous_session, now).await?;
         }
         let (token, _) = sessions::issue(&mut tx, user_id, now, settings, None).await?;
         tx.commit().await?;

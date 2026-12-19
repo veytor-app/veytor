@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
 use crate::auth::password::PasswordHasher;
-use crate::auth::sessions::{SessionPrincipal, SessionToken, issue};
+use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, issue};
 use crate::auth::throttle::{AttemptKeys, LoginThrottle, ThrottleLimit};
 use crate::auth::validate::{normalize_email, normalize_slug};
 use crate::auth::{OrgRole, SessionSettings, UserStatus};
@@ -78,6 +78,7 @@ pub enum SignInError {
 pub struct SignedIn {
     pub token: SessionToken,
     pub principal: SessionPrincipal,
+    pub staff_principal: Option<StaffPrincipal>,
     /// Whether the stored hash was replaced with one at the current parameters.
     pub rehashed: bool,
 }
@@ -213,14 +214,17 @@ impl SignInService {
             }
         };
         self.throttle.succeeded(reservation).await?;
+        let principal = SessionPrincipal::new(
+            TenantScope::new(organization_id),
+            started.session_id,
+            user_id,
+            started.org_role,
+        );
+        let staff_principal = Some(StaffPrincipal::new(&principal));
         Ok(SignedIn {
             token: started.token,
-            principal: SessionPrincipal {
-                scope: TenantScope::new(organization_id),
-                session_id: started.session_id,
-                user_id,
-                org_role: started.org_role,
-            },
+            principal,
+            staff_principal,
             rehashed,
         })
     }

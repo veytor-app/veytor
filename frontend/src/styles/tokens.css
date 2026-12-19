@@ -33,6 +33,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -94,6 +95,7 @@
   --accent-foreground: #115E59; /* Deep Signal Teal text >= 7.5:1 */
 
   --destructive: #DC2626;
+  --destructive-hover: #B91C1C;
   --destructive-foreground: #FFFFFF;
 
   --border: #E2E8F0;

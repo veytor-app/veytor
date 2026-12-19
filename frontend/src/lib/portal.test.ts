@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "./api-client";
-import { isPortalLinkConsumed, isPortalOutcomeUnknown, isRetryablePortalFailure, newIdempotencyKey } from "./portal";
+import { type ApiClient, ApiError } from "./api-client";
+import {
+  currentPortalMe,
+  EXPORT_FALLBACK_FILE_NAME,
+  eraseMyData,
+  exportFileName,
+  fetchPortalExport,
+  isErasureRefused,
+  isPortalLinkConsumed,
+  isPortalOutcomeUnknown,
+  isRecentSignInRequired,
+  isRetryablePortalFailure,
+  newIdempotencyKey,
+  type PortalMe,
+} from "./portal";
 
 function problem(type: string, status: number) {
   return new ApiError({ type: `urn:talvoro:problem:${type}`, title: "Problem", status });
@@ -27,5 +40,77 @@ describe("portal outcomes", () => {
     const key = newIdempotencyKey();
     expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(newIdempotencyKey()).not.toBe(key);
+  });
+});
+
+describe("portal overview and erasure", () => {
+  const me = { session_reference: "ref-1" } as PortalMe;
+
+  it("shows an overview only after a read of the current session, and a failed read hides it", () => {
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 99, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 100, data: me }, 100)).toBe(me);
+    expect(currentPortalMe({ isError: true, dataUpdatedAt: 200, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 200, data: undefined }, 100)).toBeUndefined();
+  });
+
+  it("sends the displayed overview's reference with the confirmation", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      POST: async (path: string, init: unknown) => {
+        calls.push([path, init]);
+        return { request_id: "r", status: "completed" };
+      },
+    };
+    await eraseMyData("ref-1", client as unknown as ApiClient);
+
+    expect(calls).toEqual([["/v1/portal/erasure", { body: { confirm: true, session_reference: "ref-1" } }]]);
+  });
+
+  it("tells a definitive refusal from a lost answer", () => {
+    expect(isRecentSignInRequired(problem("recent-sign-in-required", 403))).toBe(true);
+    expect(isRecentSignInRequired(problem("portal-session-changed", 409))).toBe(false);
+    expect(isErasureRefused(problem("recent-sign-in-required", 403))).toBe(true);
+    expect(isErasureRefused(problem("internal", 500))).toBe(false);
+    expect(isErasureRefused(new Error("network"))).toBe(false);
+  });
+});
+
+describe("portal export", () => {
+  const document = { format: "talvoro.candidate-export", version: 1 };
+
+  function exportResponse(disposition?: string): Response {
+    return new Response(JSON.stringify(document), {
+      status: 200,
+      headers: { "content-type": "application/json", ...(disposition ? { "content-disposition": disposition } : {}) },
+    });
+  }
+
+  it("takes a plain file name from the API's Content-Disposition", () => {
+    expect(exportFileName('attachment; filename="veytor-candidate-export.json"')).toBe("veytor-candidate-export.json");
+    expect(exportFileName("attachment; filename=export_1.json")).toBe("export_1.json");
+  });
+
+  it("refuses a path, a traversal, or no name", () => {
+    expect(exportFileName('attachment; filename="../../etc/passwd"')).toBe("passwd");
+    expect(exportFileName('attachment; filename=".."')).toBeNull();
+    expect(exportFileName('attachment; filename=" x.json"')).toBeNull();
+    expect(exportFileName("attachment")).toBeNull();
+    expect(exportFileName(null)).toBeNull();
+  });
+
+  it("sends the displayed session reference as a header and returns the file name from the response", async () => {
+    let sent: Request | undefined;
+    const file = await fetchPortalExport("ref-shown", undefined, async (request) => {
+      sent = request;
+      return exportResponse('attachment; filename="named-by-api.json"');
+    });
+    expect(sent?.headers.get("talvoro-portal-session-reference")).toBe("ref-shown");
+    expect(new URL(sent?.url ?? "").pathname).toBe("/v1/portal/export");
+    expect(file).toEqual({ data: document, fileName: "named-by-api.json" });
+  });
+
+  it("falls back to the default name when the response names none", async () => {
+    const file = await fetchPortalExport("ref", undefined, async () => exportResponse());
+    expect(file.fileName).toBe(EXPORT_FALLBACK_FILE_NAME);
   });
 });

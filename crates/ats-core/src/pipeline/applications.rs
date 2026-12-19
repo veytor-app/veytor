@@ -165,7 +165,7 @@ pub async fn release(
     Ok(released)
 }
 
-async fn record_activity(
+pub(crate) async fn record_activity(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: &Candidate,
