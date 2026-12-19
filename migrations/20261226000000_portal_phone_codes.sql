@@ -17,7 +17,7 @@ ALTER TABLE candidates
     ADD COLUMN phone_revision integer NOT NULL DEFAULT 0,
     ADD COLUMN phone_enrolled_at timestamptz,
     ADD COLUMN phone_enrollment_seq bigint,
-    ADD CONSTRAINT candidates_phone_digest_pair CHECK ((phone IS NULL) = (phone_digest IS NULL)),
+    ADD CONSTRAINT candidates_phone_digest_pair CHECK ((phone IS NULL) = (phone_digest IS NULL)) NOT VALID,
     -- An enrollment names a phone and draws its place in the order together with its date.
     ADD CONSTRAINT candidates_phone_enrollment_check CHECK (
         (phone_enrolled_at IS NULL) = (phone_enrollment_seq IS NULL)
