@@ -2427,6 +2427,18 @@
         ],
         "type": "string"
       },
+      "EditionInfo": {
+        "description": "The edition shown before sign-in.",
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/EditionName"
+          }
+        },
+        "required": [
+          "edition"
+        ],
+        "type": "object"
+      },
       "EditionName": {
         "description": "The build's edition.",
         "enum": [
@@ -5628,6 +5640,41 @@
         ],
         "type": "object"
       },
+      "PutSsoConfiguration": {
+        "additionalProperties": false,
+        "description": "A complete OIDC provider configuration. A secret is required on the first save or when the\nissuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "allowed_email_domains",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "RangeRequiredName": {
         "description": "When a salary range is required.",
         "enum": [
@@ -6278,6 +6325,62 @@
         ],
         "type": "object"
       },
+      "SsoAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "SsoConfiguration": {
+        "description": "An organization's OIDC provider configuration without its client secret.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "client_secret_set",
+          "allowed_email_domains",
+          "enabled",
+          "redirect_uri",
+          "updated_at",
+          "updated_by"
+        ],
+        "type": "object"
+      },
       "StageEntryAutomation": {
         "oneOf": [
           {
@@ -6429,6 +6532,29 @@
         "required": [
           "application_id",
           "current_stage_id"
+        ],
+        "type": "object"
+      },
+      "StartSso": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "organization_slug": {
+            "type": "string"
+          },
+          "redirect": {
+            "description": "A path on this API's public origin. Defaults to `/`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "email"
         ],
         "type": "object"
       },
@@ -7825,6 +7951,189 @@
           }
         },
         "summary": "Sign out.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/sso/callback": {
+      "get": {
+        "operationId": "finishSso",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
+            "headers": {
+              "Location": {
+                "description": "A same-origin redirect path.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Enterprise Feature: OIDC single sign-on requires Enterprise."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Complete a browser OIDC flow and redirect to the application.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/sso/start": {
+      "post": {
+        "operationId": "startSso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSso"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoAuthorization"
+                }
+              }
+            },
+            "description": "The browser must visit the authorization URL.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The short-lived OIDC flow cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Not Available for this organization and email domain."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The sign-in input is invalid."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many sign-in failures for this IP address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Provider Unavailable."
+          }
+        },
+        "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
         "tags": [
           "auth"
         ]
@@ -12802,6 +13111,37 @@
         ]
       }
     },
+    "/v1/edition": {
+      "get": {
+        "operationId": "getEdition",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditionInfo"
+                }
+              }
+            },
+            "description": "The build's edition."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Report the build's edition without requiring credentials.",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
     "/v1/files/{token}": {
       "get": {
         "description": "Always an attachment with the canonical media type. Served by the local storage backend only.",
@@ -15061,6 +15401,188 @@
         "summary": "The role matrix.",
         "tags": [
           "roles"
+        ]
+      }
+    },
+    "/v1/sso/oidc": {
+      "delete": {
+        "operationId": "deleteSsoConfiguration",
+        "responses": {
+          "204": {
+            "description": "The organization has no OIDC configuration."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "operationId": "getSsoConfiguration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The OIDC configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or Enterprise Feature."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No configuration exists for this organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "operationId": "putSsoConfiguration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSsoConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The saved configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The configuration or the issuer's discovery document is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured."
+          }
+        },
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "tags": [
+          "auth"
         ]
       }
     },

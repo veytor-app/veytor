@@ -142,7 +142,7 @@ mod tests {
             field in prop::sample::select(PiiField::ALL.to_vec()),
             value in value(),
         ) {
-            let masker = crate::extensions().pii_masker;
+            let masker = crate::extensions().expect("the Enterprise extensions are configured").pii_masker;
             let unit = BusinessUnitId::new();
             let mut roles = BTreeMap::new();
             if let Some(role) = role {

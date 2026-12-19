@@ -1868,6 +1868,14 @@
         "summary": "Permite que a organização mantenha os seus dados após este processo seletivo, para vagas futuras."
       }
     },
+    "export": {
+      "title": "Baixar meus dados",
+      "description": "Uma cópia de tudo o que a organização guarda sobre você, em um arquivo JSON: o seu cadastro, os seus consentimentos, as avaliações de IA dos seus dados e as suas solicitações.",
+      "download": "Baixar meus dados",
+      "downloading": "Preparando os seus dados…",
+      "done": "Os seus dados foram baixados como {{file}}.",
+      "failed": "Não foi possível preparar os seus dados. Tente de novo."
+    },
     "receipt": {
       "title": "Comprovante de consentimento",
       "description": "Um registro da sua decisão e do aviso exato que você viu. Guarde-o como prova do que você aceitou.",

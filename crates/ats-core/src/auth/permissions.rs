@@ -14,11 +14,10 @@
 //!   `users.read` and `roles.read` are held by every member except one whose memberships are all
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
-//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`, or
-//!   `privacy.manage`, and never `jobs.approve` in any unit. An organization-wide `admin` key
-//!   holds the rest of the admin row. A
-//!   business unit key holds `organization.read` and its role's permissions in its unit, nothing
-//!   else.
+//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
+//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve` in any unit. An
+//!   organization-wide `admin` key holds the rest of the admin row. A business unit key holds
+//!   `organization.read` and its role's permissions in its unit, nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,6 +43,8 @@ pub enum OrgPermission {
     /// Irreversible privacy operations: erasure, and AI audit chain verification (consent and
     /// privacy spec §7.10). Users only, never an API key.
     PrivacyManage,
+    /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
+    SsoManage,
 }
 
 /// A permission checked in one business unit.
@@ -64,7 +65,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -76,6 +77,7 @@ impl OrgPermission {
         Self::LlmCredentialsManage,
         Self::PrivacyRead,
         Self::PrivacyManage,
+        Self::SsoManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,6 +93,7 @@ impl OrgPermission {
             Self::LlmCredentialsManage => "llm_credentials.manage",
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
+            Self::SsoManage => "sso.manage",
         }
     }
 
@@ -104,6 +107,7 @@ impl OrgPermission {
                 | Self::ApiKeysManage
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
+                | Self::SsoManage
         )
     }
 }
@@ -285,7 +289,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 21] = [
+pub const MATRIX: [MatrixRow; 22] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -309,6 +313,7 @@ pub const MATRIX: [MatrixRow; 21] = [
     org(OrgPermission::LlmCredentialsManage, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
+    org(OrgPermission::SsoManage, &[Owner], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

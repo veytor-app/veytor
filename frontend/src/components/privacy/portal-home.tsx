@@ -13,6 +13,7 @@ import { CONSENT_PURPOSES, type PortalMe, signOutOfPortal } from "@/lib/portal";
 
 import { ConsentCard } from "./consent-card";
 import { NoticeText } from "./notice-text";
+import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 
 function Detail({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
@@ -206,6 +207,12 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
           ))}
         </div>
       </Section>
+
+      <PortalExport
+        key={me.session_reference}
+        organizationSlug={organizationSlug}
+        sessionReference={me.session_reference}
+      />
     </section>
   );
 }
