@@ -20,7 +20,7 @@ use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
-use ats_core::pipeline::automations::StageEntryQueue;
+use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
@@ -291,7 +291,7 @@ pub struct AppState {
     privacy_notice_trusted_origins: Vec<String>,
     privacy_notice_recovery_origin: Option<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
-    stage_entry: Arc<OnceCell<Arc<dyn StageEntryQueue>>>,
+    stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -378,13 +378,13 @@ impl AppState {
 
     /// Production initializes the queue from its running worker. A directly composed router
     /// registers its producer on first use, without starting background workers.
-    pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryQueue, ApiError> {
+    pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryDispatch, ApiError> {
         let queue = self
             .stage_entry
             .get_or_try_init(|| async {
                 StageEntryJob::build(self.pool.clone(), self.stage_entry_settings())
                     .await
-                    .map(|job| Arc::new(job) as Arc<dyn StageEntryQueue>)
+                    .map(|job| Arc::new(job) as Arc<dyn StageEntryDispatch>)
                     .map_err(ApiError::internal)
             })
             .await?;
@@ -771,7 +771,7 @@ impl PreparedApi {
         self.state.deliver_notice = workers.deliver_notice().cloned();
         if let Some(queue) = workers.stage_entry() {
             self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
-                Arc::new(queue.clone()) as Arc<dyn StageEntryQueue>
+                Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
             )));
         }
         let app = self.router();

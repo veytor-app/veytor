@@ -9,6 +9,9 @@ license.workspace = true
 [dependencies]
 ats-core = { path = "../ats-core", version = "0.1.0" }
 serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 underway = { workspace = true }
@@ -17,4 +20,3 @@ uuid = { workspace = true }
 [dev-dependencies]
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
 jiff = "0.1"
-tokio = { workspace = true }

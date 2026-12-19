@@ -6,7 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -24,17 +23,12 @@ use crate::pipeline::stages::Automation;
 use crate::privacy::audit::{Actor, AuditEvent, AutomationEmailOutcome, NewAuditEntry, Subject};
 use crate::repo::stage_automation_runs::{self as runs, Run, Work};
 
-pub const STAGE_ENTRY_JOB: &str = "pipeline.stage_entry";
+pub use crate::queue::{
+    StageEntryInput, StageEntryPolicy, StageEntryProducer, StageEntryPurpose, StageEntryQueue,
+    StageEntryRecovery,
+};
 
-/// The legacy Underway adapter uses six queue attempts for at most five sends per run.
-pub fn queue_retry_policy() -> underway::task::RetryPolicy {
-    underway::task::RetryPolicy::builder()
-        .max_attempts(6)
-        .initial_interval_ms(30_000)
-        .max_interval_ms(900_000)
-        .backoff_coefficient(2.0)
-        .build()
-}
+pub const STAGE_ENTRY_JOB: &str = crate::queue::STAGE_ENTRY_QUEUE;
 
 /// Preserve the database error classification across the Underway job wrapper.
 pub fn queue_error(error: underway::job::Error) -> DbError {
@@ -46,45 +40,35 @@ pub fn queue_error(error: underway::job::Error) -> DbError {
     }
 }
 
-/// Five automations with twenty recipients each, plus guard/result transaction
-/// time and the claim margin for recording each accepted send.
-pub fn transition_execution_budget(send_deadline: Duration, lock_timeout: Duration) -> Duration {
-    const MAX_RUNS: u32 = 5 * 20;
-    send_deadline
-        .saturating_add(CLAIM_MARGIN)
-        .saturating_add(lock_timeout.saturating_mul(8))
-        .saturating_mul(MAX_RUNS)
-        .saturating_add(Duration::from_secs(60))
-}
-
-/// Queue payload contains only identifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StageEntryInput {
-    pub organization_id: Uuid,
-    pub transition_id: Uuid,
-}
-
-/// The producer uses the existing tenant connection, so the task commits with the move.
-pub trait StageEntryQueue: Send + Sync {
-    fn enqueue<'a>(
+/// The producer side of a stage-entry queue: enqueue, recovery eligibility and, for the
+/// protected layout, the single-use permit that the trusted domain operation records after its
+/// own authorization checks and immediately before the enqueue on the same transaction.
+pub trait StageEntryDispatch: StageEntryQueue + StageEntryRecovery {
+    /// Records the permit for `purpose`. The single-role layout needs none.
+    fn authorize<'a>(
         &'a self,
-        connection: &'a mut PgConnection,
-        input: &'a StageEntryInput,
-    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+        _connection: &'a mut PgConnection,
+        _input: &'a StageEntryInput,
+        _purpose: StageEntryPurpose,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub(crate) async fn enqueue(
     tx: &mut TenantTx,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
     unit: BusinessUnitId,
     transition: StageTransitionId,
     at: jiff::Timestamp,
+    purpose: StageEntryPurpose,
 ) -> Result<(), DbError> {
     repo::stage_automation_runs::insert(tx, unit, transition, at).await?;
     let input = StageEntryInput {
         organization_id: tx.organization_id().as_uuid(),
         transition_id: transition.as_uuid(),
     };
+    queue.authorize(tx.conn(), &input, purpose).await?;
     queue.enqueue(tx.conn(), &input).await
 }
 
@@ -405,7 +389,7 @@ fn substitute(mut template: &str, candidate: &str, job: &str, company: &str) -> 
 pub async fn recover(
     pool: &PgPool,
     clock: &dyn Clock,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
     lock_timeout: Duration,
 ) -> Result<(), DbError> {
     let cutoff = clock
@@ -429,7 +413,7 @@ pub async fn recover(
 
 async fn recover_organization(
     pool: &PgPool,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
     lock_timeout: Duration,
     cutoff: jiff::Timestamp,
     organization_id: Uuid,
@@ -437,15 +421,17 @@ async fn recover_organization(
     let scope = TenantScope::new(OrganizationId::from_uuid(organization_id));
     let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
     for transition_id in runs::due(&mut tx, cutoff).await? {
+        let input = StageEntryInput {
+            organization_id,
+            transition_id,
+        };
+        if !queue.recovery_eligible(tx.conn(), &input).await? {
+            continue;
+        }
         queue
-            .enqueue(
-                tx.conn(),
-                &StageEntryInput {
-                    organization_id,
-                    transition_id,
-                },
-            )
+            .authorize(tx.conn(), &input, StageEntryPurpose::Recovery)
             .await?;
+        queue.enqueue(tx.conn(), &input).await?;
     }
     tx.commit().await
 }

@@ -10,7 +10,7 @@ use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
-use crate::pipeline::automations::{self, StageEntryQueue};
+use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition};
@@ -64,7 +64,7 @@ pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Intake,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<ApplicationId, ApplicationError> {
     let candidate = repo::candidates::get_for_update(tx, unit, input.candidate)
         .await?
@@ -112,7 +112,7 @@ pub async fn create(
     )
     .await?;
     if matches!(input.dispatch, Dispatch::Enqueue) {
-        automations::enqueue(tx, queue, unit, transition, input.at).await?;
+        automations::enqueue(tx, queue, unit, transition, input.at, StageEntryPurpose::Create).await?;
     }
     record_activity(tx, unit, &candidate, input.at).await?;
     repo::audit_logs::append(
@@ -140,7 +140,7 @@ pub async fn release(
     unit: BusinessUnitId,
     application: ApplicationId,
     at: Timestamp,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<bool, ApplicationError> {
     let candidate = repo::applications::candidate_of(tx, unit, application.as_uuid())
         .await?
@@ -159,7 +159,7 @@ pub async fn release(
             .filter(|latest| latest.from_stage_id.is_none())
         {
             repo::applications::lock_target(tx, unit, creation.to_stage_id).await?;
-            automations::enqueue(tx, queue, unit, creation.id, at).await?;
+            automations::enqueue(tx, queue, unit, creation.id, at, StageEntryPurpose::Release).await?;
         }
     }
     Ok(released)
@@ -220,7 +220,7 @@ pub async fn move_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Move,
-    queue: &dyn StageEntryQueue,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
     if !(1..=100).contains(&input.items.len()) || (input.job.is_none() && input.items.len() != 1) {
         return Err(ApplicationError::InvalidItems);
@@ -323,7 +323,7 @@ pub async fn move_stage(
         )
         .await?;
         if !row.automations_held {
-            automations::enqueue(tx, queue, unit, transition, at).await?;
+            automations::enqueue(tx, queue, unit, transition, at, StageEntryPurpose::Move).await?;
         }
         let candidate = &locked_candidates[&row.candidate_id];
         record_activity(tx, unit, candidate, at).await?;

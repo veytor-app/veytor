@@ -146,6 +146,18 @@ impl crate::pipeline::automations::StageEntryQueue for TestStageEntryQueue {
     }
 }
 
+impl crate::pipeline::automations::StageEntryRecovery for TestStageEntryQueue {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut sqlx::PgConnection,
+        input: &'a crate::pipeline::automations::StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, crate::db::DbError>> + Send + 'a>> {
+        crate::queue::LegacyStageEntryRecovery.recovery_eligible(connection, input)
+    }
+}
+
+impl crate::pipeline::automations::StageEntryDispatch for TestStageEntryQueue {}
+
 pub async fn stage_entry_queue(pool: &PgPool) -> TestStageEntryQueue {
     TestStageEntryQueue(
         underway::Job::builder()
@@ -154,7 +166,14 @@ pub async fn stage_entry_queue(pool: &PgPool) -> TestStageEntryQueue {
                     underway::To::done()
                 },
             )
-            .retry_policy(crate::pipeline::automations::queue_retry_policy())
+            .retry_policy(
+                crate::queue::StageEntryPolicy::new(
+                    std::time::Duration::from_secs(30),
+                    std::time::Duration::from_secs(5),
+                )
+                .unwrap()
+                .retry_policy(),
+            )
             .name(crate::pipeline::automations::STAGE_ENTRY_JOB)
             .pool(pool.clone())
             .build()

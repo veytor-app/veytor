@@ -305,23 +305,6 @@ SELECT DISTINCT r.transition_id FROM stage_automation_runs r
 WHERE /*tenant*/r.organization_id = $1
   AND r.created_at <= to_timestamp($2::float8 / 1000000)
   AND (r.status = 'pending' OR (r.status = 'sending' AND r.claimed_until <= clock_timestamp()))
-  AND NOT EXISTS (
-      SELECT 1 FROM underway.task t
-      WHERE t.task_queue_name = 'pipeline.stage_entry'
-        AND (t.state = 'pending' OR (
-            t.state = 'in_progress' AND (
-                t.last_heartbeat_at >= now() - t.heartbeat OR (
-                    t.last_heartbeat_at < now() - t.heartbeat
-                    AND (t.retry_policy).max_attempts > (
-                        SELECT count(*) FROM underway.task_attempt a
-                        WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id
-                    )
-                )
-            )
-        ))
-        AND t.input -> 'step_input' ->> 'organization_id' = r.organization_id::text
-        AND t.input -> 'step_input' ->> 'transition_id' = r.transition_id::text
-  )
 ORDER BY r.transition_id";
     Ok(sqlx::query_scalar(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())

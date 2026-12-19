@@ -92,6 +92,7 @@ impl World {
                 name: None,
                 after_stage_id: None,
                 entry_automations: Some(automations),
+                expected_entry_automations: None,
             },
             before(),
         )
@@ -509,6 +510,7 @@ async fn stage_entry_queue_commits_with_the_move() {
                 subject: "Interview invitation".into(),
                 body: "Hello {{candidate_name}}".into(),
             }]),
+            expected_entry_automations: None,
         },
         before(),
     )

@@ -108,6 +108,7 @@ async fn deliver_transition(maximum: bool) {
             name: None,
             after_stage_id: None,
             entry_automations: Some(automations),
+            expected_entry_automations: None,
         },
         now,
     )
