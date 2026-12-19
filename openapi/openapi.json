@@ -1397,9 +1397,15 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "action",
           "notice_version",
           "notice_sha256"
@@ -2188,9 +2194,15 @@
             "maxLength": 2000,
             "minLength": 1,
             "type": "string"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "kind",
           "message"
         ],
@@ -4939,6 +4951,26 @@
         ],
         "type": "object"
       },
+      "PortalErasureRequest": {
+        "additionalProperties": false,
+        "description": "The candidate confirms erasure using the reference of the overview they saw.",
+        "properties": {
+          "confirm": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "session_reference"
+        ],
+        "type": "object"
+      },
       "PortalLinkRequest": {
         "additionalProperties": false,
         "description": "A magic link request.",
@@ -4991,9 +5023,14 @@
               "$ref": "#/components/schemas/PortalPrivacyRequest"
             },
             "type": "array"
+          },
+          "session_reference": {
+            "description": "Opaque, non-secret reference to the session that supplied this overview.",
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "candidate",
           "controller",
           "profile",
@@ -13963,7 +14000,7 @@
                 }
               }
             },
-            "description": "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
+            "description": "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
           },
           "410": {
             "content": {
@@ -14020,7 +14057,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ErasureRequest"
+                "$ref": "#/components/schemas/PortalErasureRequest"
               }
             }
           },
@@ -14057,6 +14094,16 @@
             },
             "description": "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -14065,7 +14112,7 @@
                 }
               }
             },
-            "description": "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
+            "description": "Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
           },
           "500": {
             "content": {
@@ -14097,6 +14144,17 @@
     "/v1/portal/export": {
       "get": {
         "operationId": "downloadPortalExport",
+        "parameters": [
+          {
+            "description": "Reference from the displayed portal overview.",
+            "in": "header",
+            "name": "Talvoro-Portal-Session-Reference",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14108,6 +14166,12 @@
             },
             "description": "The JSON candidate export.",
             "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Content-Disposition": {
                 "description": "An attachment.",
                 "schema": {
@@ -14135,6 +14199,34 @@
               }
             },
             "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`)."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the session reference header is missing or empty."
           },
           "500": {
             "content": {
@@ -14398,7 +14490,7 @@
                 }
               }
             },
-            "description": "Conflict: the `Idempotency-Key` was already used for a different request."
+            "description": "Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request."
           },
           "422": {
             "content": {

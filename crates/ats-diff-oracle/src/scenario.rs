@@ -45,6 +45,7 @@ struct Request {
     /// time (an invitation or portal link token).
     shown_body: Option<Value>,
     without_origin: bool,
+    portal_session_reference: Option<String>,
 }
 
 impl Request {
@@ -115,6 +116,10 @@ impl Run {
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
+        if let Some(reference) = &request.portal_session_reference {
+            let shown = self.normalizer.text(reference);
+            let _ = writeln!(self.out, "> talvoro-portal-session-reference: {shown}");
+        }
         if let Some(body) = request.shown_body.as_ref().or(request.body.as_ref()) {
             self.json_lines("> ", body);
         }
@@ -137,6 +142,9 @@ impl Run {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
             }
             As::Anonymous => {}
+        }
+        if let Some(reference) = &request.portal_session_reference {
+            builder = builder.header("talvoro-portal-session-reference", reference);
         }
         if let Some(body) = &request.body {
             builder = builder
@@ -518,6 +526,7 @@ pub async fn run(binary: &Binary) -> String {
             body: Some(json!({ "token": token })),
             shown_body: Some(json!({ "token": "<invitation-token>" })),
             without_origin: false,
+            ..Request::default()
         },
     )
     .await;
@@ -535,6 +544,7 @@ pub async fn run(binary: &Binary) -> String {
                     "token": "<invitation-token>", "display_name": "Rita Recruiter", "password": RECRUITER_PASSWORD,
                 })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;
@@ -903,6 +913,7 @@ pub async fn run(binary: &Binary) -> String {
                 body: Some(json!({ "token": token })),
                 shown_body: Some(json!({ "token": "<portal-token>" })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;
@@ -919,13 +930,17 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(me.status, 200, "{}", me.body);
+    let reference = me.body["session_reference"]
+        .as_str()
+        .expect("a portal session reference");
+    assert_eq!(opened.body["session_reference"], reference);
     let review = run
         .call(
             "the candidate requests a human review",
             portal,
             Method::POST,
             "/v1/portal/requests",
-            Request::json(json!({ "kind": "human_review", "message": "Please review my record." })),
+            Request::json(json!({ "kind": "human_review", "message": "Please review my record.", "session_reference": reference })),
         )
         .await;
     assert_eq!(review.status, 201, "{}", review.body);
@@ -962,13 +977,43 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(register.status, 200, "{}", register.body);
+    let missing = run
+        .call(
+            "an export without the displayed session reference is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/export",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(missing.status, 422, "{}", missing.body);
+    let changed = run
+        .call(
+            "an export from a different portal session is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/export",
+            Request {
+                portal_session_reference: Some("previous-session-reference".to_owned()),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(changed.status, 409, "{}", changed.body);
+    assert_eq!(
+        changed.body["type"],
+        "urn:talvoro:problem:portal-session-changed"
+    );
     let export = run
         .call(
             "the candidate downloads their export",
             portal,
             Method::GET,
             "/v1/portal/export",
-            Request::default(),
+            Request {
+                portal_session_reference: Some(reference.to_owned()),
+                ..Request::default()
+            },
         )
         .await;
     assert_eq!(export.status, 200, "{}", export.body);
@@ -1001,6 +1046,7 @@ pub async fn run(binary: &Binary) -> String {
                     "action": action,
                     "notice_version": notice["version"],
                     "notice_sha256": notice["sha256"],
+                    "session_reference": reference,
                 })),
             )
             .await;
@@ -1036,6 +1082,7 @@ pub async fn run(binary: &Binary) -> String {
                 body: Some(json!({ "token": notice_token })),
                 shown_body: Some(json!({ "token": "<portal-token>" })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;

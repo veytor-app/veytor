@@ -467,7 +467,7 @@ impl http_body::Body for StalledBody {
 
 async fn session_in(app: &AuthApp, org: &Org, email: &str) -> String {
     let id = candidate_in(app, org, org.unit, email).await;
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,
@@ -560,7 +560,7 @@ async fn request_waiting_across(
 
 async fn session_for(app: &AuthApp, org: &Org) -> (String, CandidateId) {
     let id = candidate_in(app, org, org.unit, &unique_email("expiry")).await;
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,
