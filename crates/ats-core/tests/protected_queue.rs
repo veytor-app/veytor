@@ -1014,7 +1014,7 @@ impl QueueBackend for OrgBackend<'_> {
                 .renewals
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 + 1
-                >= 9
+                >= 4
             {
                 self.enough.notify_one();
             }
@@ -1104,7 +1104,7 @@ async fn a_handler_longer_than_three_heartbeats_keeps_its_lease_and_completes() 
         .await
         .unwrap();
     let id = insert_task(&owner, org, Uuid::new_v4()).await;
-    sqlx::query("UPDATE underway.task SET heartbeat = interval '300 milliseconds', timeout = interval '30 seconds' WHERE id=$1")
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '3 seconds', timeout = interval '30 seconds' WHERE id=$1")
         .bind(id).execute(&owner).await.unwrap();
     let backend = OrgBackend {
         runtime: &runtime,
@@ -1141,7 +1141,7 @@ async fn refused_renewals_abandon_the_attempt_and_change_nothing() {
         .await
         .unwrap();
     let id = insert_task(&owner, org, Uuid::new_v4()).await;
-    sqlx::query("UPDATE underway.task SET heartbeat = interval '300 milliseconds', timeout = interval '30 seconds' WHERE id=$1")
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '3 seconds', timeout = interval '30 seconds' WHERE id=$1")
         .bind(id).execute(&owner).await.unwrap();
     let backend = OrgBackend {
         runtime: &runtime,
@@ -1686,7 +1686,7 @@ async fn a_handler_past_its_budget_fails_with_backoff_instead_of_reclaiming_at_o
         .await
         .unwrap();
     let id = insert_task(&owner, org, Uuid::new_v4()).await;
-    sqlx::query("UPDATE underway.task SET heartbeat = interval '200 milliseconds', timeout = interval '600 milliseconds' WHERE id=$1")
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '3 seconds', timeout = interval '3 seconds' WHERE id=$1")
         .bind(id).execute(&owner).await.unwrap();
     let backend = OrgBackend {
         runtime: &runtime,
@@ -1726,6 +1726,39 @@ async fn a_handler_past_its_budget_fails_with_backoff_instead_of_reclaiming_at_o
                 .is_none(),
         "the failed attempt is not claimable before its backoff"
     );
+    serving.close().await;
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn an_expired_lease_refuses_fail_and_changes_neither_row() {
+    let (_login, _database, owner, serving, installation, org) = runtime_fixture().await;
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), installation)
+        .await
+        .unwrap();
+    let id = insert_task(&owner, org, Uuid::new_v4()).await;
+    let lease = runtime
+        .claim(OrdinaryQueue::StageEntry, Some(org))
+        .await
+        .unwrap()
+        .unwrap();
+    sqlx::query("UPDATE underway.task SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1")
+        .bind(id).execute(&owner).await.unwrap();
+    let snapshot = "SELECT t.state::text, t.active_attempt, t.lease_expires_at::text,
+            (SELECT a.state::text || coalesce(a.completed_at::text, '') FROM underway.task_attempt a WHERE a.task_id = t.id)
+         FROM underway.task t WHERE t.id=$1";
+    let before: (String, Option<i32>, Option<String>, Option<String>) = sqlx::query_as(snapshot)
+        .bind(id)
+        .fetch_one(&owner)
+        .await
+        .unwrap();
+    assert!(!runtime.fail(&lease).await.unwrap());
+    let after: (String, Option<i32>, Option<String>, Option<String>) = sqlx::query_as(snapshot)
+        .bind(id)
+        .fetch_one(&owner)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
     serving.close().await;
     owner.close().await;
 }

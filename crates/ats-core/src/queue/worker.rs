@@ -84,7 +84,10 @@ pub async fn run_one(
     };
     let work = handler.handle(lease.input());
     tokio::pin!(work);
-    let deadline = tokio::time::sleep_until(begun + lease.execution_budget());
+    // The deadline falls one safety margin before the lease ends, so the failure lands while the
+    // lease still holds and the attempt is charged with backoff instead of being reclaimed.
+    let margin = (lease.heartbeat() / 3).min(lease.execution_budget() / 2);
+    let deadline = tokio::time::sleep_until(begun + lease.execution_budget() - margin);
     tokio::pin!(deadline);
     // Renew at a third of the lease so a renewal always lands before the lease expires, even
     // after a slow round trip.
