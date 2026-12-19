@@ -29,6 +29,20 @@ pub enum OrdinaryQueue {
 }
 
 impl OrdinaryQueue {
+    /// Every ordinary queue a protected worker registers at startup.
+    pub const ALL: [Self; 10] = [
+        Self::Noop,
+        Self::PurgeRateWindows,
+        Self::DeleteObjects,
+        Self::SweepOrganization,
+        Self::RetentionSweep,
+        Self::RecoverKeyNotices,
+        Self::DeliverNotice,
+        Self::DeleteDueObjects,
+        Self::EnqueueDueDeletions,
+        Self::StageEntry,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Noop => "system.noop",
