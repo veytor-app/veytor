@@ -216,10 +216,10 @@ impl Dataset {
             }
             let mut cursors: [Vec<String>; 6] = Default::default();
             for (job, stage, micros, application) in &positions {
-                if job == id {
-                    if let Some(index) = ids.iter().position(|candidate| candidate == stage) {
-                        cursors[index].push(cursor(*micros, *application));
-                    }
+                if job == id
+                    && let Some(index) = ids.iter().position(|candidate| candidate == stage)
+                {
+                    cursors[index].push(cursor(*micros, *application));
                 }
             }
             built.push(Job {

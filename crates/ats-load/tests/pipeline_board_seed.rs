@@ -62,9 +62,8 @@ async fn the_seed_builds_the_reference_dataset() {
     );
     assert_eq!(count("SELECT count(*) FROM jobs").await, 51);
     assert_eq!(count("SELECT count(*) FROM pipeline_stages").await, 51 * 6);
-    assert_eq!(
+    assert!(
         count("SELECT count(*) FROM candidates WHERE full_name ~ '[^ -~]'").await > 100_000,
-        true,
         "names include accented letters"
     );
 
