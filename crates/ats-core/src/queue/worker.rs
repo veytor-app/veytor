@@ -82,7 +82,10 @@ pub async fn run_one(
     tokio::pin!(work);
     let deadline = tokio::time::sleep(lease.execution_budget());
     tokio::pin!(deadline);
-    let mut beat = tokio::time::interval(lease.heartbeat());
+    // Renew at a third of the lease so a renewal always lands before the lease expires, even
+    // after a slow round trip.
+    let mut beat =
+        tokio::time::interval((lease.heartbeat() / 3).max(std::time::Duration::from_millis(1)));
     beat.tick().await;
     let result = loop {
         tokio::select! {

@@ -545,9 +545,20 @@ BEGIN
             last_heartbeat_at = now_at, updated_at = now_at WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
         RETURN true;
     END IF;
+    IF operation = 'defer' THEN
+        -- A deferral parks the task without charging an attempt: the attempt row is removed so the
+        -- attempt count and the next attempt number ignore it, and the task retries after a short delay.
+        UPDATE underway.task t SET state = 'pending', active_attempt = NULL, lease_id = NULL,
+            lease_expires_at = NULL, completed_at = NULL,
+            delay = greatest(task.delay, now_at - task.created_at + interval '5 seconds'), updated_at = now_at
+            WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+        DELETE FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+            AND a.task_id = task.id AND a.attempt_number = attempt.attempt_number;
+        RETURN true;
+    END IF;
     IF operation = 'complete' THEN
         next_state := 'succeeded';
-    ELSIF operation IN ('fail', 'defer') THEN
+    ELSIF operation = 'fail' THEN
         SELECT count(*) INTO retry_count FROM underway.task_attempt a
             WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id;
         IF retry_count < (task.retry_policy).max_attempts THEN

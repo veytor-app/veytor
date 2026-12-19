@@ -7,7 +7,8 @@ use ats_core::{
     db,
     queue::{
         OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, ProtectedStageEntryQueue,
-        QUEUE_AUTHORITY_SQL, StageEntryInput, StageEntryRecovery,
+        QUEUE_AUTHORITY_SQL, QueueBackend, QueueHandler, RunOutcome, StageEntryInput,
+        StageEntryRecovery, run_one,
     },
     testing::TestDatabase,
 };
@@ -983,5 +984,238 @@ async fn cutover_promotes_verifiable_work_and_holds_the_rest_until_retired() {
         .await
         .unwrap();
     assert!(complete);
+    owner.close().await;
+}
+
+struct OrgBackend<'a> {
+    runtime: &'a ProtectedQueueRuntime,
+    org: Uuid,
+    renewals: std::sync::atomic::AtomicUsize,
+    refuse_renewals: bool,
+    enough: tokio::sync::Notify,
+}
+
+type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+impl QueueBackend for OrgBackend<'_> {
+    fn claim(
+        &self,
+        queue: OrdinaryQueue,
+    ) -> Boxed<'_, Result<Option<ats_core::queue::QueueLease>, ats_core::db::DbError>> {
+        Box::pin(self.runtime.claim(queue, Some(self.org)))
+    }
+    fn reclaim(
+        &self,
+        queue: OrdinaryQueue,
+    ) -> Boxed<'_, Result<Option<ats_core::queue::QueueLease>, ats_core::db::DbError>> {
+        Box::pin(self.runtime.reclaim(queue, Some(self.org)))
+    }
+    fn renew<'a>(
+        &'a self,
+        lease: &'a ats_core::queue::QueueLease,
+    ) -> Boxed<'a, Result<bool, ats_core::db::DbError>> {
+        Box::pin(async move {
+            if self.refuse_renewals {
+                return Ok(false);
+            }
+            let renewed = self.runtime.renew(lease).await?;
+            if self
+                .renewals
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+                >= 9
+            {
+                self.enough.notify_one();
+            }
+            Ok(renewed)
+        })
+    }
+    fn complete<'a>(
+        &'a self,
+        lease: &'a ats_core::queue::QueueLease,
+    ) -> Boxed<'a, Result<bool, ats_core::db::DbError>> {
+        Box::pin(self.runtime.complete(lease))
+    }
+    fn fail<'a>(
+        &'a self,
+        lease: &'a ats_core::queue::QueueLease,
+    ) -> Boxed<'a, Result<bool, ats_core::db::DbError>> {
+        Box::pin(self.runtime.fail(lease))
+    }
+    fn defer<'a>(
+        &'a self,
+        lease: &'a ats_core::queue::QueueLease,
+    ) -> Boxed<'a, Result<bool, ats_core::db::DbError>> {
+        Box::pin(self.runtime.defer(lease))
+    }
+}
+
+struct WaitForRenewals<'a>(&'a OrgBackend<'a>);
+
+impl QueueHandler for WaitForRenewals<'_> {
+    fn handle<'a>(&'a self, _: &'a serde_json::Value) -> Boxed<'a, Result<bool, ()>> {
+        Box::pin(async move {
+            self.0.enough.notified().await;
+            Ok(true)
+        })
+    }
+}
+
+struct Answers(bool);
+
+impl QueueHandler for Answers {
+    fn handle<'a>(&'a self, _: &'a serde_json::Value) -> Boxed<'a, Result<bool, ()>> {
+        Box::pin(async move { Ok(self.0) })
+    }
+}
+
+async fn runtime_fixture() -> ((Login, Authority), TestDatabase, PgPool, PgPool, Uuid, Uuid) {
+    let login = Login::create().await;
+    let installation = Uuid::new_v4();
+    let authority = Authority::create(installation).await;
+    let database = TestDatabase::create().await;
+    let owner = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&owner).await.unwrap();
+    let org = Uuid::new_v4();
+    install(&owner, &login, installation, org, Some(&authority)).await;
+    sqlx::query("UPDATE queue_runtime.installation SET complete = true")
+        .execute(&owner)
+        .await
+        .unwrap();
+    let serving = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            database
+                .connect_options()
+                .username(&login.name)
+                .password(&login.password),
+        )
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO underway.task_queue(name) VALUES ('pipeline.stage_entry')")
+        .execute(&owner)
+        .await
+        .unwrap();
+    (
+        (login, authority),
+        database,
+        owner,
+        serving,
+        installation,
+        org,
+    )
+}
+
+#[tokio::test]
+async fn a_handler_longer_than_three_heartbeats_keeps_its_lease_and_completes() {
+    let (_login, _database, owner, serving, installation, org) = runtime_fixture().await;
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), installation)
+        .await
+        .unwrap();
+    let id = insert_task(&owner, org, Uuid::new_v4()).await;
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '300 milliseconds', timeout = interval '30 seconds' WHERE id=$1")
+        .bind(id).execute(&owner).await.unwrap();
+    let backend = OrgBackend {
+        runtime: &runtime,
+        org,
+        renewals: 0.into(),
+        refuse_renewals: false,
+        enough: tokio::sync::Notify::new(),
+    };
+    let outcome = run_one(
+        &backend,
+        OrdinaryQueue::StageEntry,
+        &WaitForRenewals(&backend),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, RunOutcome::Completed);
+    let (state, attempts): (String, i64) = sqlx::query_as(
+        "SELECT t.state::text, (SELECT count(*) FROM underway.task_attempt a WHERE a.task_id = t.id)
+         FROM underway.task t WHERE t.id=$1",
+    )
+    .bind(id)
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), attempts), ("succeeded", 1));
+    serving.close().await;
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn refused_renewals_abandon_the_attempt_and_change_nothing() {
+    let (_login, _database, owner, serving, installation, org) = runtime_fixture().await;
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), installation)
+        .await
+        .unwrap();
+    let id = insert_task(&owner, org, Uuid::new_v4()).await;
+    sqlx::query("UPDATE underway.task SET heartbeat = interval '300 milliseconds', timeout = interval '30 seconds' WHERE id=$1")
+        .bind(id).execute(&owner).await.unwrap();
+    let backend = OrgBackend {
+        runtime: &runtime,
+        org,
+        renewals: 0.into(),
+        refuse_renewals: true,
+        enough: tokio::sync::Notify::new(),
+    };
+    let outcome = run_one(
+        &backend,
+        OrdinaryQueue::StageEntry,
+        &WaitForRenewals(&backend),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, RunOutcome::Abandoned);
+    let (state, active): (String, Option<i32>) =
+        sqlx::query_as("SELECT state::text, active_attempt FROM underway.task WHERE id=$1")
+            .bind(id)
+            .fetch_one(&owner)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), active), ("in_progress", Some(1)));
+    serving.close().await;
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn deferring_never_charges_an_attempt() {
+    let (_login, _database, owner, serving, installation, org) = runtime_fixture().await;
+    let runtime = ProtectedQueueRuntime::connect(serving.clone(), installation)
+        .await
+        .unwrap();
+    let id = insert_task(&owner, org, Uuid::new_v4()).await;
+    let backend = OrgBackend {
+        runtime: &runtime,
+        org,
+        renewals: 0.into(),
+        refuse_renewals: false,
+        enough: tokio::sync::Notify::new(),
+    };
+    for _ in 0..7 {
+        let outcome = run_one(&backend, OrdinaryQueue::StageEntry, &Answers(false))
+            .await
+            .unwrap();
+        assert_eq!(outcome, RunOutcome::Deferred);
+        sqlx::query("UPDATE underway.task SET delay = interval '0' WHERE id=$1")
+            .bind(id)
+            .execute(&owner)
+            .await
+            .unwrap();
+    }
+    let (state, attempts): (String, i64) = sqlx::query_as(
+        "SELECT t.state::text, (SELECT count(*) FROM underway.task_attempt a WHERE a.task_id = t.id)
+         FROM underway.task t WHERE t.id=$1",
+    )
+    .bind(id)
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), attempts), ("pending", 0));
+    let outcome = run_one(&backend, OrdinaryQueue::StageEntry, &Answers(true))
+        .await
+        .unwrap();
+    assert_eq!(outcome, RunOutcome::Completed);
+    serving.close().await;
     owner.close().await;
 }
