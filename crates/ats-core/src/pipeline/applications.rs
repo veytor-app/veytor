@@ -112,7 +112,15 @@ pub async fn create(
     )
     .await?;
     if matches!(input.dispatch, Dispatch::Enqueue) {
-        automations::enqueue(tx, queue, unit, transition, input.at, StageEntryPurpose::Create).await?;
+        automations::enqueue(
+            tx,
+            queue,
+            unit,
+            transition,
+            input.at,
+            StageEntryPurpose::Create,
+        )
+        .await?;
     }
     record_activity(tx, unit, &candidate, input.at).await?;
     repo::audit_logs::append(
@@ -159,7 +167,8 @@ pub async fn release(
             .filter(|latest| latest.from_stage_id.is_none())
         {
             repo::applications::lock_target(tx, unit, creation.to_stage_id).await?;
-            automations::enqueue(tx, queue, unit, creation.id, at, StageEntryPurpose::Release).await?;
+            automations::enqueue(tx, queue, unit, creation.id, at, StageEntryPurpose::Release)
+                .await?;
         }
     }
     Ok(released)
