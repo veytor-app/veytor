@@ -55,6 +55,27 @@ CREATE ROLE talvoro_api LOGIN PASSWORD 'change-me-too' NOSUPERUSER NOBYPASSRLS;
 CREATE DATABASE veytor OWNER talvoro_owner;
 ```
 
+The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
+the only role besides a superuser that bypasses row-level security; the migration gives it
+`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
+cluster, and let the owner hand the function over:
+
+```sql
+CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS;
+GRANT talvoro_search_owner TO talvoro_owner WITH INHERIT FALSE, SET TRUE;
+```
+
+Without this role the migrations still apply and a search returns the same, tenant-scoped results,
+but PostgreSQL cannot use the trigram index under the row-level security policy: a term reads
+every candidate of the business unit, and a search over a unit with 100,000 candidates misses its
+budget. Create the role before the first `ats-api migrate` that includes the board search; if the
+migration already ran without it, create the role, then run
+`ALTER FUNCTION public.talvoro_search_candidates(uuid, uuid, text) OWNER TO talvoro_search_owner` and
+`GRANT SELECT (id, organization_id, business_unit_id, full_name, email) ON candidates TO talvoro_search_owner`
+as `talvoro_owner` (the owner needs `CREATE` on the schema for the first statement: `GRANT CREATE ON
+SCHEMA public TO talvoro_search_owner`, then revoke it again).
+
 Then connect to the `veytor` database as `talvoro_owner` and run:
 
 ```sql

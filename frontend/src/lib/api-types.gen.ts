@@ -7224,10 +7224,17 @@ export interface operations {
                 /** @description Opaque keyset cursor from the preceding page. */
                 cursor?: string;
                 limit?: number;
-                /** @description Search support starts with the board search feature. */
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
                 q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
                 entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
                 entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
                 scorecards?: components["schemas"]["PipelineScorecardFilter"];
             };
             header?: never;
@@ -8147,10 +8154,17 @@ export interface operations {
         parameters: {
             query?: {
                 limit_per_stage?: number;
-                /** @description Search support starts with the board search feature. */
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
                 q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
                 entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
                 entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
                 scorecards?: components["schemas"]["PipelineScorecardFilter"];
             };
             header?: never;
