@@ -19,6 +19,7 @@ use crate::ids::{
     JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
 };
 use crate::jobs::JobStatus;
+use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -57,6 +58,9 @@ pub enum AuditAction {
     ExportGenerated,
     ComplianceExportGenerated,
     PrivacyRequestCreated,
+    /// A user with `privacy.manage` recorded that they checked the person of a request filed in
+    /// a phone session (ADR 0010 section 5), or the person confirmed it by an email link.
+    PrivacyRequestIdentityChecked,
     PrivacyRequestResolved,
     ErasureScheduled,
     ErasureCompleted,
@@ -99,7 +103,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -120,6 +124,7 @@ impl AuditAction {
         Self::ExportGenerated,
         Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
+        Self::PrivacyRequestIdentityChecked,
         Self::PrivacyRequestResolved,
         Self::ErasureScheduled,
         Self::ErasureCompleted,
@@ -172,6 +177,7 @@ impl AuditAction {
             Self::ExportGenerated => "export.generated",
             Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
+            Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
             Self::PrivacyRequestResolved => "privacy_request.resolved",
             Self::ErasureScheduled => "erasure.scheduled",
             Self::ErasureCompleted => "erasure.completed",
@@ -654,6 +660,16 @@ pub enum AuditEvent {
     PrivacyRequestCreated {
         request_id: Uuid,
     },
+    /// A request staff recorded: IDs and closed values only, never the staff summary.
+    PrivacyRequestRecorded {
+        request_id: Uuid,
+        kind: RequestKind,
+        received_via: ReceivedVia,
+    },
+    PrivacyRequestIdentityChecked {
+        request_id: Uuid,
+        via: IdentityConfirmedVia,
+    },
     PrivacyRequestResolved {
         request_id: Uuid,
     },
@@ -728,7 +744,10 @@ impl AuditEvent {
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
             Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
-            Self::PrivacyRequestCreated { .. } => AuditAction::PrivacyRequestCreated,
+            Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
+                AuditAction::PrivacyRequestCreated
+            }
+            Self::PrivacyRequestIdentityChecked { .. } => AuditAction::PrivacyRequestIdentityChecked,
             Self::PrivacyRequestResolved { .. } => AuditAction::PrivacyRequestResolved,
             Self::ErasureScheduled { .. } => AuditAction::ErasureScheduled,
             Self::ErasureCompleted { .. } => AuditAction::ErasureCompleted,
@@ -928,6 +947,20 @@ impl AuditEvent {
                 "to": to.to_string(),
             }),
             Self::PrivacyRequestCreated { request_id } => json!({ "request_id": request_id }),
+            Self::PrivacyRequestRecorded {
+                request_id,
+                kind,
+                received_via,
+            } => json!({
+                "request_id": request_id,
+                "kind": kind.as_str(),
+                "received_via": received_via.as_str(),
+                "requested_by": "staff",
+                "identity_checked": true,
+            }),
+            Self::PrivacyRequestIdentityChecked { request_id, via } => {
+                json!({ "request_id": request_id, "identity_confirmed_via": via.as_str() })
+            }
             Self::PrivacyRequestResolved { request_id } => json!({ "request_id": request_id }),
             Self::ConsentExpired {
                 purpose,
@@ -1136,6 +1169,8 @@ mod tests {
                     to: Timestamp::from_second(i64::from(version)).unwrap(),
                 },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
+                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
+                AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
             ];
             let allowed = |text: &str| {
@@ -1143,7 +1178,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check"].contains(&text)
             };
             for event in events {
                 let details = event.details();

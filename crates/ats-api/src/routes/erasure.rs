@@ -23,7 +23,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::team::path_id;
 
 /// How recent a portal sign-in must be to erase (spec §4, decision P9).
-const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(15);
+pub(crate) const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(15);
 
 /// The confirmation every erasure needs: erasure cannot be undone.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -94,7 +94,7 @@ impl From<ErasureReceipt> for ErasureBody {
     }
 }
 
-fn confirmed(confirm: bool) -> Result<(), ApiError> {
+pub(crate) fn confirmed(confirm: bool) -> Result<(), ApiError> {
     if confirm {
         return Ok(());
     }
@@ -165,6 +165,9 @@ pub async fn portal_erasure(
         .await
         .map_err(|error| match error {
             PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
+            PrivacyError::IdentityCheckPending => ApiError::Conflict {
+                detail: "The request waits for an identity check.",
+            },
             PrivacyError::Database(error) => error.into(),
         })?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
@@ -241,6 +244,9 @@ pub async fn staff_erasure(
         .map_err(|error| match error {
             PrivacyError::NotFound => ApiError::NotFound,
             PrivacyError::Anonymized => ApiError::CandidateAnonymized,
+            PrivacyError::IdentityCheckPending => ApiError::Conflict {
+                detail: "Record the identity check of the waiting request first.",
+            },
             PrivacyError::Database(error) => {
                 crate::routes::team::database_error(error, state.lock_timeout)
             }

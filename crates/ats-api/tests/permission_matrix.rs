@@ -708,6 +708,33 @@ fn requirement(
                 "identity_checked": false, "phone_checked": true, "phone_revision": 0,
             })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/privacy-requests/{review}/identity-check",
+            Some(json!({ "identity_checked": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-requests",
+            Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/portal/requests/{id}/confirm") => (
+            Nothing,
+            "POST",
+            "/v1/portal/requests/{review}/confirm",
+            Some(json!({ "confirm": true })),
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",

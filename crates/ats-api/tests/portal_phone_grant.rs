@@ -453,3 +453,378 @@ async fn a_staff_statement_enrolls_the_phone_only_when_it_is_complete_and_curren
     let late = f.enroll_with("Ana", |_| statement(revision)).await;
     assert_problem(&late, 409, "candidate.phone_changed");
 }
+
+// ---- Requests that wait for an identity check, and requests staff record (ADR 0010 section 5).
+
+impl Fixture {
+    /// A link session of the candidate `id` (an email-link sign-in), its cookie.
+    async fn link_session(&self, id: &str) -> String {
+        let candidate = ats_core::ids::CandidateId::from_uuid(id.parse().expect("an ID"));
+        let (_, token) = common::portal::insert_portal_session(
+            &self.app.pool,
+            self.org.id,
+            self.org.unit,
+            candidate,
+            "link-evidence@example.org",
+            self.app.clock.now(),
+        )
+        .await;
+        token.cookie_value().to_owned()
+    }
+
+    async fn staff(&self, method: &str, uri: &str, body: Option<Value>) -> TestResponse {
+        common::call(
+            &self.app.router,
+            method,
+            &format!("/v1/business-units/{}{uri}", self.org.unit),
+            &self.org.owner_token,
+            body,
+        )
+        .await
+    }
+
+    fn today(&self) -> String {
+        self.app.clock.now().to_string()[..10].to_owned()
+    }
+
+    /// Files a request of `kind` in the phone session `cookie`.
+    async fn file(&self, cookie: &str, kind: &str) -> TestResponse {
+        portal_call(
+            &self.router,
+            "POST",
+            "/v1/portal/requests",
+            cookie,
+            Some(json!({ "kind": kind })),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn an_export_or_erasure_filed_in_a_phone_session_waits_for_an_identity_check() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let cookie = f.verify().await.portal_cookie();
+
+    let erasure = f.file(&cookie, "erasure").await;
+    assert_eq!(erasure.status, 201, "{}", erasure.text);
+    assert_eq!(erasure.json()["status"], "awaiting_identity_check");
+    assert!(erasure.json()["due_at"].is_null());
+    assert_eq!(erasure.json()["received_via"], "portal");
+    // Filing it again names the request that exists.
+    let again = f.file(&cookie, "erasure").await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.json()["id"], erasure.json()["id"]);
+    // The candidate still exists: nothing was erased.
+    let me = portal_call(&f.router, "GET", "/v1/portal/me", &cookie, None).await;
+    assert_eq!(me.status, 200);
+
+    // Staff see it, waiting, with the unit's deadline counted from its creation.
+    let waiting = f
+        .staff("GET", "/privacy-requests?status=awaiting_identity_check", None)
+        .await;
+    assert_eq!(waiting.status, 200, "{}", waiting.text);
+    let items = waiting.json()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1);
+    assert!(items[0]["due_at"].is_string());
+
+    // A review is filed as before, and a message is refused for an export or an erasure.
+    let message = portal_call(
+        &f.router,
+        "POST",
+        "/v1/portal/requests",
+        &cookie,
+        Some(json!({ "kind": "export", "message": "hello" })),
+    )
+    .await;
+    assert_eq!(message.status, 422, "{}", message.text);
+}
+
+#[tokio::test]
+async fn a_link_session_files_a_review_but_downloads_and_erases_directly() {
+    let f = fixture().await;
+    let created = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({ "full_name": "Ana", "email": "ana@example.org", "phone": PHONE }),
+    )
+    .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let link = f.link_session(&id).await;
+    let refused = f.file(&link, "export").await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+}
+
+#[tokio::test]
+async fn staff_release_a_waiting_erasure_only_with_a_current_statement() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let (candidate, revision) = f.find("Ana").await;
+    let cookie = f.verify().await.portal_cookie();
+    let filed = f.file(&cookie, "erasure").await;
+    let request = filed.json()["id"].as_str().unwrap().to_owned();
+    let release = format!("/privacy-requests/{request}/identity-check");
+
+    // The statement is required, and a stale phone revision records nothing.
+    let missing = f
+        .staff("POST", &release, Some(json!({ "identity_checked": false })))
+        .await;
+    assert_eq!(missing.status, 422, "{}", missing.text);
+    let no_revision = f
+        .staff(
+            "POST",
+            &release,
+            Some(json!({ "identity_checked": true, "phone_checked": true })),
+        )
+        .await;
+    assert_eq!(no_revision.status, 422, "{}", no_revision.text);
+    let stale = f
+        .staff(
+            "POST",
+            &release,
+            Some(json!({
+                "identity_checked": true, "phone_checked": true, "phone_revision": revision + 1,
+            })),
+        )
+        .await;
+    assert_problem(&stale, 409, "candidate.phone_changed");
+    let still = f
+        .staff("GET", "/privacy-requests?status=awaiting_identity_check", None)
+        .await;
+    assert_eq!(still.json()["items"].as_array().unwrap().len(), 1);
+
+    // Staff cannot erase a request that nobody checked.
+    let early = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({ "confirm": true })),
+        )
+        .await;
+    assert_eq!(early.status, 409, "{}", early.text);
+
+    let released = f
+        .staff(
+            "POST",
+            &release,
+            Some(json!({
+                "identity_checked": true, "phone_checked": true, "phone_revision": revision,
+                "received_via": "in_person",
+            })),
+        )
+        .await;
+    assert_eq!(released.status, 200, "{}", released.text);
+    assert_eq!(released.json()["status"], "open");
+    assert_eq!(released.json()["identity_confirmed_via"], "staff_check");
+    // A second release finds nothing waiting.
+    let twice = f
+        .staff("POST", &release, Some(json!({ "identity_checked": true })))
+        .await;
+    assert_eq!(twice.status, 409, "{}", twice.text);
+    // The phone was enrolled by the same statement.
+    let candidate_page = f.staff("GET", &format!("/candidates/{candidate}"), None).await;
+    assert!(candidate_page.json()["phone_enrolled_at"].is_string());
+
+    // The erasure now completes the request that exists, with no second request.
+    let erased = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({ "confirm": true })),
+        )
+        .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json()["status"], "completed");
+    assert_eq!(erased.json()["request_id"].as_str().unwrap(), request);
+}
+
+#[tokio::test]
+async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let (candidate, _) = f.find("Ana").await;
+    let cookie = f.verify().await.portal_cookie();
+    let request = f.file(&cookie, "export").await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let export = format!("/candidates/{candidate}/export");
+    let early = f
+        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .await;
+    assert_eq!(early.status, 409, "{}", early.text);
+    let released = f
+        .staff(
+            "POST",
+            &format!("/privacy-requests/{request}/identity-check"),
+            Some(json!({ "identity_checked": true })),
+        )
+        .await;
+    assert_eq!(released.status, 200, "{}", released.text);
+    let handed = f
+        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .await;
+    assert_eq!(handed.status, 200, "{}", handed.text);
+    assert_eq!(handed.json()["format"], "talvoro.candidate-export");
+    let completed = f
+        .staff("GET", "/privacy-requests?status=completed&kind=export", None)
+        .await;
+    let items = completed.json()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{}", completed.text);
+    assert_eq!(items[0]["id"].as_str().unwrap(), request);
+    // The same request cannot be completed twice.
+    let twice = f
+        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .await;
+    assert_eq!(twice.status, 404, "{}", twice.text);
+}
+
+#[tokio::test]
+async fn the_same_candidate_confirms_a_waiting_request_after_an_email_link_sign_in() {
+    let f = fixture().await;
+    let created = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({ "full_name": "Ana", "email": "ana@example.org", "phone": PHONE }),
+    )
+    .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let phone = f.verify().await.portal_cookie();
+    let export = f.file(&phone, "export").await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let erasure = f.file(&phone, "erasure").await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A phone session confirms nothing.
+    let refused = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{export}/confirm"),
+        &phone,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_problem(&refused, 403, "identity-check-required");
+
+    let link = f.link_session(&id).await;
+    let unconfirmed = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{export}/confirm"),
+        &link,
+        Some(json!({ "confirm": false })),
+    )
+    .await;
+    assert_eq!(unconfirmed.status, 422, "{}", unconfirmed.text);
+    let downloaded = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{export}/confirm"),
+        &link,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(downloaded.status, 200, "{}", downloaded.text);
+    assert_eq!(downloaded.json()["format"], "talvoro.candidate-export");
+    let twice = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{export}/confirm"),
+        &link,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(twice.status, 409, "{}", twice.text);
+
+    // An erasure runs under the 15-minute rule.
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(16 * 60));
+    let stale = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{erasure}/confirm"),
+        &link,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_problem(&stale, 403, "recent-sign-in-required");
+    let fresh = f.link_session(&id).await;
+    let erased = portal_call(
+        &f.router,
+        "POST",
+        &format!("/v1/portal/requests/{erasure}/confirm"),
+        &fresh,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json()["status"], "completed");
+    assert_eq!(erased.json()["request_id"].as_str().unwrap(), erasure);
+}
+
+#[tokio::test]
+async fn staff_record_a_request_that_arrived_outside_the_portal() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let (candidate, revision) = f.find("Ana").await;
+    let record = format!("/candidates/{candidate}/privacy-requests");
+    let statement = |kind: &str| {
+        json!({
+            "kind": kind, "received_via": "letter", "received_on": f.today(),
+            "identity_checked": true,
+        })
+    };
+    let mut unchecked = statement("export");
+    unchecked["identity_checked"] = json!(false);
+    assert_eq!(f.staff("POST", &record, Some(unchecked)).await.status, 422);
+    let mut future = statement("export");
+    future["received_on"] = json!("2999-01-01");
+    assert_eq!(f.staff("POST", &record, Some(future)).await.status, 422);
+    let mut stale = statement("erasure");
+    stale["phone_checked"] = json!(true);
+    stale["phone_revision"] = json!(revision + 1);
+    assert_problem(
+        &f.staff("POST", &record, Some(stale)).await,
+        409,
+        "candidate.phone_changed",
+    );
+
+    let recorded = f.staff("POST", &record, Some(statement("erasure"))).await;
+    assert_eq!(recorded.status, 201, "{}", recorded.text);
+    assert_eq!(recorded.json()["status"], "open");
+    assert_eq!(recorded.json()["requested_by"], "staff");
+    assert_eq!(recorded.json()["received_via"], "letter");
+    // One erasure request exists per candidate.
+    let second = f.staff("POST", &record, Some(statement("erasure"))).await;
+    assert_eq!(second.status, 409, "{}", second.text);
+
+    // A phone session reads how it arrived, never its text.
+    let cookie = f.verify().await.portal_cookie();
+    let me = portal_call(&f.router, "GET", "/v1/portal/me", &cookie, None).await;
+    let requests = me.json()["requests"].as_array().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["received_via"], "letter");
+    assert!(requests[0]["due_at"].is_null());
+
+    // The staff erasure completes it.
+    let erased = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({ "confirm": true })),
+        )
+        .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(
+        erased.json()["request_id"],
+        recorded.json()["id"],
+        "the recorded request is the one that completes"
+    );
+}

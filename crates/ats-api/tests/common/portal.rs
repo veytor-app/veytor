@@ -64,7 +64,10 @@ pub fn portal_request(
     let reference = portal_token.and_then(fixture_reference);
     let mut body = body.cloned();
     let action = (method == "PUT" && uri.starts_with("/v1/portal/consents/"))
-        || (method == "POST" && matches!(uri, "/v1/portal/requests" | "/v1/portal/erasure"));
+        || (method == "POST" && matches!(uri, "/v1/portal/requests" | "/v1/portal/erasure"))
+        || (method == "POST"
+            && uri.starts_with("/v1/portal/requests/")
+            && uri.ends_with("/confirm"));
     if let (true, Some(fields), Some(reference)) = (
         action,
         body.as_mut().and_then(Value::as_object_mut),

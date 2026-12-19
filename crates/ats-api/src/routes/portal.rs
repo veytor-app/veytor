@@ -281,7 +281,7 @@ pub struct PortalPrivacyRequest {
     pub kind: String,
     /// `awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`.
     pub status: String,
-    /// How the request arrived: `portal`.
+    /// How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`.
     pub received_via: String,
     #[schema(format = "date-time")]
     pub created_at: String,
@@ -400,7 +400,10 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
                 id: request.id,
                 kind: request.kind.as_str().to_owned(),
                 status: request.status.as_str().to_owned(),
-                received_via: "portal".to_owned(),
+                received_via: request
+                    .received_via
+                    .map_or("portal", |via| via.as_str())
+                    .to_owned(),
                 created_at: request.created_at.to_string(),
                 due_at: request.due_at.map(|at| at.to_string()),
                 completed_at: request.completed_at.map(|at| at.to_string()),

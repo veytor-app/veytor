@@ -29,6 +29,9 @@ pub enum PrivacyError {
     NotFound,
     #[error("candidate anonymized")]
     Anonymized,
+    /// The request waits for an identity check that nobody recorded yet.
+    #[error("the request waits for an identity check")]
+    IdentityCheckPending,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -65,6 +68,15 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &crate::scorecards::PROVIDER,
 ];
 
+/// Which request an export completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFor {
+    /// A new request, stored as completed.
+    NewRequest,
+    /// An export request that is `open` (staff released it, or the candidate confirmed it).
+    Request(Uuid),
+}
+
 /// Assembles the versioned document and records the completed request and audit entry in the
 /// same transaction. Locking the candidate first keeps the export ordered against erasure,
 /// consent changes, and review updates.
@@ -74,6 +86,7 @@ pub async fn export(
     audience: &ExportAudience,
     requester: RequestedBy,
     actor: Actor,
+    target: ExportFor,
     trace_id: Option<TraceId>,
 ) -> Result<Value, PrivacyError> {
     let matched = match audience {
@@ -105,6 +118,32 @@ pub async fn export(
         .ok_or(PrivacyError::NotFound)?;
     let kind = RequestKind::Export;
     let now = reference.at;
+    if let ExportFor::Request(id) = target {
+        let existing = repo::privacy_requests::find_for_update(tx, unit, id)
+            .await?
+            .filter(|request| {
+                request.candidate_id == reference.candidate_id && request.kind == kind
+            })
+            .ok_or(PrivacyError::NotFound)?;
+        if existing.status == RequestStatus::AwaitingIdentityCheck {
+            return Err(PrivacyError::IdentityCheckPending);
+        }
+        let completed = repo::privacy_requests::complete_export(tx, unit, id, now)
+            .await?
+            .ok_or(PrivacyError::NotFound)?;
+        completed
+            .audit(
+                tx,
+                actor,
+                AuditEvent::ExportGenerated {
+                    request_id: completed.id,
+                },
+                trace_id,
+                now,
+            )
+            .await?;
+        return assemble(tx, reference, audience, now).await;
+    }
     let request = PrivacyRequest {
         id: Uuid::new_v4(),
         business_unit_id: unit,
@@ -121,6 +160,7 @@ pub async fn export(
         execute_after: None,
         created_at: now,
         completed_at: Some(now),
+        intake: crate::privacy::requests::Intake::default(),
     };
     repo::privacy_requests::insert(tx, &request).await?;
     request
@@ -134,7 +174,15 @@ pub async fn export(
             now,
         )
         .await?;
+    assemble(tx, reference, audience, now).await
+}
 
+async fn assemble(
+    tx: &mut TenantTx,
+    reference: &CandidateRef,
+    audience: &ExportAudience,
+    now: Timestamp,
+) -> Result<Value, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
         ("version".into(), json!(1)),

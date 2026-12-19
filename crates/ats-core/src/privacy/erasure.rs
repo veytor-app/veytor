@@ -100,7 +100,9 @@ impl ErasureReceipt {
         let status = match request.status {
             RequestStatus::Completed => ErasureStatus::Completed,
             RequestStatus::Scheduled => ErasureStatus::Scheduled,
-            RequestStatus::Open | RequestStatus::Rejected => {
+            RequestStatus::AwaitingIdentityCheck
+            | RequestStatus::Open
+            | RequestStatus::Rejected => {
                 return Err(DbError::Query(
                     "an erasure request is neither scheduled nor completed".into(),
                 ));
@@ -221,27 +223,35 @@ impl Erasure {
         let candidate = repo::candidates::get_for_update(tx, unit, reference.candidate_id)
             .await?
             .ok_or(PrivacyError::NotFound)?;
+        let mut pending = None;
         if let Some(request) =
             repo::privacy_requests::erasure_request(tx, unit, candidate.id).await?
         {
-            let due = request.status == RequestStatus::Scheduled
-                && request.execute_after.is_some_and(|after| after <= now);
-            if !due {
-                return Ok(ErasureReceipt::of(&request)?);
+            match request.status {
+                RequestStatus::AwaitingIdentityCheck | RequestStatus::Open => {
+                    pending = Some(request);
+                }
+                _ => {
+                    let due = request.status == RequestStatus::Scheduled
+                        && request.execute_after.is_some_and(|after| after <= now);
+                    if !due {
+                        return Ok(ErasureReceipt::of(&request)?);
+                    }
+                    // The hold has ended: whoever comes first (the sweeper, or a repeated
+                    // request) runs the scheduled erasure, on behalf of the system.
+                    let completed = self
+                        .execute(
+                            tx,
+                            reference,
+                            &request,
+                            &Requester::Retention,
+                            candidate.phone.as_deref(),
+                            trace_id,
+                        )
+                        .await?;
+                    return Ok(ErasureReceipt::of(&completed)?);
+                }
             }
-            // The hold has ended: whoever comes first (the sweeper, or a repeated request)
-            // runs the scheduled erasure, on behalf of the system.
-            let completed = self
-                .execute(
-                    tx,
-                    reference,
-                    &request,
-                    &Requester::Retention,
-                    candidate.phone.as_deref(),
-                    trace_id,
-                )
-                .await?;
-            return Ok(ErasureReceipt::of(&completed)?);
         }
         if candidate.is_anonymized() {
             return Err(PrivacyError::Anonymized);
@@ -257,6 +267,69 @@ impl Erasure {
         let hold_until =
             candidates::retention_until(candidate.last_activity_at, profile.legal_hold_days);
         let scheduled = profile.legal_hold_days > 0 && hold_until > now;
+        // A request the candidate filed in a phone session waits for an identity check. The
+        // candidate's own email proof, or the retention sweeper, runs it; staff release it first.
+        let pending = match pending {
+            Some(request) if request.status == RequestStatus::AwaitingIdentityCheck => {
+                match &requester {
+                    Requester::Staff(_) => return Err(PrivacyError::IdentityCheckPending),
+                    Requester::Retention => Some(request),
+                    Requester::Candidate { .. } => Some(
+                        repo::privacy_requests::release(
+                            tx,
+                            unit,
+                            request.id,
+                            repo::privacy_requests::Release {
+                                via: crate::privacy::requests::IdentityConfirmedVia::EmailLink,
+                                checked_by: None,
+                                phone_revision: None,
+                            },
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            DbError::Query("a waiting erasure changed under its lock".into())
+                        })?,
+                    ),
+                }
+            }
+            other => other,
+        };
+        if let Some(request) = pending {
+            let scheduled = !matches!(requester, Requester::Retention)
+                && profile.legal_hold_days > 0
+                && hold_until > now;
+            if scheduled {
+                let request = repo::privacy_requests::schedule_erasure(
+                    tx, unit, request.id, hold_until,
+                )
+                .await?
+                .ok_or_else(|| DbError::Query("an open erasure changed under its lock".into()))?;
+                withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+                audit(
+                    tx,
+                    reference,
+                    requester.actor(candidate.id),
+                    AuditEvent::ErasureScheduled {
+                        request_id: request.id,
+                        execute_after: hold_until,
+                    },
+                    trace_id,
+                )
+                .await?;
+                return Ok(ErasureReceipt::of(&request)?);
+            }
+            let completed = self
+                .execute(
+                    tx,
+                    reference,
+                    &request,
+                    &requester,
+                    candidate.phone.as_deref(),
+                    trace_id,
+                )
+                .await?;
+            return Ok(ErasureReceipt::of(&completed)?);
+        }
         let request = PrivacyRequest {
             id: Uuid::new_v4(),
             business_unit_id: unit,
@@ -277,6 +350,7 @@ impl Erasure {
             execute_after: scheduled.then_some(hold_until),
             created_at: now,
             completed_at: (!scheduled).then_some(now),
+        intake: crate::privacy::requests::Intake::default(),
         };
         repo::privacy_requests::insert(tx, &request).await?;
         if scheduled {

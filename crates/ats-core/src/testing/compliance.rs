@@ -98,6 +98,7 @@ fn request(
         execute_after: None,
         created_at: created,
         completed_at: completed,
+        intake: crate::privacy::requests::Intake::default(),
     }
 }
 

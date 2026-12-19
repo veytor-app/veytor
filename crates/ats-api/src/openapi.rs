@@ -28,7 +28,7 @@ use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
     llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, roles, scorecards, sso, users,
+    portal_codes, privacy_requests, public_jobs, recorded_requests, roles, scorecards, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -184,6 +184,9 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::list_unit_requests))
         .routes(routes!(privacy_requests::list_requests))
         .routes(routes!(privacy_requests::resolve_request))
+        .routes(routes!(recorded_requests::identity_check))
+        .routes(routes!(recorded_requests::record_request))
+        .routes(routes!(recorded_requests::confirm_portal_request))
         .routes(routes!(candidate_exports::portal_export))
         .routes(routes!(candidate_exports::staff_export))
         .routes(routes!(erasure::portal_erasure))

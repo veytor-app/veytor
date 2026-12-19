@@ -24,6 +24,7 @@ pub mod pipeline;
 pub mod portal;
 pub mod portal_codes;
 pub mod privacy_requests;
+pub mod recorded_requests;
 pub mod public_jobs;
 pub mod roles;
 pub mod scorecards;

@@ -200,6 +200,7 @@ impl World {
                 execute_after: None,
                 created_at: at,
                 completed_at: Some(at),
+        intake: ats_core::privacy::requests::Intake::default(),
             },
         )
         .await

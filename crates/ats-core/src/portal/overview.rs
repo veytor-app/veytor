@@ -16,6 +16,7 @@ use crate::db::DbError;
 use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
 use crate::privacy::ai_audit::{self, AiEvaluationSummary};
 use crate::privacy::consents::ConsentState;
+use crate::privacy::audit::ReceivedVia;
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
 use crate::repo::business_units::BusinessUnit;
@@ -151,6 +152,8 @@ pub struct RequestSummary {
     pub id: Uuid,
     pub kind: RequestKind,
     pub status: RequestStatus,
+    /// How a request staff recorded arrived; `None` for one filed in the portal.
+    pub received_via: Option<ReceivedVia>,
     pub created_at: Timestamp,
     /// `None` in a phone session: a date computed from the unit's profile alone would differ
     /// from the date the organization works to.
@@ -291,6 +294,7 @@ pub async fn overview(
         id: request.id,
         kind: request.kind,
         status: request.status,
+        received_via: request.intake.received_via,
         created_at: request.created_at,
         due_at: phone_proof.is_none().then_some(request.due_at),
         completed_at: request.completed_at,

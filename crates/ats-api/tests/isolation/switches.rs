@@ -230,6 +230,21 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        "Records a request for a candidate: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check",
+        "Needs a request waiting in a phone session: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/requests/{id}/confirm",
+        "Needs a request waiting in a phone session and a link session: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
     ),

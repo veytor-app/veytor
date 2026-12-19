@@ -611,6 +611,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a privacy request that arrived by phone, in person, or by letter.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity; with
+         *     `phone_checked` the phone is enrolled too (`409 candidate.phone_changed` when the revision is
+         *     stale, nothing recorded). The request is `open`, `requested_by: staff`, and its deadline counts
+         *     from `received_on`.
+         */
+        post: operations["recordCandidatePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -1079,6 +1102,29 @@ export interface paths {
         get: operations["listUnitPrivacyRequests"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the identity check of a request filed in a phone session.
+         * @description Requires `privacy.manage`. The request becomes `open` and completes as a recorded request
+         *     does: staff hand the export to the person, or run the erasure. With `phone_checked` the phone
+         *     is enrolled too; a `phone_revision` that is no longer current answers `409
+         *     candidate.phone_changed`, and the request stays waiting.
+         */
+        post: operations["recordPrivacyRequestIdentityCheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1752,6 +1798,29 @@ export interface paths {
         get: operations["getPortalPrivacyRequest"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/requests/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a request that was filed in a phone session.
+         * @description Needs a portal session opened by an email link of the same candidate. An export downloads in
+         *     this session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of
+         *     `POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`
+         *     with `identity_confirmed_via: email_link`.
+         */
+        post: operations["confirmPortalPrivacyRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2589,6 +2658,16 @@ export interface components {
         /** @description A complete compliance pack. The `pack` field identifies the document shape. */
         ComplianceExportDocument: components["schemas"]["DpoDocument"] | components["schemas"]["EuAiActDocument"];
         /**
+         * @description The candidate confirms a request that waits for an identity check, after signing in with an
+         *     email link.
+         */
+        ConfirmRequest: {
+            /** @description Must be `true`. */
+            confirm: boolean;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
+        };
+        /**
          * @description What the candidate did, as the ledger recorded it.
          * @enum {string}
          */
@@ -2884,7 +2963,8 @@ export interface components {
              */
             ai_audit_entry_id?: string | null;
             kind: components["schemas"]["ReviewKind"];
-            message: string;
+            /** @description Required for a review or a dispute; absent for an export or an erasure. */
+            message?: string | null;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
         };
@@ -3278,6 +3358,20 @@ export interface components {
             share_basis_points: number;
             /** Format: int64 */
             with_review_request: number;
+        };
+        /** @description The identity statement of a user who released a waiting request. */
+        IdentityCheck: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description `true` when the user also checked that the person holds the candidate's current phone. */
+            phone_checked?: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw; required with `phone_checked`.
+             */
+            phone_revision?: number | null;
+            /** @description How the person was checked: `in_person`, `phone_call`, `letter`, or `other` (default). */
+            received_via?: string | null;
         };
         InventoryItem: {
             /** Format: int64 */
@@ -3772,7 +3866,7 @@ export interface components {
             id: string;
             /** @description Export, erasure, human review, or dispute. */
             kind: string;
-            /** @description How the request arrived: `portal`. */
+            /** @description How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
             /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
             status: string;
@@ -4050,7 +4144,7 @@ export interface components {
             id: string;
             /** @description `export`, `erasure`, `human_review`, or `dispute`. */
             kind: string;
-            /** @description How the request arrived: `portal`. */
+            /** @description How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
             /** @description `awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`. */
             status: string;
@@ -4316,6 +4410,34 @@ export interface components {
             /** @example letter */
             received_via: string;
         };
+        /** @description A request that arrived outside the portal. */
+        RecordRequest: {
+            /**
+             * Format: uuid
+             * @description Only for a human review.
+             */
+            ai_audit_entry_id?: string | null;
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description `export`, `erasure`, `human_review`, or `dispute`. */
+            kind: string;
+            /** @description An optional summary by staff, erased by anonymization. */
+            message?: string | null;
+            /** @description `true` when the user also checked that the person holds the candidate's current phone. */
+            phone_checked?: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw; required with `phone_checked`.
+             */
+            phone_revision?: number | null;
+            /**
+             * Format: date
+             * @description The day the request arrived, from the candidate's creation through today.
+             */
+            received_on: string;
+            /** @description `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+        };
         /** @description The rejection of a pending submission. */
         RejectRequest: {
             /**
@@ -4343,17 +4465,24 @@ export interface components {
             execute_after?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description For a request that left `awaiting_identity_check` or that staff recorded: `staff_check` or
+             *     `email_link`.
+             */
+            identity_confirmed_via?: string | null;
             /** @description Export, erasure, human review, or dispute. */
             kind: string;
             message?: string | null;
             /** @description An open or scheduled request whose deadline has passed. */
             overdue: boolean;
+            /** @description For a request staff recorded: `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via?: string | null;
             /** @description Candidate or staff. */
             requested_by: string;
             resolution?: null | components["schemas"]["ReviewResolution"];
             /** Format: uuid */
             resolved_by?: string | null;
-            /** @description Open, scheduled, completed, or rejected. */
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
             status: string;
         };
         RequestList: {
@@ -4423,7 +4552,7 @@ export interface components {
             pack_min_days: number;
         };
         /** @enum {string} */
-        ReviewKind: "human_review" | "dispute";
+        ReviewKind: "human_review" | "dispute" | "export" | "erasure";
         ReviewOutcome: {
             resolution: string | null;
             status: string;
@@ -4606,6 +4735,15 @@ export interface components {
             updated_at: string;
             /** Format: uuid */
             updated_by: string;
+        };
+        /** @description Names the open export request this export completes. */
+        StaffExportRequest: {
+            /**
+             * Format: uuid
+             * @description A request of this candidate that is `open`: staff recorded it, or an identity check
+             *     released it. Without it, the export is stored as a new completed request.
+             */
+            privacy_request_id: string;
         };
         StageEntryAutomation: {
             body: string;
@@ -7003,7 +7141,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: the open request this export completes. */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["StaffExportRequest"];
+            };
+        };
         responses: {
             /** @description The JSON candidate export. */
             200: {
@@ -7036,6 +7179,15 @@ export interface operations {
             };
             /** @description The unit or candidate was not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the named request waits for an identity check or is not an open export of this candidate. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7237,6 +7389,107 @@ export interface operations {
                 };
             };
             /** @description Invalid date or delivery method. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidatePrivacyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestEntry"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit, or the evaluation is not the candidate's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: nothing was recorded; or Conflict: the candidate already has an erasure request. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A statement, date, kind or text is invalid. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9571,6 +9824,107 @@ export interface operations {
             };
         };
     };
+    recordPrivacyRequestIdentityCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The request ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityCheck"];
+            };
+        };
+        responses: {
+            /** @description The request, now `open`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestEntry"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such request in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: `phone_revision` is no longer the candidate's, nothing was recorded; or Conflict: the request is not waiting for an identity check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A statement is missing, or a field is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     resolvePrivacyRequest: {
         parameters: {
             query?: never;
@@ -11776,6 +12130,96 @@ export interface operations {
             };
             /** @description The candidate has no such request. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    confirmPortalPrivacyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description An export: the candidate export JSON as an attachment; an erasure: the receipt (`ErasureBody`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErasureBody"];
+                };
+            };
+            /** @description A valid portal session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Identity Check Required: the session was opened by a phone code. Recent Sign-In Required (erasure). CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate has no such request. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `confirm` is not `true`, or `session_reference` is missing. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
