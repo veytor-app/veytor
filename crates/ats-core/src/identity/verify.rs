@@ -19,7 +19,7 @@ use crate::candidates::identity::{DigestKeys, ProofKind};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
 use crate::portal::links::expiries;
-use crate::portal::{PortalPrincipal, bound_candidate_lock_wait, set_lock_timeout};
+use crate::portal::{PortalPrincipal, ProofGrade, bound_candidate_lock_wait, set_lock_timeout};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo;
 use crate::repo::micros;
@@ -44,6 +44,7 @@ pub struct UnitChoice {
 
 /// What a code opened.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Verified {
     /// The same answer for a wrong code and for an expired, used, exhausted, revoked, throttled,
     /// unauthorized or unknown challenge.
@@ -226,11 +227,13 @@ async fn open_session(
     .bind(issue_seq)
     .execute(tx.conn())
     .await?;
-    // An enrolled phone refreshes the date its lapse is counted from, and nothing else.
+    // An enrolled phone refreshes the date its lapse is counted from, and nothing else. A phone
+    // that already lapsed is not refreshed: it needs a new staff check.
     sqlx::query(
         "UPDATE candidates SET phone_enrolled_at = to_timestamp($4::float8 / 1000000)
          WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3
-           AND phone_enrolled_at IS NOT NULL",
+           AND phone_enrolled_at IS NOT NULL
+           AND phone_enrolled_at + interval '12 months' > to_timestamp($4::float8 / 1000000)",
     )
     .bind(organization.as_uuid())
     .bind(holder.unit.as_uuid())
@@ -263,6 +266,7 @@ async fn open_session(
             holder.candidate,
             now,
             evidence,
+            ProofGrade::PhoneCode { issue_seq },
         ),
         token: session_token,
     })

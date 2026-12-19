@@ -957,6 +957,8 @@ pub async fn put_portal_consent(
         ConsentError::CandidateAnonymized => ApiError::CandidateAnonymized,
         ConsentError::NoticeChanged => ApiError::NoticeChanged,
         ConsentError::ErasureScheduled => ApiError::ErasureScheduled,
+        ConsentError::PhoneNotEnrolled => ApiError::PhoneNotEnrolled,
+        ConsentError::PhoneSharedNumber => ApiError::PhoneSharedNumber,
         ConsentError::Database(err) => err.into(),
     })?;
     let receipt = match outcome.record.clone() {

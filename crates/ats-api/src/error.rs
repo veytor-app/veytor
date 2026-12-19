@@ -167,6 +167,15 @@ pub enum ApiError {
     /// and privacy spec §4, §7.6).
     #[error("erasure scheduled")]
     ErasureScheduled,
+    /// A consent grant on the proof of a phone that is not enrolled for grants (ADR 0010 §5).
+    #[error("phone not enrolled")]
+    PhoneNotEnrolled,
+    /// A consent grant on the proof of a number that another record of the organization holds.
+    #[error("phone number is shared")]
+    PhoneSharedNumber,
+    /// A portal session opened by a phone code asks to export or erase directly.
+    #[error("identity check required")]
+    IdentityCheckRequired,
     /// A portal erasure from a portal session opened more than 15 minutes ago (consent and
     /// privacy spec §4, §7.6).
     #[error("recent sign-in required")]
@@ -291,6 +300,9 @@ impl ApiError {
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
+            Self::PhoneNotEnrolled => &PHONE_NOT_ENROLLED,
+            Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
+            Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
@@ -535,6 +547,12 @@ kinds! {
         "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
+    PHONE_NOT_ENROLLED: "consent.phone_not_enrolled", FORBIDDEN, "Phone Not Enrolled",
+        "Sign in with the link sent to your email to give consent, or ask the organization to check your identity.";
+    PHONE_SHARED_NUMBER: "consent.phone_shared_number", FORBIDDEN, "Phone Number Shared",
+        "Another record holds this phone number, so consent cannot be given from a phone code.";
+    IDENTITY_CHECK_REQUIRED: "identity-check-required", FORBIDDEN, "Identity Check Required",
+        "A phone sign-in cannot export or erase data directly. File a request instead.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",

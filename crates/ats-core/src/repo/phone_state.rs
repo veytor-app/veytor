@@ -151,3 +151,89 @@ WHERE /*tenant*/organization_id = $1 AND phone_digest = $2 AND purpose = 'portal
         .await?;
     Ok(())
 }
+
+/// Why the grant gate refused a grant whose proof is a phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantRefusal {
+    /// The phone is not enrolled or has lapsed, the proof was requested before the enrollment, or
+    /// the number stopped being shared after it (`consent.phone_not_enrolled`).
+    NotEnrolled,
+    /// More than one non-anonymized candidate of the organization holds the number
+    /// (`consent.phone_shared_number`).
+    SharedNumber,
+}
+
+/// The grant gate of ADR 0010 section 5 (**A phone session is limited, in three tiers**): whether
+/// a grant on the proof of a phone may be written for `candidate`.
+///
+/// The caller holds the candidate row `FOR UPDATE`. The gate takes the number lock shared, as the
+/// last lock of the transaction, so the holder count it reads is exact when the grant commits.
+/// `proof_issue_seq` is the `issue_seq` of the challenge that produced the proof.
+pub(crate) async fn grant_gate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    proof_issue_seq: i64,
+    now: Timestamp,
+) -> Result<Result<(), GrantRefusal>, DbError> {
+    use sqlx::Row;
+    const READ: &str = "SELECT c.phone_digest, c.phone_enrollment_seq,
+       COALESCE(c.phone_enrolled_at + interval '12 months' > to_timestamp($4::float8 / 1000000), false) AS current,
+       COALESCE((SELECT s.unshared_seq FROM identity_number_shares s
+                 WHERE s.organization_id = c.organization_id AND s.phone_digest = c.phone_digest), 0) AS unshared
+FROM candidates c
+WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = $3";
+    const HOLDERS: &str = "SELECT count(*) FROM candidates
+WHERE /*tenant*/organization_id = $1 AND phone_digest = $2 AND anonymized_at IS NULL";
+    let organization = tx.organization_id().as_uuid();
+    // The first read names the number to lock. The second runs after the lock (a statement of
+    // `READ COMMITTED` sees what committed before the lock was granted), so the share state and the
+    // holder count it reads cannot be older than the last holder change.
+    let mut digest = Vec::new();
+    let mut row = None;
+    for round in 0..2 {
+        row = sqlx::query(&tenant_sql(READ))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(micros(now))
+            .fetch_optional(tx.conn())
+            .await?;
+        let Some(found) = &row else {
+            return Ok(Err(GrantRefusal::NotEnrolled));
+        };
+        let Some(found_digest) = found.try_get::<Option<Vec<u8>>, _>("phone_digest")? else {
+            return Ok(Err(GrantRefusal::NotEnrolled));
+        };
+        if round == 0 {
+            let mut first = [0u8; 8];
+            first.copy_from_slice(&found_digest[..8]);
+            sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+                .bind(i64::from_be_bytes(first))
+                .execute(tx.conn())
+                .await?;
+        }
+        digest = found_digest;
+    }
+    let Some(row) = row else {
+        return Ok(Err(GrantRefusal::NotEnrolled));
+    };
+    let Some(enrollment_seq) = row.try_get::<Option<i64>, _>("phone_enrollment_seq")? else {
+        return Ok(Err(GrantRefusal::NotEnrolled));
+    };
+    let current: bool = row.try_get("current")?;
+    let unshared: i64 = row.try_get("unshared")?;
+    if !current || proof_issue_seq <= enrollment_seq || enrollment_seq <= unshared {
+        return Ok(Err(GrantRefusal::NotEnrolled));
+    }
+    let holders: i64 = sqlx::query_scalar(&tenant_sql(HOLDERS))
+        .bind(organization)
+        .bind(&digest)
+        .fetch_one(tx.conn())
+        .await?;
+    Ok(if holders > 1 {
+        Err(GrantRefusal::SharedNumber)
+    } else {
+        Ok(())
+    })
+}

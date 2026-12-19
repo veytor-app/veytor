@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use crate::country_packs::{CountryPackRegistry, NoticeKind, NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::ConsentId;
-use crate::portal::PortalPrincipal;
+use crate::portal::{PortalPrincipal, ProofGrade};
 use crate::portal::overview::PortalContext;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{
@@ -58,6 +58,14 @@ pub enum ConsentError {
     /// withdrawal is never refused for it.
     #[error("the candidate's erasure is scheduled")]
     ErasureScheduled,
+    /// A grant on the proof of a phone that is not enrolled (or has lapsed), or whose proof was
+    /// requested before the enrollment or before the number stopped being shared (ADR 0010
+    /// section 5, the grant gate). A withdrawal is never refused for it.
+    #[error("the phone is not enrolled for consent grants")]
+    PhoneNotEnrolled,
+    /// A grant on the proof of a number that several records of the organization hold.
+    #[error("several records hold this phone number")]
+    PhoneSharedNumber,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -100,6 +108,35 @@ pub async fn decide(
         .await?
     {
         return Err(ConsentError::ErasureScheduled);
+    }
+    // The grant gate lives in the writer, not in its callers: a grant whose proof is a phone is
+    // written only when the candidate's phone state allows it, under the candidate's lock and the
+    // number lock (shared).
+    if request.decision == Decision::Grant
+        && let Some(issue_seq) = principal.proof.phone_issue_seq()
+    {
+        match repo::phone_state::grant_gate(
+            tx,
+            principal.business_unit_id,
+            principal.candidate_id,
+            issue_seq,
+            now,
+        )
+        .await?
+        {
+            Ok(()) => {}
+            Err(repo::phone_state::GrantRefusal::NotEnrolled) => {
+                return Err(ConsentError::PhoneNotEnrolled);
+            }
+            // A recovery session never names the share: it answers as an unenrolled phone.
+            Err(repo::phone_state::GrantRefusal::SharedNumber) => {
+                return Err(if matches!(principal.proof, ProofGrade::RecoveryCode { .. }) {
+                    ConsentError::PhoneNotEnrolled
+                } else {
+                    ConsentError::PhoneSharedNumber
+                });
+            }
+        }
     }
     let min_version = context.min_valid_version(purpose);
     let latest = repo::privacy_consents::latest(
