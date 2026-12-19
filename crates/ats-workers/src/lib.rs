@@ -122,9 +122,31 @@ pub enum WorkerError {
     IdentityKey(#[from] KeyError),
     #[error("the job queue failed")]
     Queue(#[from] underway::job::Error),
+    /// Protected startup was refused: readiness did not hold or a queue could not be registered.
+    #[error("the protected queue runtime is not ready")]
+    ProtectedStartup(#[source] ats_core::db::DbError),
     /// A job schedule in this crate does not parse.
     #[error("a job schedule is invalid")]
     Schedule,
+}
+
+/// Protected startup: connects the fixed queue runtime for `installation` on the authenticated
+/// serving `pool`, then registers every ordinary queue. It refuses, registering nothing, unless
+/// the installation, its independent approval and the committed cutover all verify.
+pub async fn start_protected(
+    pool: PgPool,
+    installation: uuid::Uuid,
+) -> Result<ats_core::queue::ProtectedQueueRuntime, WorkerError> {
+    let runtime = ats_core::queue::ProtectedQueueRuntime::connect(pool, installation)
+        .await
+        .map_err(WorkerError::ProtectedStartup)?;
+    for queue in ats_core::queue::OrdinaryQueue::ALL {
+        runtime
+            .register(queue)
+            .await
+            .map_err(WorkerError::ProtectedStartup)?;
+    }
+    Ok(runtime)
 }
 
 /// Builds [`NOOP_JOB`] on `pool`. Registers the queue in the database if it is not there yet.

@@ -1,0 +1,119 @@
+//! Ordinary durable queue contracts shared by tenant producers and workers.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::db::DbError;
+
+pub mod cutover;
+mod protected;
+mod stage_entry;
+mod worker;
+pub use protected::{
+    OrdinaryQueue, PROTECTED_QUEUE_SQL, ProtectedQueueRuntime, QUEUE_AUTHORITY_SQL, QueueLease,
+};
+pub use stage_entry::{
+    LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,
+};
+
+/// Underway queue for ordinary stage-entry automation runs (ADR 0008 §2).
+pub const STAGE_ENTRY_QUEUE: &str = "pipeline.stage_entry";
+
+/// Canonical stage-entry work identity. No candidate data is carried in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageEntryInput {
+    pub organization_id: Uuid,
+    pub transition_id: Uuid,
+}
+
+/// Transactional stage-entry producer. The caller retains ownership of its tenant transaction.
+pub trait StageEntryQueue: Send + Sync {
+    fn enqueue<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
+/// Read-only recovery eligibility for a single tenant's typed transition.
+pub trait StageEntryRecovery: Send + Sync {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: &'a StageEntryInput,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+}
+
+/// Execution and retry policy for an entire stage-entry task. Recipient deliveries keep their
+/// own independent attempt limit in the pipeline domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StageEntryPolicy {
+    execution_budget: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the stage-entry send deadline cannot be represented as a queue execution budget")]
+pub struct InvalidStageEntryDeadline;
+
+impl StageEntryPolicy {
+    const MAX_ATTEMPTS: i32 = 6;
+    const INITIAL_RETRY_SECONDS: u64 = 30;
+    const MAX_RETRY_SECONDS: u64 = 900;
+    const MAX_RECIPIENTS: u32 = 100;
+    const CLAIM_MARGIN: Duration = Duration::from_secs(30);
+    const TRANSITION_SETUP: Duration = Duration::from_secs(60);
+
+    pub fn new(
+        send_deadline: Duration,
+        lock_timeout: Duration,
+    ) -> Result<Self, InvalidStageEntryDeadline> {
+        if send_deadline.is_zero() {
+            return Err(InvalidStageEntryDeadline);
+        }
+        // Each recipient may need claim, audit evidence, and fenced result transactions.
+        // Include the claim margin and eight lock waits, plus transition setup.
+        let lock_budget = lock_timeout
+            .checked_mul(8)
+            .ok_or(InvalidStageEntryDeadline)?;
+        let execution_budget = send_deadline
+            .checked_add(Self::CLAIM_MARGIN)
+            .and_then(|duration| duration.checked_add(lock_budget))
+            .and_then(|duration| duration.checked_mul(Self::MAX_RECIPIENTS))
+            .and_then(|duration| duration.checked_add(Self::TRANSITION_SETUP))
+            .filter(|duration| duration.as_micros() <= i64::MAX as u128)
+            .ok_or(InvalidStageEntryDeadline)?;
+        Ok(Self { execution_budget })
+    }
+
+    pub const fn max_attempts(self) -> i32 {
+        Self::MAX_ATTEMPTS
+    }
+
+    /// Delay after the numbered attempt fails. Underway charges attempts starting at one.
+    pub fn retry_delay(self, attempt: u32) -> Duration {
+        let seconds = Self::INITIAL_RETRY_SECONDS
+            .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1)))
+            .min(Self::MAX_RETRY_SECONDS);
+        Duration::from_secs(seconds)
+    }
+
+    pub const fn execution_budget(self) -> Duration {
+        self.execution_budget
+    }
+
+    pub fn retry_policy(self) -> underway::task::RetryPolicy {
+        underway::task::RetryPolicy::builder()
+            .max_attempts(Self::MAX_ATTEMPTS)
+            .initial_interval_ms((Self::INITIAL_RETRY_SECONDS * 1000) as i32)
+            .max_interval_ms((Self::MAX_RETRY_SECONDS * 1000) as i32)
+            .backoff_coefficient(2.0)
+            .build()
+    }
+}
+
+pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};
