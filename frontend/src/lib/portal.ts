@@ -46,6 +46,8 @@ export const SERVICE_UNAVAILABLE_TYPE = "urn:talvoro:problem:service-unavailable
  * submission is sent again only with its `Idempotency-Key`, which stores it once.
  */
 export const OUTCOME_UNKNOWN_TYPE = "urn:talvoro:problem:outcome-unknown";
+/** A protected action names a different session from the authenticated one (spec §7.3). */
+export const PORTAL_SESSION_CHANGED_TYPE = "urn:talvoro:problem:portal-session-changed";
 /** A grant that names a notice version or hash that is no longer current (spec §4). */
 export const NOTICE_CHANGED_TYPE = "urn:talvoro:problem:notice-changed";
 /** A grant while the candidate's erasure waits for the end of a legal hold (spec §4, §7.6). */
@@ -84,6 +86,11 @@ export function isPortalOutcomeUnknown(error: unknown): error is ApiError {
 /** A new `Idempotency-Key`: one per submission of a privacy write, reused on each retry of it. */
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
+}
+
+/** Whether the displayed overview belongs to another session. */
+export function isPortalSessionChanged(error: unknown): error is ApiError {
+  return isApiError(error) && error.type === PORTAL_SESSION_CHANGED_TYPE;
 }
 
 /** Whether the browser holds no portal session, or one that ended. */
@@ -132,17 +139,19 @@ export function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalCl
 
 /**
  * `PUT /v1/portal/consents/{purpose}` with the notice the candidate saw: its version and hash. A
- * withdrawal names the notice too; the API accepts any for a withdrawal.
+ * withdrawal names the notice too; the API accepts any for a withdrawal. Both decisions carry
+ * the session reference of the overview rendered by the card.
  */
 export function decideConsent(
   purpose: ConsentPurpose,
   action: ConsentDecisionAction,
   notice: Pick<PortalNotice, "version" | "sha256">,
+  sessionReference: string,
   client: ApiClient = portalClient,
 ): Promise<ConsentDecisionResult> {
   return client.PUT("/v1/portal/consents/{purpose}", {
     params: { path: { purpose } },
-    body: { action, notice_version: notice.version, notice_sha256: notice.sha256 },
+    body: { action, notice_version: notice.version, notice_sha256: notice.sha256, session_reference: sessionReference },
   });
 }
 

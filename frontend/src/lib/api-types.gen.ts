@@ -2409,6 +2409,8 @@ export interface components {
              * @description The `version` of the purpose's notice the candidate read.
              */
             notice_version: number;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /**
          * @description Grant or withdraw.
@@ -2689,6 +2691,8 @@ export interface components {
             ai_audit_entry_id?: string | null;
             kind: components["schemas"]["ReviewKind"];
             message: string;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /** @description A created API key and the full key, shown this once. */
         CreatedApiKey: {
@@ -3693,6 +3697,13 @@ export interface components {
             /** @description `null` when the unit has none; the notices then point to the portal. */
             privacy_contact_email?: string | null;
         };
+        /** @description The candidate confirms erasure using the reference of the overview they saw. */
+        PortalErasureRequest: {
+            /** @description Must be `true`. */
+            confirm: boolean;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
+        };
         /** @description A magic link request. */
         PortalLinkRequest: {
             /**
@@ -3715,6 +3726,8 @@ export interface components {
             profile: components["schemas"]["PortalProfile"];
             /** @description Privacy requests of the signed-in candidate. */
             requests: components["schemas"]["PortalPrivacyRequest"][];
+            /** @description Opaque, non-secret reference to the session that supplied this overview. */
+            session_reference: string;
         };
         /** @description The privacy notice and one notice per purpose. */
         PortalNotices: {
@@ -10404,7 +10417,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10460,7 +10473,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ErasureRequest"];
+                "application/json": components["schemas"]["PortalErasureRequest"];
             };
         };
         responses: {
@@ -10491,7 +10504,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10523,7 +10545,10 @@ export interface operations {
     downloadPortalExport: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Reference from the displayed portal overview. */
+                "Talvoro-Portal-Session-Reference": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10532,6 +10557,8 @@ export interface operations {
             /** @description The JSON candidate export. */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description An attachment. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
@@ -10551,6 +10578,26 @@ export interface operations {
             };
             /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the session reference header is missing or empty. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10764,7 +10811,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the `Idempotency-Key` was already used for a different request. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request. */
             409: {
                 headers: {
                     [name: string]: unknown;

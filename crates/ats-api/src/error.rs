@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, OptionalFromRequest, Request};
-use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -156,6 +156,9 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The displayed overview belongs to a different portal session.
+    #[error("portal session changed")]
+    PortalSessionChanged,
     /// A consent grant while the candidate's erasure is scheduled behind a legal hold (consent
     /// and privacy spec §4, §7.6).
     #[error("erasure scheduled")]
@@ -280,6 +283,7 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::JobStateConflict { .. }
@@ -517,6 +521,8 @@ kinds! {
         "This candidate's personal data was erased; the record can no longer change.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
+    PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
+        "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
@@ -654,6 +660,9 @@ fn render(
     .expect("Problem Details always serialize");
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+    if matches!(error, ApiError::PortalSessionChanged) {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
     if let Some(retry_after) = error.retry_after() {
         // Round up so a client never retries before the limit resets.
         let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);

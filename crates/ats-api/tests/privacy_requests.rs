@@ -31,7 +31,7 @@ async fn candidate(app: &AuthApp, org: &Org, country: &str, email: &str) -> Cand
 }
 
 async fn portal_session(app: &AuthApp, org: &Org, id: CandidateId) -> String {
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,
@@ -512,7 +512,11 @@ async fn the_portal_export_refuses_cross_site_requests_and_writes_nothing() {
         let mut builder = axum::http::Request::builder()
             .method("GET")
             .uri("/v1/portal/export")
-            .header("cookie", format!("{PORTAL_COOKIE}={cookie}"));
+            .header("cookie", format!("{PORTAL_COOKIE}={cookie}"))
+            .header(
+                "talvoro-portal-session-reference",
+                common::portal::fixture_reference(&cookie).unwrap(),
+            );
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
