@@ -15,26 +15,38 @@ enterprise = []
 [dependencies]
 ats-api = { path = "../ats-api", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0" }
+# The ID token verifier's clock hooks take `chrono` times; it is already in the graph through
+# `oauth2`.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # The assembled pack documents. Already in the tree through ats-core.
 jiff = "0.1"
 futures-util = { version = "0.3", default-features = false }
+# The OIDC client of the Enterprise build (spec §9.2.6): default features off so the workspace's
+# rustls client is the only TLS stack, and only the `reqwest` client interface is used.
+openidconnect = { version = "4.1", default-features = false, features = ["reqwest"] }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The anonymous compliance export spool. Already in the tree through proptest.
 tempfile = "3"
+thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 # The edition parity scenario and transcript (spec §9.3).
 ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
-axum = { workspace = true }
+axum = { workspace = true, features = ["form"] }
+base64 = "0.22"
 http-body-util = { workspace = true }
 proptest = { workspace = true }
+# The fake identity provider signs its ID tokens with a test RSA key.
+rsa = { version = "0.9", features = ["getrandom"] }
+sha2 = "0.10"
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
-tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 # The Enterprise Edition server: `ats-api`'s commands with the Enterprise extensions

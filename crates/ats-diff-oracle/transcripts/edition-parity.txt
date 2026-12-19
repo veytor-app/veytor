@@ -124,7 +124,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -186,7 +187,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -372,6 +374,15 @@ exit 0
 <       "organization_roles": [
 <         "owner",
 <         "admin"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [],
+<       "id": "sso.manage",
+<       "organization_roles": [
+<         "owner"
 <       ],
 <       "scope": "organization"
 <     },
@@ -1663,7 +1674,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -2666,7 +2678,15 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "tax_id": null
 < }
 
-## 75. create a job draft
+## 75. GET /v1/edition without a session
+
+> GET /v1/edition
+< 200 application/json
+< {
+<   "edition": "<edition>"
+< }
+
+## 76. create a job draft
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -2750,7 +2770,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 76. read the job draft
+## 77. read the job draft
 
 > GET /v1/business-units/<id-9>/jobs/<id-50>
 > cookie: session
@@ -2818,7 +2838,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 77. submit the job for approval
+## 78. submit the job for approval
 
 > POST /v1/business-units/<id-9>/jobs/<id-50>/submit
 > cookie: session
@@ -2893,7 +2913,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 78. the owner approves the job
+## 79. the owner approves the job
 
 > POST /v1/business-units/<id-9>/jobs/<id-50>/approve
 > cookie: session
@@ -2964,7 +2984,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 79. list the job's default pipeline stages
+## 80. list the job's default pipeline stages
 
 > GET /v1/business-units/<id-9>/jobs/<id-50>/stages
 > cookie: session
@@ -3052,7 +3072,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 80. the owner adds a candidate to the open job
+## 81. the owner adds a candidate to the open job
 
 > POST /v1/business-units/<id-9>/jobs/<id-50>/applications
 > cookie: session
@@ -3093,7 +3113,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "unconfirmed": false
 < }
 
-## 81. the organization-wide key moves the application
+## 82. the organization-wide key moves the application
 
 > POST /v1/business-units/<id-9>/applications/<id-61>/move-stage
 > authorization: Bearer <api-key>
@@ -3146,7 +3166,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "unconfirmed": false
 < }
 
-## 82. give the former recruiter interview access in engineering
+## 83. give the former recruiter interview access in engineering
 
 > PUT /v1/users/<id-11>/memberships
 > cookie: session
@@ -3173,7 +3193,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "active"
 < }
 
-## 83. sign-in as the interviewer
+## 84. sign-in as the interviewer
 
 > POST /v1/auth/sessions
 > {
@@ -3224,7 +3244,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   }
 < }
 
-## 84. the owner sets a scorecard template
+## 85. the owner sets a scorecard template
 
 > PUT /v1/business-units/<id-9>/jobs/<id-50>/stages/<id-55>/scorecard-template
 > cookie: session
@@ -3251,7 +3271,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "updated_at": "<timestamp>"
 < }
 
-## 85. the owner sets the panel
+## 86. the owner sets the panel
 
 > PUT /v1/business-units/<id-9>/applications/<id-61>/stages/<id-55>/panel
 > cookie: session
@@ -3285,7 +3305,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 86. the interviewer submits a final scorecard
+## 87. the interviewer submits a final scorecard
 
 > POST /v1/business-units/<id-9>/applications/<id-61>/stages/<id-55>/scorecard
 > cookie: session
@@ -3381,7 +3401,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 87. the owner on the panel sees only status before submitting
+## 88. the owner on the panel sees only status before submitting
 
 > GET /v1/business-units/<id-9>/applications/<id-61>/scorecards
 > cookie: session
@@ -3439,7 +3459,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 88. the organization-wide key cannot read evaluation content
+## 89. the organization-wide key cannot read evaluation content
 
 > GET /v1/business-units/<id-9>/applications/<id-61>/scorecards
 > authorization: Bearer <api-key>
@@ -3453,7 +3473,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 89. the owner's final submission unlocks the panel
+## 90. the owner's final submission unlocks the panel
 
 > POST /v1/business-units/<id-9>/applications/<id-61>/stages/<id-55>/scorecard
 > cookie: session
@@ -3575,7 +3595,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 90. the interviewer lists their own submitted scorecard
+## 91. the interviewer lists their own submitted scorecard
 
 > GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
 > cookie: session
@@ -3606,7 +3626,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "next_cursor": null
 < }
 
-## 91. the owner asks for the fcra pack
+## 92. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session

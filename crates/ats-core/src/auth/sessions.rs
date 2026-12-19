@@ -200,6 +200,33 @@ pub(crate) fn expiries(
     (idle, absolute)
 }
 
+/// Store a normal session and record the sign-in after the caller locks the active user.
+pub(crate) async fn issue(
+    tx: &mut TenantTx,
+    user_id: UserId,
+    now: Timestamp,
+    settings: &SessionSettings,
+    new_password_hash: Option<&str>,
+) -> Result<(SessionToken, SessionId), DbError> {
+    let token = SessionToken::generate();
+    let (idle_expires_at, absolute_expires_at) = expiries(now, now, settings);
+    let id = SessionId::new();
+    repo::sessions::create(
+        tx,
+        &repo::sessions::NewSession {
+            id,
+            user_id,
+            token_hash: token.hash(),
+            created_at: now,
+            idle_expires_at,
+            absolute_expires_at,
+        },
+    )
+    .await?;
+    repo::users::record_sign_in(tx, user_id, now, new_password_hash).await?;
+    Ok((token, id))
+}
+
 const FIND: &str = "\
 SELECT s.id, s.organization_id, s.user_id,
        (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_at,

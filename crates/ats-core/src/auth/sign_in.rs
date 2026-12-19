@@ -31,14 +31,13 @@ use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
 use crate::auth::password::PasswordHasher;
-use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, expiries};
+use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, issue};
 use crate::auth::throttle::{AttemptKeys, LoginThrottle, ThrottleLimit};
 use crate::auth::validate::{normalize_email, normalize_slug};
 use crate::auth::{OrgRole, SessionSettings, UserStatus};
 use crate::db::DbError;
 use crate::ids::{OrganizationId, SessionId, UserId};
 use crate::repo;
-use crate::repo::sessions::NewSession;
 use crate::repo::users::SignInRow;
 use crate::secret::Secret;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
@@ -317,16 +316,6 @@ async fn start_session(
     settings: &SessionSettings,
     new_hash: Option<&str>,
 ) -> Result<Start, DbError> {
-    let token = SessionToken::generate();
-    let (idle_expires_at, absolute_expires_at) = expiries(now, now, settings);
-    let session = NewSession {
-        id: SessionId::new(),
-        user_id,
-        token_hash: token.hash(),
-        created_at: now,
-        idle_expires_at,
-        absolute_expires_at,
-    };
     let mut tx = TenantTx::begin(pool, &scope).await?;
     // The organization row before the user row, the order of the team writers (deactivation,
     // role change), which lock it and then update the user. Their lock is `FOR NO KEY UPDATE`
@@ -341,12 +330,11 @@ async fn start_session(
         Gate::HashChanged => return Ok(Start::HashChanged),
         Gate::Refuse => return Ok(Start::Refused),
     };
-    repo::sessions::create(&mut tx, &session).await?;
-    repo::users::record_sign_in(&mut tx, user_id, now, new_hash).await?;
+    let (token, session_id) = issue(&mut tx, user_id, now, settings, new_hash).await?;
     tx.commit().await?;
     Ok(Start::Started(StartedSession {
         token,
-        session_id: session.id,
+        session_id,
         org_role,
     }))
 }
