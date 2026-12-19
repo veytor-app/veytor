@@ -604,6 +604,12 @@ pub enum AuditEvent {
         portal_session_id: PortalSessionId,
         link_id: PortalLinkId,
     },
+    /// A portal session opened by a one-time code (ADR 0010 section 5). `method` is
+    /// `phone_code`; the code, the number and the challenge are never recorded.
+    PortalSignedInByCode {
+        portal_session_id: PortalSessionId,
+        method: &'static str,
+    },
     /// An AI job found no active consent and ended without calling the gateway (spec §7.2).
     /// `feature` is the feature's stable name, such as `resume.score`.
     AiSkippedNoConsent {
@@ -705,7 +711,9 @@ impl AuditEvent {
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
-            Self::PortalSignedIn { .. } => AuditAction::PortalSignedIn,
+            Self::PortalSignedIn { .. } | Self::PortalSignedInByCode { .. } => {
+                AuditAction::PortalSignedIn
+            }
             Self::AiSkippedNoConsent { .. } => AuditAction::AiSkippedNoConsent,
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
@@ -870,6 +878,10 @@ impl AuditEvent {
                 portal_session_id,
                 link_id,
             } => json!({ "portal_session_id": portal_session_id, "link_id": link_id }),
+            Self::PortalSignedInByCode {
+                portal_session_id,
+                method,
+            } => json!({ "portal_session_id": portal_session_id, "method": method }),
             Self::AiSkippedNoConsent { purpose, feature } => {
                 json!({ "purpose": purpose.as_str(), "feature": feature })
             }

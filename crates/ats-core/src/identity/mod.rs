@@ -11,6 +11,8 @@
 pub mod challenge;
 pub mod channel;
 pub mod delivery;
+pub mod send;
+pub mod verify;
 
 pub use channel::{
     CodeChannel, CodeMessage, CodeSendError, RecordedCode, RecordingCodeChannel, Sent,

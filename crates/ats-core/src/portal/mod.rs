@@ -104,6 +104,27 @@ pub struct PortalPrincipal {
 }
 
 impl PortalPrincipal {
+    /// The principal of a session that a proof other than an emailed link just opened.
+    pub(crate) fn opened(
+        keys: &DigestKeys,
+        organization: OrganizationId,
+        session_id: PortalSessionId,
+        business_unit_id: BusinessUnitId,
+        candidate_id: CandidateId,
+        created_at: Timestamp,
+        evidence_message_id: String,
+    ) -> Self {
+        Self {
+            scope: TenantScope::new(organization),
+            keys: keys.clone(),
+            session_id,
+            business_unit_id,
+            candidate_id,
+            created_at,
+            evidence_message_id,
+        }
+    }
+
     /// Opens a tenant transaction if this session is unexpired and proves the current email.
     /// The candidate stays locked until the operation commits or rolls back.
     pub async fn begin(
@@ -175,7 +196,10 @@ pub(crate) async fn bound_candidate_lock_wait(
     Ok(previous)
 }
 
-async fn set_lock_timeout(conn: &mut sqlx::PgConnection, value: &str) -> Result<(), DbError> {
+pub(crate) async fn set_lock_timeout(
+    conn: &mut sqlx::PgConnection,
+    value: &str,
+) -> Result<(), DbError> {
     sqlx::query("SELECT set_config('lock_timeout', $1, true)")
         .bind(value)
         .execute(conn)
