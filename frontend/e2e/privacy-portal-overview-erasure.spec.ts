@@ -351,6 +351,83 @@ test.describe("Privacy portal overview and erasure", () => {
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
   });
 
+  test("returning to the erase page after a new sign-in shows none of the previous session's link or notice state", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const linksUrl = apiUrl(app, "v1/portal/links");
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    const { email } = await signInToPortal(app, account);
+
+    // The first session asks for a new link: the page shows the recent sign-in notice and "link sent".
+    await page.route(erasureUrl, (route) =>
+      route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        body: JSON.stringify(RECENT_SIGN_IN_REQUIRED),
+      }),
+    );
+    app.monitor.expectErrorResponse({ url: erasureUrl, status: 403 });
+    await page.getByTestId("privacy-erase-open").click();
+    await page.getByTestId("privacy-erase-start").click();
+    expect(await answerTo(page, "POST", erasureUrl, () => page.getByTestId("privacy-erase-confirm").click())).toBe(403);
+    expect(await answerTo(page, "POST", linksUrl, () => page.getByTestId("privacy-erase-new-link").click())).toBe(202);
+    await expect(page.getByTestId("privacy-erase-link-sent")).toBeVisible();
+    await page.unroute(erasureUrl);
+
+    // Another candidate signs in through a link, in another tab; this tab comes back and reads its overview.
+    const other = await signInInOtherTab(app, account, "returning");
+    const refetched = page.waitForResponse(
+      (response) => response.url() === meUrl && response.request().method() === "GET",
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    expect((await refetched).status()).toBe(200);
+
+    // Nothing of the previous candidate's page state carries over to the new session.
+    await expect(page.getByTestId("privacy-erase-link-sent")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-recent-sign-in")).toHaveCount(0);
+    await expect(page.getByText(email)).toHaveCount(0);
+    await other.tab.close();
+  });
+
+  test("a session replaced after an erasure was scheduled shows none of the previous candidate's result", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    await signInToPortal(app, account, { countryCode: "US" });
+
+    await page.getByTestId("privacy-erase-open").click();
+    await page.getByTestId("privacy-erase-start").click();
+    const answered = page.waitForResponse((response) => response.url() === erasureUrl);
+    await page.getByTestId("privacy-erase-confirm").click();
+    const scheduled = (await (await answered).json()) as ErasureBody;
+    expect(scheduled.status).toBe("scheduled");
+    await expect(page.getByTestId("privacy-erasure-scheduled")).toBeVisible();
+
+    // Another candidate replaces the session; this tab reads its overview again.
+    const other = await signInInOtherTab(app, account, "after-schedule");
+    const refetched = page.waitForResponse(
+      (response) => response.url() === meUrl && response.request().method() === "GET",
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    expect((await refetched).status()).toBe(200);
+
+    // The scheduled result and its request belong to the first candidate: the page shows the new session's.
+    await expect(page.getByTestId("privacy-erasure-scheduled")).toHaveCount(0);
+    await expect(page.getByText(scheduled.request_id)).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase")).toBeVisible();
+    await other.tab.close();
+  });
+
   test("an erasure sent before the page notices a replaced session is refused and shows the changed-session state", async ({
     app,
     page,

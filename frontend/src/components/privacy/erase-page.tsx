@@ -70,6 +70,8 @@ export function ErasePage() {
     <PortalMeGate organizationSlug={organizationSlug} testId="page-privacy-erase" title={t("privacy.erase.title")}>
       {(me) => (
         <EraseView
+          // A new session starts a new page: no result, link or scheduled state of the previous one carries over.
+          key={me.session_reference}
           organizationSlug={organizationSlug}
           me={me}
           pinned={pinned}
