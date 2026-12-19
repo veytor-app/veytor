@@ -148,7 +148,7 @@ async fn interviewer_and_admin_sessions_and_panelist_keys_obey_blind_review() {
         staff_export.json()["scorecards"]["omitted_stages"][0]["reason"],
         "blind_review_pending"
     );
-    let (_, portal_token) = testing::insert_portal_session(
+    let (_, portal_token) = common::portal::insert_portal_session(
         &app.pool,
         org,
         unit,
