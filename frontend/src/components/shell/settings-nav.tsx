@@ -18,7 +18,11 @@ export function SettingsNav() {
   const canOpen = useCanOpen();
 
   return (
-    <nav aria-label={t("settings.navLabel")} data-testid="settings-subnav" className="max-md:-m-0.5 max-md:overflow-x-auto max-md:p-0.5">
+    <nav
+      aria-label={t("settings.navLabel")}
+      data-testid="settings-subnav"
+      className="max-md:-m-0.5 max-md:overflow-x-auto max-md:p-0.5"
+    >
       <ul className="flex flex-row gap-1 md:flex-col">
         {SETTINGS_SUB_NAV.filter(canOpen).map((item) => {
           const Icon = item.icon;
