@@ -59,7 +59,6 @@ type BoardProps = {
   changeView: (view: PipelineView) => void;
 };
 const NO_FILTERS: BoardFilters = {};
-const searchBlockKey = (unit: string) => `talvoro.pipeline.search-unavailable.${unit}`;
 const EMPTY_PLACEMENTS: ReadonlyMap<string, CardPlacement> = new Map();
 const KEYBOARD_DROP_CODES = ["Space", "Enter"];
 type BoardMove = Move & { keyboardCard?: Card };
@@ -108,7 +107,7 @@ function UnitBoard({
   const canMove = hasUnitPermission(me, unit, "applications.manage");
   const canCreate = hasUnitPermission(me, unit, "candidates.manage");
   const canConfigure = hasUnitPermission(me, unit, "jobs.manage");
-  const [searchBlocked, setSearchBlocked] = useState(() => sessionStorage.getItem(searchBlockKey(unit)) === "1");
+  const [searchBlocked, setSearchBlocked] = useState(false);
   const effectiveView = searchBlocked ? { ...view, q: undefined } : view;
   // The time presets resolve against the moment they were chosen, so a refetch asks the same question.
   const clock = useRef({ entered: view.entered, at: Date.now() });
@@ -137,7 +136,6 @@ function UnitBoard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new answer of the API hides the field.
   useEffect(() => {
     if (problem !== "unavailable") return;
-    sessionStorage.setItem(searchBlockKey(unit), "1");
     setSearchBlocked(true);
     changeView({ ...view, q: undefined });
   }, [problem]);

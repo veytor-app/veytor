@@ -191,6 +191,11 @@ test("hides the search field for a viewer who cannot search and keeps the filter
     await expect(page.getByTestId("pipeline-filter-scorecards")).toBeVisible();
     await choose(page, "pipeline-filter-scorecards", "pipeline-filter-scorecards-none");
     await expect(page).toHaveURL(/scorecards=none/);
+    // The refusal belongs to the page load, not to the browser tab: a viewer who may search gets the field back.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.reload();
+    await expect(page.getByTestId("pipeline-board")).toBeVisible();
+    await expect(page.getByTestId("pipeline-search")).toBeVisible();
   } finally {
     await owner.dispose();
   }

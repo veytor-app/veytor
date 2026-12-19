@@ -29,6 +29,8 @@ export function BoardFilters({
   const { t } = useTranslation();
   const [text, setText] = useState(view.q ?? "");
   const committed = useRef(view.q);
+  const latest = useRef(view);
+  latest.current = view;
 
   // A reload, a shared link, or "Clear all" changes the URL without touching the field.
   useEffect(() => {
@@ -43,7 +45,7 @@ export function BoardFilters({
     const q = searchable(term) ? term : undefined;
     if (q === committed.current) return;
     committed.current = q;
-    change({ ...view, q });
+    change({ ...latest.current, q });
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only typing starts the debounce.
