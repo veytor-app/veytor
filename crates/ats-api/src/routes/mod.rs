@@ -21,6 +21,7 @@ pub mod password_reset;
 pub(crate) mod patch;
 pub mod pipeline;
 pub mod portal;
+pub mod portal_codes;
 pub mod privacy_requests;
 pub mod public_jobs;
 pub mod roles;

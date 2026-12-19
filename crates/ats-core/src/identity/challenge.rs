@@ -158,3 +158,18 @@ VALUES ($1, $2, 'portal_sign_in', $3, $4, $5, $6,
         token,
     })
 }
+
+/// The organization whose slug is `slug` (normalized by the caller), if any. A system-scope read
+/// of the public portal address; it says nothing about any candidate.
+pub async fn organization_by_slug(
+    pool: &sqlx::PgPool,
+    slug: &str,
+) -> Result<Option<OrganizationId>, DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+        .bind(slug)
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.rollback().await?;
+    Ok(id.map(OrganizationId::from_uuid))
+}

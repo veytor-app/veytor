@@ -180,7 +180,7 @@ const KEY_ROUTES: [(&str, &str); 49] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 13] = [
+const NON_KEY_ROUTES: [(&str, &str); 16] = [
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
@@ -189,6 +189,9 @@ const NON_KEY_ROUTES: [(&str, &str); 13] = [
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),
     ("PUT", "/v1/portal/consents/{purpose}"),
+    ("POST", "/v1/portal/codes"),
+    ("POST", "/v1/portal/codes/select"),
+    ("POST", "/v1/portal/codes/verify"),
     ("POST", "/v1/portal/erasure"),
     ("POST", "/v1/portal/links"),
     ("POST", "/v1/portal/requests"),

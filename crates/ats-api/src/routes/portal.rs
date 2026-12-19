@@ -313,7 +313,7 @@ impl fmt::Debug for PortalMe {
     }
 }
 
-fn portal_me(overview: PortalOverview, session_reference: String) -> PortalMe {
+pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> PortalMe {
     let notice = |kind: NoticeKind| {
         let notice = &overview.notices[&kind];
         NoticeBody {
@@ -387,7 +387,7 @@ fn portal_me(overview: PortalOverview, session_reference: String) -> PortalMe {
 }
 
 /// The public origin notices and links are built from. Without one, no link can be sent.
-fn public_origin(state: &AppState) -> &str {
+pub(crate) fn public_origin(state: &AppState) -> &str {
     state.auth.public_origin.as_deref().unwrap_or_default()
 }
 
