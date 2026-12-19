@@ -32,3 +32,10 @@ pub mod registry;
 pub mod reports;
 pub mod requests;
 pub mod sweep;
+
+/// The authenticated recipient of a candidate export. Providers which carry blinded content
+/// resolve visibility from this credential; other providers ignore the audience.
+pub enum ExportAudience {
+    Candidate(crate::portal::PortalPrincipal),
+    Staff(crate::auth::sessions::StaffPrincipal),
+}

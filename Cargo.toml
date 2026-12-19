@@ -13,7 +13,10 @@ exclude = ["vendor/underway"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.85"
+# The supported minimum (Board decision 2026-12-18): the locked Enterprise graph requires it
+# (`uuid 1.29.3` declares 1.89; `openidconnect` 4.1, `home`, `time` and `proptest` declare 1.88).
+# `.github/scripts/check-msrv.sh` fails CI when the lock raises the floor above this.
+rust-version = "1.89"
 license = "AGPL-3.0-only"
 repository = "https://github.com/veytor-app/veytor"
 

@@ -10,32 +10,41 @@ export type Board = Schema["PipelineBoard"];
 export type Column = Schema["PipelineBoardColumn"];
 export type Automation = Schema["StageEntryAutomationInput"];
 export type StageUpdate = Schema["UpdatePipelineStage"];
+export type BoardFilters = {
+  q?: string;
+  entered_after?: string;
+  entered_before?: string;
+  scorecards?: Schema["PipelineScorecardFilter"];
+};
 export type Move = { cards: Card[]; target: string; bulk: boolean };
 
 export const pipelineKey = (unit: string) => ["pipeline", unit] as const;
 const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id: job });
 const appPath = (unit: string, app: string) => ({ business_unit_id: unit, application_id: app });
 
-export function boardQuery(unit: string, job: string, limit = 50) {
+export function boardQuery(unit: string, job: string, limit = 50, filters: BoardFilters = {}) {
   return queryOptions({
-    queryKey: [...pipelineKey(unit), "board", job, limit],
+    queryKey: [...pipelineKey(unit), "board", job, limit, filters],
     queryFn: ({ signal }) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", {
-        params: { path: jobPath(unit, job), query: { limit_per_stage: limit } },
+        params: { path: jobPath(unit, job), query: { limit_per_stage: limit, ...filters } },
         signal,
       }),
   });
 }
 
-export function columnQuery(unit: string, job: string, column: Column) {
+export function columnQuery(unit: string, job: string, column: Column, filters: BoardFilters = {}) {
   return infiniteQueryOptions({
-    queryKey: [...pipelineKey(unit), "column", job, column.stage.id],
+    queryKey: [...pipelineKey(unit), "column", job, column.stage.id, filters],
     initialPageParam: null as string | null,
     initialData: { pages: [{ items: column.items, next_cursor: column.next_cursor }], pageParams: [null] },
     initialDataUpdatedAt: Date.now(),
     queryFn: ({ signal, pageParam }) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", {
-        params: { path: jobPath(unit, job), query: { stage_id: column.stage.id, cursor: pageParam ?? undefined } },
+        params: {
+          path: jobPath(unit, job),
+          query: { stage_id: column.stage.id, cursor: pageParam ?? undefined, ...filters },
+        },
         signal,
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,

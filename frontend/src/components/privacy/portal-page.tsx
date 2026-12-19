@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
@@ -6,19 +8,30 @@ import { useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { fetchPortalMe, isSignedOutOfPortal, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
+import { currentPortalMe, fetchPortalMe, isSignedOutOfPortal, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
+import { isRecordedForAddress } from "@/lib/portal-session";
 
 import { PortalHome } from "./portal-home";
 import { PortalRequestCard } from "./portal-request-card";
 
-/** The portal home's query. A `401` is an answer (no session), not a failure to retry. */
+/**
+ * The overview's query, read again each time a page opens and when the tab regains focus: who may
+ * read it can change at any time. It leaves the cache once no page shows it, so a later visit never
+ * starts from the data of an earlier session. A `401` is an answer (no session), not a failure to
+ * retry. The hook's `current` is the overview a page may show (`currentPortalMe`).
+ */
 export function usePortalMe(enabled = true) {
-  return useQuery({
+  const [mountedAt] = useState(() => Date.now());
+  const query = useQuery({
     queryKey: PORTAL_ME_QUERY_KEY,
     queryFn: ({ signal }) => fetchPortalMe(signal),
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
+    gcTime: 0,
+    retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
     enabled,
   });
+  return { ...query, current: currentPortalMe(query, mountedAt) };
 }
 
 /**
@@ -64,9 +77,7 @@ export function PortalPage() {
     );
   }
 
-  if (me.data) {
-    return <PortalHome organizationSlug={organizationSlug} me={me.data} />;
-  }
+  // The error comes first: a failed read hides the data of the read before it.
   if (me.isError && isSignedOutOfPortal(me.error)) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason={notice ?? "visit"} />;
   }
@@ -81,6 +92,14 @@ export function PortalPage() {
           onRetry={() => void me.refetch()}
         />
       </AuthCard>
+    );
+  }
+  const { current } = me;
+  if (current) {
+    return isRecordedForAddress(organizationSlug, current.controller) ? (
+      <PortalHome organizationSlug={organizationSlug} me={current} />
+    ) : (
+      <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );
   }
   return (

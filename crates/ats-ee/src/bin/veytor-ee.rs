@@ -4,5 +4,11 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    ats_api::cli::main(ats_ee::extensions())
+    match ats_ee::extensions() {
+        Ok(extensions) => ats_api::cli::main(extensions),
+        Err(error) => {
+            eprintln!("veytor-ee: {error}");
+            ExitCode::from(2)
+        }
+    }
 }

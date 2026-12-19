@@ -2252,13 +2252,14 @@ async fn a_guarded_session_write_held_past_expiry_changes_nothing() {
     let session = sessions::resolve(&app.pool, &token, start)
         .await
         .unwrap()
-        .unwrap();
-    let initial = session_times(&app.pool, acme.id, session.session_id).await;
+        .unwrap()
+        .0;
+    let initial = session_times(&app.pool, acme.id, session.session_id()).await;
     // Make the extension due (over a minute after the last activity), then hold the
     // session row so the deferred write waits on it.
     app.clock.set(start + SignedDuration::from_secs(120));
     let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
-    repo::sessions::lock_times(&mut blocker, session.session_id)
+    repo::sessions::lock_times(&mut blocker, session.session_id())
         .await
         .unwrap()
         .unwrap();
@@ -2305,7 +2306,7 @@ async fn a_guarded_session_write_held_past_expiry_changes_nothing() {
         .expect("the held request completes after release")
         .unwrap();
     assert_eq!(
-        session_times(&app.pool, acme.id, session.session_id).await,
+        session_times(&app.pool, acme.id, session.session_id()).await,
         initial
     );
 }
@@ -2324,12 +2325,13 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
     let session = sessions::resolve(&app.pool, &token, start)
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .0;
     let earlier = start + SignedDuration::from_secs(120);
     let later = start + SignedDuration::from_secs(240);
 
     let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
-    repo::sessions::lock_times(&mut blocker, session.session_id)
+    repo::sessions::lock_times(&mut blocker, session.session_id())
         .await
         .unwrap()
         .unwrap();
@@ -2337,7 +2339,7 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
     // First held write: the later request, reading its own later time.
     let later_clock = ManualClock::new(later);
     let pool = app.pool.clone();
-    let principal = session;
+    let principal = session.clone();
     let held_later = tokio::spawn(async move {
         sessions::extend_guarded(
             &pool,
@@ -2358,7 +2360,7 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
     // behind the later one on the same held row.
     let earlier_clock = ManualClock::new(earlier);
     let pool = app.pool.clone();
-    let principal = session;
+    let principal = session.clone();
     let held_earlier = tokio::spawn(async move {
         sessions::extend_guarded(
             &pool,
@@ -2390,7 +2392,7 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
         .unwrap()
         .unwrap();
     assert_eq!(extension, sessions::Extension::NotDue);
-    let times = session_times(&app.pool, acme.id, session.session_id).await;
+    let times = session_times(&app.pool, acme.id, session.session_id()).await;
     assert_eq!(times.last_seen_at, later);
     assert_eq!(
         times.idle_expires_at,
@@ -2400,13 +2402,13 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
     // The repository write itself moves each time only forward, whatever the caller
     // passes: writing the earlier times over the stored ones changes nothing.
     let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
-    repo::sessions::lock_times(&mut tx, session.session_id)
+    repo::sessions::lock_times(&mut tx, session.session_id())
         .await
         .unwrap()
         .unwrap();
     repo::sessions::extend_forward(
         &mut tx,
-        session.session_id,
+        session.session_id(),
         earlier,
         earlier + SignedDuration::from_secs(12 * 3600),
     )
@@ -2414,7 +2416,7 @@ async fn guarded_session_writes_never_move_the_times_backwards() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
-        session_times(&app.pool, acme.id, session.session_id).await,
+        session_times(&app.pool, acme.id, session.session_id()).await,
         times
     );
 }

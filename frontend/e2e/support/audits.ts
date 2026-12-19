@@ -16,6 +16,9 @@ type ConsoleError = { text: string; url: string };
 /** Chromium's console message for a resource that answered with an HTTP error status. */
 const FAILED_RESOURCE = /^Failed to load resource: the server responded with a status of (\d{3})\b/;
 
+/** Chromium's console message for a request that got no HTTP response at all, such as a dropped connection. */
+const FAILED_TRANSPORT = /^Failed to load resource: net::ERR_[A-Z_]+$/;
+
 /** Resource types the API client produces; documents, scripts, styles, fonts, and images are app assets. */
 const API_RESOURCE_TYPES = new Set(["fetch", "xhr", "eventsource", "websocket"]);
 
@@ -32,6 +35,7 @@ export class PageMonitor {
   readonly apiCalls: string[] = [];
   readonly errorResponses: ErrorResponse[] = [];
   private readonly expectedErrors: ExpectedErrorResponse[] = [];
+  private readonly expectedFailures: string[] = [];
   private inFlight = 0;
   private idleWaiters: (() => void)[] = [];
 
@@ -76,6 +80,14 @@ export class PageMonitor {
   }
 
   /**
+   * Declares a request to exactly `url` that this test makes fail on purpose with no HTTP response
+   * (`route.abort`), so the browser's console line for it is not an error of the page.
+   */
+  expectFailedRequest(url: string): void {
+    this.expectedFailures.push(url);
+  }
+
+  /**
    * Declares the `401` of `GET /v1/me` a route guard gets while the browser has no session: the
    * guard expects it and sends the user to sign-in (spec §11 S2, AC 4).
    */
@@ -98,6 +110,9 @@ export class PageMonitor {
   get consoleErrors(): string[] {
     return this.consoleLog
       .filter(({ text, url }) => {
+        if (FAILED_TRANSPORT.test(text) && this.expectedFailures.includes(url)) {
+          return false;
+        }
         const status = FAILED_RESOURCE.exec(text)?.[1];
         return status === undefined || !this.isExpected({ url, status: Number(status) });
       })

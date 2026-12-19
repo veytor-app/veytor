@@ -50,6 +50,7 @@ impl CandidateDataProvider for CandidateFiles {
         &'a self,
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
+        _audience: &'a crate::privacy::ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -99,6 +100,7 @@ impl CandidateDataProvider for FailingProvider {
         &'a self,
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
+        _audience: &'a crate::privacy::ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }

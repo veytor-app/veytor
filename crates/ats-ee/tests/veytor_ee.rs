@@ -68,7 +68,7 @@ async fn me_reports_the_enterprise_edition() {
     .await
     .unwrap();
     let state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
-        .with_extensions(ats_ee::extensions())
+        .with_extensions(ats_ee::extensions().expect("the Enterprise extensions are configured"))
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
             ..AuthConfig::default()

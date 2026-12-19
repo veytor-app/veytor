@@ -24,5 +24,7 @@ pub mod portal;
 pub mod privacy_requests;
 pub mod public_jobs;
 pub mod roles;
+pub mod scorecards;
+pub mod sso;
 pub mod team;
 pub mod users;
