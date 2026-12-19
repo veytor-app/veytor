@@ -141,7 +141,11 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     const destination = index < applicationCount ? ids.applied : ids.screening;
     const item = card(id(10_000 + index), id(20_000 + index), destination, tick());
     item.candidate.full_name = `Candidate ${index + 1}`;
-    applications.set(item.id, { ...item, history: [transition(null, destination, null, item.created_at)] });
+    applications.set(item.id, {
+      ...item,
+      automation_runs: [],
+      history: [transition(null, destination, null, item.created_at)],
+    });
   }
 
   function transition(from: string | null, to: string, bulkMove: string | null, movedAt: string): Transition {
