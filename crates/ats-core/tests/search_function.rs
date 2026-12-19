@@ -176,4 +176,31 @@ async fn only_roles_that_can_read_candidates_may_call_the_function() {
     .await
     .unwrap();
     assert!(caller, "the role that reads candidates cannot execute it");
+
+    // Predefined roles read every table, but they are not the API role: no EXECUTE for them.
+    let predefined: bool = sqlx::query_scalar(&format!(
+        "SELECT has_function_privilege('pg_read_all_data', '{FUNCTION}', 'EXECUTE')"
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !predefined,
+        "pg_read_all_data can execute the search function"
+    );
+
+    // The grantees are exactly the non-superuser, non-predefined roles that read candidates.
+    let (granted, readers): (Vec<String>, Vec<String>) = sqlx::query_as(&format!(
+        "SELECT
+           coalesce((SELECT array_agg(pg_get_userbyid(a.grantee)::text ORDER BY pg_get_userbyid(a.grantee)::text)
+                     FROM pg_proc p, aclexplode(p.proacl) a
+                     WHERE p.oid = '{FUNCTION}'::regprocedure AND a.grantee <> p.proowner), '{{}}'),
+           coalesce((SELECT array_agg(rolname::text ORDER BY rolname) FROM pg_roles
+                     WHERE NOT rolsuper AND rolname <> '{ROLE}' AND rolname !~ '^pg_'
+                       AND has_table_privilege(oid, 'public.candidates', 'SELECT')), '{{}}')"
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(granted, readers);
 }

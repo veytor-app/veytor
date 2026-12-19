@@ -7,7 +7,7 @@
 //!
 //! The search term is folded, checked for a usable trigram, and escaped by SQL functions only;
 //! Rust never folds. The candidates that match come from one `SECURITY DEFINER` function
-//! (`talvoro_search_candidates`, ADR 0003 section 8), because under row-level security PostgreSQL
+//! (`talvoro_search_candidates`, ADR 0003 section 7), because under row-level security PostgreSQL
 //! cannot push the trigram match into `candidates_search_idx`. It is called once per statement,
 //! in a materialized CTE, and returns candidate IDs only.
 

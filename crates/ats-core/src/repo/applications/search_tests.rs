@@ -405,20 +405,14 @@ async fn filtered_reads_use_the_board_and_partial_indexes_without_a_sequential_s
     );
 }
 
-/// The index's scan counters as the statistics collector reports them, after a forced flush.
-async fn search_index_counters(pool: &sqlx::PgPool) -> (i64, i64, i64) {
-    let mut connection = pool.acquire().await.unwrap();
-    sqlx::query("SELECT pg_stat_force_next_flush()")
-        .execute(&mut *connection)
-        .await
-        .unwrap();
-    // The flush happens at the end of this statement's transaction, and the next one reads it.
+/// The scan counters of this transaction alone (they need no flush and no other backend).
+async fn search_index_counters(tx: &mut crate::tenancy::TenantTx) -> (i64, i64, i64) {
     sqlx::query_as(
-        "SELECT (SELECT idx_scan FROM pg_stat_user_indexes WHERE indexrelname = 'candidates_search_idx'),
-                (SELECT idx_tup_read FROM pg_stat_user_indexes WHERE indexrelname = 'candidates_search_idx'),
-                (SELECT seq_scan FROM pg_stat_user_tables WHERE relname = 'candidates')",
+        "SELECT pg_stat_get_xact_numscans('public.candidates_search_idx'::regclass),
+                pg_stat_get_xact_tuples_returned('public.candidates_search_idx'::regclass),
+                coalesce((SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relname = 'candidates'), 0)",
     )
-    .fetch_one(&mut *connection)
+    .fetch_one(tx.conn())
     .await
     .unwrap()
 }
@@ -477,8 +471,8 @@ async fn a_rare_term_reads_the_trigram_index_and_never_scans_candidates() {
 
     // Inside the function the plan is not visible to EXPLAIN, so the statistics prove it: the
     // trigram index was scanned, the unit's entries were not read, and no sequential scan ran.
-    let before = search_index_counters(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
+    let before = search_index_counters(&mut tx).await;
     let Searched::Found(Some(cards)) =
         column_page_filtered(&mut tx, unit, job, stage, None, 9, &filters)
             .await
@@ -487,8 +481,8 @@ async fn a_rare_term_reads_the_trigram_index_and_never_scans_candidates() {
         panic!("the column exists");
     };
     assert_eq!(cards.len(), 1);
-    tx.commit().await.unwrap();
-    let after = search_index_counters(&pool).await;
+    let after = search_index_counters(&mut tx).await;
+    drop(tx);
     assert!(
         after.0 > before.0,
         "the search index was not scanned: {before:?} {after:?}"
@@ -616,6 +610,24 @@ async fn the_search_function_never_names_another_organization_unit_or_session() 
             .await
             .unwrap();
     assert!(none.is_empty());
+    // A NULL organization, unit or term returns nothing, from a session of the right tenant.
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    for (organization, unit, term) in [
+        (None, Some(ua), Some("zara")),
+        (Some(a), None, Some("zara")),
+        (Some(a), Some(ua), None),
+    ] {
+        let found: Vec<Uuid> =
+            sqlx::query_scalar("SELECT h FROM public.talvoro_search_candidates($1, $2, $3) AS h")
+                .bind(organization)
+                .bind(unit)
+                .bind(term)
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert!(found.is_empty(), "{organization:?} {unit:?} {term:?}");
+    }
+    drop(tx);
     for term in ["za", "@@@", "-.-", ""] {
         assert!(call(a, ua, term).await.is_empty(), "{term}");
     }

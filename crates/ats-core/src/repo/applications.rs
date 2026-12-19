@@ -386,9 +386,11 @@ pub struct Cursor {
     pub application: Uuid,
 }
 
+/// The earliest instant PostgreSQL's `timestamptz` holds (4713 BC), in microseconds since the Unix epoch.
+pub const PG_MIN_UNIX_MICROSECONDS: i64 = -210_866_803_200_000_000;
+
 impl Cursor {
     pub fn decode(text: &str) -> Option<Self> {
-        const PG_MIN_UNIX_MICROSECONDS: i64 = -210_866_803_200_000_000;
         if text.len() != 32 {
             return None;
         }

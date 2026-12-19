@@ -1,5 +1,5 @@
 -- ATS-004 S7: the board's name and email search (spec pipeline-and-scorecards 7.11, ADR 0003
--- section 8, ADR 0008 section 6).
+-- section 7, ADR 0008 section 6).
 --
 -- Row-level security puts the tenant policy ahead of every user qual, and PostgreSQL pushes a qual
 -- into an index only when it is leakproof. Neither the LIKE operator nor the folding functions are,
@@ -59,7 +59,7 @@ DECLARE
 BEGIN
     SELECT coalesce(array_agg(rolname ORDER BY rolname), '{}') INTO grantees
     FROM pg_roles
-    WHERE NOT rolsuper AND rolname <> 'talvoro_search_owner'
+    WHERE NOT rolsuper AND rolname <> 'talvoro_search_owner' AND rolname !~ '^pg_'
       AND has_table_privilege(oid, 'public.candidates', 'SELECT');
     delegate := EXISTS (
         SELECT 1 FROM pg_roles

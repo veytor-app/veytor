@@ -271,6 +271,15 @@ async fn bad_values_and_bounds_get_422() {
     let long = "a".repeat(101);
     for (query, pointer) in [
         (format!("q={long}"), "/q"),
+        ("q=abc%00def".to_owned(), "/q"),
+        (
+            "entered_after=-005000-01-01T00:00:00Z".to_owned(),
+            "/entered_after",
+        ),
+        (
+            "entered_before=-005000-01-01T00:00:00Z".to_owned(),
+            "/entered_before",
+        ),
         ("entered_after=yesterday".to_owned(), "/entered_after"),
         (
             "entered_before=2026-13-01T00:00:00Z".to_owned(),

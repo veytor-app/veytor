@@ -687,15 +687,23 @@ fn search_filters(
     if filters.q.as_ref().is_some_and(|q| q.chars().count() > 100) {
         return Err(invalid("/q", "Use at most 100 characters."));
     }
+    if filters.q.as_ref().is_some_and(|q| q.contains('\0')) {
+        return Err(invalid("/q", "Remove the null character."));
+    }
     let time = |value: Option<String>, pointer: &str| {
         value
             .map(|text| {
-                text.parse::<jiff::Timestamp>().map_err(|_| {
-                    invalid(
-                        pointer,
-                        "Use an RFC 3339 timestamp, such as 2026-01-31T09:30:00Z.",
-                    )
-                })
+                text.parse::<jiff::Timestamp>()
+                    .ok()
+                    .filter(|at| {
+                        at.as_microsecond() >= repo::applications::PG_MIN_UNIX_MICROSECONDS
+                    })
+                    .ok_or_else(|| {
+                        invalid(
+                            pointer,
+                            "Use an RFC 3339 timestamp, such as 2026-01-31T09:30:00Z.",
+                        )
+                    })
             })
             .transpose()
     };
