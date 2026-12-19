@@ -277,6 +277,10 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
         expect(saved.request().postDataJSON()).not.toHaveProperty("client_secret");
         await expect(page.getByTestId("sso-enabled-status")).toHaveAttribute("data-enabled", "false");
         await expect(page.getByTestId("sso-secret-status")).toHaveAttribute("data-secret-set", "true");
+        await page.getByTestId("field-enabled").scrollIntoViewIfNeeded();
+        await page
+          .getByTestId("field-enabled")
+          .screenshot({ path: testInfo.outputPath(`sso-switch-off-${app.theme}-${testInfo.project.name}.png`) });
       });
     },
   );
