@@ -3694,6 +3694,30 @@ export interface components {
          * @enum {string}
          */
         PermissionScope: "organization" | "business_unit";
+        /**
+         * @description A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it
+         *     arrived, and the dates it was created and completed. Never the message, the evaluation, the
+         *     answer, who filed it, a deadline or a date the staff set.
+         */
+        PhoneRequestEntry: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description Always `null`: a date computed from the unit's profile alone would differ from the date
+             *     the organization works to.
+             */
+            due_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Export, erasure, human review, or dispute. */
+            kind: string;
+            /** @description How the request arrived: `portal`. */
+            received_via: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
+        };
         PipelineApplication: components["schemas"]["PipelineApplicationCard"] & {
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
@@ -3828,6 +3852,8 @@ export interface components {
             email?: string | null;
             full_name: string;
             locale: components["schemas"]["CandidateLocale"];
+            /** @description `null` for a candidate who holds no phone. */
+            phone?: string | null;
         };
         /**
          * @description What the portal may offer without signing in. Organization-level facts, never data about
@@ -3923,17 +3949,23 @@ export interface components {
         };
         /** @description What the privacy portal shows the signed-in candidate. */
         PortalMe: {
-            /** @description The AI evaluations of the candidate's data, newest first. */
-            ai_evaluations: components["schemas"]["PortalAiEvaluation"][];
-            candidate: components["schemas"]["PortalCandidateBody"];
+            /** @description The AI evaluations of the candidate's data, newest first. `null` in a phone session. */
+            ai_evaluations?: components["schemas"]["PortalAiEvaluation"][] | null;
+            /** @description Whether the portal should offer the consent grant now. */
+            can_grant_consent: boolean;
+            candidate?: null | components["schemas"]["PortalCandidateBody"];
             consents: components["schemas"]["PortalConsents"];
             controller: components["schemas"]["PortalController"];
+            /** @description Why not: `not_enrolled`, `sign_in_again`, or `shared_number`. `null` when it can. */
+            grant_blocked_reason?: string | null;
             notices: components["schemas"]["PortalNotices"];
             profile: components["schemas"]["PortalProfile"];
             /** @description Privacy requests of the signed-in candidate. */
             requests: components["schemas"]["PortalPrivacyRequest"][];
             /** @description Opaque, non-secret reference to the session that supplied this overview. */
             session_reference: string;
+            /** @description `email_link`, `phone_code`, or `recovery_code`; the last two are phone sessions. */
+            signed_in_with: string;
         };
         /** @description The privacy notice and one notice per purpose. */
         PortalNotices: {
@@ -3948,32 +3980,44 @@ export interface components {
             completed_at?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** Format: date-time */
-            due_at: string;
-            has_response: boolean;
+            /**
+             * Format: date-time
+             * @description `null` in a phone session, at every tier.
+             */
+            due_at?: string | null;
+            /** @description Absent in a phone session, which never learns whether an answer exists. */
+            has_response?: boolean | null;
             /** Format: uuid */
             id: string;
             /** @description `export`, `erasure`, `human_review`, or `dispute`. */
             kind: string;
-            /** @description `open`, `scheduled`, `completed`, or `rejected`. */
+            /** @description How the request arrived: `portal`. */
+            received_via: string;
+            /** @description `awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`. */
             status: string;
         };
         /** @description The effective privacy profile's deadlines and the candidate's dates. */
         PortalProfile: {
             /**
              * Format: date-time
-             * @description The end of the legal hold after the last activity. `null` without a legal hold.
+             * @description The end of the legal hold after the last activity. `null` without a legal hold, and in a
+             *     phone session.
              */
             legal_hold_until?: string | null;
             response_days: components["schemas"]["ResponseDays"];
             /**
              * Format: date-time
-             * @description When the candidate's data is due for anonymization.
+             * @description When the candidate's data is due for anonymization. `null` in a phone session.
              */
-            retention_until: string;
+            retention_until?: string | null;
         };
-        PortalRequestDetail: components["schemas"]["RequestEntry"] & {
-            /** @description The answer, when staff resolved the request. Only the signed-in candidate can read it. */
+        /**
+         * @description The body of a request a portal session reads: the full entry in a link session, the status-only
+         *     projection in a phone session.
+         */
+        PortalRequestBody: components["schemas"]["RequestEntry"] | components["schemas"]["PhoneRequestEntry"];
+        PortalRequestDetail: components["schemas"]["PortalRequestBody"] & {
+            /** @description The answer, when staff resolved the request. Only a signed-in link session can read it. */
             response?: string | null;
         };
         /** @description A magic link to redeem. */
@@ -11075,7 +11119,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. `consent.phone_not_enrolled`: a grant on the proof of a phone that is not enrolled for grants, has lapsed, or whose code was requested before the enrollment. `consent.phone_shared_number`: a grant on a number that another record of the organization holds. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11171,7 +11215,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Identity Check Required: the session was opened by a phone code, which never erases directly. Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11252,7 +11296,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`). */
+            /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11381,7 +11425,13 @@ export interface operations {
     };
     getPortalMe: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description `en-US` or `pt-BR`. Only a phone session uses it: it renders the notices in that locale
+                 *     (`en-US` when absent). A link session ignores it. Any other value is `422`.
+                 */
+                locale?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11399,6 +11449,15 @@ export interface operations {
             };
             /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `locale` is not `en-US` or `pt-BR`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

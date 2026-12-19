@@ -217,11 +217,28 @@ pub const SWITCH_STEPS: [(&str, &str); 66] = [
 
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
-pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[(
-    "post",
-    "/v1/compliance-exports",
-    "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
-)];
+pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
+    (
+        "post",
+        "/v1/compliance-exports",
+        "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes",
+        "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/verify",
+        "Public and needs a sent code: the identity_verify and portal_codes tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/select",
+        "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
+    ),
+];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
 const PASSWORDS: [&str; 3] = [

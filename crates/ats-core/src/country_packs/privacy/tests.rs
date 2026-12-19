@@ -681,3 +681,37 @@ fn purposes_and_locales_round_trip_their_ids() {
     }
     assert_eq!(NoticeLocale::parse("pt-br"), None);
 }
+
+#[test]
+fn a_neutral_notice_states_no_retention_period_in_any_pack_or_locale() {
+    // A value no template could contain by chance.
+    let mut filled = values("Acme");
+    filled.retention_days = 987_654;
+    for profile in packs() {
+        for notice in profile.notices.iter() {
+            let neutral = notice.render_neutral(&filled);
+            assert!(
+                !neutral.contains("987654"),
+                "{:?} {:?}: {neutral}",
+                notice.pack(),
+                notice.kind()
+            );
+            assert!(!neutral.contains('{'), "an unfilled placeholder");
+            // Only the retention lines changed, and the template's hash is untouched.
+            let plain = notice.render(&filled);
+            let changed = plain
+                .lines()
+                .zip(neutral.lines())
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                changed,
+                notice
+                    .template()
+                    .lines()
+                    .filter(|line| line.contains("{retention_days}"))
+                    .count()
+            );
+        }
+    }
+}

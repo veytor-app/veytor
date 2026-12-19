@@ -163,6 +163,15 @@ pub enum GrantRefusal {
     SharedNumber,
 }
 
+/// What a phone session of a candidate may do, read at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// The phone is enrolled and has not lapsed (the tier that reads the rest of the overview).
+    pub enrolled: bool,
+    /// `None` when a grant would be written.
+    pub refusal: Option<GrantRefusal>,
+}
+
 /// The grant gate of ADR 0010 section 5 (**A phone session is limited, in three tiers**): whether
 /// a grant on the proof of a phone may be written for `candidate`.
 ///
@@ -176,6 +185,21 @@ pub(crate) async fn grant_gate(
     proof_issue_seq: i64,
     now: Timestamp,
 ) -> Result<Result<(), GrantRefusal>, DbError> {
+    let standing = standing(tx, unit, candidate, proof_issue_seq, now, true).await?;
+    Ok(standing.refusal.map_or(Ok(()), Err))
+}
+
+/// Reads the same state as [`grant_gate`] without taking the number lock, for a read that only
+/// says whether the portal should offer the grant (`can_grant_consent`). A write still goes
+/// through [`grant_gate`].
+pub(crate) async fn standing(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    proof_issue_seq: i64,
+    now: Timestamp,
+    lock: bool,
+) -> Result<Standing, DbError> {
     use sqlx::Row;
     const READ: &str = "SELECT c.phone_digest, c.phone_enrollment_seq,
        COALESCE(c.phone_enrolled_at + interval '12 months' > to_timestamp($4::float8 / 1000000), false) AS current,
@@ -185,13 +209,16 @@ FROM candidates c
 WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.id = $3";
     const HOLDERS: &str = "SELECT count(*) FROM candidates
 WHERE /*tenant*/organization_id = $1 AND phone_digest = $2 AND anonymized_at IS NULL";
+    let refused = |enrolled| Standing {
+        enrolled,
+        refusal: Some(GrantRefusal::NotEnrolled),
+    };
     let organization = tx.organization_id().as_uuid();
-    // The first read names the number to lock. The second runs after the lock (a statement of
-    // `READ COMMITTED` sees what committed before the lock was granted), so the share state and the
-    // holder count it reads cannot be older than the last holder change.
-    let mut digest = Vec::new();
+    // With the lock, the first read names the number to lock and the second runs after it (a
+    // statement of `READ COMMITTED` sees what committed before the lock was granted), so the share
+    // state and the holder count cannot be older than the last holder change.
     let mut row = None;
-    for round in 0..2 {
+    for round in 0..if lock { 2 } else { 1 } {
         row = sqlx::query(&tenant_sql(READ))
             .bind(organization)
             .bind(unit.as_uuid())
@@ -199,41 +226,48 @@ WHERE /*tenant*/organization_id = $1 AND phone_digest = $2 AND anonymized_at IS 
             .bind(micros(now))
             .fetch_optional(tx.conn())
             .await?;
-        let Some(found) = &row else {
-            return Ok(Err(GrantRefusal::NotEnrolled));
+        let Some(digest) = row
+            .as_ref()
+            .and_then(|found| {
+                found
+                    .try_get::<Option<Vec<u8>>, _>("phone_digest")
+                    .transpose()
+            })
+            .transpose()?
+        else {
+            return Ok(refused(false));
         };
-        let Some(found_digest) = found.try_get::<Option<Vec<u8>>, _>("phone_digest")? else {
-            return Ok(Err(GrantRefusal::NotEnrolled));
-        };
-        if round == 0 {
+        if lock && round == 0 {
             let mut first = [0u8; 8];
-            first.copy_from_slice(&found_digest[..8]);
+            first.copy_from_slice(&digest[..8]);
             sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
                 .bind(i64::from_be_bytes(first))
                 .execute(tx.conn())
                 .await?;
         }
-        digest = found_digest;
     }
     let Some(row) = row else {
-        return Ok(Err(GrantRefusal::NotEnrolled));
+        return Ok(refused(false));
     };
+    let digest: Vec<u8> = row.try_get("phone_digest")?;
     let Some(enrollment_seq) = row.try_get::<Option<i64>, _>("phone_enrollment_seq")? else {
-        return Ok(Err(GrantRefusal::NotEnrolled));
+        return Ok(refused(false));
     };
     let current: bool = row.try_get("current")?;
+    if !current {
+        return Ok(refused(false));
+    }
     let unshared: i64 = row.try_get("unshared")?;
-    if !current || proof_issue_seq <= enrollment_seq || enrollment_seq <= unshared {
-        return Ok(Err(GrantRefusal::NotEnrolled));
+    if proof_issue_seq <= enrollment_seq || enrollment_seq <= unshared {
+        return Ok(refused(true));
     }
     let holders: i64 = sqlx::query_scalar(&tenant_sql(HOLDERS))
         .bind(organization)
         .bind(&digest)
         .fetch_one(tx.conn())
         .await?;
-    Ok(if holders > 1 {
-        Err(GrantRefusal::SharedNumber)
-    } else {
-        Ok(())
+    Ok(Standing {
+        enrolled: true,
+        refusal: (holders > 1).then_some(GrantRefusal::SharedNumber),
     })
 }

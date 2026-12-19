@@ -18,8 +18,8 @@ use jiff::Timestamp;
 use crate::country_packs::{CountryPackRegistry, NoticeKind, NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::ConsentId;
-use crate::portal::{PortalPrincipal, ProofGrade};
 use crate::portal::overview::PortalContext;
+use crate::portal::{PortalPrincipal, ProofGrade};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::privacy::consents::{
     ConsentAction, ConsentRecord, ConsentSource, ConsentState, NoticeIdentity, grant_expiry,
@@ -130,11 +130,13 @@ pub async fn decide(
             }
             // A recovery session never names the share: it answers as an unenrolled phone.
             Err(repo::phone_state::GrantRefusal::SharedNumber) => {
-                return Err(if matches!(principal.proof, ProofGrade::RecoveryCode { .. }) {
-                    ConsentError::PhoneNotEnrolled
-                } else {
-                    ConsentError::PhoneSharedNumber
-                });
+                return Err(
+                    if matches!(principal.proof, ProofGrade::RecoveryCode { .. }) {
+                        ConsentError::PhoneNotEnrolled
+                    } else {
+                        ConsentError::PhoneSharedNumber
+                    },
+                );
             }
         }
     }
@@ -278,7 +280,12 @@ pub async fn receipt(
     let Some(context) = PortalContext::load(tx, principal, false).await? else {
         return Ok(None);
     };
-    Ok(Some(receipt_of(&context, record, public_origin)))
+    Ok(Some(receipt_of(
+        &context,
+        record,
+        public_origin,
+        principal.proof.is_phone(),
+    )))
 }
 
 /// The receipt of `record`, read with `context`.
@@ -286,6 +293,7 @@ pub(crate) fn receipt_of(
     context: &PortalContext,
     record: ConsentRecord,
     public_origin: &str,
+    neutral: bool,
 ) -> Receipt {
     let identity = &record.notice;
     let text = CountryPackRegistry::packs()
@@ -301,7 +309,14 @@ pub(crate) fn receipt_of(
         .filter(|notice| {
             notice.version() == identity.version && notice.sha256_hex() == identity.sha256
         })
-        .map(|notice| notice.render(&context.notice_values(public_origin)));
+        .map(|notice| {
+            // A phone session never reads a retention period (ADR 0010 section 5).
+            if neutral {
+                notice.render_neutral(&context.notice_values(public_origin))
+            } else {
+                notice.render(&context.notice_values(public_origin))
+            }
+        });
     Receipt {
         organization_name: context.organization.name.clone(),
         business_unit_name: context.unit.name.clone(),
@@ -327,5 +342,10 @@ pub async fn receipt_for(
     let Some(context) = PortalContext::load(tx, principal, false).await? else {
         return Ok(None);
     };
-    Ok(Some(receipt_of(&context, record, public_origin)))
+    Ok(Some(receipt_of(
+        &context,
+        record,
+        public_origin,
+        principal.proof.is_phone(),
+    )))
 }

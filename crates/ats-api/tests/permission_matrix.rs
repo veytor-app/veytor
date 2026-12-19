@@ -560,6 +560,31 @@ fn requirement(
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
+        // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/portal/codes") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": "nobody", "phone": "+14155550100" })),
+        ),
+        ("post", "/v1/portal/codes/verify") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/select") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": "unknown" })),
+        ),
+        ("get", "/v1/portal/capabilities") => (
+            Nothing,
+            "GET",
+            "/v1/portal/capabilities?organization_slug=nobody",
+            None,
+        ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,

@@ -1067,6 +1067,28 @@ fn plans(
             "/v1/portal/sessions",
             Some(json!({ "token": UNKNOWN_TOKEN })),
         )],
+        // The sign-in by code is public: a request for a number of the other organization
+        // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        ("post", "/v1/portal/codes") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": target.slug, "phone": "+14155550123" })),
+        )],
+        ("post", "/v1/portal/codes/verify") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/select") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/capabilities") => vec![Plan::own(
+            "GET",
+            format!("/v1/portal/capabilities?organization_slug={}", target.slug),
+            None,
+        )],
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
@@ -1237,6 +1259,28 @@ fn portal_plans(
             "POST",
             "/v1/portal/sessions",
             Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        // The sign-in by code is public: a request for a number of the other organization
+        // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        ("post", "/v1/portal/codes") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": target.slug, "phone": "+14155550123" })),
+        )],
+        ("post", "/v1/portal/codes/verify") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/select") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/capabilities") => vec![Plan::own(
+            "GET",
+            format!("/v1/portal/capabilities?organization_slug={}", target.slug),
+            None,
         )],
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
@@ -1544,6 +1588,10 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
+            | ("post", "/v1/portal/codes")
+            | ("post", "/v1/portal/codes/verify")
+            | ("post", "/v1/portal/codes/select")
+            | ("get", "/v1/portal/capabilities")
             | ("delete", "/v1/portal/sessions/current")
             | ("get", "/v1/portal/me")
             | ("put", "/v1/portal/consents/{purpose}")

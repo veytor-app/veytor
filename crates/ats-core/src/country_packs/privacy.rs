@@ -253,6 +253,45 @@ impl Notice {
     }
 }
 
+impl Notice {
+    /// The text a phone session shows (ADR 0010 section 5): every line that states a retention
+    /// period is replaced by a neutral sentence in the notice's locale, with no day count and no
+    /// "only", and without a privacy contact. A phone session knows only the business unit's own
+    /// profile, which can be shorter or longer than the period that applies to the person. The
+    /// hash of the notice is the hash of the template, as for any other session.
+    pub fn render_neutral(&self, values: &NoticeValues) -> String {
+        let sentence = match self.locale {
+            NoticeLocale::EnUs => {
+                "we keep your data for as long as the law and our retention policy allow."
+            }
+            NoticeLocale::PtBr => {
+                "mantemos os seus dados pelo tempo que a lei e a nossa política de retenção permitirem."
+            }
+        };
+        let mut lines = Vec::new();
+        for line in self.template.split('\n') {
+            if segments(line).any(|s| matches!(s, Segment::Placeholder(Placeholder::RetentionDays)))
+            {
+                // Keep the bold label that opens the line (`**How long:**`).
+                let label = line
+                    .strip_prefix("**")
+                    .and_then(|rest| rest.find("**").map(|end| &line[..end + 4]));
+                lines.push(match label {
+                    Some(label) => format!("{label} {sentence}"),
+                    None => sentence.to_owned(),
+                });
+            } else {
+                lines.push(line.to_owned());
+            }
+        }
+        let neutral = Notice {
+            template: lines.join("\n"),
+            ..self.clone()
+        };
+        neutral.render(values)
+    }
+}
+
 /// The SHA-256 of a notice template: over its bytes with `\r\n` normalized to `\n`, so that a
 /// checkout's line endings never change it.
 pub fn notice_sha256(template: &str) -> [u8; 32] {

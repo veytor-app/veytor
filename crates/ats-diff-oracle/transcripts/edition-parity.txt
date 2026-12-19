@@ -1876,10 +1876,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1907,6 +1909,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
@@ -1939,7 +1942,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>"
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
 ## 54. the candidate reads the privacy portal
@@ -1949,10 +1953,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1980,6 +1986,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
@@ -2012,7 +2019,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>"
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
 ## 55. the candidate requests a human review

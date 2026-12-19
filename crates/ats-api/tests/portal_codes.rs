@@ -188,7 +188,12 @@ async fn a_code_signs_in_once_and_the_cookie_opens_the_overview() {
         .await;
     assert_eq!(verified.status, 200, "{}", verified.text);
     assert!(verified.set_cookie().starts_with("__Host-talvoro_portal="));
-    assert_eq!(verified.json()["candidate"]["full_name"], "Ana");
+    // An unenrolled phone sees no name, email or phone (ADR 0010 section 5).
+    assert!(verified.json()["candidate"].is_null());
+    assert_eq!(verified.json()["signed_in_with"], "phone_code");
+    assert_eq!(verified.json()["can_grant_consent"], false);
+    assert_eq!(verified.json()["grant_blocked_reason"], "not_enrolled");
+    assert!(verified.json()["ai_evaluations"].is_null());
     let cookie = verified
         .set_cookie()
         .split(';')
@@ -266,7 +271,11 @@ async fn a_number_held_in_two_units_lists_them_and_a_selection_signs_in() {
         )
         .await;
     assert_eq!(selected.status, 200, "{}", selected.text);
-    assert_eq!(selected.json()["candidate"]["full_name"], "Bruno");
+    assert_eq!(selected.json()["signed_in_with"], "phone_code");
+    assert_eq!(
+        selected.json()["controller"]["business_unit_name"],
+        "Berlin"
+    );
     let reused = f
         .post(
             "/v1/portal/codes/select",

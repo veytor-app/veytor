@@ -4556,6 +4556,53 @@
         ],
         "type": "string"
       },
+      "PhoneRequestEntry": {
+        "description": "A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it\narrived, and the dates it was created and completed. Never the message, the evaluation, the\nanswer, who filed it, a deadline or a date the staff set.",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "description": "Always `null`: a date computed from the unit's profile alone would differ from the date\nthe organization works to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Export, erasure, human review, or dispute.",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "How the request arrived: `portal`.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Awaiting identity check, open, scheduled, completed, or rejected.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "received_via",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "PipelineApplication": {
         "allOf": [
           {
@@ -5027,6 +5074,13 @@
           },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
+          },
+          "phone": {
+            "description": "`null` for a candidate who holds no phone.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5285,20 +5339,42 @@
         "description": "What the privacy portal shows the signed-in candidate.",
         "properties": {
           "ai_evaluations": {
-            "description": "The AI evaluations of the candidate's data, newest first.",
+            "description": "The AI evaluations of the candidate's data, newest first. `null` in a phone session.",
             "items": {
               "$ref": "#/components/schemas/PortalAiEvaluation"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "can_grant_consent": {
+            "description": "Whether the portal should offer the consent grant now.",
+            "type": "boolean"
           },
           "candidate": {
-            "$ref": "#/components/schemas/PortalCandidateBody"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalCandidateBody",
+                "description": "`null` on an unenrolled phone."
+              }
+            ]
           },
           "consents": {
             "$ref": "#/components/schemas/PortalConsents"
           },
           "controller": {
             "$ref": "#/components/schemas/PortalController"
+          },
+          "grant_blocked_reason": {
+            "description": "Why not: `not_enrolled`, `sign_in_again`, or `shared_number`. `null` when it can.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "notices": {
             "$ref": "#/components/schemas/PortalNotices"
@@ -5316,16 +5392,20 @@
           "session_reference": {
             "description": "Opaque, non-secret reference to the session that supplied this overview.",
             "type": "string"
+          },
+          "signed_in_with": {
+            "description": "`email_link`, `phone_code`, or `recovery_code`; the last two are phone sessions.",
+            "type": "string"
           }
         },
         "required": [
           "session_reference",
-          "candidate",
+          "signed_in_with",
+          "can_grant_consent",
           "controller",
           "profile",
           "notices",
           "consents",
-          "ai_evaluations",
           "requests"
         ],
         "type": "object"
@@ -5369,11 +5449,19 @@
             "type": "string"
           },
           "due_at": {
+            "description": "`null` in a phone session, at every tier.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "has_response": {
-            "type": "boolean"
+            "description": "Absent in a phone session, which never learns whether an answer exists.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "id": {
             "format": "uuid",
@@ -5383,8 +5471,12 @@
             "description": "`export`, `erasure`, `human_review`, or `dispute`.",
             "type": "string"
           },
+          "received_via": {
+            "description": "How the request arrived: `portal`.",
+            "type": "string"
+          },
           "status": {
-            "description": "`open`, `scheduled`, `completed`, or `rejected`.",
+            "description": "`awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`.",
             "type": "string"
           }
         },
@@ -5392,9 +5484,8 @@
           "id",
           "kind",
           "status",
-          "created_at",
-          "due_at",
-          "has_response"
+          "received_via",
+          "created_at"
         ],
         "type": "object"
       },
@@ -5402,7 +5493,7 @@
         "description": "The effective privacy profile's deadlines and the candidate's dates.",
         "properties": {
           "legal_hold_until": {
-            "description": "The end of the legal hold after the last activity. `null` without a legal hold.",
+            "description": "The end of the legal hold after the last activity. `null` without a legal hold, and in a\nphone session.",
             "format": "date-time",
             "type": [
               "string",
@@ -5413,26 +5504,39 @@
             "$ref": "#/components/schemas/ResponseDays"
           },
           "retention_until": {
-            "description": "When the candidate's data is due for anonymization.",
+            "description": "When the candidate's data is due for anonymization. `null` in a phone session.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "response_days",
-          "retention_until"
+          "response_days"
         ],
         "type": "object"
       },
-      "PortalRequestDetail": {
-        "allOf": [
+      "PortalRequestBody": {
+        "description": "The body of a request a portal session reads: the full entry in a link session, the status-only\nprojection in a phone session.",
+        "oneOf": [
           {
             "$ref": "#/components/schemas/RequestEntry"
           },
           {
+            "$ref": "#/components/schemas/PhoneRequestEntry"
+          }
+        ]
+      },
+      "PortalRequestDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PortalRequestBody"
+          },
+          {
             "properties": {
               "response": {
-                "description": "The answer, when staff resolved the request. Only the signed-in candidate can read it.",
+                "description": "The answer, when staff resolved the request. Only a signed-in link session can read it.",
                 "type": [
                   "string",
                   "null"
@@ -16076,7 +16180,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. `consent.phone_not_enrolled`: a grant on the proof of a phone that is not enrolled for grants, has lapsed, or whose code was requested before the enrollment. `consent.phone_shared_number`: a grant on a number that another record of the organization holds."
           },
           "404": {
             "content": {
@@ -16188,7 +16292,7 @@
                 }
               }
             },
-            "description": "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Identity Check Required: the session was opened by a phone code, which never erases directly. Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
           "409": {
             "content": {
@@ -16294,7 +16398,7 @@
                 }
               }
             },
-            "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`)."
+            "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly."
           },
           "409": {
             "content": {
@@ -16450,6 +16554,17 @@
       "get": {
         "description": "Their record, the controller, the effective privacy profile's deadlines and dates, every\nnotice in their locale, and the state of each consent.",
         "operationId": "getPortalMe",
+        "parameters": [
+          {
+            "description": "`en-US` or `pt-BR`. Only a phone session uses it: it renders the notices in that locale\n(`en-US` when absent). A link session ignores it. Any other value is `422`.",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -16470,6 +16585,16 @@
               }
             },
             "description": "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `locale` is not `en-US` or `pt-BR`."
           },
           "500": {
             "content": {

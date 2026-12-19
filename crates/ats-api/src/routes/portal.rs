@@ -16,7 +16,7 @@ use std::fmt;
 
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate;
-use ats_core::country_packs::{NoticeKind, Purpose};
+use ats_core::country_packs::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db::DbError;
 use ats_core::ids::ConsentId;
 use ats_core::portal::PortalAccess;
@@ -28,14 +28,14 @@ use ats_core::portal::throttle::PortalLinkThrottle;
 use ats_core::portal::{message_domain, open_path};
 use ats_core::privacy::audit::{LinkReason, TraceId};
 use ats_core::privacy::consents::{ConsentState, ConsentStatus};
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -44,7 +44,7 @@ use crate::auth::portal::{
     PortalSession, admit_portal_request, cleared_portal_cookie, optional_portal_session,
     portal_cookie,
 };
-use crate::error::{ApiError, ApiJson, ProblemDetails};
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::candidates::CandidateLocale;
@@ -222,6 +222,8 @@ pub struct PortalCandidateBody {
     pub full_name: String,
     /// `null` for a candidate who holds no email.
     pub email: Option<String>,
+    /// `null` for a candidate who holds no phone.
+    pub phone: Option<String>,
     pub locale: CandidateLocale,
 }
 
@@ -248,10 +250,11 @@ pub struct ResponseDays {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalProfile {
     pub response_days: ResponseDays,
-    /// When the candidate's data is due for anonymization.
+    /// When the candidate's data is due for anonymization. `null` in a phone session.
     #[schema(format = "date-time")]
-    pub retention_until: String,
-    /// The end of the legal hold after the last activity. `null` without a legal hold.
+    pub retention_until: Option<String>,
+    /// The end of the legal hold after the last activity. `null` without a legal hold, and in a
+    /// phone session.
     #[schema(format = "date-time")]
     pub legal_hold_until: Option<String>,
 }
@@ -276,15 +279,20 @@ pub struct PortalPrivacyRequest {
     pub id: Uuid,
     /// `export`, `erasure`, `human_review`, or `dispute`.
     pub kind: String,
-    /// `open`, `scheduled`, `completed`, or `rejected`.
+    /// `awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`.
     pub status: String,
+    /// How the request arrived: `portal`.
+    pub received_via: String,
     #[schema(format = "date-time")]
     pub created_at: String,
+    /// `null` in a phone session, at every tier.
     #[schema(format = "date-time")]
-    pub due_at: String,
+    pub due_at: Option<String>,
     #[schema(format = "date-time")]
     pub completed_at: Option<String>,
-    pub has_response: bool,
+    /// Absent in a phone session, which never learns whether an answer exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_response: Option<bool>,
 }
 
 /// What the privacy portal shows the signed-in candidate.
@@ -293,13 +301,20 @@ pub struct PortalPrivacyRequest {
 pub struct PortalMe {
     /// Opaque, non-secret reference to the session that supplied this overview.
     pub session_reference: String,
-    pub candidate: PortalCandidateBody,
+    /// `email_link`, `phone_code`, or `recovery_code`; the last two are phone sessions.
+    pub signed_in_with: String,
+    /// Whether the portal should offer the consent grant now.
+    pub can_grant_consent: bool,
+    /// Why not: `not_enrolled`, `sign_in_again`, or `shared_number`. `null` when it can.
+    pub grant_blocked_reason: Option<String>,
+    /// `null` on an unenrolled phone.
+    pub candidate: Option<PortalCandidateBody>,
     pub controller: PortalController,
     pub profile: PortalProfile,
     pub notices: PortalNotices,
     pub consents: PortalConsents,
-    /// The AI evaluations of the candidate's data, newest first.
-    pub ai_evaluations: Vec<PortalAiEvaluation>,
+    /// The AI evaluations of the candidate's data, newest first. `null` in a phone session.
+    pub ai_evaluations: Option<Vec<PortalAiEvaluation>>,
     /// Privacy requests of the signed-in candidate.
     pub requests: Vec<PortalPrivacyRequest>,
 }
@@ -325,11 +340,18 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
     let consent = |purpose: Purpose| PortalConsentState::from(&overview.consents[&purpose]);
     PortalMe {
         session_reference,
-        candidate: PortalCandidateBody {
-            full_name: overview.candidate.full_name.clone(),
-            email: overview.candidate.email.clone(),
-            locale: overview.candidate.locale.into(),
-        },
+        signed_in_with: overview.signed_in_with.to_owned(),
+        can_grant_consent: overview.can_grant_consent,
+        grant_blocked_reason: overview.grant_blocked_reason.map(str::to_owned),
+        candidate: overview
+            .candidate
+            .as_ref()
+            .map(|candidate| PortalCandidateBody {
+                full_name: candidate.full_name.clone(),
+                email: candidate.email.clone(),
+                phone: candidate.phone.clone(),
+                locale: candidate.locale.into(),
+            }),
         controller: PortalController {
             organization_name: overview.controller.organization_name.clone(),
             business_unit_name: overview.controller.business_unit_name.clone(),
@@ -342,7 +364,7 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
                 erasure: overview.profile.response_days.erasure,
                 review: overview.profile.response_days.review,
             },
-            retention_until: overview.profile.retention_until.to_string(),
+            retention_until: overview.profile.retention_until.map(|at| at.to_string()),
             legal_hold_until: overview.profile.legal_hold_until.map(|at| at.to_string()),
         },
         notices: PortalNotices {
@@ -356,20 +378,21 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
             interview_recording: consent(Purpose::InterviewRecording),
             talent_pool: consent(Purpose::TalentPool),
         },
-        ai_evaluations: overview
-            .ai_evaluations
-            .iter()
-            .filter_map(|evaluation| {
-                Some(PortalAiEvaluation {
-                    id: evaluation.id.as_uuid(),
-                    occurred_at: evaluation.occurred_at.to_string(),
-                    purpose: evaluation.purpose?.into(),
-                    feature: evaluation.feature.clone(),
-                    provider: evaluation.provider.clone(),
-                    model: evaluation.model.clone(),
+        ai_evaluations: overview.ai_evaluations.as_ref().map(|evaluations| {
+            evaluations
+                .iter()
+                .filter_map(|evaluation| {
+                    Some(PortalAiEvaluation {
+                        id: evaluation.id.as_uuid(),
+                        occurred_at: evaluation.occurred_at.to_string(),
+                        purpose: evaluation.purpose?.into(),
+                        feature: evaluation.feature.clone(),
+                        provider: evaluation.provider.clone(),
+                        model: evaluation.model.clone(),
+                    })
                 })
-            })
-            .collect(),
+                .collect()
+        }),
         requests: overview
             .requests
             .into_iter()
@@ -377,8 +400,9 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
                 id: request.id,
                 kind: request.kind.as_str().to_owned(),
                 status: request.status.as_str().to_owned(),
+                received_via: "portal".to_owned(),
                 created_at: request.created_at.to_string(),
-                due_at: request.due_at.to_string(),
+                due_at: request.due_at.map(|at| at.to_string()),
                 completed_at: request.completed_at.map(|at| at.to_string()),
                 has_response: request.has_response,
             })
@@ -674,10 +698,16 @@ pub async fn create_portal_session(
         .await
         .map_err(after_link_consumed)?
         .ok_or(ApiError::InvalidToken)?;
-    let me = overview::overview(&mut tx, principal, state.clock.now(), public_origin(&state))
-        .await
-        .map_err(after_link_consumed)?
-        .ok_or(ApiError::InvalidToken)?;
+    let me = overview::overview(
+        &mut tx,
+        principal,
+        state.clock.now(),
+        public_origin(&state),
+        None,
+    )
+    .await
+    .map_err(after_link_consumed)?
+    .ok_or(ApiError::InvalidToken)?;
     tx.commit().await.map_err(after_link_consumed)?;
     let mut response = (
         StatusCode::OK,
@@ -756,6 +786,16 @@ pub async fn delete_current_portal_session(
     Ok(response)
 }
 
+/// Query of `GET /v1/portal/me`.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PortalMeQuery {
+    /// `en-US` or `pt-BR`. Only a phone session uses it: it renders the notices in that locale
+    /// (`en-US` when absent). A link session ignores it. Any other value is `422`.
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
 /// The signed-in candidate's privacy overview.
 ///
 /// Their record, the controller, the effective privacy profile's deadlines and dates, every
@@ -765,16 +805,29 @@ pub async fn delete_current_portal_session(
     path = "/v1/portal/me",
     tag = "portal",
     operation_id = "getPortalMe",
+    params(PortalMeQuery),
     responses(
         (status = 200, description = "The signed-in candidate's overview.", body = PortalMe),
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: `locale` is not `en-US` or `pt-BR`.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_portal_me(
     State(state): State<AppState>,
     session: PortalSession,
+    Query(query): Query<PortalMeQuery>,
 ) -> Result<Json<PortalMe>, ApiError> {
+    let locale = match query.locale.as_deref() {
+        None => None,
+        Some(tag) => Some(NoticeLocale::parse(tag).ok_or_else(|| {
+            ApiError::Validation(vec![FieldError::with_code(
+                "/locale",
+                "locale.invalid",
+                "The locale is not one of en-US and pt-BR.",
+            )])
+        })?),
+    };
     let ctx = session.admit(&state).await?;
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let me = overview::overview(
@@ -782,6 +835,7 @@ pub async fn get_portal_me(
         &ctx.principal,
         state.clock.now(),
         public_origin(&state),
+        locale,
     )
     .await?
     .ok_or(ApiError::Unauthenticated)?;
@@ -916,7 +970,7 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
     responses(
         (status = 200, description = "The purpose's state and the receipt of its latest ledger row.", body = ConsentDecisionResult),
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. `consent.phone_not_enrolled`: a grant on the proof of a phone that is not enrolled for grants, has lapsed, or whose code was requested before the enrollment. `consent.phone_shared_number`: a grant on a number that another record of the organization holds.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such purpose.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),

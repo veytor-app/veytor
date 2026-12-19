@@ -464,12 +464,17 @@ async fn finish(
                 .ok_or_else(|| {
                     ApiError::service_unavailable("the new portal session could not be opened")
                 })?;
-            let me =
-                overview::overview(&mut tx, &principal, state.clock.now(), public_origin(state))
-                    .await?
-                    .ok_or_else(|| {
-                        ApiError::service_unavailable("the new portal session could not be opened")
-                    })?;
+            let me = overview::overview(
+                &mut tx,
+                &principal,
+                state.clock.now(),
+                public_origin(state),
+                None,
+            )
+            .await?
+            .ok_or_else(|| {
+                ApiError::service_unavailable("the new portal session could not be opened")
+            })?;
             tx.commit().await?;
             let mut response = (
                 StatusCode::OK,

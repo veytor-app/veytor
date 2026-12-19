@@ -157,11 +157,64 @@ impl RequestEntry {
     }
 }
 
+/// A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it
+/// arrived, and the dates it was created and completed. Never the message, the evaluation, the
+/// answer, who filed it, a deadline or a date the staff set.
+#[derive(Serialize, ToSchema)]
+pub struct PhoneRequestEntry {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    /// Export, erasure, human review, or dispute.
+    kind: &'static str,
+    /// Awaiting identity check, open, scheduled, completed, or rejected.
+    status: &'static str,
+    /// How the request arrived: `portal`.
+    received_via: &'static str,
+    #[schema(format = "date-time")]
+    created_at: String,
+    /// Always `null`: a date computed from the unit's profile alone would differ from the date
+    /// the organization works to.
+    due_at: Option<String>,
+    #[schema(format = "date-time")]
+    completed_at: Option<String>,
+}
+
+impl PhoneRequestEntry {
+    fn new(request: &PrivacyRequest) -> Self {
+        Self {
+            id: request.id,
+            kind: request.kind.as_str(),
+            status: request.status.as_str(),
+            received_via: "portal",
+            created_at: request.created_at.to_string(),
+            due_at: None,
+            completed_at: request.completed_at.map(|at| at.to_string()),
+        }
+    }
+}
+
+/// The body of a request a portal session reads: the full entry in a link session, the status-only
+/// projection in a phone session.
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum PortalRequestBody {
+    Full(RequestEntry),
+    Phone(PhoneRequestEntry),
+}
+
+fn portal_body(request: PrivacyRequest, now: Timestamp, phone: bool) -> PortalRequestBody {
+    if phone {
+        PortalRequestBody::Phone(PhoneRequestEntry::new(&request))
+    } else {
+        PortalRequestBody::Full(RequestEntry::new(request, now))
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct PortalRequestDetail {
     #[serde(flatten)]
-    request: RequestEntry,
-    /// The answer, when staff resolved the request. Only the signed-in candidate can read it.
+    request: PortalRequestBody,
+    /// The answer, when staff resolved the request. Only a signed-in link session can read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<String>,
 }
@@ -327,7 +380,11 @@ pub async fn create_portal_request(
         }
         let now = state.clock.now();
         tx.commit().await.map_err(ApiError::commit_failed)?;
-        return Ok((StatusCode::OK, no_store(RequestEntry::new(stored, now))).into_response());
+        return Ok((
+            StatusCode::OK,
+            no_store(portal_body(stored, now, ctx.principal.proof.is_phone())),
+        )
+            .into_response());
     }
     if let Some(evaluation) = evaluation {
         if kind != RequestKind::HumanReview {
@@ -386,7 +443,7 @@ pub async fn create_portal_request(
     notify(&state, id, email);
     Ok((
         StatusCode::CREATED,
-        no_store(RequestEntry::new(request, now)),
+        no_store(portal_body(request, now, ctx.principal.proof.is_phone())),
     )
         .into_response())
 }
@@ -420,10 +477,12 @@ pub async fn get_portal_request(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
-    let response = request.response.take();
+    let phone = ctx.principal.proof.is_phone();
+    // A phone session never reads the answer, whoever filed the request.
+    let response = request.response.take().filter(|_| !phone);
     tx.commit().await?;
     Ok(no_store(PortalRequestDetail {
-        request: RequestEntry::new(request, state.clock.now()),
+        request: portal_body(request, state.clock.now(), phone),
         response,
     }))
 }
