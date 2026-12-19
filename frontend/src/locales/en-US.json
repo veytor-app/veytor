@@ -1041,12 +1041,92 @@
         "none": "None requested"
       },
       "clearAll": "Clear all"
+    },
+    "runs": {
+      "title": "Automations",
+      "type": {
+        "send_candidate_email": "Email to the candidate",
+        "notify_users": "Notification to the team"
+      },
+      "status": {
+        "pending": "Pending",
+        "sending": "Sending",
+        "sent": "Sent",
+        "skipped": "Skipped",
+        "failed": "Failed"
+      },
+      "outcome": {
+        "stage_left": "The application left the stage before this ran.",
+        "candidate_erased": "The candidate's data was erased.",
+        "no_email": "The candidate has no email address.",
+        "no_recipient": "The recipient can no longer read this application.",
+        "send_failed": "The email could not be sent."
+      }
+    },
+    "scorecards": {
+      "title": "Scorecard",
+      "yourScorecard": "Your scorecard",
+      "stagesTitle": "Scorecards",
+      "open": "Open scorecard",
+      "editPanel": "Edit panel",
+      "panel": "Panel",
+      "panelEmpty": "No one is on the panel yet.",
+      "panelDescription": "Choose who gives a scorecard for {{stage}}. A submitted scorecard stays on the panel.",
+      "status": {
+        "requested": "Not submitted",
+        "submitted": "Submitted"
+      },
+      "lockNotice": "The other scorecards unlock after you submit yours. Until then, you see who is on the panel and who has submitted.",
+      "noTemplate": "This stage has no scorecard template, so there is nothing to fill in.",
+      "unavailable": "This scorecard is not available.",
+      "submitted": "Submitted scorecards",
+      "none": "No scorecard has been submitted yet.",
+      "recommendation": "Overall recommendation",
+      "notes": "Notes",
+      "attributeNote": "Note on {{attribute}}",
+      "notePlaceholder": "Optional note",
+      "submit": "Submit scorecard",
+      "confirmTitle": "Submit this scorecard?",
+      "confirmDescription": "A submitted scorecard is final. You cannot change it afterward.",
+      "confirm": "Submit",
+      "rating": {
+        "strong_no": "Strong no",
+        "no": "No",
+        "yes": "Yes",
+        "strong_yes": "Strong yes",
+        "not_assessed": "Not assessed"
+      },
+      "error": {
+        "alreadySubmitted": "You already submitted this scorecard.",
+        "notPanelist": "You are not on the panel for this stage.",
+        "alreadyReadable": "This person can already read the submitted scorecards of this stage, so they cannot join its panel.",
+        "noTemplate": "Add a scorecard template to this stage first.",
+        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit."
+      },
+      "template": {
+        "open": "Scorecard",
+        "title": "Scorecard template",
+        "description": "The attributes interviewers rate in {{stage}}.",
+        "has": "Scorecard template",
+        "none": "No scorecard template",
+        "copy": "Copy from the job's scorecard template",
+        "copyEmpty": "The job has no scorecard template to copy.",
+        "name": "Attribute",
+        "attributeDescription": "Description",
+        "add": "Add attribute",
+        "remove": "Remove"
+      }
     }
   },
   "interviews": {
+    "description": "The scorecards you are asked to fill in, and the ones you submitted.",
     "empty": {
-      "title": "Interview scheduling is coming",
-      "description": "A calendar to plan and track interviews is coming to this page."
+      "title": "No scorecards to show",
+      "description": "Scorecards you are asked to fill in appear here."
+    },
+    "group": {
+      "requested": "Waiting for your scorecard",
+      "submitted": "Submitted"
     }
   },
   "inbox": {

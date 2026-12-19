@@ -3,9 +3,11 @@ import type { TFunction } from "i18next";
 import { isApiError } from "@/lib/api-client";
 import type { Card, Stage } from "@/lib/pipeline/api";
 
-export function stageName(t: TFunction, stage: Stage | undefined) {
+export function stageName(t: TFunction, stage: { name?: string | null; default_key?: string | null } | undefined) {
   if (stage?.name != null) return stage.name;
-  return stage?.default_key ? t(`pipeline.stages.${stage.default_key}`) : t("pipeline.unknownStage");
+  return stage?.default_key
+    ? t(`pipeline.stages.${stage.default_key as NonNullable<Stage["default_key"]>}`)
+    : t("pipeline.unknownStage");
 }
 
 export function cardName(t: TFunction, card: Card) {
@@ -67,4 +69,25 @@ export function searchProblem(error: unknown): "unavailable" | "too_short" | und
   if (error.errors?.some(({ code }) => code === "search.unavailable")) return "unavailable";
   if (error.errors?.some(({ code }) => code === "search.too_short")) return "too_short";
   return undefined;
+}
+
+/** The message of a refused scorecard operation: a template, a panel, or a submission. */
+export function scorecardError(t: TFunction, error: unknown) {
+  if (isApiError(error)) {
+    switch (error.type) {
+      case "urn:talvoro:problem:scorecard-already-submitted":
+        return t("pipeline.scorecards.error.alreadySubmitted");
+      case "urn:talvoro:problem:not-a-panelist":
+        return t("pipeline.scorecards.error.notPanelist");
+      case "urn:talvoro:problem:pipeline-conflict":
+        if (error.detail === "panel.already_readable") return t("pipeline.scorecards.error.alreadyReadable");
+        if (error.detail === "panel.no_template") return t("pipeline.scorecards.error.noTemplate");
+        break;
+      default:
+        if (error.errors?.some(({ code }) => code === "panel.user_without_access")) {
+          return t("pipeline.scorecards.error.userWithoutAccess");
+        }
+    }
+  }
+  return pipelineError(t, error);
 }
