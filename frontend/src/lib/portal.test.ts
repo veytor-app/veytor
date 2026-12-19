@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "./api-client";
+import { type ApiClient, ApiError } from "./api-client";
 import {
   currentPortalMe,
   eraseMyData,
@@ -58,8 +58,7 @@ describe("portal overview and erasure", () => {
         return { request_id: "r", status: "completed" };
       },
     };
-    // biome-ignore lint/suspicious/noExplicitAny: a stub of the client's one method
-    await eraseMyData("ref-1", client as any);
+    await eraseMyData("ref-1", client as unknown as ApiClient);
 
     expect(calls).toEqual([["/v1/portal/erasure", { body: { confirm: true, session_reference: "ref-1" } }]]);
   });
