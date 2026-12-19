@@ -151,7 +151,7 @@ test("hides the search field for a viewer who cannot search and keeps the filter
     const job = await openJob(app, unit, recruiter, approver);
     // The Community masker always reveals, so the viewer's capability is mocked: any `q` is refused.
     await page.route(
-      (url) => url.pathname.endsWith(`${job.id}/pipeline`) && url.searchParams.has("q"),
+      (url) => url.pathname.endsWith(`/v1/business-units/${unit}/jobs/${job.id}/pipeline`) && url.searchParams.has("q"),
       (route) =>
         route.fulfill({
           status: 422,
