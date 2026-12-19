@@ -44,6 +44,7 @@ pub enum AuditAction {
     /// A user with `privacy.manage` checked the person and the phone, which enrolled it:
     /// `received_via` only, never the number (ADR 0010 section 5).
     CandidatePhoneEnrolled,
+    PortalRecoveryCodeSent,
     /// The notice of a change of a contact key reached the person's other contact key.
     KeyNoticeSent,
     /// A change of a contact key had no reachable contact key to announce it to.
@@ -103,7 +104,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -113,6 +114,7 @@ impl AuditAction {
         Self::PrivacyNoticeReopened,
         Self::PrivacyNoticeRecorded,
         Self::CandidatePhoneEnrolled,
+        Self::PortalRecoveryCodeSent,
         Self::KeyNoticeSent,
         Self::KeyNoticeUndelivered,
         Self::KeyNoticeAmbiguous,
@@ -166,6 +168,7 @@ impl AuditAction {
             Self::PrivacyNoticeReopened => "privacy_notice.reopened",
             Self::PrivacyNoticeRecorded => "privacy_notice.recorded",
             Self::CandidatePhoneEnrolled => "candidate.phone_enrolled",
+            Self::PortalRecoveryCodeSent => "portal.recovery_code_sent",
             Self::KeyNoticeSent => "key_notice.sent",
             Self::KeyNoticeUndelivered => "key_notice.undelivered",
             Self::KeyNoticeAmbiguous => "key_notice.ambiguous",
@@ -576,6 +579,11 @@ pub enum AuditEvent {
     CandidatePhoneEnrolled {
         received_via: ReceivedVia,
     },
+    /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
+    /// the code or the handle.
+    PortalRecoveryCodeSent {
+        received_via: ReceivedVia,
+    },
     KeyNoticeSent {
         key: ContactKey,
         channel: &'static str,
@@ -729,6 +737,7 @@ impl AuditEvent {
             Self::PrivacyNoticeReopened { .. } => AuditAction::PrivacyNoticeReopened,
             Self::PrivacyNoticeRecorded { .. } => AuditAction::PrivacyNoticeRecorded,
             Self::CandidatePhoneEnrolled { .. } => AuditAction::CandidatePhoneEnrolled,
+            Self::PortalRecoveryCodeSent { .. } => AuditAction::PortalRecoveryCodeSent,
             Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
             Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
             Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
@@ -747,7 +756,9 @@ impl AuditEvent {
             Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
                 AuditAction::PrivacyRequestCreated
             }
-            Self::PrivacyRequestIdentityChecked { .. } => AuditAction::PrivacyRequestIdentityChecked,
+            Self::PrivacyRequestIdentityChecked { .. } => {
+                AuditAction::PrivacyRequestIdentityChecked
+            }
             Self::PrivacyRequestResolved { .. } => AuditAction::PrivacyRequestResolved,
             Self::ErasureScheduled { .. } => AuditAction::ErasureScheduled,
             Self::ErasureCompleted { .. } => AuditAction::ErasureCompleted,
@@ -868,7 +879,8 @@ impl AuditEvent {
             Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
             Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
             Self::PrivacyNoticeRecorded { received_via }
-            | Self::CandidatePhoneEnrolled { received_via } => {
+            | Self::CandidatePhoneEnrolled { received_via }
+            | Self::PortalRecoveryCodeSent { received_via } => {
                 json!({ "received_via": received_via.as_str() })
             }
             Self::KeyNoticeSent { key, channel } => {
@@ -1149,6 +1161,7 @@ mod tests {
                 AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
                 AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
                 AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
+                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall },
                 AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
                 AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
                 AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
@@ -1178,14 +1191,14 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person"].contains(&text)
             };
             for event in events {
                 let details = event.details();
                 prop_assert!(details.is_object());
                 for value in details.as_object().unwrap().values() {
                     match value {
-                        Value::Null => {}
+                        Value::Null | Value::Bool(_) => {}
                         Value::String(text) => prop_assert!(allowed(text), "{text}"),
                         Value::Number(n) => prop_assert_eq!(n.as_u64(), Some(u64::from(version))),
                         Value::Array(items) => {

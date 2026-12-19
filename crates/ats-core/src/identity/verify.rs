@@ -186,6 +186,7 @@ async fn open_session(
     holder: &Holder,
     challenge: Uuid,
     issue_seq: i64,
+    method: &'static str,
     now: Timestamp,
 ) -> Result<Opened, DbError> {
     let evidence = new_evidence_id();
@@ -212,7 +213,7 @@ async fn open_session(
             proof_kind, proof_key_digest, proof_method, proof_issue_seq
          ) VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000000),
             to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000),
-            to_timestamp($9::float8 / 1000000), 'phone', $10, 'phone_code', $11)",
+            to_timestamp($9::float8 / 1000000), 'phone', $10, $12, $11)",
     )
     .bind(session_id.as_uuid())
     .bind(organization.as_uuid())
@@ -225,6 +226,7 @@ async fn open_session(
     .bind(micros(absolute))
     .bind(proof.as_bytes())
     .bind(issue_seq)
+    .bind(method)
     .execute(tx.conn())
     .await?;
     // An enrolled phone refreshes the date its lapse is counted from, and nothing else. A phone
@@ -250,7 +252,7 @@ async fn open_session(
             subject: Subject::Candidate(holder.candidate),
             event: AuditEvent::PortalSignedInByCode {
                 portal_session_id: session_id,
-                method: "phone_code",
+                method,
             },
             trace_id: None,
             occurred_at: now,
@@ -266,7 +268,11 @@ async fn open_session(
             holder.candidate,
             now,
             evidence,
-            ProofGrade::PhoneCode { issue_seq },
+            if method == "recovery_code" {
+                ProofGrade::RecoveryCode { issue_seq }
+            } else {
+                ProofGrade::PhoneCode { issue_seq }
+            },
         ),
         token: session_token,
     })
@@ -299,7 +305,7 @@ pub async fn finalize(
     let organization: Uuid = challenge.get("organization_id");
     let digest: Vec<u8> = challenge.get("phone_digest");
     let purpose: String = challenge.get("purpose");
-    if purpose != "portal_sign_in" {
+    if purpose != "portal_sign_in" && purpose != "recovery" {
         tx.rollback().await?;
         return Ok(Verified::Invalid);
     }
@@ -346,6 +352,23 @@ pub async fn finalize(
         }
     };
     let org = OrganizationId::from_uuid(organization);
+    if authorized && purpose == "recovery" && !holders.is_empty() {
+        // The newest delivered code is the only live one: an earlier open recovery code of the
+        // candidate dies with this redemption, whatever the state of the outcome write.
+        sqlx::query(
+            "UPDATE identity_challenges o
+             SET used_at = to_timestamp($3::float8 / 1000000)
+             FROM identity_challenges n
+             WHERE n.id = $1 AND o.id <> n.id AND o.organization_id = $2
+               AND o.purpose = 'recovery' AND o.candidate_id = n.candidate_id
+               AND o.used_at IS NULL AND o.issue_seq < n.issue_seq",
+        )
+        .bind(challenge_id)
+        .bind(organization)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    }
     let outcome = if !authorized || holders.is_empty() {
         // The challenge is used (committed below); no session, selection or grant.
         Verified::Invalid
@@ -360,7 +383,21 @@ pub async fn finalize(
             Verified::Invalid
         } else {
             Verified::Session(
-                open_session(&mut tx, keys, org, &holder, challenge_id, issue_seq, now).await?,
+                open_session(
+                    &mut tx,
+                    keys,
+                    org,
+                    &holder,
+                    challenge_id,
+                    issue_seq,
+                    if purpose == "recovery" {
+                        "recovery_code"
+                    } else {
+                        "phone_code"
+                    },
+                    now,
+                )
+                .await?,
             )
         }
     } else {
@@ -477,6 +514,7 @@ pub async fn select(
         &holder,
         challenge_id,
         selection.get("issue_seq"),
+        "phone_code",
         now,
     )
     .await?;
@@ -493,6 +531,21 @@ pub async fn verify(
     clock: &dyn Clock,
 ) -> Result<Verified, DbError> {
     match prove(pool, keys, token, code, false, clock).await? {
+        Some(id) => finalize(pool, keys, id, clock).await,
+        None => Ok(Verified::Invalid),
+    }
+}
+
+/// Both steps of `POST /v1/portal/codes/recover`. A handle that names no live recovery challenge
+/// charges nothing and answers like a wrong code.
+pub async fn recover(
+    pool: &sqlx::PgPool,
+    keys: &DigestKeys,
+    handle: &LinkToken,
+    code: &str,
+    clock: &dyn Clock,
+) -> Result<Verified, DbError> {
+    match prove(pool, keys, handle, code, true, clock).await? {
         Some(id) => finalize(pool, keys, id, clock).await,
         None => Ok(Verified::Invalid),
     }

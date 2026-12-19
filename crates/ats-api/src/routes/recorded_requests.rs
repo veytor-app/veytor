@@ -404,7 +404,9 @@ pub async fn record_request(
             identity_checked_phone_revision: phone_revision,
         },
     };
-    store::insert(&mut tx, &request).await.map_err(write_error)?;
+    store::insert(&mut tx, &request)
+        .await
+        .map_err(write_error)?;
     request
         .audit(
             &mut tx,

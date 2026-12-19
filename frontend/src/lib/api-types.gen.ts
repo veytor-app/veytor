@@ -634,6 +634,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a recovery code to a candidate's phone, so the candidate can sign in again.
+         * @description Requires `privacy.manage`. The request is the identity check: the user states that they checked
+         *     the person and that the person holds the candidate's current phone, and names the
+         *     `phone_revision` they saw. A revision that is no longer current answers
+         *     `409 candidate.phone_changed` and nothing is recorded or sent. Otherwise the phone is enrolled,
+         *     a code is created, and a message with the code and a link to the recovery page is sent after
+         *     the response. The candidate's earlier recovery codes end only when this one is recorded as
+         *     sent. It spends the recovery lane only. To exercise a right instead, record a request.
+         */
+        post: operations["sendCandidateRecoveryCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -1586,6 +1612,30 @@ export interface paths {
          *     request must carry `Origin` equal to the public origin.
          */
         post: operations["requestPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a recovery code.
+         * @description The handle comes from the link of the recovery message (its fragment, never a query) and the
+         *     code from the same message. A correct pair opens a portal session on the one candidate the user
+         *     sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+         *     units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
+         *     nothing.
+         */
+        post: operations["recoverPortalCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4023,6 +4073,13 @@ export interface components {
             /** @description 32 random bytes, base64url. Send it with the code to `POST /v1/portal/codes/verify`. */
             challenge_token: string;
         };
+        /** @description The handle of a recovery link and the code of the same message. */
+        PortalCodeRecoverRequest: {
+            /** @description The 6 digits that were sent with the link. */
+            code: string;
+            /** @description The handle in the fragment of the recovery link. */
+            handle: string;
+        };
         /** @description A request for a sign-in code. */
         PortalCodeRequest: {
             /** @description The language of the message: `en-US` (default) or `pt-BR`. */
@@ -4704,6 +4761,28 @@ export interface components {
         /** @description The scorecard template: at most 20 attributes. */
         ScorecardTemplateRequest: {
             attributes?: components["schemas"]["ScorecardAttributeRequest"][];
+        };
+        /** @description The identity statement of the user who checked the person and their phone. */
+        SendRecoveryCode: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description Must be `true`: the user checked that the person holds the candidate's current phone. */
+            phone_checked: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw on the candidate page.
+             */
+            phone_revision: number;
+            /**
+             * Format: date
+             * @description The day the person was checked, from the candidate's creation through today.
+             */
+            received_on: string;
+            /**
+             * @description `in_person`, `phone_call`, `letter`, or `other`.
+             * @example phone_call
+             */
+            received_via: string;
         };
         /**
          * @description How serious a finding is: `block` stops submission and approval; `warn` is shown to the
@@ -7491,6 +7570,114 @@ export interface operations {
             };
             /** @description A statement, date, kind or text is invalid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    sendCandidateRecoveryCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendRecoveryCode"];
+            };
+        };
+        responses: {
+            /** @description Accepted: the code is queued for delivery. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed (`candidate.phone_changed`): `phone_revision` is no longer the candidate's; or Recovery Unavailable (`recovery-unavailable`): today's recovery allowance or the number's 3 recovery messages of the day are spent. Nothing was recorded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate holds no phone, a statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: the user sent 20 recovery codes in the last hour. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11388,6 +11575,77 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable: too many portal requests are in progress. Nothing was done; retry later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recoverPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeRecoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in to the candidate's record, with the cookie. */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalMe"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `code.invalid`, for every pair that does not open a session. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; ask for a new code. */
             503: {
                 headers: {
                     [name: string]: unknown;

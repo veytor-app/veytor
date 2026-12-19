@@ -247,3 +247,33 @@ pub(crate) async fn revoke_sign_in(
     }
     Ok(())
 }
+
+/// Deletes the identity proofs bound to one candidate: its selections, delivery holder rows,
+/// evidence links and recovery challenges, by `candidate_id` only (ADR 0010 section 5, **Expiry
+/// and erasure**). A digest match must never delete them, because another unit can hold the same
+/// number. The caller holds the candidate lock.
+pub(crate) async fn erase_identity_proofs(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    const SELECTIONS: &str = "DELETE FROM identity_selections
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    const HOLDERS: &str = "DELETE FROM identity_delivery_holders
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    const EVIDENCE: &str = "DELETE FROM identity_evidence_links
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    const RECOVERY: &str = "DELETE FROM identity_challenges
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+          AND purpose = 'recovery'";
+    let organization = tx.organization_id().as_uuid();
+    for query in [SELECTIONS, HOLDERS, EVIDENCE, RECOVERY] {
+        sqlx::query(&tenant_sql(query))
+            .bind(organization)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(())
+}

@@ -1,0 +1,251 @@
+//! ATS-002 I3 (ADR 0010 section 5, **Recovery lane**): staff send a recovery code after an
+//! identity check, and the candidate redeems it through the handle of the message.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use ats_core::ai::Clock;
+use ats_core::identity::{CodeMessage, RecordingCodeChannel};
+use axum::Router;
+use common::portal::{create_candidate, portal_request};
+use common::team::{Org, org};
+use common::{AuthApp, TestResponse, send};
+use serde_json::{Value, json};
+
+fn next_peer() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let n = NEXT.fetch_add(1, Ordering::SeqCst);
+    format!("198.52.{}.{}", (n >> 8) & 255, n & 255)
+}
+
+struct Fixture {
+    app: AuthApp,
+    org: Org,
+    channel: Arc<RecordingCodeChannel>,
+    router: Router,
+}
+
+async fn fixture() -> Fixture {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let channel = Arc::new(RecordingCodeChannel::new());
+    let router = app.router_with_code_channel(channel.clone());
+    Fixture {
+        app,
+        org,
+        channel,
+        router,
+    }
+}
+
+impl Fixture {
+    /// Creates a candidate and returns its ID and `phone_revision`.
+    async fn candidate(&self, name: &str, phone: &str) -> (String, i64) {
+        let response = create_candidate(
+            &self.app,
+            &self.org.owner_token,
+            self.org.unit,
+            json!({ "full_name": name, "phone": phone }),
+        )
+        .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        (
+            response.json()["id"].as_str().unwrap().to_owned(),
+            response.json()["phone_revision"].as_i64().unwrap(),
+        )
+    }
+
+    fn statement(&self, revision: i64) -> Value {
+        json!({
+            "received_via": "phone_call",
+            "received_on": self.app.clock.now().to_string()[..10],
+            "identity_checked": true, "phone_checked": true, "phone_revision": revision,
+        })
+    }
+
+    async fn send_recovery(&self, candidate: &str, body: Value) -> TestResponse {
+        let response = common::call(
+            &self.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{candidate}/recovery-code",
+                self.org.unit
+            ),
+            &self.org.owner_token,
+            Some(body),
+        )
+        .await;
+        self.app.background.idle().await;
+        response
+    }
+
+    async fn recover(&self, handle: &str, code: &str) -> TestResponse {
+        send(
+            &self.router,
+            portal_request(
+                "POST",
+                "/v1/portal/codes/recover",
+                None,
+                Some(&json!({ "handle": handle, "code": code })),
+                &next_peer(),
+            ),
+        )
+        .await
+    }
+
+    /// The code and the handle of the newest recovery message.
+    fn last_recovery(&self) -> (String, String) {
+        match &self
+            .channel
+            .sent()
+            .last()
+            .expect("a message was sent")
+            .message
+        {
+            CodeMessage::Recovery { code, link } => {
+                let handle = link.split_once("/recover#").expect("a fragment link").1;
+                (code.clone(), handle.to_owned())
+            }
+            other => panic!("unexpected message {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_code_signs_in_one_enrolled_session_and_only_once() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    let sent = f.send_recovery(&id, f.statement(revision)).await;
+    assert_eq!(sent.status, 202, "{}", sent.text);
+    assert_eq!(f.channel.sent().len(), 1);
+    let (code, handle) = f.last_recovery();
+
+    let opened = f.recover(&handle, &code).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    assert!(opened.set_cookie().starts_with("__Host-talvoro_portal="));
+    assert_eq!(opened.json()["signed_in_with"], "recovery_code");
+    // The statement of the send enrolled the phone, so this session can grant.
+    assert_eq!(opened.json()["can_grant_consent"], true);
+    assert!(opened.json()["candidate"].is_object());
+
+    let again = f.recover(&handle, &code).await;
+    assert_eq!(again.status, 422);
+    assert_eq!(again.json()["errors"][0]["code"], "code.invalid");
+}
+
+#[tokio::test]
+async fn a_send_needs_the_whole_statement_and_a_current_revision() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    for (field, value) in [
+        ("identity_checked", json!(false)),
+        ("phone_checked", json!(false)),
+        ("received_via", json!("telepathy")),
+        ("received_on", json!("2999-01-01")),
+    ] {
+        let mut body = f.statement(revision);
+        body[field] = value;
+        let response = f.send_recovery(&id, body).await;
+        assert_eq!(response.status, 422, "{field}: {}", response.text);
+    }
+    let stale = f.send_recovery(&id, f.statement(revision + 1)).await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(
+        stale.json()["type"].as_str().unwrap().rsplit(':').next(),
+        Some("candidate.phone_changed")
+    );
+    assert!(
+        f.channel.sent().is_empty(),
+        "nothing is sent when nothing is recorded"
+    );
+}
+
+#[tokio::test]
+async fn every_failure_of_recover_answers_the_same_422() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    f.send_recovery(&id, f.statement(revision)).await;
+    let (code, handle) = f.last_recovery();
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    let bodies = [
+        (handle.clone(), wrong.to_owned()),
+        ("not-a-handle".to_owned(), code.clone()),
+        ("A".repeat(43), code.clone()),
+    ];
+    let mut answers = Vec::new();
+    for (handle, code) in bodies {
+        let response = f.recover(&handle, &code).await;
+        assert_eq!(response.status, 422);
+        answers.push(response.json()["errors"].clone());
+    }
+    assert!(answers.windows(2).all(|pair| pair[0] == pair[1]));
+    // A flood of unknown handles leaves the live code usable.
+    for _ in 0..30 {
+        assert_eq!(f.recover(&"B".repeat(43), "123456").await.status, 422);
+    }
+    // The handle is not a challenge token of `verify`.
+    let cross = send(
+        &f.router,
+        portal_request(
+            "POST",
+            "/v1/portal/codes/verify",
+            None,
+            Some(&json!({ "challenge_token": handle, "code": code })),
+            &next_peer(),
+        ),
+    )
+    .await;
+    assert_eq!(cross.status, 422);
+    assert_eq!(f.recover(&handle, &code).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_replacement_ends_the_earlier_code_once_it_is_sent() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    f.send_recovery(&id, f.statement(revision)).await;
+    let (first_code, first_handle) = f.last_recovery();
+    f.send_recovery(&id, f.statement(revision)).await;
+    let (second_code, second_handle) = f.last_recovery();
+    assert_ne!(first_handle, second_handle);
+    assert_eq!(f.recover(&first_handle, &first_code).await.status, 422);
+    assert_eq!(f.recover(&second_handle, &second_code).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_fourth_code_for_one_number_in_a_day_is_refused() {
+    let f = fixture().await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    for _ in 0..3 {
+        assert_eq!(
+            f.send_recovery(&id, f.statement(revision)).await.status,
+            202
+        );
+    }
+    let fourth = f.send_recovery(&id, f.statement(revision)).await;
+    assert_eq!(fourth.status, 409, "{}", fourth.text);
+    assert_eq!(
+        fourth.json()["type"].as_str().unwrap().rsplit(':').next(),
+        Some("recovery-unavailable")
+    );
+    assert_eq!(f.channel.sent().len(), 3);
+}
+
+#[tokio::test]
+async fn the_twenty_first_send_of_a_user_in_an_hour_is_rate_limited() {
+    let f = fixture().await;
+    for n in 0..21 {
+        let (id, revision) = f
+            .candidate(&format!("Person {n}"), &format!("+141555502{n:02}"))
+            .await;
+        let response = f.send_recovery(&id, f.statement(revision)).await;
+        if n < 20 {
+            assert_eq!(response.status, 202, "{n}: {}", response.text);
+        } else {
+            assert_eq!(response.status, 429, "{}", response.text);
+        }
+    }
+    assert_eq!(f.channel.sent().len(), 20);
+}

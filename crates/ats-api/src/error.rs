@@ -170,6 +170,9 @@ pub enum ApiError {
     /// A staff statement names a `phone_revision` that is no longer the candidate's (ADR 0010 §7).
     #[error("phone changed")]
     PhoneChanged,
+    /// No recovery code can be sent today: the lane's allowance or the number's cap is spent.
+    #[error("recovery unavailable")]
+    RecoveryUnavailable,
     /// A consent grant on the proof of a phone that is not enrolled for grants (ADR 0010 §5).
     #[error("phone not enrolled")]
     PhoneNotEnrolled,
@@ -304,6 +307,7 @@ impl ApiError {
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
+            Self::RecoveryUnavailable => &RECOVERY_UNAVAILABLE,
             Self::PhoneNotEnrolled => &PHONE_NOT_ENROLLED,
             Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
             Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
@@ -553,6 +557,8 @@ kinds! {
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
     PHONE_CHANGED: "candidate.phone_changed", CONFLICT, "Phone Changed",
         "The candidate's phone changed since you saw it. Reload the candidate and check the person again.";
+    RECOVERY_UNAVAILABLE: "recovery-unavailable", CONFLICT, "Recovery Unavailable",
+        "No recovery code can be sent to this candidate today. Try again tomorrow or record a request instead.";
     PHONE_NOT_ENROLLED: "consent.phone_not_enrolled", FORBIDDEN, "Phone Not Enrolled",
         "Sign in with the link sent to your email to give consent, or ask the organization to check your identity.";
     PHONE_SHARED_NUMBER: "consent.phone_shared_number", FORBIDDEN, "Phone Number Shared",

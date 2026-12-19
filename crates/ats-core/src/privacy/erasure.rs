@@ -299,11 +299,12 @@ impl Erasure {
                 && profile.legal_hold_days > 0
                 && hold_until > now;
             if scheduled {
-                let request = repo::privacy_requests::schedule_erasure(
-                    tx, unit, request.id, hold_until,
-                )
-                .await?
-                .ok_or_else(|| DbError::Query("an open erasure changed under its lock".into()))?;
+                let request =
+                    repo::privacy_requests::schedule_erasure(tx, unit, request.id, hold_until)
+                        .await?
+                        .ok_or_else(|| {
+                            DbError::Query("an open erasure changed under its lock".into())
+                        })?;
                 withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
                 audit(
                     tx,
@@ -350,7 +351,7 @@ impl Erasure {
             execute_after: scheduled.then_some(hold_until),
             created_at: now,
             completed_at: (!scheduled).then_some(now),
-        intake: crate::privacy::requests::Intake::default(),
+            intake: crate::privacy::requests::Intake::default(),
         };
         repo::privacy_requests::insert(tx, &request).await?;
         if scheduled {

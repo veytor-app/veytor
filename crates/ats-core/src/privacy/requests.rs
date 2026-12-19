@@ -7,9 +7,7 @@ use crate::candidates;
 use crate::country_packs::{CountryCode, RightsDeadlines};
 use crate::db::DbError;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
-use crate::privacy::audit::{
-    Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId,
-};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
 use crate::repo;
 use crate::tenancy::TenantTx;
 

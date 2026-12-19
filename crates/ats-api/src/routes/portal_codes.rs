@@ -85,6 +85,22 @@ impl fmt::Debug for PortalCodeVerifyRequest {
     }
 }
 
+/// The handle of a recovery link and the code of the same message.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PortalCodeRecoverRequest {
+    /// The handle in the fragment of the recovery link.
+    pub handle: String,
+    /// The 6 digits that were sent with the link.
+    pub code: String,
+}
+
+impl fmt::Debug for PortalCodeRecoverRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PortalCodeRecoverRequest([REDACTED])")
+    }
+}
+
 /// A selection token to redeem.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -375,6 +391,53 @@ pub async fn verify_portal_code(
         &state.pool,
         &state.digest_keys,
         &token,
+        &request.code,
+        state.clock.as_ref(),
+    )
+    .await?;
+    finish(&state, verified, &trace, code_invalid()).await
+}
+
+/// Check a recovery code.
+///
+/// The handle comes from the link of the recovery message (its fragment, never a query) and the
+/// code from the same message. A correct pair opens a portal session on the one candidate the user
+/// sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+/// units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
+/// nothing.
+#[utoipa::path(
+    post,
+    path = "/v1/portal/codes/recover",
+    tag = "portal",
+    operation_id = "recoverPortalCode",
+    request_body = PortalCodeRecoverRequest,
+    responses(
+        (
+            status = 200,
+            description = "Signed in to the candidate's record, with the cookie.",
+            body = PortalMe,
+            headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie.")),
+        ),
+        (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Code: `code.invalid`, for every pair that does not open a session.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable. No cookie is set; ask for a new code.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn recover_portal_code(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    _: NoAuthorization,
+    ApiJson(request): ApiJson<PortalCodeRecoverRequest>,
+) -> Result<Response, ApiError> {
+    let trace = trace_id(&request_id).to_owned();
+    let _admission = admit_portal_request(&state)?;
+    // A handle of the wrong shape names no row: the same work and the same answer.
+    let handle = LinkToken::parse(&request.handle).unwrap_or_else(LinkToken::generate);
+    let verified = verify::recover(
+        &state.pool,
+        &state.digest_keys,
+        &handle,
         &request.code,
         state.clock.as_ref(),
     )

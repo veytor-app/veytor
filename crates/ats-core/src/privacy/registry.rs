@@ -64,6 +64,7 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &Requests,
     &AiAudit,
     &PortalSignIn,
+    &IdentityProofs,
     &Applications,
     &crate::scorecards::PROVIDER,
 ];
@@ -503,6 +504,46 @@ impl CandidateDataProvider for PortalSignIn {
         Box::pin(async move {
             repo::portal::revoke_sign_in(tx, reference.business_unit_id, reference.candidate_id)
                 .await?;
+            Ok(Vec::new())
+        })
+    }
+}
+
+/// The proofs of control that name one candidate (ADR 0010 section 5): none of them belongs in an
+/// export, and erasure deletes them by `candidate_id` only.
+struct IdentityProofs;
+
+impl CandidateDataProvider for IdentityProofs {
+    fn tables(&self) -> &'static [&'static str] {
+        &[
+            "identity_challenges",
+            "identity_delivery_holders",
+            "identity_evidence_links",
+            "identity_selections",
+        ]
+    }
+
+    fn export<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _candidate: &'a CandidateRef,
+        _audience: &'a ExportAudience,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        Box::pin(async { Ok(Map::new()) })
+    }
+
+    fn erase<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
+    ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
+        Box::pin(async move {
+            repo::portal::erase_identity_proofs(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+            )
+            .await?;
             Ok(Vec::new())
         })
     }

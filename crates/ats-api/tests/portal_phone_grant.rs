@@ -521,7 +521,11 @@ async fn an_export_or_erasure_filed_in_a_phone_session_waits_for_an_identity_che
 
     // Staff see it, waiting, with the unit's deadline counted from its creation.
     let waiting = f
-        .staff("GET", "/privacy-requests?status=awaiting_identity_check", None)
+        .staff(
+            "GET",
+            "/privacy-requests?status=awaiting_identity_check",
+            None,
+        )
         .await;
     assert_eq!(waiting.status, 200, "{}", waiting.text);
     let items = waiting.json()["items"].as_array().unwrap().clone();
@@ -590,7 +594,11 @@ async fn staff_release_a_waiting_erasure_only_with_a_current_statement() {
         .await;
     assert_problem(&stale, 409, "candidate.phone_changed");
     let still = f
-        .staff("GET", "/privacy-requests?status=awaiting_identity_check", None)
+        .staff(
+            "GET",
+            "/privacy-requests?status=awaiting_identity_check",
+            None,
+        )
         .await;
     assert_eq!(still.json()["items"].as_array().unwrap().len(), 1);
 
@@ -623,7 +631,9 @@ async fn staff_release_a_waiting_erasure_only_with_a_current_statement() {
         .await;
     assert_eq!(twice.status, 409, "{}", twice.text);
     // The phone was enrolled by the same statement.
-    let candidate_page = f.staff("GET", &format!("/candidates/{candidate}"), None).await;
+    let candidate_page = f
+        .staff("GET", &format!("/candidates/{candidate}"), None)
+        .await;
     assert!(candidate_page.json()["phone_enrolled_at"].is_string());
 
     // The erasure now completes the request that exists, with no second request.
@@ -651,7 +661,11 @@ async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
         .to_owned();
     let export = format!("/candidates/{candidate}/export");
     let early = f
-        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .staff(
+            "POST",
+            &export,
+            Some(json!({ "privacy_request_id": request })),
+        )
         .await;
     assert_eq!(early.status, 409, "{}", early.text);
     let released = f
@@ -663,19 +677,31 @@ async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
         .await;
     assert_eq!(released.status, 200, "{}", released.text);
     let handed = f
-        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .staff(
+            "POST",
+            &export,
+            Some(json!({ "privacy_request_id": request })),
+        )
         .await;
     assert_eq!(handed.status, 200, "{}", handed.text);
     assert_eq!(handed.json()["format"], "talvoro.candidate-export");
     let completed = f
-        .staff("GET", "/privacy-requests?status=completed&kind=export", None)
+        .staff(
+            "GET",
+            "/privacy-requests?status=completed&kind=export",
+            None,
+        )
         .await;
     let items = completed.json()["items"].as_array().unwrap().clone();
     assert_eq!(items.len(), 1, "{}", completed.text);
     assert_eq!(items[0]["id"].as_str().unwrap(), request);
     // The same request cannot be completed twice.
     let twice = f
-        .staff("POST", &export, Some(json!({ "privacy_request_id": request })))
+        .staff(
+            "POST",
+            &export,
+            Some(json!({ "privacy_request_id": request })),
+        )
         .await;
     assert_eq!(twice.status, 404, "{}", twice.text);
 }
@@ -743,9 +769,7 @@ async fn the_same_candidate_confirms_a_waiting_request_after_an_email_link_sign_
     assert_eq!(twice.status, 409, "{}", twice.text);
 
     // An erasure runs under the 15-minute rule.
-    f.app
-        .clock
-        .advance(std::time::Duration::from_secs(16 * 60));
+    f.app.clock.advance(std::time::Duration::from_secs(16 * 60));
     let stale = portal_call(
         &f.router,
         "POST",

@@ -1079,6 +1079,11 @@ fn plans(
             "/v1/portal/codes/verify",
             Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
         )],
+        ("post", "/v1/portal/codes/recover") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
         ("post", "/v1/portal/codes/select") => vec![Plan::own(
             "POST",
             "/v1/portal/codes/select",
@@ -1286,6 +1291,11 @@ fn portal_plans(
             "/v1/portal/codes/verify",
             Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
         )],
+        ("post", "/v1/portal/codes/recover") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
         ("post", "/v1/portal/codes/select") => vec![Plan::own(
             "POST",
             "/v1/portal/codes/select",
@@ -1383,6 +1393,28 @@ fn erasure_plans(
                     "POST",
                     format!("/v1/business-units/{unit}/candidates/{foreign_id}/erasure"),
                     confirm,
+                ));
+            }
+            plans
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => {
+            let statement = Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": true, "phone_checked": true, "phone_revision": 0,
+            }));
+            let mut plans = vec![Plan::foreign(
+                "POST",
+                format!("/v1/business-units/{foreign_unit}/candidates/{foreign_id}/recovery-code"),
+                statement.clone(),
+            )];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign(
+                    "POST",
+                    format!("/v1/business-units/{unit}/candidates/{foreign_id}/recovery-code"),
+                    statement,
                 ));
             }
             plans
@@ -1657,6 +1689,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/portal/sessions")
             | ("post", "/v1/portal/codes")
             | ("post", "/v1/portal/codes/verify")
+            | ("post", "/v1/portal/codes/recover")
             | ("post", "/v1/portal/codes/select")
             | ("get", "/v1/portal/capabilities")
             | ("delete", "/v1/portal/sessions/current")

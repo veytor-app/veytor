@@ -128,8 +128,7 @@ fn read(row: PgRow) -> Result<PrivacyRequest, DbError> {
                 .try_get::<Option<&str>, _>("identity_confirmed_via")?
                 .map(|value| closed(value, IdentityConfirmedVia::parse))
                 .transpose()?,
-            identity_checked_phone_revision: row
-                .try_get("identity_checked_phone_revision")?,
+            identity_checked_phone_revision: row.try_get("identity_checked_phone_revision")?,
         },
     })
 }

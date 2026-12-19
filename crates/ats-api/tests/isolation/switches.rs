@@ -225,6 +225,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        "Needs a candidate with a phone: the operations pass covers foreign IDs, portal_codes its writes.",
+    ),
+    (
+        "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
         "Needs a candidate with a phone: the operations pass covers foreign IDs, portal_phone_grant its writes.",
     ),
@@ -252,6 +257,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "post",
         "/v1/portal/codes/verify",
         "Public and needs a sent code: the identity_verify and portal_codes tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/recover",
+        "Public and needs a sent recovery code: the portal_codes tests cover its tenant rows.",
     ),
     (
         "post",

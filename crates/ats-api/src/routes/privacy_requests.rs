@@ -156,7 +156,10 @@ impl RequestEntry {
             kind: request.kind.as_str(),
             status: request.status.as_str(),
             received_via: request.intake.received_via.map(|via| via.as_str()),
-            identity_confirmed_via: request.intake.identity_confirmed_via.map(|via| via.as_str()),
+            identity_confirmed_via: request
+                .intake
+                .identity_confirmed_via
+                .map(|via| via.as_str()),
             ai_audit_entry_id: request.ai_audit_entry_id.map(AiAuditEntryId::as_uuid),
             message: request.message,
             resolution: request.resolution.map(Into::into),
@@ -199,7 +202,10 @@ impl PhoneRequestEntry {
             id: request.id,
             kind: request.kind.as_str(),
             status: request.status.as_str(),
-            received_via: request.intake.received_via.map_or("portal", |via| via.as_str()),
+            received_via: request
+                .intake
+                .received_via
+                .map_or("portal", |via| via.as_str()),
             created_at: request.created_at.to_string(),
             due_at: None,
             completed_at: request.completed_at.map(|at| at.to_string()),
@@ -445,7 +451,9 @@ pub async fn create_portal_request(
         if let Some(existing) = existing {
             let now = state.clock.now();
             tx.commit().await.map_err(ApiError::commit_failed)?;
-            return Ok((StatusCode::OK, no_store(portal_body(existing, now, phone))).into_response());
+            return Ok(
+                (StatusCode::OK, no_store(portal_body(existing, now, phone))).into_response(),
+            );
         }
     }
     if let Some(evaluation) = evaluation {
@@ -516,7 +524,11 @@ pub async fn create_portal_request(
     };
     tx.commit().await.map_err(ApiError::commit_failed)?;
     notify(&state, id, email);
-    Ok((StatusCode::CREATED, no_store(portal_body(request, now, phone))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        no_store(portal_body(request, now, phone)),
+    )
+        .into_response())
 }
 
 /// Read one of the signed-in candidate's own privacy requests.

@@ -121,7 +121,11 @@ impl World {
         let phone_canary = format!("{phone:010}");
         system_execute_text(
             &self.pool,
-            "UPDATE candidates SET phone = $2 WHERE id = $1",
+            // The phone digest stays in `identity_number_marks` after erasure, by design: a keyed
+            // digest with a unit and a counter, purged within 25 hours (ADR 0010 section 5).
+            "UPDATE candidates SET phone = $2,
+                 phone_digest = sha256(convert_to($2, 'UTF8'))
+             WHERE id = $1",
             id.as_uuid(),
             &format!("+1{phone_canary}"),
         )
@@ -200,7 +204,7 @@ impl World {
                 execute_after: None,
                 created_at: at,
                 completed_at: Some(at),
-        intake: ats_core::privacy::requests::Intake::default(),
+                intake: ats_core::privacy::requests::Intake::default(),
             },
         )
         .await

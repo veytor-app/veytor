@@ -15,8 +15,8 @@ use crate::country_packs::{
 use crate::db::DbError;
 use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
 use crate::privacy::ai_audit::{self, AiEvaluationSummary};
-use crate::privacy::consents::ConsentState;
 use crate::privacy::audit::ReceivedVia;
+use crate::privacy::consents::ConsentState;
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
 use crate::repo::business_units::BusinessUnit;
