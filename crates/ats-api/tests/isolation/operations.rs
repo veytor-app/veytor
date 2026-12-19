@@ -507,6 +507,28 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
+        ("get", "/v1/auth/sso/callback") => {
+            vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
+        }
+        ("get", "/v1/sso/oidc") => vec![Plan::own("GET", "/v1/sso/oidc", None)],
+        ("post", "/v1/auth/sso/start") => vec![Plan::own(
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": &own.slug, "email": &caller.email })),
+        )],
+        ("put", "/v1/sso/oidc") => vec![Plan::own(
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": format!("https://{}.example.com/", own.slug),
+                "client_id": own.id.to_string(),
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        )],
+        ("delete", "/v1/sso/oidc") => vec![Plan::own("DELETE", "/v1/sso/oidc", None)],
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             vec![Plan::own("GET", "/v1/countries/DE/privacy-profile", None)]
         }
@@ -1365,6 +1387,7 @@ async fn run_case(
         n,
     )
     .await;
+    super::sso::run(app, digest, own, target).await;
 }
 
 /// Whether `(method, path)` is open to an API key principal (S8a2, S8a3): a route that
@@ -1379,6 +1402,9 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
+            | ("get", "/v1/edition")
+            // The owner-only Enterprise configuration cannot be exercised by a key.
+            | ("get" | "put" | "delete", "/v1/sso/oidc")
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
@@ -1387,6 +1413,8 @@ fn key_open(method: &str, path: &str) -> bool {
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
             )
             | ("post", "/v1/auth/sessions")
+            | ("post", "/v1/auth/sso/start")
+            | ("get", "/v1/auth/sso/callback")
             | ("delete", "/v1/auth/sessions/current")
             | ("post", "/v1/auth/password-reset")
             | ("post", "/v1/auth/password-reset/confirm")
@@ -1810,7 +1838,7 @@ async fn run_portal_case(
         None => None,
     };
     let session = || {
-        ats_core::testing::insert_portal_session(
+        common::portal::insert_portal_session(
             &app.pool,
             own.id,
             unit,
@@ -2072,6 +2100,8 @@ fn check(seed: u64, cases: u32) {
         "privacy_requests",
         "sessions",
         "llm_credentials",
+        "sso_oidc_configurations",
+        "sso_sign_in_flows",
     ] {
         assert!(tables.contains(&table.to_owned()), "{table} in {tables:?}");
     }

@@ -70,6 +70,22 @@ jobs:
             *) echo "unexpected filter output: $code"; exit 1 ;;
           esac
 
+  # The declared workspace minimum (rust-version) against the locked graph: a dependency update
+  # that raises the Rust floor fails here instead of after someone notices it on an older toolchain.
+  msrv-check:
+    name: MSRV (rust-version)
+    needs: changes
+    # Same fail-closed condition as rust-ce-check.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - run: bash .github/scripts/check-msrv.sh
+
   rust-ce-check:
     name: Rust Community Edition (--no-default-features)
     needs: changes

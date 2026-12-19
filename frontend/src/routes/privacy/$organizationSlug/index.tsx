@@ -3,13 +3,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PortalPage } from "@/components/privacy/portal-page";
 
 /**
- * `notice`: why the request form shows, above it: the candidate signed out, or their portal
- * session ended while they used the portal.
+ * `notice`: why the portal needs a new overview or sign-in after a session ends or changes.
  */
 export type PortalSearch = { notice?: PortalSearchNotice };
-export type PortalSearchNotice = "signed-out" | "session-ended";
+export type PortalSearchNotice = "signed-out" | "session-ended" | "session-changed";
 
-const PORTAL_SEARCH_NOTICES: readonly PortalSearchNotice[] = ["signed-out", "session-ended"];
+const PORTAL_SEARCH_NOTICES: readonly PortalSearchNotice[] = ["signed-out", "session-ended", "session-changed"];
 
 function isPortalSearchNotice(value: unknown): value is PortalSearchNotice {
   return PORTAL_SEARCH_NOTICES.some((notice) => notice === value);

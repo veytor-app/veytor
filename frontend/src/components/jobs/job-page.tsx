@@ -114,6 +114,13 @@ function UnitJobPage({ unit, jobId }: { unit: MeBusinessUnit; jobId: string }) {
                 : t("jobs.editor.readOnlyNoPermission")
         }
       />
+      {hasUnitPermission(me, unit.id, "applications.read") && (
+        <Button asChild variant="outline" size="sm" className="mb-4 self-start">
+          <Link to="/jobs/$jobId/pipeline" params={{ jobId }} search={{}} data-testid="job-pipeline-link">
+            {t("nav.pipeline")}
+          </Link>
+        </Button>
+      )}
       {editable ? (
         <JobEditor
           businessUnitId={unit.id}

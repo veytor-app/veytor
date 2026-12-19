@@ -37,7 +37,7 @@ mod reference {
             .enumerate()
             .map(|(i, &x)| if i % 2 == 1 { DOUBLED[x as usize] } else { x })
             .sum();
-        sum % 10 == 0
+        sum.is_multiple_of(10)
     }
 
     pub fn luhn_digit(value: &str) -> u32 {

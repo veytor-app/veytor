@@ -94,6 +94,7 @@ fn print_openapi() -> ExitCode {
 
 fn serve(runtime: &tokio::runtime::Runtime, extensions: Extensions) -> ExitCode {
     tracing::info!("starting {}", extensions.edition.product_name());
+    extensions.log_startup_warnings();
     let config = match ApiConfig::from_env() {
         Ok(config) => config,
         Err(err) => return config_error(&err),

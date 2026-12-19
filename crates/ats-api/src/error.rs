@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, OptionalFromRequest, Request};
-use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -110,6 +110,10 @@ pub enum ApiError {
     /// Sign-in failed. One body for every cause (spec §7.3).
     #[error("invalid credentials")]
     InvalidCredentials,
+    #[error("SSO not available")]
+    SsoNotAvailable,
+    #[error("SSO provider unavailable")]
+    SsoProviderUnavailable,
     /// An unsafe request without a Bearer key whose `Origin` is missing or not `PUBLIC_ORIGIN`.
     #[error("csrf rejected")]
     CsrfRejected,
@@ -152,6 +156,9 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The displayed overview belongs to a different portal session.
+    #[error("portal session changed")]
+    PortalSessionChanged,
     /// A consent grant while the candidate's erasure is scheduled behind a legal hold (consent
     /// and privacy spec §4, §7.6).
     #[error("erasure scheduled")]
@@ -262,6 +269,8 @@ impl ApiError {
             Self::Validation(_) => &VALIDATION_FAILED,
             Self::Unauthenticated => &UNAUTHENTICATED,
             Self::InvalidCredentials => &INVALID_CREDENTIALS,
+            Self::SsoNotAvailable => &SSO_NOT_AVAILABLE,
+            Self::SsoProviderUnavailable => &SSO_PROVIDER_UNAVAILABLE,
             Self::CsrfRejected => &CSRF_REJECTED,
             Self::Forbidden => &FORBIDDEN,
             Self::EnterpriseFeature => &ENTERPRISE_FEATURE,
@@ -274,6 +283,7 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::JobStateConflict { .. }
@@ -483,6 +493,10 @@ kinds! {
         "Sign in to continue. The session is missing, expired, or no longer valid.";
     INVALID_CREDENTIALS: "invalid-credentials", UNAUTHORIZED, "Invalid Credentials",
         "The organization, email, or password is incorrect.";
+    SSO_NOT_AVAILABLE: "sso-not-available", BAD_REQUEST, "SSO Not Available",
+        "Single sign-on is unavailable for this organization and email domain.";
+    SSO_PROVIDER_UNAVAILABLE: "sso-provider-unavailable", BAD_GATEWAY, "SSO Provider Unavailable",
+        "The organization's identity provider is unavailable. Try again later.";
     CSRF_REJECTED: "csrf-rejected", FORBIDDEN, "CSRF Rejected",
         "The request did not come from this application's origin.";
     FORBIDDEN: "forbidden", FORBIDDEN, "Forbidden",
@@ -507,6 +521,8 @@ kinds! {
         "This candidate's personal data was erased; the record can no longer change.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
+    PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",
+        "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
@@ -644,6 +660,9 @@ fn render(
     .expect("Problem Details always serialize");
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+    if matches!(error, ApiError::PortalSessionChanged) {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
     if let Some(retry_after) = error.retry_after() {
         // Round up so a client never retries before the limit resets.
         let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
