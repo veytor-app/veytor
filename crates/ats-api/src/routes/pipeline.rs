@@ -100,7 +100,7 @@ fn stage_body(stage: repo::pipeline::Stage) -> Result<PipelineStage, ApiError> {
             .into_iter()
             .map(StageEntryAutomation::from)
             .collect(),
-        has_scorecard_template: false,
+        has_scorecard_template: stage.has_scorecard_template,
         archived_at: stage.archived_at.map(timestamp).transpose()?,
         created_at: timestamp(stage.created_at)?,
         updated_at: timestamp(stage.updated_at)?,

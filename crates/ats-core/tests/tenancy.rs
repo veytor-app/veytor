@@ -124,6 +124,8 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "portal_sessions",
             "privacy_consents",
             "privacy_requests",
+            "scorecard_submissions",
+            "scorecard_templates",
             "sessions",
             "sso_oidc_configurations",
             "sso_sign_in_flows",
@@ -291,7 +293,7 @@ async fn a_tenant_transaction_sees_only_its_organization_and_ends_cleanly() {
         .await
         .unwrap();
 
-    let mut tx = TenantTx::begin(&pool, &acme_session.scope).await.unwrap();
+    let mut tx = TenantTx::begin(&pool, acme_session.scope()).await.unwrap();
     assert_eq!(tx.organization_id(), acme.organization_id);
     let units = repo::business_units::list(
         &mut tx,

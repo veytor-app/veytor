@@ -40,6 +40,11 @@ enum Requirement {
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    /// A caller on no panel: read-all users see the template, client reviewers are forbidden,
+    /// and other interviewers see no resource.
+    ScorecardRead,
+    /// The matrix fixture has no requested row for the caller.
+    ScorecardSubmit,
     /// An organization permission behind the business unit scope.
     StaffExport,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
@@ -335,6 +340,57 @@ fn requirement(
             UnitTransition(UnitPermission::JobsManage),
             "POST",
             "/v1/business-units/{u}/jobs/{pj}/stages/{pterminal}/archive",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            Some(json!({"attributes":[{"name":"Communication"}]})),
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/panel",
+            Some(json!({"user_ids":[]})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
+        ) => (
+            ScorecardRead,
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/scorecards",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            ScorecardSubmit,
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/scorecard",
+            Some(json!({"ratings":[],"recommendation":"yes"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/scorecard-requests") => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/scorecard-requests",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
@@ -729,6 +785,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit.id,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::ids::PipelineStageId::from_uuid(pipeline.interview_stage_id),
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        common::start_time(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let mut invitations = Vec::new();
     for kind in ["resent", "revoked"] {
         let (invitation, _) = ats_core::testing::insert_invitation(
@@ -908,6 +981,47 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
+            Requirement::ScorecardRead => {
+                let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    404
+                } else if spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ScorecardsReadAll,
+                ) {
+                    200
+                } else if !spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::BusinessUnitRead,
+                ) || spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ApplicationsRead,
+                ) {
+                    403
+                } else {
+                    404
+                };
+                assert_eq!(response.status, expected, "{what}");
+            }
+            Requirement::ScorecardSubmit => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    assert_eq!(response.status, 403, "{what}");
+                    let expected = if spec_matrix::user_holds_in(
+                        user.role,
+                        membership,
+                        UnitPermission::InterviewsFeedbackWrite,
+                    ) {
+                        "urn:talvoro:problem:not-a-panelist"
+                    } else {
+                        "urn:talvoro:problem:forbidden"
+                    };
+                    assert_eq!(response.json()["type"], expected, "{what}");
+                }
+            }
             Requirement::StaffErasure => {
                 let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
                     404
@@ -929,7 +1043,12 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 assert_eq!(response.status, expected, "{what}");
             }
         }
-        if response.status == 403 && !matches!(needs, Requirement::EnterpriseOrganization(_)) {
+        if response.status == 403
+            && !matches!(
+                needs,
+                Requirement::EnterpriseOrganization(_) | Requirement::ScorecardSubmit
+            )
+        {
             assert_eq!(
                 response.json()["type"],
                 match needs {

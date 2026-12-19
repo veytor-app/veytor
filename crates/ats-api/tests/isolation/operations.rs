@@ -221,6 +221,58 @@ fn pipeline_plans(
             None,
             UnitPermission::JobsManage,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            "GET",
+            format!("/jobs/{job}/stages/{destination}/scorecard-template"),
+            None,
+            UnitPermission::JobsRead,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            "PUT",
+            format!("/jobs/{job}/stages/{destination}/scorecard-template"),
+            Some(json!({"attributes":[{"name":"Communication"}]})),
+            UnitPermission::JobsManage,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (
+            "PUT",
+            format!("/applications/{application}/stages/{destination}/panel"),
+            Some(json!({"user_ids":[]})),
+            UnitPermission::ApplicationsManage,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
+        ) => (
+            "GET",
+            format!("/applications/{application}/scorecards"),
+            None,
+            UnitPermission::ScorecardsReadAll,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            "POST",
+            format!("/applications/{application}/stages/{destination}/scorecard"),
+            Some(json!({"ratings":[],"recommendation":"yes"})),
+            UnitPermission::InterviewsFeedbackWrite,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/scorecard-requests") => {
+            return Some(vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/scorecard-requests"),
+                None,
+            )]);
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
             "GET",
             format!("/jobs/{job}/pipeline"),
@@ -289,6 +341,53 @@ fn pipeline_plans(
             body.clone(),
         ));
         match (method, path) {
+            (
+                "get" | "put",
+                "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/jobs/{}/stages/{destination}/scorecard-template",
+                        primary.job_id
+                    ),
+                    body,
+                ));
+            }
+            (
+                "put",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{destination}/panel",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+                requests.push(Plan::own(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{}/panel",
+                        primary.application_id, primary.interview_stage_id
+                    ),
+                    Some(json!({"user_ids":[other.users[0].id]})),
+                ));
+            }
+            (
+                "post",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{destination}/scorecard",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+            }
             ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
                 requests.push(Plan::foreign(
                     verb,
@@ -1421,6 +1520,9 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/invitations/lookup")
             | ("post", "/v1/invitations/accept")
             | ("post", "/v1/me/password")
+            | ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards")
+            | ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard")
+            | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
             | ("delete", "/v1/portal/sessions/current")
