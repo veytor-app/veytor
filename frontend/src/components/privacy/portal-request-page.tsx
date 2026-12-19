@@ -31,9 +31,6 @@ export function PortalRequestPage() {
   const { t } = useTranslation();
   const request = useQuery(portalRequestQuery(requestId));
 
-  if (request.data && !request.isFetching) {
-    return <RequestView organizationSlug={organizationSlug} request={request.data} />;
-  }
   if (request.isError && isSignedOutOfPortal(request.error)) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason="session-ended" />;
   }
@@ -65,6 +62,9 @@ export function PortalRequestPage() {
         <PortalBackLink organizationSlug={organizationSlug} testId="privacy-request-back" />
       </AuthCard>
     );
+  }
+  if (request.data && !request.isFetching) {
+    return <RequestView organizationSlug={organizationSlug} request={request.data} />;
   }
   return (
     <AuthCard

@@ -11,7 +11,7 @@ import type { Page, Request } from "@playwright/test";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { messageCount, waitForMessages } from "./support/mailpit";
-import { answerTo, apiUrl, replacePortalSession, screenshot, signInToPortal } from "./support/portal";
+import { answerTo, apiUrl, replacePortalSession, screenshot, signInToPortal, signOutElsewhere } from "./support/portal";
 import { OwnerApi } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -164,14 +164,23 @@ test.describe("Privacy portal rights: review and dispute", () => {
 
     // The API creates the review, but its response never reaches the browser.
     app.monitor.expectFailedRequest(requestsUrl);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await page.route(requestsUrl, async (route) => {
       const response = await route.fetch();
       expect(response.status()).toBe(201);
+      await held;
       await route.abort("connectionclosed");
     });
     const lost = page.waitForEvent("requestfailed", (request) => request.url() === requestsUrl);
     const submit = page.getByTestId("privacy-review-submit");
     await submit.click();
+    // While the submission is in flight, the form cannot change.
+    await expect(field).toBeDisabled();
+    await expect(page.getByTestId("field-review-kind")).toBeDisabled();
+    release();
     await lost;
     await page.unroute(requestsUrl);
 
@@ -206,6 +215,33 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await expect(page.locator('[data-testid^="privacy-request-"][data-kind="human_review"]')).toHaveCount(1);
     await waitForMessages(email, 3);
     expect(await messageCount(email)).toBe(3);
+    // One audit row names the request.
+    const auditor = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const audit = await auditor.readAudit("privacy_request.created");
+    await auditor.dispose();
+    const rows = audit.items.filter((row) => JSON.stringify(row).includes(request.id));
+    expect(rows).toHaveLength(1);
+  });
+
+  test("a request page does not keep a signed-out candidate's message or answer on a refetch", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    await page.getByTestId("privacy-review-new").click();
+    await page.getByTestId("field-review-message").fill("A private message of this candidate.");
+    await page.getByTestId("privacy-review-submit").click();
+    await expect(page.getByTestId("privacy-request-detail-message")).toBeVisible();
+
+    await signOutElsewhere(app);
+    app.monitor.expectErrorResponse({ url: /\/v1\/portal\/requests\//, status: 401 });
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByTestId("privacy-request-detail-message")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-request-detail-response")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-request-detail")).toHaveCount(0);
   });
 
   for (const kind of ["human_review", "dispute"] as const) {

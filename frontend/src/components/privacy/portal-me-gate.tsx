@@ -28,9 +28,6 @@ export function PortalMeGate({
   const { t } = useTranslation();
   const me = usePortalMe();
 
-  if (me.data) {
-    return children(me.data);
-  }
   if (me.isError && isSignedOutOfPortal(me.error)) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason="session-ended" />;
   }
@@ -46,6 +43,9 @@ export function PortalMeGate({
         />
       </AuthCard>
     );
+  }
+  if (me.data) {
+    return children(me.data);
   }
   return (
     <AuthCard testId={testId} title={title} description={t("privacy.home.loading")}>

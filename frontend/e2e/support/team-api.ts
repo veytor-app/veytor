@@ -70,6 +70,11 @@ export class OwnerApi {
     );
   }
 
+  /** The organization's audit rows of one action. */
+  async readAudit(action: string): Promise<components["schemas"]["AuditLogList"]> {
+    return ok(await this.context.get("/v1/audit-logs", { params: { action } }), "list audit events", 200);
+  }
+
   /** Creates a business unit and returns its ID. */
   async createUnit(name: string, { externalClient = false, countryCode = "BR" } = {}): Promise<string> {
     const unit = await ok<{ id: string }>(

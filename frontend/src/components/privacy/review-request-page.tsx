@@ -55,7 +55,9 @@ const reviewSchema = z.object({
 type ReviewValues = z.infer<typeof reviewSchema>;
 
 /** The submission as the API receives it, and the key that stores it once however often it is sent. */
-type Submission = { fingerprint: string; key: string };
+type Submission = { fingerprint: string; key: string; body: ReviewBody };
+
+type ReviewBody = Parameters<typeof createReviewRequest>[0];
 
 /**
  * `/privacy/{organization_slug}/requests/new` (spec §7.5, §9 R3): a human review of an AI
@@ -85,6 +87,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const submission = useRef<Submission | null>(null);
+  // Set when a reply is lost and cleared only by leaving the page: the submission it holds is the
+  // only one the form can send again.
+  const [locked, setLocked] = useState(false);
   const evaluations = me.ai_evaluations;
   const form = useForm<ReviewValues>({
     resolver: zodResolver(reviewSchema),
@@ -92,20 +97,13 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   });
   const kind = useWatch({ control: form.control, name: "kind" });
   const mutation = useMutation({
-    mutationFn: (values: ReviewValues) => {
-      const body = {
-        session_reference: sessionReference,
-        kind: values.kind,
-        message: values.message,
-        ai_audit_entry_id:
-          values.kind === "human_review" && values.evaluation !== NO_EVALUATION ? values.evaluation : null,
-      };
+    mutationFn: (body: ReviewBody) => {
       // The same submission keeps its key on every retry; a changed one is a new submission.
       const fingerprint = JSON.stringify(body);
       if (submission.current?.fingerprint !== fingerprint) {
-        submission.current = { fingerprint, key: newIdempotencyKey() };
+        submission.current = { fingerprint, key: newIdempotencyKey(), body };
       }
-      return createReviewRequest(body, submission.current.key);
+      return createReviewRequest(submission.current.body, submission.current.key);
     },
     onSuccess: (request) => {
       void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
@@ -116,6 +114,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
       });
     },
     onError: (error) => {
+      if (isReviewOutcomeUncertain(error)) {
+        setLocked(true);
+      }
       // A session that ended or changed: forget the stale overview and the draft. The candidate
       // loads a fresh overview and starts a new request; nothing is sent again.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
@@ -137,8 +138,17 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   const { errors } = form.formState;
   // A lost answer: the request may exist. The form locks, so a second attempt is the same
   // submission, and the candidate can check their requests for the outcome first.
-  const unconfirmed = mutation.isError && isReviewOutcomeUncertain(mutation.error);
-  const refused = mutation.isError && !unconfirmed && !errors.message;
+  const unconfirmed = locked;
+  const frozen = locked || mutation.isPending;
+  const refused = mutation.isError && !locked && !errors.message;
+  const submit = (values: ReviewValues) =>
+    mutation.mutate({
+      session_reference: sessionReference,
+      kind: values.kind,
+      message: values.message,
+      ai_audit_entry_id:
+        values.kind === "human_review" && values.evaluation !== NO_EVALUATION ? values.evaluation : null,
+    });
 
   return (
     <section
@@ -154,12 +164,12 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
       />
       <form
         noValidate
-        onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
+        onSubmit={form.handleSubmit(submit)}
         data-testid="privacy-review-form"
         data-locked={unconfirmed ? "true" : undefined}
         className="bg-card text-card-foreground flex flex-col gap-5 rounded-md border p-5"
       >
-        <fieldset disabled={unconfirmed} className="flex min-w-0 flex-col gap-5">
+        <fieldset disabled={frozen} className="flex min-w-0 flex-col gap-5">
           <FieldShell
             testId="review-kind"
             label={t("privacy.review.kindLabel")}
@@ -170,7 +180,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                 control={form.control}
                 name="kind"
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange} disabled={unconfirmed}>
+                  <Select value={field.value} onValueChange={field.onChange} disabled={frozen}>
                     <SelectTrigger
                       {...control}
                       ref={field.ref}
@@ -202,7 +212,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                   control={form.control}
                   name="evaluation"
                   render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange} disabled={unconfirmed}>
+                    <Select value={field.value} onValueChange={field.onChange} disabled={frozen}>
                       <SelectTrigger
                         {...control}
                         ref={field.ref}
@@ -288,7 +298,13 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
             variant={unconfirmed ? "outline" : "default"}
             disabled={mutation.isPending}
             data-testid="privacy-review-submit"
-            onClick={unconfirmed ? () => mutation.mutate(form.getValues()) : undefined}
+            onClick={
+              unconfirmed
+                ? () => {
+                    if (submission.current) mutation.mutate(submission.current.body);
+                  }
+                : undefined
+            }
           >
             {mutation.isPending
               ? t("privacy.review.submitting")
