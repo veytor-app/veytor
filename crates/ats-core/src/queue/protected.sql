@@ -558,9 +558,9 @@ BEGIN
         AND a.task_id = task.id AND a.attempt_number = task.active_attempt FOR UPDATE;
     IF NOT FOUND OR attempt.state <> 'in_progress' OR attempt.completed_at IS NOT NULL THEN RETURN false; END IF;
     now_at := clock_timestamp();
-    -- Only the holder of the token may fail an attempt after its lease expired (the budget ran
-    -- out): the attempt is then charged and retried with backoff instead of being reclaimed at once.
-    IF task.lease_expires_at <= now_at AND operation <> 'fail' THEN RETURN false; END IF;
+    -- An expired lease refuses every change, a failure included, and neither row changes: the
+    -- attempt is then reclaimed. The worker therefore fails a budget overrun before the lease ends.
+    IF task.lease_expires_at <= now_at THEN RETURN false; END IF;
     IF operation = 'renew' THEN
         UPDATE underway.task t SET lease_expires_at = least(now_at + task.heartbeat, attempt.started_at + task.timeout),
             last_heartbeat_at = now_at, updated_at = now_at WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;

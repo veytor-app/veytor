@@ -277,7 +277,27 @@ before the protected API or worker starts, and keep the fleet fenced until they 
    and execution of `queue_approval.read_current()`. Serving logins and the migration
    identity never receive access there. In the served database, map the read-only
    login in an owner-only `postgres_fdw` user mapping; the mapping carries that
-   login's password and `password_required` stays true.
+   login's password and `password_required` stays true. In the served database, as the
+   owner, create the foreign objects the routines read:
+
+   ```sql
+   CREATE SERVER queue_authority FOREIGN DATA WRAPPER postgres_fdw
+       OPTIONS (host '…', port '…', dbname '…');
+   CREATE USER MAPPING FOR CURRENT_USER SERVER queue_authority
+       OPTIONS (user '<reader login>', password '…');
+   CREATE FOREIGN TABLE queue_runtime.current_approval (
+       installation_id uuid NOT NULL, login_name name NOT NULL, revision bigint NOT NULL,
+       digest bytea NOT NULL, admission_open boolean NOT NULL
+   ) SERVER queue_authority OPTIONS (schema_name 'queue_approval', table_name 'current_approval');
+   REVOKE ALL ON FOREIGN SERVER queue_authority FROM PUBLIC;
+   REVOKE ALL ON queue_runtime.current_approval FROM PUBLIC;
+   ```
+
+   Apply `crates/ats-core/src/queue/protected.sql` as the owner in one transaction first
+   (it creates the `queue_runtime` schema), then insert the installation row
+   `INSERT INTO queue_runtime.installation (installation_id, cutover_revision)
+   VALUES (…, 1)`. The routines refuse to run until that row and a matching authority
+   approval exist.
 
 2. **Admission.** The installation administrator approves one canonical baseline for
    each serving login: the exact `queue_runtime` routine signatures it may execute,
@@ -317,6 +337,17 @@ before the protected API or worker starts, and keep the fleet fenced until they 
    budget once with `SELECT queue_runtime.set_stage_entry_policy(interval '…')`, sized
    as the application's `StageEntryPolicy` computes; enqueue fails until it is set.
    Never log the key, the proof, or the password.
+
+4. **Legacy cutover.** While serving is closed, run as the owner
+   `SELECT * FROM queue_runtime.reconcile_legacy(installation)` (Rust:
+   `queue::cutover::reconcile_legacy`). It promotes the pending legacy tasks whose
+   envelope proves their identity and quarantines the rest. Retire each quarantined
+   task with `SELECT queue_runtime.retire_quarantined(installation, task)`. Repeat until
+   nothing is quarantined, then commit with
+   `SELECT queue_runtime.complete_cutover(installation, revision)`. It fails while a
+   quarantine, a running legacy task or an unverifiable pending task remains.
+   A deferral is not an attempt: it removes the attempt row, so a deferred task keeps no
+   attempt history.
 
 Run the API and the workers as `talvoro_api`, and let only the owner migrate:
 
