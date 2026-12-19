@@ -12,17 +12,20 @@ use axum::http::{Method, Request};
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 18] = [
+const PUBLIC: [(&str, &str); 21] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
     ("post", "/v1/auth/sessions"),
+    ("post", "/v1/auth/sso/start"),
+    ("get", "/v1/auth/sso/callback"),
     ("delete", "/v1/auth/sessions/current"),
     ("post", "/v1/auth/password-reset"),
     ("post", "/v1/auth/password-reset/confirm"),
     ("post", "/v1/invitations/lookup"),
     ("post", "/v1/invitations/accept"),
+    ("get", "/v1/edition"),
     ("get", "/v1/countries"),
     ("get", "/v1/countries/{country_code}/privacy-profile"),
     ("get", "/v1/countries/{country_code}/job-profile"),
@@ -101,4 +104,14 @@ async fn without_a_public_origin_every_unsafe_request_is_rejected() {
         .unwrap();
     let response = common::send(&router, request).await;
     assert_eq!(response.status, 403, "{}", response.text);
+}
+
+#[tokio::test]
+async fn edition_is_public_in_the_community_build() {
+    let state = common::state(common::unreachable_pool());
+    let router = ats_api::app::router(state, LayerConfig::default());
+    let request = Request::get("/v1/edition").body(Body::empty()).unwrap();
+    let response = common::send(&router, request).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json(), serde_json::json!({"edition": "community"}));
 }
