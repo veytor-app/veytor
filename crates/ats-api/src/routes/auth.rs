@@ -10,11 +10,11 @@ use ats_core::auth::sign_in::{SignInAttempt, SignInError, SignInService};
 use ats_core::extensions::Edition;
 use ats_core::repo;
 use ats_core::secret::Secret;
-use axum::Extension;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -51,6 +51,26 @@ impl std::fmt::Debug for SignInRequest {
 pub enum EditionName {
     Community,
     Enterprise,
+}
+
+/// The edition shown before sign-in.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EditionInfo {
+    pub edition: EditionName,
+}
+
+/// Report the build's edition without requiring credentials.
+#[utoipa::path(
+    get,
+    path = "/v1/edition",
+    tag = "meta",
+    operation_id = "getEdition",
+    responses((status = 200, description = "The build's edition.", body = EditionInfo)),
+)]
+pub async fn get_edition(State(state): State<AppState>) -> Json<EditionInfo> {
+    Json(EditionInfo {
+        edition: edition_name(state.extensions.edition),
+    })
 }
 
 /// An organization role.
@@ -256,13 +276,14 @@ pub async fn create_session(
         event = "auth.sign_in.succeeded",
         outcome = "success",
         organization_id = %principal.organization_id(),
-        user_id = %principal.user_id,
-        session_id = %principal.session_id,
+        user_id = %principal.user_id(),
+        session_id = %principal.session_id(),
         password_rehashed = signed_in.rehashed,
         trace_id,
         "security event"
     );
-    let ctx = AuthContext::for_session(principal, state.pool.clone()).await?;
+    let ctx =
+        AuthContext::for_session(principal, signed_in.staff_principal, state.pool.clone()).await?;
     let me = load_me(&ctx, state.extensions.edition).await?;
     let mut response = (StatusCode::OK, axum::Json(me)).into_response();
     let headers = response.headers_mut();
@@ -297,18 +318,18 @@ pub async fn delete_current_session(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     if let Some(ctx) = optional_session(&headers, &state).await?
-        && let Some(session) = ctx.session().copied()
+        && let Some(session) = ctx.session().cloned()
     {
         let mut tx = ctx.tenant_tx().await?;
-        repo::authorization::lock_user(&mut tx, session.user_id).await?;
-        repo::sessions::revoke(&mut tx, session.session_id, state.clock.now()).await?;
+        repo::authorization::lock_user(&mut tx, session.user_id()).await?;
+        repo::sessions::revoke(&mut tx, session.session_id(), state.clock.now()).await?;
         tx.commit().await?;
         tracing::info!(
             event = "auth.sign_out",
             outcome = "success",
             organization_id = %session.organization_id(),
-            user_id = %session.user_id,
-            session_id = %session.session_id,
+            user_id = %session.user_id(),
+            session_id = %session.session_id(),
             trace_id = trace_id(&request_id),
             "security event"
         );

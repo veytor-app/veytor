@@ -11,7 +11,13 @@ import { Button } from "@/components/ui/button";
 import { requestPortalLink } from "@/lib/portal";
 
 /** Why the request form shows: a first visit, a refused or spent link, a sign-out, or an ended session. */
-export type PortalRequestReason = "visit" | "invalid-link" | "link-consumed" | "signed-out" | "session-ended";
+export type PortalRequestReason =
+  | "visit"
+  | "invalid-link"
+  | "link-consumed"
+  | "signed-out"
+  | "session-ended"
+  | "organization-mismatch";
 
 /**
  * `/privacy/{organization_slug}` without a portal session (spec §7.3, §9 S4 AC 1): asks for an
@@ -71,6 +77,13 @@ export function PortalRequestCard({
         <div role="alert" aria-live="assertive">
           <AuthNotice testId="privacy-session-ended">
             <p>{t("privacy.request.sessionEnded")}</p>
+          </AuthNotice>
+        </div>
+      ) : null}
+      {reason === "organization-mismatch" && !sent ? (
+        <div role="alert">
+          <AuthNotice testId="privacy-organization-mismatch" tone="error">
+            <p>{t("privacy.request.organizationMismatch")}</p>
           </AuthNotice>
         </div>
       ) : null}

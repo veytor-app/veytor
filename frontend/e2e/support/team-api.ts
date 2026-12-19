@@ -6,6 +6,7 @@
  */
 import { type APIRequestContext, type APIResponse, expect, type Page, request } from "@playwright/test";
 
+import type { components } from "../../src/lib/api-types.gen";
 import type { E2eAccount } from "./accounts";
 import { emailedLink, linkToken } from "./mailpit";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,14 @@ export class OwnerApi {
 
   async dispose(): Promise<void> {
     await this.context.dispose();
+  }
+
+  async readJobAudit(job: string, action: string): Promise<components["schemas"]["AuditLogList"]> {
+    return ok(
+      await this.context.get("/v1/audit-logs", { params: { subject_kind: "job", subject_id: job, action } }),
+      "list job audit events",
+      200,
+    );
   }
 
   /** Creates a business unit and returns its ID. */

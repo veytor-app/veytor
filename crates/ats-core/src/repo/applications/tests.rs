@@ -314,6 +314,10 @@ fn pipeline_reads_never_use_offset() {
         FOR_CANDIDATE,
         HISTORY,
         GET_CARD,
+        super::search::BOARD_FILTERED_SQL,
+        super::search::BOARD_SEARCHED_SQL,
+        super::search::COLUMN_FILTERED_SQL,
+        super::search::COLUMN_SEARCHED_SQL,
     ] {
         assert!(!sql.to_ascii_uppercase().contains("OFFSET"));
     }

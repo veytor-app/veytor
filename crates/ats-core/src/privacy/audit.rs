@@ -68,6 +68,8 @@ pub enum AuditAction {
     PipelineStageArchived,
     ApplicationCreated,
     ApplicationStageMoved,
+    ScorecardPanelChanged,
+    ScorecardSubmitted,
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
@@ -94,7 +96,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -128,6 +130,8 @@ impl AuditAction {
         Self::PipelineStageArchived,
         Self::ApplicationCreated,
         Self::ApplicationStageMoved,
+        Self::ScorecardPanelChanged,
+        Self::ScorecardSubmitted,
         Self::JobAiDraftGenerated,
         Self::JobSubmitted,
         Self::JobWithdrawn,
@@ -177,6 +181,8 @@ impl AuditAction {
             Self::PipelineStageArchived => "pipeline.stage_archived",
             Self::ApplicationCreated => "application.created",
             Self::ApplicationStageMoved => "application.stage_moved",
+            Self::ScorecardPanelChanged => "scorecard.panel_changed",
+            Self::ScorecardSubmitted => "scorecard.submitted",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
@@ -460,6 +466,17 @@ pub enum AuditEvent {
         to_stage_id: Uuid,
         bulk_move_id: Option<Uuid>,
     },
+    ScorecardPanelChanged {
+        application_id: Uuid,
+        stage_id: Uuid,
+        added: Vec<UserId>,
+        removed: Vec<UserId>,
+    },
+    ScorecardSubmitted {
+        application_id: Uuid,
+        stage_id: Uuid,
+        submission_id: Uuid,
+    },
     /// The AI Job Architect generated a draft proposal for a job (ADR 0005 §3). `provider` is
     /// the provider kind name, `model` the model name, `outcome` the gateway outcome name
     /// (`success`, `not_configured`, ...), and `finding_rule_ids` the guardrail rules the
@@ -661,6 +678,8 @@ impl AuditEvent {
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
             Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
+            Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
+            Self::ScorecardSubmitted { .. } => AuditAction::ScorecardSubmitted,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
             Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
             Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
@@ -719,6 +738,21 @@ impl AuditEvent {
                 job_id,
             } => {
                 json!({ "application_id": application_id, "job_id": job_id })
+            }
+            Self::ScorecardPanelChanged {
+                application_id,
+                stage_id,
+                added,
+                removed,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "added": added, "removed": removed })
+            }
+            Self::ScorecardSubmitted {
+                application_id,
+                stage_id,
+                submission_id,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "submission_id": submission_id })
             }
             Self::ApplicationStageMoved {
                 application_id,

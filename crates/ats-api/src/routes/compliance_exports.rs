@@ -168,13 +168,12 @@ pub async fn create_compliance_export(
         verification: verification.clone(),
     };
     let prepared = exporter.prepare(request).await.map_err(export_error)?;
-    if pack == Pack::EuAiAct {
-        if let Err(retry_after) = VerifyThrottle::new(state.pool.clone())
+    if pack == Pack::EuAiAct
+        && let Err(retry_after) = VerifyThrottle::new(state.pool.clone())
             .take(ctx.organization_id, now)
             .await?
-        {
-            return Err(ApiError::RateLimited { retry_after });
-        }
+    {
+        return Err(ApiError::RateLimited { retry_after });
     }
 
     let mut tx = ctx.tenant_write_snapshot().await?;

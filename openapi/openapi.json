@@ -341,6 +341,33 @@
         ],
         "type": "string"
       },
+      "ApplicationScorecards": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageScorecards"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "candidate",
+          "job",
+          "stages"
+        ],
+        "type": "object"
+      },
       "ApprovalBody": {
         "description": "One submission of a job for approval, and how it ended.",
         "properties": {
@@ -1041,6 +1068,9 @@
             },
             "type": "array"
           },
+          "scorecards": {
+            "$ref": "#/components/schemas/ScorecardExport"
+          },
           "version": {
             "format": "int32",
             "minimum": 0,
@@ -1057,7 +1087,8 @@
           "ai_evaluations",
           "requests",
           "files",
-          "applications"
+          "applications",
+          "scorecards"
         ],
         "type": "object"
       },
@@ -1089,771 +1120,6 @@
         "enum": [
           "en-US",
           "pt-BR"
-        ],
-        "type": "string"
-      },
-      "CareerSiteBlock": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "cta_label": {
-                "maxLength": 40,
-                "minLength": 1,
-                "type": "string"
-              },
-              "headline": {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "subheadline": {
-                "maxLength": 300,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "hero"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "headline",
-              "subheadline",
-              "cta_label",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSiteStat"
-                },
-                "maxItems": 4,
-                "minItems": 2,
-                "type": "array"
-              },
-              "type": {
-                "enum": [
-                  "stats_strip"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "items",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSiteFeature"
-                },
-                "maxItems": 6,
-                "minItems": 2,
-                "type": "array"
-              },
-              "title": {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "culture_values"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "items",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSiteFeature"
-                },
-                "maxItems": 12,
-                "minItems": 2,
-                "type": "array"
-              },
-              "title": {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "benefits_grid"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "items",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSiteTestimonial"
-                },
-                "maxItems": 6,
-                "minItems": 1,
-                "type": "array"
-              },
-              "title": {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "team_testimonials"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "items",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "filters": {
-                "$ref": "#/components/schemas/CareerSiteRoleFilters"
-              },
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "title": {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "open_roles_board"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "filters",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSiteQuestion"
-                },
-                "maxItems": 12,
-                "minItems": 1,
-                "type": "array"
-              },
-              "title": {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "faq_accordion"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "items",
-              "type"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "button_label": {
-                "maxLength": 40,
-                "minLength": 1,
-                "type": "string"
-              },
-              "headline": {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "cta_banner"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "headline",
-              "button_label",
-              "type"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "CareerSiteDocument": {
-        "additionalProperties": false,
-        "properties": {
-          "blocks": {
-            "items": {
-              "$ref": "#/components/schemas/CareerSiteBlock"
-            },
-            "maxItems": 8,
-            "minItems": 2,
-            "type": "array"
-          },
-          "theme": {
-            "$ref": "#/components/schemas/CareerSiteTheme"
-          },
-          "version": {
-            "format": "int32",
-            "maximum": 1,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version",
-          "theme",
-          "blocks"
-        ],
-        "type": "object"
-      },
-      "CareerSiteFeature": {
-        "additionalProperties": false,
-        "properties": {
-          "description": {
-            "maxLength": 300,
-            "minLength": 1,
-            "type": "string"
-          },
-          "icon": {
-            "$ref": "#/components/schemas/CareerSiteIcon"
-          },
-          "title": {
-            "maxLength": 60,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "description",
-          "icon"
-        ],
-        "type": "object"
-      },
-      "CareerSiteFontPair": {
-        "enum": [
-          "veytor",
-          "system_sans",
-          "system_serif"
-        ],
-        "type": "string"
-      },
-      "CareerSiteIcon": {
-        "enum": [
-          "award",
-          "book_open",
-          "briefcase",
-          "calendar",
-          "clock",
-          "coffee",
-          "compass",
-          "globe",
-          "graduation_cap",
-          "handshake",
-          "heart",
-          "heart_pulse",
-          "house",
-          "laptop",
-          "leaf",
-          "lightbulb",
-          "map_pin",
-          "rocket",
-          "shield",
-          "sparkles",
-          "star",
-          "target",
-          "users",
-          "wallet"
-        ],
-        "type": "string"
-      },
-      "CareerSiteJobFacets": {
-        "properties": {
-          "countries": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "departments": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "countries",
-          "departments"
-        ],
-        "type": "object"
-      },
-      "CareerSitePalette": {
-        "properties": {
-          "adjusted": {
-            "type": "boolean"
-          },
-          "on_primary": {
-            "type": "string"
-          },
-          "primary": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "primary",
-          "on_primary",
-          "adjusted"
-        ],
-        "type": "object"
-      },
-      "CareerSitePromptEntry": {
-        "properties": {
-          "at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "author_user_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/CareerSitePromptKind"
-          },
-          "prompt": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "prompt",
-          "author_user_id",
-          "at"
-        ],
-        "type": "object"
-      },
-      "CareerSitePromptKind": {
-        "enum": [
-          "generate",
-          "refine"
-        ],
-        "type": "string"
-      },
-      "CareerSitePublishConflict": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ProblemDetails"
-          },
-          {
-            "properties": {
-              "current_published_revision_id": {
-                "description": "Present for a stale publication expectation. Null means no publication exists.",
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "type": "object"
-          }
-        ]
-      },
-      "CareerSiteQuestion": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "question": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "question",
-          "answer"
-        ],
-        "type": "object"
-      },
-      "CareerSiteRevision": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/CareerSiteRevisionMetadata"
-          },
-          {
-            "properties": {
-              "document": {
-                "$ref": "#/components/schemas/CareerSiteDocument"
-              },
-              "prompt_history": {
-                "items": {
-                  "$ref": "#/components/schemas/CareerSitePromptEntry"
-                },
-                "maxItems": 50,
-                "type": "array"
-              }
-            },
-            "required": [
-              "document",
-              "prompt_history"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "CareerSiteRevisionListItem": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/CareerSiteRevisionMetadata"
-          },
-          {
-            "properties": {
-              "prompt": {
-                "description": "The prompt that produced this revision. Manual saves have no prompt.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "prompt"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "CareerSiteRevisionMetadata": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "created_by": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "palette": {
-            "$ref": "#/components/schemas/CareerSitePalette"
-          },
-          "parent_revision_id": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "published_at": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/CareerSiteRevisionStatus"
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "parent_revision_id",
-          "language",
-          "palette",
-          "created_by",
-          "created_at",
-          "published_at"
-        ],
-        "type": "object"
-      },
-      "CareerSiteRevisionPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/CareerSiteRevisionListItem"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "type": "object"
-      },
-      "CareerSiteRevisionStatus": {
-        "enum": [
-          "draft",
-          "published",
-          "archived"
-        ],
-        "type": "string"
-      },
-      "CareerSiteRoleFilters": {
-        "additionalProperties": false,
-        "properties": {
-          "country": {
-            "type": "boolean"
-          },
-          "department": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "country",
-          "department"
-        ],
-        "type": "object"
-      },
-      "CareerSiteSettings": {
-        "properties": {
-          "career_site_slug": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "latest_revision_id": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "public_url": {
-            "format": "uri",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "published_revision_id": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "surfaces": {
-            "$ref": "#/components/schemas/CareerSiteSurfaces"
-          }
-        },
-        "required": [
-          "career_site_slug",
-          "public_url",
-          "published_revision_id",
-          "latest_revision_id",
-          "surfaces"
-        ],
-        "type": "object"
-      },
-      "CareerSiteStat": {
-        "additionalProperties": false,
-        "properties": {
-          "label": {
-            "maxLength": 60,
-            "minLength": 1,
-            "type": "string"
-          },
-          "value": {
-            "maxLength": 16,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "value",
-          "label"
-        ],
-        "type": "object"
-      },
-      "CareerSiteSurface": {
-        "properties": {
-          "body_text": {
-            "type": "string"
-          },
-          "surface": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "surface",
-          "body_text"
-        ],
-        "type": "object"
-      },
-      "CareerSiteSurfaces": {
-        "properties": {
-          "dark": {
-            "$ref": "#/components/schemas/CareerSiteSurface"
-          },
-          "light": {
-            "$ref": "#/components/schemas/CareerSiteSurface"
-          }
-        },
-        "required": [
-          "light",
-          "dark"
-        ],
-        "type": "object"
-      },
-      "CareerSiteTestimonial": {
-        "additionalProperties": false,
-        "properties": {
-          "author_name": {
-            "maxLength": 80,
-            "minLength": 1,
-            "type": "string"
-          },
-          "author_role": {
-            "maxLength": 80,
-            "type": "string"
-          },
-          "quote": {
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "quote",
-          "author_name",
-          "author_role"
-        ],
-        "type": "object"
-      },
-      "CareerSiteTheme": {
-        "additionalProperties": false,
-        "properties": {
-          "brand_primary_color": {
-            "pattern": "^#[0-9A-Fa-f]{6}$",
-            "type": "string"
-          },
-          "font_pair": {
-            "$ref": "#/components/schemas/CareerSiteFontPair"
-          },
-          "logo_url": {
-            "format": "uri",
-            "maxLength": 2048,
-            "pattern": "^https://",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "theme_mode": {
-            "$ref": "#/components/schemas/CareerSiteThemeMode"
-          }
-        },
-        "required": [
-          "theme_mode",
-          "brand_primary_color",
-          "font_pair",
-          "logo_url"
-        ],
-        "type": "object"
-      },
-      "CareerSiteThemeMode": {
-        "enum": [
-          "light",
-          "dark"
         ],
         "type": "string"
       },
@@ -2162,9 +1428,15 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "action",
           "notice_version",
           "notice_sha256"
@@ -2892,167 +2164,6 @@
         ],
         "type": "object"
       },
-      "CreateJobCareerSitePreview": {
-        "additionalProperties": false,
-        "description": "Career site contract preview. S1 will accept this job request.",
-        "properties": {
-          "autopilot_mode": {
-            "description": "Only `off` exists.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "contract_type": {
-            "description": "A contract type ID of the pack of `location_country_code`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "currency": {
-            "description": "ISO 4217. Default: the business unit's currency.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "department": {
-            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
-            "maxLength": 80,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "description": {
-            "description": "Plain text, at most 20,000 characters.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "knockout_questions": {
-            "description": "At most 10.",
-            "items": {
-              "$ref": "#/components/schemas/KnockoutQuestionRequest"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "language": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/JobLanguageName",
-                "description": "Default `en-US`."
-              }
-            ]
-          },
-          "location_city": {
-            "description": "1 to 120 characters after trimming.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_country_code": {
-            "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_subdivision_code": {
-            "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "openings": {
-            "description": "1 to 100 openings. Default: one opening without a target start date.",
-            "items": {
-              "$ref": "#/components/schemas/OpeningRequest"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "requirements_json": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RequirementsRequest"
-              }
-            ]
-          },
-          "salary_max_cents": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_min_cents": {
-            "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_period": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SalaryPeriodName",
-                "description": "Required with a salary, and only with one."
-              }
-            ]
-          },
-          "scorecard_template": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ScorecardTemplateRequest"
-              }
-            ]
-          },
-          "title": {
-            "description": "1 to 200 characters after trimming.",
-            "type": "string"
-          },
-          "workplace_type": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WorkplaceTypeName",
-                "description": "Default `onsite`."
-              }
-            ]
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "type": "object",
-        "x-contract-only": true
-      },
       "CreatePipelineApplication": {
         "additionalProperties": false,
         "properties": {
@@ -3081,6 +2192,14 @@
             "maxLength": 60,
             "minLength": 1,
             "type": "string"
+          },
+          "request_key": {
+            "description": "Reuse this key to recover the stage from the same create attempt.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3106,9 +2225,15 @@
             "maxLength": 2000,
             "minLength": 1,
             "type": "string"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "kind",
           "message"
         ],
@@ -3332,6 +2457,18 @@
           "dpo"
         ],
         "type": "string"
+      },
+      "EditionInfo": {
+        "description": "The edition shown before sign-in.",
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/EditionName"
+          }
+        },
+        "required": [
+          "edition"
+        ],
+        "type": "object"
       },
       "EditionName": {
         "description": "The build's edition.",
@@ -3944,6 +3081,55 @@
         ],
         "type": "object"
       },
+      "ExportedSubmission": {
+        "description": "A submitted scorecard in the candidate's export, without interviewer identity.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "stage_id",
+          "stage",
+          "job_title",
+          "submitted_at",
+          "ratings",
+          "recommendation",
+          "notes"
+        ],
+        "type": "object"
+      },
       "FieldError": {
         "description": "One invalid field in a `validation-failed` response.",
         "properties": {
@@ -4020,31 +3206,6 @@
           "code",
           "legal_reference",
           "pointer"
-        ],
-        "type": "object"
-      },
-      "GenerateCareerSiteRevision": {
-        "additionalProperties": false,
-        "properties": {
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "parent_revision_id": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "prompt": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "prompt",
-          "language"
         ],
         "type": "object"
       },
@@ -4323,14 +3484,6 @@
           },
           "created_by": {
             "$ref": "#/components/schemas/CreatedByBody"
-          },
-          "department": {
-            "maxLength": 80,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "description": {
             "description": "Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.\nNever HTML.",
@@ -5177,6 +4330,80 @@
         ],
         "type": "object"
       },
+      "PanelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_ids"
+        ],
+        "type": "object"
+      },
+      "PanelMember": {
+        "properties": {
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "$ref": "#/components/schemas/PanelUser"
+          }
+        },
+        "required": [
+          "user",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "PanelResponse": {
+        "properties": {
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "panel"
+        ],
+        "type": "object"
+      },
+      "PanelUser": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "PasswordChange": {
         "additionalProperties": false,
         "description": "A password change by the signed-in user.",
@@ -5890,6 +5117,26 @@
         ],
         "type": "object"
       },
+      "PortalErasureRequest": {
+        "additionalProperties": false,
+        "description": "The candidate confirms erasure using the reference of the overview they saw.",
+        "properties": {
+          "confirm": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "session_reference"
+        ],
+        "type": "object"
+      },
       "PortalLinkRequest": {
         "additionalProperties": false,
         "description": "A magic link request.",
@@ -5942,9 +5189,14 @@
               "$ref": "#/components/schemas/PortalPrivacyRequest"
             },
             "type": "array"
+          },
+          "session_reference": {
+            "description": "Opaque, non-secret reference to the session that supplied this overview.",
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "candidate",
           "controller",
           "profile",
@@ -6330,104 +5582,6 @@
         ],
         "type": "object"
       },
-      "PublicCareerSite": {
-        "properties": {
-          "blocks": {
-            "items": {
-              "$ref": "#/components/schemas/CareerSiteBlock"
-            },
-            "type": "array"
-          },
-          "career_site_slug": {
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          },
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "published_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "theme": {
-            "$ref": "#/components/schemas/PublicCareerSiteTheme"
-          }
-        },
-        "required": [
-          "career_site_slug",
-          "display_name",
-          "language",
-          "theme",
-          "blocks",
-          "published_at"
-        ],
-        "type": "object"
-      },
-      "PublicCareerSiteListing": {
-        "properties": {
-          "career_site_slug": {
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "career_site_slug",
-          "display_name"
-        ],
-        "type": "object"
-      },
-      "PublicCareerSiteTheme": {
-        "properties": {
-          "font_pair": {
-            "$ref": "#/components/schemas/CareerSiteFontPair"
-          },
-          "logo_url": {
-            "description": "External image URL supplied by staff. Render only as an image with no-referrer.",
-            "format": "uri",
-            "maxLength": 2048,
-            "pattern": "^https://",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "palette": {
-            "$ref": "#/components/schemas/CareerSitePalette"
-          },
-          "surfaces": {
-            "$ref": "#/components/schemas/CareerSiteSurfaces"
-          },
-          "theme_mode": {
-            "$ref": "#/components/schemas/CareerSiteThemeMode"
-          }
-        },
-        "required": [
-          "theme_mode",
-          "font_pair",
-          "logo_url",
-          "palette",
-          "surfaces"
-        ],
-        "type": "object"
-      },
-      "PublicCareerSites": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PublicCareerSiteListing"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
       "PublicContractTypeBody": {
         "description": "A contract type of the job's pack.",
         "properties": {
@@ -6475,9 +5629,6 @@
       "PublicJobListBody": {
         "description": "A page of an organization's open jobs.",
         "properties": {
-          "facets": {
-            "$ref": "#/components/schemas/CareerSiteJobFacets"
-          },
           "items": {
             "description": "Newest `opened_at` first.",
             "items": {
@@ -6508,13 +5659,6 @@
           "business_unit": {
             "$ref": "#/components/schemas/PublicBusinessUnitBody"
           },
-          "career_site_slug": {
-            "description": "The unit's slug if it has a published career site.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "contract_type": {
             "oneOf": [
               {
@@ -6523,14 +5667,6 @@
               {
                 "$ref": "#/components/schemas/PublicContractTypeBody"
               }
-            ]
-          },
-          "department": {
-            "maxLength": 80,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
             ]
           },
           "id": {
@@ -6609,23 +5745,6 @@
         ],
         "type": "object"
       },
-      "PublishCareerSiteRevision": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_published_revision_id": {
-            "description": "Required. Use null before the first publication.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "expected_published_revision_id"
-        ],
-        "type": "object"
-      },
       "PurposeBody": {
         "description": "A consent purpose.",
         "enum": [
@@ -6672,6 +5791,41 @@
         "required": [
           "provider",
           "model"
+        ],
+        "type": "object"
+      },
+      "PutSsoConfiguration": {
+        "additionalProperties": false,
+        "description": "A complete OIDC provider configuration. A secret is required on the first save or when the\nissuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "allowed_email_domains",
+          "enabled"
         ],
         "type": "object"
       },
@@ -6889,6 +6043,32 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "RequestStage": {
+        "properties": {
+          "default_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "default_key",
+          "name"
         ],
         "type": "object"
       },
@@ -7206,26 +6386,34 @@
         ],
         "type": "string"
       },
-      "SaveCareerSiteRevision": {
-        "additionalProperties": false,
+      "ScorecardAttribute": {
+        "description": "One attribute of a scorecard template.",
         "properties": {
-          "document": {
-            "$ref": "#/components/schemas/CareerSiteDocument"
-          },
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "parent_revision_id": {
+          "criterion_id": {
+            "description": "The criterion of the same job it rates, if any.",
             "format": "uuid",
             "type": [
               "string",
               "null"
             ]
+          },
+          "description": {
+            "description": "At most 500 characters.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 120 characters, trimmed.",
+            "type": "string"
           }
         },
         "required": [
-          "language",
-          "document"
+          "id",
+          "name",
+          "criterion_id"
         ],
         "type": "object"
       },
@@ -7289,6 +6477,201 @@
         ],
         "type": "object"
       },
+      "ScorecardCandidate": {
+        "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "ScorecardExport": {
+        "description": "Submitted content is projected for its authenticated export audience.",
+        "properties": {
+          "omitted_stages": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardOmission"
+            },
+            "type": "array"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardExportItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "submissions",
+          "omitted_stages"
+        ],
+        "type": "object"
+      },
+      "ScorecardExportItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisibleSubmission"
+          },
+          {
+            "$ref": "#/components/schemas/ExportedSubmission"
+          }
+        ]
+      },
+      "ScorecardJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ScorecardOmission": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ScorecardRating": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardRecommendation"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attribute_id"
+        ],
+        "type": "object"
+      },
+      "ScorecardRecommendation": {
+        "enum": [
+          "strong_no",
+          "no",
+          "yes",
+          "strong_yes"
+        ],
+        "type": "string"
+      },
+      "ScorecardRequest": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/RequestStage"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "candidate",
+          "job",
+          "stage",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "ScorecardRequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRequest"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ScorecardStatus": {
+        "enum": [
+          "requested",
+          "submitted"
+        ],
+        "type": "string"
+      },
       "ScorecardTemplateBody": {
         "description": "The attributes interviewers rate.",
         "properties": {
@@ -7345,6 +6728,62 @@
           "organization_slug",
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "SsoAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "SsoConfiguration": {
+        "description": "An organization's OIDC provider configuration without its client secret.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "client_secret_set",
+          "allowed_email_domains",
+          "enabled",
+          "redirect_uri",
+          "updated_at",
+          "updated_by"
         ],
         "type": "object"
       },
@@ -7485,6 +6924,98 @@
           }
         ]
       },
+      "StageScorecardTemplate": {
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stage_id",
+          "attributes",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "StageScorecards": {
+        "properties": {
+          "locked": {
+            "type": "boolean"
+          },
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/VisibleSubmission"
+            },
+            "type": "array"
+          },
+          "template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StageScorecardTemplate"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stage_id",
+          "template",
+          "panel",
+          "locked",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "StageTemplateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttributeRequest"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "attributes"
+        ],
+        "type": "object"
+      },
       "StalePipelineApplication": {
         "properties": {
           "application_id": {
@@ -7499,6 +7030,55 @@
         "required": [
           "application_id",
           "current_stage_id"
+        ],
+        "type": "object"
+      },
+      "StartSso": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "organization_slug": {
+            "type": "string"
+          },
+          "redirect": {
+            "description": "A path on this API's public origin. Defaults to `/`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "email"
+        ],
+        "type": "object"
+      },
+      "SubmissionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          }
+        },
+        "required": [
+          "ratings",
+          "recommendation"
         ],
         "type": "object"
       },
@@ -7664,22 +7244,6 @@
         },
         "type": "object"
       },
-      "UpdateCareerSiteSettings": {
-        "additionalProperties": false,
-        "properties": {
-          "career_site_slug": {
-            "description": "The slug is unique per organization. The value `jobs` is reserved.",
-            "maxLength": 63,
-            "minLength": 3,
-            "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "career_site_slug"
-        ],
-        "type": "object"
-      },
       "UpdateJob": {
         "additionalProperties": false,
         "description": "Changes to a draft job's content. Every member is optional; a missing member keeps its value.\nThe fields are those of `createJob`, without `openings`.",
@@ -7768,104 +7332,6 @@
         },
         "type": "object"
       },
-      "UpdateJobCareerSitePreview": {
-        "additionalProperties": false,
-        "description": "Career site contract preview. S1 will accept this job request.",
-        "properties": {
-          "autopilot_mode": {
-            "type": "string"
-          },
-          "contract_type": {
-            "description": "`null` removes the contract type.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "currency": {
-            "type": "string"
-          },
-          "department": {
-            "description": "Job content field. 1 to 80 characters after trimming. Null clears the department.",
-            "maxLength": 80,
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "description": {
-            "type": "string"
-          },
-          "knockout_questions": {
-            "description": "Replaces every question.",
-            "items": {
-              "$ref": "#/components/schemas/KnockoutQuestionRequest"
-            },
-            "type": "array"
-          },
-          "language": {
-            "$ref": "#/components/schemas/JobLanguageName"
-          },
-          "location_city": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location_country_code": {
-            "description": "A change keeps the contract type and the subdivision only if they belong to the new\ncountry, unless the same request changes them too.",
-            "type": "string"
-          },
-          "location_subdivision_code": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "requirements_json": {
-            "$ref": "#/components/schemas/RequirementsRequest",
-            "description": "Replaces every criterion."
-          },
-          "salary_max_cents": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_min_cents": {
-            "description": "`null` on both bounds (and the period) removes the salary.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "salary_period": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SalaryPeriodName"
-              }
-            ]
-          },
-          "scorecard_template": {
-            "$ref": "#/components/schemas/ScorecardTemplateRequest",
-            "description": "Replaces every attribute."
-          },
-          "title": {
-            "type": "string"
-          },
-          "workplace_type": {
-            "$ref": "#/components/schemas/WorkplaceTypeName"
-          }
-        },
-        "type": "object",
-        "x-contract-only": true
-      },
       "UpdateOrganization": {
         "additionalProperties": false,
         "description": "The fields of the organization that may change. The slug never changes.",
@@ -7894,6 +7360,14 @@
           "entry_automations": {
             "items": {
               "$ref": "#/components/schemas/StageEntryAutomationInput"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "expected_entry_automations": {
+            "description": "Compare the saved automations under the stage-write lock before replacing them.",
+            "items": {
+              "$ref": "#/components/schemas/StageEntryAutomation"
             },
             "maxItems": 5,
             "type": "array"
@@ -7997,6 +7471,63 @@
           "deactivated"
         ],
         "type": "string"
+      },
+      "VisibleSubmission": {
+        "description": "Submitted content can be constructed only after the blind rule permits its reader.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "$ref": "#/components/schemas/PanelUser"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "template_snapshot": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "interviewer",
+          "template_snapshot",
+          "ratings",
+          "recommendation",
+          "notes",
+          "submitted_at"
+        ],
+        "type": "object"
       },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
@@ -9006,6 +8537,189 @@
         ]
       }
     },
+    "/v1/auth/sso/callback": {
+      "get": {
+        "operationId": "finishSso",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
+            "headers": {
+              "Location": {
+                "description": "A same-origin redirect path.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Enterprise Feature: OIDC single sign-on requires Enterprise."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Complete a browser OIDC flow and redirect to the application.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/sso/start": {
+      "post": {
+        "operationId": "startSso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSso"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoAuthorization"
+                }
+              }
+            },
+            "description": "The browser must visit the authorization URL.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The short-lived OIDC flow cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Not Available for this organization and email domain."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The sign-in input is invalid."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many sign-in failures for this IP address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Provider Unavailable."
+          }
+        },
+        "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/business-units": {
       "get": {
         "description": "The units the caller can read, by name. Owners and admins see every unit; members see the\nunits of their memberships. `include_archived=true` needs `business_units.manage`.",
@@ -9550,6 +9264,374 @@
               }
             },
             "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
+      "get": {
+        "operationId": "getApplicationScorecards",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "Scorecards visible to the authenticated staff member under blind review."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No scorecard read permission, or an API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope or the interviewer is on no panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
+      "put": {
+        "operationId": "setScorecardPanel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelResponse"
+                }
+              }
+            },
+            "description": "The panel with status only."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires applications.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No template, or a new panelist could already read a submitted scorecard."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard": {
+      "post": {
+        "operationId": "submitScorecard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "The saved final scorecard and the unlocked stage."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff panelist with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A scorecard was already submitted."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid ratings or notes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
           }
         },
         "tags": [
@@ -10522,729 +10604,6 @@
         ]
       }
     },
-    "/v1/business-units/{business_unit_id}/career-site": {
-      "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "getCareerSiteSettings",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteSettings"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      },
-      "patch": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "updateCareerSiteSettings",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateCareerSiteSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteSettings"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Career-site-conflict or slug already in use."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation failed."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
-    "/v1/business-units/{business_unit_id}/career-site/revisions": {
-      "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "listCareerSiteRevisions",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "format": "int32",
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteRevisionPage"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Malformed cursor."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation failed."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      },
-      "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "saveCareerSiteRevision",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveCareerSiteRevision"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteRevision"
-                }
-              }
-            },
-            "description": "Created."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation failed."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
-    "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
-      "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "generateCareerSiteRevision",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GenerateCareerSiteRevision"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteRevision"
-                }
-              }
-            },
-            "description": "Created."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "AI not configured."
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The rendered prompt exceeds the input limit."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation failed."
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "The gateway rate limit or token budget is exhausted.",
-            "headers": {
-              "Retry-After": {
-                "description": "When the client may retry.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "502": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Provider or structured output failure."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
-    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
-      "get": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "getCareerSiteRevision",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "revision_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteRevision"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
-    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
-      "post": {
-        "description": "Career site contract preview. Requires a user session with career_site.manage.",
-        "operationId": "publishCareerSiteRevision",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "revision_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishCareerSiteRevision"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSiteRevision"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CareerSitePublishConflict"
-                }
-              }
-            },
-            "description": "Career-site-conflict, with the current revision if the expectation was stale."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation failed."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Retryable lock timeout."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
     "/v1/business-units/{business_unit_id}/jobs": {
       "get": {
         "description": "Needs `jobs.read` in the unit. Newest first, `limit` per page (default 50, at most 100);\npass `next_cursor` back as `cursor` for the next page.",
@@ -11359,7 +10718,7 @@
         ]
       },
       "post": {
-        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.\n\nThe live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.",
+        "description": "Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the\nunit's country and the currency to the unit's; the job gets one opening unless `openings`\nsays otherwise. Records `job.created` in the audit trail, with the job's ID only.",
         "operationId": "createJob",
         "parameters": [
           {
@@ -11535,7 +10894,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.\n\nThe live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.",
+        "description": "Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields\nkeep their values, and the whole content is validated again. Only a `draft` changes.",
         "operationId": "updateJob",
         "parameters": [
           {
@@ -11701,7 +11060,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -11711,6 +11070,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -11720,6 +11080,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -11729,6 +11090,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -12995,7 +12357,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -13005,6 +12367,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -13014,6 +12377,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -13023,6 +12387,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -13365,6 +12730,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStage"
+                }
+              }
+            },
+            "description": "Replay of a stage creation with the same request key."
+          },
           "201": {
             "content": {
               "application/json": {
@@ -13704,6 +13079,222 @@
               }
             },
             "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template": {
+      "get": {
+        "operationId": "getScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The stage's current scorecard template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope, or has no template."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "put": {
+        "operationId": "putScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageTemplateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The saved template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job is closed or filled."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid attributes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
           }
         },
         "tags": [
@@ -14351,6 +13942,124 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/scorecard-requests": {
+      "get": {
+        "operationId": "listScorecardRequests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ScorecardStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardRequestPage"
+                }
+              }
+            },
+            "description": "The authenticated staff member's own scorecard requests."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid cursor or query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff session with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The business unit is outside the scope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid page limit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/unarchive": {
       "post": {
         "description": "Needs `business_units.manage`. Unarchiving an active unit changes nothing.",
@@ -14682,6 +14391,37 @@
         "summary": "Get a country's privacy profile.",
         "tags": [
           "countries"
+        ]
+      }
+    },
+    "/v1/edition": {
+      "get": {
+        "operationId": "getEdition",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditionInfo"
+                }
+              }
+            },
+            "description": "The build's edition."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Report the build's edition without requiring credentials.",
+        "tags": [
+          "meta"
         ]
       }
     },
@@ -15883,7 +15623,7 @@
                 }
               }
             },
-            "description": "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
+            "description": "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
           },
           "410": {
             "content": {
@@ -15940,7 +15680,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ErasureRequest"
+                "$ref": "#/components/schemas/PortalErasureRequest"
               }
             }
           },
@@ -15977,6 +15717,16 @@
             },
             "description": "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -15985,7 +15735,7 @@
                 }
               }
             },
-            "description": "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
+            "description": "Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
           },
           "500": {
             "content": {
@@ -16017,6 +15767,17 @@
     "/v1/portal/export": {
       "get": {
         "operationId": "downloadPortalExport",
+        "parameters": [
+          {
+            "description": "Reference from the displayed portal overview.",
+            "in": "header",
+            "name": "Talvoro-Portal-Session-Reference",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -16028,6 +15789,12 @@
             },
             "description": "The JSON candidate export.",
             "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Content-Disposition": {
                 "description": "An attachment.",
                 "schema": {
@@ -16055,6 +15822,34 @@
               }
             },
             "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`)."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the session reference header is missing or empty."
           },
           "500": {
             "content": {
@@ -16318,7 +16113,7 @@
                 }
               }
             },
-            "description": "Conflict: the `Idempotency-Key` was already used for a different request."
+            "description": "Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request."
           },
           "422": {
             "content": {
@@ -16693,119 +16488,9 @@
         ]
       }
     },
-    "/v1/public/organizations/{organization_slug}/career-sites": {
-      "get": {
-        "operationId": "listPublicCareerSites",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "organization_slug",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublicCareerSites"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
-    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
-      "get": {
-        "operationId": "getPublicCareerSite",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "organization_slug",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "career_site_slug",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublicCareerSite"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not found."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "tags": [
-          "career-site"
-        ],
-        "x-contract-only": true
-      }
-    },
     "/v1/public/organizations/{organization_slug}/jobs": {
       "get": {
-        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.\n\nThe career site filters and facets are a contract preview.",
+        "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
         "operationId": "listPublicJobs",
         "parameters": [
           {
@@ -16836,32 +16521,6 @@
               "maximum": 100,
               "minimum": 1,
               "type": "integer"
-            }
-          },
-          {
-            "description": "Published career site slug. When given, the response includes the site's facets.",
-            "in": "query",
-            "name": "career_site",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "ISO 3166-1 alpha-2, uppercase.",
-            "in": "query",
-            "name": "country_code",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "department",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -17025,6 +16684,188 @@
         "summary": "The role matrix.",
         "tags": [
           "roles"
+        ]
+      }
+    },
+    "/v1/sso/oidc": {
+      "delete": {
+        "operationId": "deleteSsoConfiguration",
+        "responses": {
+          "204": {
+            "description": "The organization has no OIDC configuration."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "operationId": "getSsoConfiguration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The OIDC configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or Enterprise Feature."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No configuration exists for this organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "operationId": "putSsoConfiguration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSsoConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The saved configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The configuration or the issuer's discovery document is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured."
+          }
+        },
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "tags": [
+          "auth"
         ]
       }
     },
@@ -17570,10 +17411,6 @@
     {
       "description": "Pipeline stages, applications, and stage moves.",
       "name": "pipeline"
-    },
-    {
-      "description": "Career site contract preview.",
-      "name": "career-site"
     }
   ]
 }

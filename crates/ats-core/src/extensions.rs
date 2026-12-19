@@ -4,10 +4,12 @@
 //! Community binary passes [`Extensions::community`], and the Enterprise binary builds its own
 //! value. Every route is defined once and behaves according to this value, so both builds serve
 //! one API contract. The extension traits join this value in their slices: PII masking
-//! ([`pii::PiiMasker`]) and compliance export packs ([`compliance::ComplianceExporter`]) now, SSO later.
+//! ([`pii::PiiMasker`]), compliance export packs ([`compliance::ComplianceExporter`]), and OIDC
+//! sign-in ([`sso::SsoProvider`]).
 
 pub mod compliance;
 pub mod pii;
+pub mod sso;
 
 use std::fmt;
 use std::sync::Arc;
@@ -48,15 +50,25 @@ pub struct Extensions {
     pub pii_masker: Arc<dyn PiiMasker>,
     /// Exports the compliance packs (spec §7.9).
     pub compliance_exporter: Arc<dyn ComplianceExporter>,
+    /// Absent in the Community edition.
+    pub sso_provider: Option<Arc<dyn sso::SsoProvider>>,
 }
 
 impl Extensions {
+    /// Logs the startup warnings of the composed edition extensions.
+    pub fn log_startup_warnings(&self) {
+        if let Some(provider) = &self.sso_provider {
+            provider.log_startup_warnings();
+        }
+    }
+
     /// The Community Edition: no PII is masked, as no role that triggers masking can be granted.
     pub fn community() -> Self {
         Self {
             edition: Edition::Community,
             pii_masker: Arc::new(CommunityMasker),
             compliance_exporter: Arc::new(CommunityExporter),
+            sso_provider: None,
         }
     }
 }
