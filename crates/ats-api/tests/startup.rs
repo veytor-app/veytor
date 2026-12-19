@@ -124,6 +124,8 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
         queues,
         vec![
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
+            ats_core::queue::STAGE_ENTRY_QUEUE.to_owned(),
+            "pipeline.stage_entry_recovery".to_owned(),
             ats_core::privacy::jobs::DELETE_OBJECTS_JOB.to_owned(),
             ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
