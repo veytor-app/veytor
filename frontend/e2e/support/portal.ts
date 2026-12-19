@@ -19,7 +19,17 @@ export type PortalMe = {
   session_reference: string;
   candidate: { full_name: string; email: string; locale: string };
   controller: { organization_name: string; business_unit_name: string };
+  profile: { retention_until: string; legal_hold_until?: string | null };
   notices: Record<"privacy" | "ai_scoring" | "interview_recording" | "talent_pool", PortalNotice>;
+  ai_evaluations: {
+    id: string;
+    occurred_at: string;
+    purpose: string;
+    feature: string;
+    provider: string;
+    model: string;
+  }[];
+  requests: { id: string; kind: string; status: string; due_at: string }[];
 };
 
 /** A candidate signed in to the portal: their unit, email, name, and the overview they opened with. */
@@ -93,6 +103,41 @@ export async function signInToPortal(
   expect(sessionResponse.status()).toBe(200);
   await expect(page.getByTestId("privacy-portal")).toBeVisible();
   return { unitId, email, fullName, me: (await sessionResponse.json()) as PortalMe };
+}
+
+/**
+ * Signs another candidate in, in a second tab of the same browser context: the portal cookie is
+ * shared by every tab, so the first tab's session is replaced. The candidate is created through the
+ * staff API and opens the link of the privacy notice their creation emailed. Returns the tab, open
+ * on that candidate's portal home, and the candidate's email.
+ */
+export async function signInInOtherTab(
+  app: AppDriver,
+  account: E2eAccount,
+  name: string,
+): Promise<{ tab: Page; email: string }> {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const unitId = await owner.createUnit(`Workforce Other ${randomUUID().slice(0, 8)}`);
+  const email = uniqueEmail(account, name);
+  await owner.createCandidate(unitId, {
+    fullName: `Other ${name} ${randomUUID().slice(0, 8)}`,
+    email,
+    locale: app.locale,
+  });
+  await owner.dispose();
+  const link = await emailedPortalLink(email, account.organizationSlug, 1);
+  const tab = await app.page.context().newPage();
+  await tab.setExtraHTTPHeaders({ "x-forwarded-for": testClientAddress() });
+  const opened = tab.waitForResponse((response) => response.url() === apiUrl(app, "v1/portal/sessions"));
+  await tab.goto(link.toString());
+  expect((await opened).status()).toBe(200);
+  await expect(tab.getByTestId("privacy-portal")).toBeVisible();
+  return { tab, email };
+}
+
+/** A date as the portal shows it: the app's locale, medium style, in the browser's UTC zone. */
+export function portalDate(locale: string, iso: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
 }
 
 /**
