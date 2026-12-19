@@ -1025,7 +1025,7 @@
       "column": "Column",
       "allColumns": "All columns",
       "entered": "Time in stage",
-      "anyTime": "Any time in stage",
+      "anyTime": "Any time",
       "enteredOptions": {
         "over-7d": "More than 7 days",
         "over-14d": "More than 14 days",
@@ -1034,7 +1034,7 @@
         "under-30d": "Less than 30 days"
       },
       "scorecards": "Scorecards",
-      "anyScorecards": "Any scorecard status",
+      "anyScorecards": "Any status",
       "scorecardOptions": {
         "pending": "Pending",
         "complete": "Complete",

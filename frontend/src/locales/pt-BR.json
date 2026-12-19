@@ -1025,7 +1025,7 @@
       "column": "Coluna",
       "allColumns": "Todas as colunas",
       "entered": "Tempo na etapa",
-      "anyTime": "Qualquer tempo na etapa",
+      "anyTime": "Qualquer tempo",
       "enteredOptions": {
         "over-7d": "Mais de 7 dias",
         "over-14d": "Mais de 14 dias",
@@ -1034,7 +1034,7 @@
         "under-30d": "Menos de 30 dias"
       },
       "scorecards": "Avaliações",
-      "anyScorecards": "Qualquer status de avaliação",
+      "anyScorecards": "Qualquer status",
       "scorecardOptions": {
         "pending": "Pendentes",
         "complete": "Concluídas",

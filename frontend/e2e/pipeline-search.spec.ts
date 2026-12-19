@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
+import { animationsFinished } from "./support/audits";
 import { openJob } from "./support/pipeline-job";
 import { seedApplications } from "./support/pipeline-seed";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
@@ -80,7 +81,24 @@ test("recruiters search and filter a board, share the view, and clear it in one 
     await expect(page.getByTestId(`pipeline-no-match-${job.stage("screening")}`)).toHaveText(
       app.t("pipeline.search.noMatch"),
     );
-    await page.screenshot({ path: info.outputPath("pipeline-search.png") });
+    const original = page.viewportSize();
+    if (!original) throw new Error("The browser has no configured viewport.");
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 768, height: 768 },
+      { width: 390, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await animationsFinished(page);
+      for (const control of ["pipeline-search", "pipeline-filter-entered", "pipeline-clear-all"]) {
+        await expect(page.getByTestId(control)).toBeVisible();
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `page overflow at ${viewport.width}px`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: info.outputPath(`pipeline-search-${viewport.width}.png`) });
+    }
+    await page.setViewportSize(original);
 
     // One action clears the search, the field, and the URL.
     await page.getByTestId("pipeline-clear-all").click();

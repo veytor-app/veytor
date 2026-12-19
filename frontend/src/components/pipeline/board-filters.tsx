@@ -75,7 +75,7 @@ export function BoardFilters({
               type="search"
               autoComplete="off"
               maxLength={100}
-              className="ps-8"
+              className="ps-8 [&::-webkit-search-cancel-button]:hidden"
               value={text}
               placeholder={t("pipeline.search.placeholder")}
               aria-describedby={tooShort ? "pipeline-search-hint" : undefined}
@@ -155,7 +155,7 @@ function FilterSelect({
     <div className="grid gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
       <Select value={value ?? ANY} onValueChange={onChange}>
-        <SelectTrigger size="sm" className="w-44 max-w-full" aria-label={label} data-testid={testId}>
+        <SelectTrigger size="sm" className="w-48 max-w-full" aria-label={label} data-testid={testId}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper">
