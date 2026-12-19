@@ -27,6 +27,7 @@ export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
 export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
 export type ErasureReceipt = components["schemas"]["ErasureBody"];
 export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+export type CandidateExport = components["schemas"]["CandidateExport"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
 export const CONSENT_PURPOSES = [
@@ -60,6 +61,9 @@ export const ERASURE_SCHEDULED_TYPE = "urn:talvoro:problem:erasure-scheduled";
 
 /** An erasure in a portal session opened more than 15 minutes ago (spec §7.6). */
 export const RECENT_SIGN_IN_REQUIRED_TYPE = "urn:talvoro:problem:recent-sign-in-required";
+
+/** The name a saved export gets when the API's `Content-Disposition` names none. */
+export const EXPORT_FALLBACK_FILE_NAME = "veytor-candidate-export.json";
 
 /** The portal's own client: same API base as the app, no staff session watcher. */
 export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_BASE_URL });
@@ -239,6 +243,50 @@ export function fetchConsentReceipt(
     params: { path: { consent_id: consentId } },
     ...(signal ? { signal } : {}),
   });
+}
+
+/** The export document with the file name the API gave it. */
+export type PortalExportFile = { data: CandidateExport; fileName: string };
+
+/**
+ * The file name in a `Content-Disposition` header, reduced to a plain name: a path, control
+ * characters, or anything outside letters, digits, `.`, `_`, and `-` never reaches the file system.
+ * `null` when the header names none that is usable.
+ */
+export function exportFileName(disposition: string | null): string | null {
+  const quoted = /filename\s*=\s*"([^"]*)"/i.exec(disposition ?? "");
+  const bare = /filename\s*=\s*([^;\s"]+)/i.exec(disposition ?? "");
+  const raw = quoted?.[1] ?? bare?.[1] ?? "";
+  const name = raw.split(/[\\/]/).pop() ?? "";
+  return /^[\w][\w.-]{0,127}$/.test(name) && !name.includes("..") ? name : null;
+}
+
+/**
+ * `GET /v1/portal/export` with the session reference of the displayed overview in the
+ * `Talvoro-Portal-Session-Reference` header (spec §7.5). Resolves with the document and the file
+ * name the API's `Content-Disposition` gives it. The generic client keeps no response headers, so
+ * this call reads that one from the response itself.
+ */
+export function fetchPortalExport(
+  sessionReference: string,
+  signal?: AbortSignal,
+  fetchImpl: (request: Request) => Promise<Response> = (request) => globalThis.fetch(request),
+): Promise<PortalExportFile> {
+  let disposition: string | null = null;
+  const client = createApiClient({
+    baseUrl: import.meta.env.VITE_API_BASE_URL,
+    fetch: async (request) => {
+      const response = await fetchImpl(request);
+      disposition = response.headers.get("content-disposition");
+      return response;
+    },
+  });
+  return client
+    .GET("/v1/portal/export", {
+      params: { header: { "Talvoro-Portal-Session-Reference": sessionReference } },
+      ...(signal ? { signal } : {}),
+    })
+    .then((data) => ({ data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME }));
 }
 
 /** `DELETE /v1/portal/sessions/current`, then forgets everything the portal loaded. */

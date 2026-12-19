@@ -8,7 +8,7 @@ import type { Page, Response } from "@playwright/test";
 import type { E2eAccount } from "./accounts";
 import { type AppDriver, expect, test } from "./app-test";
 import { testClientAddress } from "./client-address";
-import { emailedPortalLink } from "./mailpit";
+import { emailedPortalLink, linkToken } from "./mailpit";
 import { OwnerApi, uniqueEmail } from "./team-api";
 import { randomUUID } from "node:crypto";
 
@@ -138,4 +138,39 @@ export async function signInInOtherTab(
 /** A date as the portal shows it: the app's locale, medium style, in the browser's UTC zone. */
 export function portalDate(locale: string, iso: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+}
+
+/**
+ * Replaces the browser's portal session while its pages stay open: asks for a new link through the
+ * real endpoints and opens it, so the cookie now names a new session of the same candidate. Returns
+ * the overview of the new session. `linkNumber` is the position of the new link's email.
+ */
+export async function replacePortalSession(
+  app: AppDriver,
+  account: E2eAccount,
+  email: string,
+  linkNumber: number,
+): Promise<PortalMe> {
+  const headers = { Origin: app.monitor.appOrigin, "x-forwarded-for": testClientAddress() };
+  const request = app.page.request;
+  const asked = await request.post(apiUrl(app, "v1/portal/links"), {
+    headers,
+    data: { organization_slug: account.organizationSlug, email },
+  });
+  expect(asked.status()).toBe(202);
+  const link = await emailedPortalLink(email, account.organizationSlug, linkNumber);
+  const opened = await request.post(apiUrl(app, "v1/portal/sessions"), {
+    headers,
+    data: { token: linkToken(link) },
+  });
+  expect(opened.status()).toBe(200);
+  return (await opened.json()) as PortalMe;
+}
+
+/** Ends the browser's portal session from "another tab": the cookie is shared by the whole context. */
+export async function signOutElsewhere(app: AppDriver): Promise<void> {
+  const ended = await app.page.request.delete(apiUrl(app, "v1/portal/sessions/current"), {
+    headers: { Origin: app.monitor.appOrigin, "x-forwarded-for": testClientAddress() },
+  });
+  expect(ended.status()).toBe(204);
 }

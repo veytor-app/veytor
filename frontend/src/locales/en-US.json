@@ -1869,6 +1869,14 @@
         "summary": "Lets the organization keep your data after this hiring process, for future roles."
       }
     },
+    "export": {
+      "title": "Download my data",
+      "description": "A copy of everything the organization holds about you, as a JSON file: your record, your consents, the AI evaluations of your data, and your requests.",
+      "download": "Download my data",
+      "downloading": "Preparing your data…",
+      "done": "Your data was downloaded as {{file}}.",
+      "failed": "We could not prepare your data. Try again."
+    },
     "receipt": {
       "title": "Consent receipt",
       "description": "A record of your decision and the exact notice you saw. Keep it as proof of what you agreed to.",

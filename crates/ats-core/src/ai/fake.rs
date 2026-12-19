@@ -296,24 +296,24 @@ pub fn minimal_instance(schema: &Value, root: &Value) -> Value {
     let Value::Object(schema) = schema else {
         return Value::Null;
     };
-    if let Some(Value::String(reference)) = schema.get("$ref") {
-        if let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p)) {
-            return minimal_instance(target, root);
-        }
+    if let Some(Value::String(reference)) = schema.get("$ref")
+        && let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p))
+    {
+        return minimal_instance(target, root);
     }
     if let Some(value) = schema.get("const") {
         return value.clone();
     }
-    if let Some(Value::Array(values)) = schema.get("enum") {
-        if let Some(first) = values.first() {
-            return first.clone();
-        }
+    if let Some(Value::Array(values)) = schema.get("enum")
+        && let Some(first) = values.first()
+    {
+        return first.clone();
     }
     for key in ["anyOf", "oneOf", "allOf"] {
-        if let Some(Value::Array(options)) = schema.get(key) {
-            if let Some(first) = options.first() {
-                return minimal_instance(first, root);
-            }
+        if let Some(Value::Array(options)) = schema.get(key)
+            && let Some(first) = options.first()
+        {
+            return minimal_instance(first, root);
         }
     }
     let kind = match schema.get("type") {
