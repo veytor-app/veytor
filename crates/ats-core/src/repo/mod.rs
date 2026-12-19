@@ -40,6 +40,7 @@ pub mod privacy_requests;
 pub mod reports;
 pub mod sessions;
 pub mod sso;
+pub mod stage_automation_runs;
 pub mod users;
 
 /// Marks the explicit tenant filter in a query.

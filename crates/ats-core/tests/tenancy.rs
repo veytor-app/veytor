@@ -129,6 +129,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "sessions",
             "sso_oidc_configurations",
             "sso_sign_in_flows",
+            "stage_automation_runs",
             "stage_transitions",
             "users"
         ]

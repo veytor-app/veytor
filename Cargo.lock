@@ -201,9 +201,11 @@ dependencies = [
  "ats-core",
  "jiff 0.1.29",
  "serde",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "underway",
  "uuid",
 ]
