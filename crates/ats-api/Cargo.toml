@@ -35,7 +35,7 @@ uuid = { workspace = true }
 ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
 # Decoding and hashing link tokens in the invitation tests. Already in the tree through ats-core.
-base64 = "0.22"
+base64 = "0.23"
 # A request body that never finishes, for the admission test. Already in the tree through axum.
 http-body = "1"
 http-body-util = { workspace = true }
