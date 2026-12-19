@@ -156,13 +156,26 @@ jobs:
           PGUSER: veytor
           PGPASSWORD: veytor
         run: &create-test-role |
-          # Databases the tests create copy template1, so they inherit `vector`, which the
-          # non-superuser role cannot create. talvoro_test already exists, so it gets it too.
-          psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          # postgres_fdw refuses a non-superuser mapping when the server never asks for a password,
+          # and the image trusts loopback. Require scram-sha-256 on loopback, as production does.
+          container="$(docker ps --filter publish=5432 --format '{{.ID}}' | head -n 1)"
+          docker exec "$container" sh -ec '
+            sed -i "1i host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256" "$PGDATA/pg_hba.conf"
+            psql -U veytor -d talvoro_test -c "SELECT pg_reload_conf()"'
+          # The non-superuser test provisioning role cannot install these extensions.
+          # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
-            -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
+            -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
+            -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+          for database in template1 talvoro_test; do
+            psql -v ON_ERROR_STOP=1 -d "$database" \
+              -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+              -c 'CREATE EXTENSION IF NOT EXISTS postgres_fdw' \
+              -c 'REVOKE ALL ON FOREIGN DATA WRAPPER postgres_fdw FROM PUBLIC' \
+              -c 'GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO talvoro_app'
+          done
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:

@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "./api-client";
+import { type ApiClient, ApiError } from "./api-client";
 import {
+  currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
+  eraseMyData,
   exportFileName,
   fetchPortalExport,
+  isErasureRefused,
   isPortalLinkConsumed,
   isPortalOutcomeUnknown,
+  isRecentSignInRequired,
   isRetryablePortalFailure,
   newIdempotencyKey,
+  type PortalMe,
 } from "./portal";
 
 function problem(type: string, status: number) {
@@ -35,6 +40,38 @@ describe("portal outcomes", () => {
     const key = newIdempotencyKey();
     expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(newIdempotencyKey()).not.toBe(key);
+  });
+});
+
+describe("portal overview and erasure", () => {
+  const me = { session_reference: "ref-1" } as PortalMe;
+
+  it("shows an overview only after a read of the current session, and a failed read hides it", () => {
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 99, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 100, data: me }, 100)).toBe(me);
+    expect(currentPortalMe({ isError: true, dataUpdatedAt: 200, data: me }, 100)).toBeUndefined();
+    expect(currentPortalMe({ isError: false, dataUpdatedAt: 200, data: undefined }, 100)).toBeUndefined();
+  });
+
+  it("sends the displayed overview's reference with the confirmation", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      POST: async (path: string, init: unknown) => {
+        calls.push([path, init]);
+        return { request_id: "r", status: "completed" };
+      },
+    };
+    await eraseMyData("ref-1", client as unknown as ApiClient);
+
+    expect(calls).toEqual([["/v1/portal/erasure", { body: { confirm: true, session_reference: "ref-1" } }]]);
+  });
+
+  it("tells a definitive refusal from a lost answer", () => {
+    expect(isRecentSignInRequired(problem("recent-sign-in-required", 403))).toBe(true);
+    expect(isRecentSignInRequired(problem("portal-session-changed", 409))).toBe(false);
+    expect(isErasureRefused(problem("recent-sign-in-required", 403))).toBe(true);
+    expect(isErasureRefused(problem("internal", 500))).toBe(false);
+    expect(isErasureRefused(new Error("network"))).toBe(false);
   });
 });
 
