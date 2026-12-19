@@ -7,6 +7,7 @@ import { CircleAlert, Mail, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -434,7 +435,17 @@ function ErasureScheduledView({
       />
       <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
         <PortalRow label={t("privacy.erase.scheduledFor")} testId="privacy-erasure-scheduled-date">
-          {executeAfter ? (
+          {known === null && request.isError ? (
+            <QueryError
+              error={request.error}
+              testId="privacy-erasure-scheduled-date-error"
+              message={t("privacy.home.loadFailed")}
+              retryLabel={t("privacy.home.retry")}
+              onRetry={() => void request.refetch()}
+            />
+          ) : known === null && request.isPending ? (
+            <QueryLoading testId="privacy-erasure-scheduled-date-loading" label={t("privacy.home.loading")} />
+          ) : executeAfter ? (
             <span className={MONO_CLASSES} {...USER_CONTENT}>
               {formatDate(executeAfter)}
             </span>

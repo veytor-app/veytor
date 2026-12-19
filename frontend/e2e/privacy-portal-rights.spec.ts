@@ -276,11 +276,29 @@ test.describe("Privacy portal overview and erasure", () => {
       body.profile.legal_hold_until = moved;
       await route.fulfill({ response, json: body });
     });
-    const requestRead = page.waitForResponse(
-      (response) => response.url() === apiUrl(app, `v1/portal/requests/${scheduled.request_id}`),
+    // A failed read of the request shows an error and a retry, never a blank date. The query
+    // retries a 5xx twice, so the route fails all three attempts.
+    const requestUrl = apiUrl(app, `v1/portal/requests/${scheduled.request_id}`);
+    await page.route(
+      requestUrl,
+      (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
+      {
+        times: 3,
+      },
     );
+    app.monitor.expectErrorResponse({ url: requestUrl, status: 500 });
     await page.getByTestId("privacy-erase-open").click();
+    await expect(page.getByTestId("privacy-erasure-scheduled-date-error")).toContainText(
+      app.t("privacy.home.loadFailed"),
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("privacy-erasure-scheduled-date")).not.toContainText(
+      portalDate(app.locale, executeAfter),
+    );
+    const requestRead = page.waitForResponse((response) => response.url() === requestUrl);
+    await page.getByTestId("privacy-erasure-scheduled-date-error-retry").click();
     expect((await requestRead).status()).toBe(200);
+    await expect(page.getByTestId("privacy-erasure-scheduled-date-error")).toHaveCount(0);
     await expect(page.getByTestId("privacy-erasure-scheduled-date")).toHaveText(portalDate(app.locale, executeAfter));
     await expect(page.getByTestId("privacy-erase-start")).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.erase.title", {
@@ -331,6 +349,58 @@ test.describe("Privacy portal overview and erasure", () => {
     // The new link arrives: the third email, after the notice and the first link.
     await emailedPortalLink(email, slug, 3);
     await app.expectGlobalCriteria("privacy.erase.title", { apiRequests: [...baseRequests, erasureUrl] });
+  });
+
+  test("an erasure sent before the page notices a replaced session is refused and shows the changed-session state", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const erasureUrl = apiUrl(app, "v1/portal/erasure");
+    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const first = await signInToPortal(app, account);
+
+    // The original overview stays on screen while another tab replaces the session; no refetch.
+    await page.getByTestId("privacy-erase-open").click();
+    await page.getByTestId("privacy-erase-start").click();
+    await expect(page.getByTestId("privacy-erase-confirm-name")).toContainText(first.fullName);
+    const other = await signInInOtherTab(app, account, "second");
+    const replacement = (await (await page.request.get(meUrl)).json()) as PortalMe;
+    expect(replacement.session_reference).not.toBe(first.me.session_reference);
+
+    // The one outgoing request names the reference of the overview that was displayed.
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url() === erasureUrl) {
+        requests.push(request.url());
+      }
+    });
+    app.monitor.expectErrorResponse({ url: erasureUrl, status: 409 });
+    const sent = page.waitForRequest((request) => request.url() === erasureUrl);
+    expect(await answerTo(page, "POST", erasureUrl, () => page.getByTestId("privacy-erase-confirm").click())).toBe(409);
+    expect((await sent).postDataJSON()).toEqual({ confirm: true, session_reference: first.me.session_reference });
+
+    // The translated changed-session state: no receipt, no retry, nothing erased.
+    await expect(page.getByTestId("privacy-session-changed")).toContainText(app.t("privacy.request.sessionChanged"));
+    await expect(page.getByTestId("privacy-erasure-receipt")).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erase-confirm")).toHaveCount(0);
+    await expect(page.getByText(app.t("privacy.erase.failed"))).toHaveCount(0);
+    expect(requests).toHaveLength(1);
+    await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [...baseRequests, erasureUrl] });
+
+    // A fresh overview shows the candidate now signed in; a new action sends its reference.
+    await page.getByTestId("privacy-refresh-overview").click();
+    await expect(page.getByTestId("privacy-candidate-email")).toHaveText(other.email);
+    await page.getByTestId("privacy-erase-open").click();
+    await page.getByTestId("privacy-erase-start").click();
+    const resent = page.waitForRequest((request) => request.url() === erasureUrl);
+    expect(await answerTo(page, "POST", erasureUrl, () => page.getByTestId("privacy-erase-confirm").click())).toBe(200);
+    expect((await resent).postDataJSON()).toEqual({ confirm: true, session_reference: replacement.session_reference });
+    await expect(page.getByTestId("privacy-erasure-receipt")).toBeVisible();
+    await other.tab.close();
   });
 
   test("an erasure after another sign-in replaced the session erases nothing and needs a fresh overview", async ({
