@@ -1,0 +1,114 @@
+//! The pipeline board seed builds the reference dataset of spec §7.9, from a fixed seed.
+
+use ats_core::db;
+use ats_core::testing::TestDatabase;
+use ats_load::scenario::pipeline_board::{self, Dataset};
+use sqlx::{Connection, PgConnection};
+
+#[test]
+fn the_seed_reads_no_clock_and_no_random_source() {
+    let sql = pipeline_board::SEED_SQL.to_lowercase();
+    for banned in [
+        "random(",
+        "now()",
+        "gen_random_uuid",
+        "clock_timestamp",
+        "current_timestamp",
+        "uuid_generate",
+    ] {
+        assert!(
+            !sql.contains(banned),
+            "the seed uses {banned}, so two runs would differ"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_seed_builds_the_reference_dataset() {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    pool.close().await;
+    let mut connection = PgConnection::connect_with(&database.connect_options())
+        .await
+        .unwrap();
+
+    pipeline_board::seed(&mut connection).await.unwrap();
+    // Seeding twice into one database is refused: a run needs a new database.
+    assert!(pipeline_board::seed(&mut connection).await.is_err());
+
+    let count = |sql: &'static str| {
+        let options = database.connect_options();
+        async move {
+            let mut connection = PgConnection::connect_with(&options).await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.system_access', 'on', false)")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&mut connection)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        count("SELECT count(*) FROM applications").await,
+        120_000 + 50 * 1_000
+    );
+    assert_eq!(count("SELECT count(*) FROM candidates").await, 170_000);
+    assert_eq!(
+        count("SELECT count(DISTINCT lower(email)) FROM candidates").await,
+        170_000
+    );
+    assert_eq!(count("SELECT count(*) FROM jobs").await, 51);
+    assert_eq!(count("SELECT count(*) FROM pipeline_stages").await, 51 * 6);
+    assert_eq!(
+        count("SELECT count(*) FROM candidates WHERE full_name ~ '[^ -~]'").await > 100_000,
+        true,
+        "names include accented letters"
+    );
+
+    let dataset = Dataset::load(&mut connection).await.unwrap();
+    let per_stage = |stage: usize| {
+        dataset
+            .large_applications
+            .iter()
+            .filter(|(_, s)| *s == stage)
+            .count()
+    };
+    assert_eq!(per_stage(1), 100_000, "screening");
+    for stage in [0, 2, 3, 4, 5] {
+        assert_eq!(per_stage(stage), 4_000);
+    }
+    assert_eq!(dataset.others.len(), 50);
+
+    // One application in ten shares its stage_entered_at with at least 99 others of its stage.
+    let tied = count(
+        "SELECT count(*) FROM (
+             SELECT count(*) OVER (PARTITION BY job_id, current_stage_id, stage_entered_at) AS group_size
+             FROM applications WHERE job_id = (SELECT id FROM jobs WHERE title = 'Volume large job')
+         ) grouped WHERE group_size >= 100",
+    )
+    .await;
+    assert_eq!(tied, 12_000);
+
+    // The partition is the row index modulo 50: disjoint, and together the active applications.
+    let mut seen = std::collections::HashSet::new();
+    for session in 0..50 {
+        let owned = dataset.owned_by(session);
+        assert!(!owned.is_empty());
+        for (application, stage) in owned {
+            assert!(
+                stage < 4,
+                "a session moves only applications in an active stage"
+            );
+            assert!(seen.insert(application), "two sessions own one application");
+        }
+    }
+    assert_eq!(seen.len(), 100_000 + 3 * 4_000);
+
+    // Every column of the large job has cursors, and a cursor of the large screening column is
+    // deep: one every 250 cards.
+    assert_eq!(dataset.large.cursors[1].len(), 400);
+    assert_eq!(dataset.large.cursors[0].len(), 16);
+}

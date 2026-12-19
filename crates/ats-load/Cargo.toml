@@ -20,4 +20,5 @@ tokio = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+ats-core = { path = "../ats-core", features = ["test-support"] }
 proptest = { workspace = true }
