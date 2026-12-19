@@ -5035,6 +5035,129 @@
         ],
         "type": "object"
       },
+      "PortalCapabilities": {
+        "description": "What the portal may offer without signing in. Organization-level facts, never data about\nanyone: they read configuration only, no counter and no lane.",
+        "properties": {
+          "phone_form": {
+            "description": "The organization has a code channel: the career site's form offers the phone as a key.",
+            "type": "boolean"
+          },
+          "phone_sign_in": {
+            "description": "The organization has a code channel: the portal offers \"Text me a code\".",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phone_sign_in",
+          "phone_form"
+        ],
+        "type": "object"
+      },
+      "PortalCodeAccepted": {
+        "description": "The answer to a code request: the same shape for every request.",
+        "properties": {
+          "challenge_token": {
+            "description": "32 random bytes, base64url. Send it with the code to `POST /v1/portal/codes/verify`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_token"
+        ],
+        "type": "object"
+      },
+      "PortalCodeRequest": {
+        "additionalProperties": false,
+        "description": "A request for a sign-in code.",
+        "properties": {
+          "locale": {
+            "description": "The language of the message: `en-US` (default) or `pt-BR`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization_slug": {
+            "description": "The organization's slug, from the portal's address.",
+            "type": "string"
+          },
+          "phone": {
+            "description": "The number, in international form (`+`, country code, number) or national form with\n`phone_country_code`.",
+            "type": "string"
+          },
+          "phone_country_code": {
+            "description": "The ISO 3166-1 alpha-2 country of a national number.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "phone"
+        ],
+        "type": "object"
+      },
+      "PortalCodeSelectRequest": {
+        "additionalProperties": false,
+        "description": "A selection token to redeem.",
+        "properties": {
+          "selection_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "selection_token"
+        ],
+        "type": "object"
+      },
+      "PortalCodeUnits": {
+        "description": "The units that hold a verified number; no session is open yet.",
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PortalUnitChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "type": "object"
+      },
+      "PortalCodeVerified": {
+        "description": "What a verified code answers.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PortalMe",
+            "description": "One candidate holds the number: signed in."
+          },
+          {
+            "$ref": "#/components/schemas/PortalCodeUnits",
+            "description": "Several units hold the number: choose one."
+          }
+        ]
+      },
+      "PortalCodeVerifyRequest": {
+        "additionalProperties": false,
+        "description": "A code to check.",
+        "properties": {
+          "challenge_token": {
+            "type": "string"
+          },
+          "code": {
+            "description": "The 6 digits that were sent.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_token",
+          "code"
+        ],
+        "type": "object"
+      },
       "PortalConsentState": {
         "description": "The state of one purpose, as the candidate sees it.",
         "properties": {
@@ -5331,6 +5454,23 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "PortalUnitChoice": {
+        "description": "One unit that holds the number.",
+        "properties": {
+          "business_unit_name": {
+            "type": "string"
+          },
+          "selection_token": {
+            "description": "Single use, valid for 10 minutes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "business_unit_name",
+          "selection_token"
         ],
         "type": "object"
       },
@@ -15472,6 +15612,339 @@
         "summary": "Rename the organization.",
         "tags": [
           "organization"
+        ]
+      }
+    },
+    "/v1/portal/capabilities": {
+      "get": {
+        "description": "Both flags are `true` exactly when the organization has a code channel. They read no counter,\nso a spent allowance never changes them and they cannot tell anyone whether a number is held.",
+        "operationId": "getPortalCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCapabilities"
+                }
+              }
+            },
+            "description": "The flags."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `organization_slug` is missing."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Which public portal flags an organization has. An unknown slug answers both `false`.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes": {
+      "post": {
+        "description": "Always the same `202` with a `challenge_token` of the same shape: for an unknown organization,\na number nobody holds, a number held in several units, and a request over a limit. The code is\nsent after the response, once, to a number that a candidate of the organization holds. The\nrequest must carry `Origin` equal to the public origin.",
+        "operationId": "requestPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCodeAccepted"
+                }
+              }
+            },
+            "description": "Accepted. The same shape whether or not a candidate holds the number."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: too many requests from this address (20 per hour).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: too many portal requests are in progress. Nothing was done; retry later."
+          }
+        },
+        "summary": "Request a one-time sign-in code for a phone number.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes/select": {
+      "post": {
+        "operationId": "selectPortalCodeUnit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeSelectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalMe"
+                }
+              }
+            },
+            "description": "Signed in to that unit's record.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-talvoro_portal` session cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. No cookie is set; request a new code."
+          }
+        },
+        "summary": "Redeem the selection token of one unit.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes/verify": {
+      "post": {
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
+        "operationId": "verifyPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCodeVerified"
+                }
+              }
+            },
+            "description": "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `code.invalid`, for every code that does not open a session."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. No cookie is set; request a new code."
+          }
+        },
+        "summary": "Check a sign-in code.",
+        "tags": [
+          "portal"
         ]
       }
     },

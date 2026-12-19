@@ -1477,6 +1477,90 @@ export interface paths {
         patch: operations["updateOrganization"];
         trace?: never;
     };
+    "/v1/portal/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which public portal flags an organization has. An unknown slug answers both `false`.
+         * @description Both flags are `true` exactly when the organization has a code channel. They read no counter,
+         *     so a spent allowance never changes them and they cannot tell anyone whether a number is held.
+         */
+        get: operations["getPortalCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a one-time sign-in code for a phone number.
+         * @description Always the same `202` with a `challenge_token` of the same shape: for an unknown organization,
+         *     a number nobody holds, a number held in several units, and a request over a limit. The code is
+         *     sent after the response, once, to a number that a candidate of the organization holds. The
+         *     request must carry `Origin` equal to the public origin.
+         */
+        post: operations["requestPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem the selection token of one unit. */
+        post: operations["selectPortalCodeUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a sign-in code.
+         * @description A correct code for a number that one candidate holds opens a portal session and sets the
+         *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
+         *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
+         *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
+         */
+        post: operations["verifyPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/consents/receipts/{consent_id}": {
         parameters: {
             query?: never;
@@ -3745,6 +3829,51 @@ export interface components {
             full_name: string;
             locale: components["schemas"]["CandidateLocale"];
         };
+        /**
+         * @description What the portal may offer without signing in. Organization-level facts, never data about
+         *     anyone: they read configuration only, no counter and no lane.
+         */
+        PortalCapabilities: {
+            /** @description The organization has a code channel: the career site's form offers the phone as a key. */
+            phone_form: boolean;
+            /** @description The organization has a code channel: the portal offers "Text me a code". */
+            phone_sign_in: boolean;
+        };
+        /** @description The answer to a code request: the same shape for every request. */
+        PortalCodeAccepted: {
+            /** @description 32 random bytes, base64url. Send it with the code to `POST /v1/portal/codes/verify`. */
+            challenge_token: string;
+        };
+        /** @description A request for a sign-in code. */
+        PortalCodeRequest: {
+            /** @description The language of the message: `en-US` (default) or `pt-BR`. */
+            locale?: string | null;
+            /** @description The organization's slug, from the portal's address. */
+            organization_slug: string;
+            /**
+             * @description The number, in international form (`+`, country code, number) or national form with
+             *     `phone_country_code`.
+             */
+            phone: string;
+            /** @description The ISO 3166-1 alpha-2 country of a national number. */
+            phone_country_code?: string | null;
+        };
+        /** @description A selection token to redeem. */
+        PortalCodeSelectRequest: {
+            selection_token: string;
+        };
+        /** @description The units that hold a verified number; no session is open yet. */
+        PortalCodeUnits: {
+            units: components["schemas"]["PortalUnitChoice"][];
+        };
+        /** @description What a verified code answers. */
+        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"];
+        /** @description A code to check. */
+        PortalCodeVerifyRequest: {
+            challenge_token: string;
+            /** @description The 6 digits that were sent. */
+            code: string;
+        };
         /** @description The state of one purpose, as the candidate sees it. */
         PortalConsentState: {
             /** Format: date-time */
@@ -3851,6 +3980,12 @@ export interface components {
         PortalSessionRequest: {
             /** @description From the link's fragment. */
             token: string;
+        };
+        /** @description One unit that holds the number. */
+        PortalUnitChoice: {
+            business_unit_name: string;
+            /** @description Single use, valid for 10 minutes. */
+            selection_token: string;
         };
         /**
          * @description Who created a job.
@@ -10576,6 +10711,268 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPortalCapabilities: {
+        parameters: {
+            query: {
+                organization_slug: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCapabilities"];
+                };
+            };
+            /** @description Validation Failed: `organization_slug` is missing. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    requestPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The same shape whether or not a candidate holds the number. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCodeAccepted"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: too many requests from this address (20 per hour). */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: too many portal requests are in progress. Nothing was done; retry later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    selectPortalCodeUnit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeSelectRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in to that unit's record. */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalMe"];
+                };
+            };
+            /** @description Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; request a new code. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    verifyPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in (the overview, with the cookie), or the units to choose from (no cookie). */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCodeVerified"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `code.invalid`, for every code that does not open a session. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; request a new code. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -169,6 +169,7 @@ fn code_invalid() -> ApiError {
     ),
 )]
 pub async fn get_portal_capabilities(
+    _: NoAuthorization,
     State(state): State<AppState>,
     Query(query): Query<CapabilitiesQuery>,
 ) -> Result<Response, ApiError> {
