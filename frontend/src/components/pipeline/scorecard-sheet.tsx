@@ -1,0 +1,460 @@
+import { useState } from "react";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Lock } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { useMe } from "@/lib/access";
+import { isApiError } from "@/lib/api-client";
+import { pipelineKey } from "@/lib/pipeline/api";
+import {
+  type ApplicationScorecards,
+  mergeStages,
+  type PanelMember,
+  RECOMMENDATIONS,
+  type Recommendation,
+  type ScorecardAttribute,
+  type StageScorecards,
+  scorecardRequestsKey,
+  scorecardsKey,
+  scorecardsQuery,
+  submitScorecard,
+  type VisibleSubmission,
+} from "@/lib/pipeline/scorecards";
+
+import { scorecardError } from "./labels";
+
+const NOT_ASSESSED = "not_assessed";
+const RATING_NOTE_LIMIT = 1000;
+const NOTES_LIMIT = 10000;
+
+type Choice = Recommendation | typeof NOT_ASSESSED;
+type Draft = { rating: Choice | undefined; note: string };
+
+export function ScorecardSheet({
+  unit,
+  applicationId,
+  stageId,
+  stageLabel,
+  close,
+  restoreFocus,
+}: {
+  unit: string;
+  applicationId: string;
+  stageId: string;
+  stageLabel: string;
+  close: () => void;
+  restoreFocus?: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <SheetContent
+        closeLabel={t("pipeline.close")}
+        closeTestId="scorecard-close"
+        className="w-full overflow-y-auto sm:max-w-xl"
+        data-testid="scorecard-sheet"
+        onCloseAutoFocus={(event) => {
+          if (!restoreFocus) return;
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <SheetHeader>
+          <SheetTitle className="font-display">{t("pipeline.scorecards.title")}</SheetTitle>
+          <SheetDescription>{stageLabel}</SheetDescription>
+        </SheetHeader>
+        <ScorecardBody unit={unit} applicationId={applicationId} stageId={stageId} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ScorecardBody({ unit, applicationId, stageId }: { unit: string; applicationId: string; stageId: string }) {
+  const { t } = useTranslation();
+  const scorecards = useQuery(scorecardsQuery(unit, applicationId));
+  if (scorecards.isPending) return <QueryLoading testId="scorecard-loading" label={t("pipeline.loading")} />;
+  if (scorecards.isError) {
+    return (
+      <QueryError
+        error={scorecards.error}
+        testId="scorecard-error"
+        message={scorecardError(t, scorecards.error)}
+        retryLabel={t("pipeline.retry")}
+        onRetry={() => void scorecards.refetch()}
+      />
+    );
+  }
+  const entry = scorecards.data.stages.find((stage) => stage.stage_id === stageId);
+  if (!entry) {
+    return (
+      <p className="text-muted-foreground px-4 text-sm" data-testid="scorecard-unavailable">
+        {t("pipeline.scorecards.unavailable")}
+      </p>
+    );
+  }
+  return <StageScorecardView unit={unit} data={scorecards.data} entry={entry} />;
+}
+
+function StageScorecardView({
+  unit,
+  data,
+  entry,
+}: {
+  unit: string;
+  data: ApplicationScorecards;
+  entry: StageScorecards;
+}) {
+  const { t } = useTranslation();
+  const me = useMe();
+  const own = entry.panel.find(({ user }) => user.id === me?.user?.id);
+  const owing = own?.status === "requested";
+  return (
+    <div className="space-y-5 px-4 pb-4" data-testid="scorecard-stage" data-locked={entry.locked}>
+      <div>
+        <h3 className="font-display text-lg font-semibold break-words">
+          <bdi {...USER_CONTENT}>{data.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
+        </h3>
+        <p className="text-muted-foreground text-sm">
+          <bdi {...USER_CONTENT}>{data.job.title}</bdi>
+        </p>
+      </div>
+      <PanelList panel={entry.panel} />
+      {owing && (
+        <p
+          className="bg-muted text-muted-foreground flex items-start gap-2 rounded-md border p-3 text-sm"
+          data-testid="scorecard-lock-notice"
+        >
+          <Lock className="mt-0.5 shrink-0" size={16} strokeWidth={1.75} aria-hidden />
+          {t("pipeline.scorecards.lockNotice")}
+        </p>
+      )}
+      {owing &&
+        (entry.template ? (
+          <ScorecardForm
+            key={entry.stage_id}
+            unit={unit}
+            applicationId={data.application_id}
+            stageId={entry.stage_id}
+            attributes={entry.template.attributes}
+          />
+        ) : (
+          <p className="text-muted-foreground text-sm" data-testid="scorecard-no-template">
+            {t("pipeline.scorecards.noTemplate")}
+          </p>
+        ))}
+      {!owing && <SubmissionList submissions={entry.submissions} />}
+    </div>
+  );
+}
+
+export function PanelList({ panel }: { panel: PanelMember[] }) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDateTime();
+  return (
+    <div>
+      <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.scorecards.panel")}</h3>
+      {panel.length === 0 ? (
+        <p className="text-muted-foreground text-sm" data-testid="scorecard-panel-empty">
+          {t("pipeline.scorecards.panelEmpty")}
+        </p>
+      ) : (
+        <ul className="bg-card divide-y rounded-md border" data-testid="scorecard-panel">
+          {panel.map(({ user, status, submitted_at }) => (
+            <li
+              key={user.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
+              data-testid={`scorecard-panel-member-${user.id}`}
+              data-status={status}
+            >
+              <span className="min-w-0 break-words">
+                <bdi {...USER_CONTENT}>{user.name}</bdi>
+              </span>
+              <span className="flex items-center gap-2">
+                {submitted_at && (
+                  <time dateTime={submitted_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                    {formatDate(submitted_at)}
+                  </time>
+                )}
+                <Badge variant={status === "submitted" ? "default" : "outline"}>
+                  {t(`pipeline.scorecards.status.${status}`)}
+                </Badge>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SubmissionList({ submissions }: { submissions: VisibleSubmission[] }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-3">
+      <h3 className="font-display text-sm font-semibold">{t("pipeline.scorecards.submitted")}</h3>
+      {submissions.length === 0 ? (
+        <p className="text-muted-foreground text-sm" data-testid="scorecard-none">
+          {t("pipeline.scorecards.none")}
+        </p>
+      ) : (
+        submissions.map((submission) => <SubmissionCard key={submission.id} submission={submission} />)
+      )}
+    </div>
+  );
+}
+
+function SubmissionCard({ submission }: { submission: VisibleSubmission }) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDateTime();
+  return (
+    <article
+      className="bg-card space-y-3 rounded-md border p-3"
+      data-testid={`scorecard-submission-${submission.interviewer.id}`}
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="min-w-0 text-sm font-semibold break-words">
+          <bdi {...USER_CONTENT}>{submission.interviewer.name}</bdi>
+        </h4>
+        <Badge variant="secondary" data-testid="scorecard-recommendation">
+          {t(`pipeline.scorecards.rating.${submission.recommendation}`)}
+        </Badge>
+      </header>
+      <time dateTime={submission.submitted_at} className="text-muted-foreground block font-mono text-xs tabular-nums">
+        {formatDate(submission.submitted_at)}
+      </time>
+      <ul className="divide-y text-sm">
+        {submission.template_snapshot.map((attribute) => {
+          const rating = submission.ratings.find(({ attribute_id }) => attribute_id === attribute.id);
+          return (
+            <li key={attribute.id} className="flex flex-col gap-1 py-2" data-testid="scorecard-rating">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words">
+                  <bdi {...USER_CONTENT}>{attribute.name}</bdi>
+                </span>
+                <span className="font-medium">{t(`pipeline.scorecards.rating.${rating?.rating ?? NOT_ASSESSED}`)}</span>
+              </div>
+              {rating?.note && (
+                <p className="text-muted-foreground break-words whitespace-pre-wrap">
+                  <bdi {...USER_CONTENT}>{rating.note}</bdi>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {submission.notes && (
+        <p className="text-sm break-words whitespace-pre-wrap" data-testid="scorecard-notes">
+          <bdi {...USER_CONTENT}>{submission.notes}</bdi>
+        </p>
+      )}
+    </article>
+  );
+}
+
+function ChoiceGroup({
+  legend,
+  name,
+  value,
+  options,
+  disabled,
+  testId,
+  onChange,
+}: {
+  legend: string;
+  name: string;
+  value: Choice | undefined;
+  options: Choice[];
+  disabled: boolean;
+  testId: string;
+  onChange: (value: Choice) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <fieldset className="min-w-0" disabled={disabled}>
+      <legend className="mb-1 text-sm font-medium break-words">{legend}</legend>
+      <div className="flex flex-wrap gap-1">
+        {options.map((option) => (
+          <label
+            key={option}
+            data-testid={`${testId}-${option}`}
+            className="border-input bg-background has-checked:bg-primary has-checked:text-primary-foreground has-checked:border-primary has-focus-visible:ring-ring/50 has-focus-visible:border-ring hover:bg-secondary has-checked:hover:bg-primary has-disabled:opacity-50 inline-flex min-h-9 cursor-pointer items-center rounded-md border px-3 text-sm transition-colors has-focus-visible:ring-[3px]"
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={name}
+              value={option}
+              checked={value === option}
+              onChange={() => onChange(option)}
+            />
+            {t(`pipeline.scorecards.rating.${option}`)}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function ScorecardForm({
+  unit,
+  applicationId,
+  stageId,
+  attributes,
+}: {
+  unit: string;
+  applicationId: string;
+  stageId: string;
+  attributes: ScorecardAttribute[];
+}) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [recommendation, setRecommendation] = useState<Recommendation>();
+  const [notes, setNotes] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const mutation = useMutation({
+    mutationFn: () =>
+      submitScorecard(unit, applicationId, stageId, {
+        recommendation: recommendation as Recommendation,
+        notes: notes.trim() || null,
+        ratings: attributes.map(({ id }) => {
+          const draft = drafts[id];
+          const rating = draft?.rating && draft.rating !== NOT_ASSESSED ? draft.rating : null;
+          return { attribute_id: id, rating, note: draft?.note.trim() || null };
+        }),
+      }),
+    onSuccess: (result) => {
+      client.setQueryData(scorecardsKey(unit, applicationId), (previous: ApplicationScorecards | undefined) =>
+        mergeStages(previous, result),
+      );
+      setConfirming(false);
+      void client.invalidateQueries({ queryKey: pipelineKey(unit), refetchType: "inactive" });
+      void client.invalidateQueries({ queryKey: scorecardRequestsKey(unit) });
+    },
+    onError: (error) => {
+      setConfirming(false);
+      if (isApiError(error) && error.status === 409)
+        void client.invalidateQueries({ queryKey: scorecardsKey(unit, applicationId) });
+    },
+  });
+  const change = (id: string, patch: Partial<Draft>) =>
+    setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], ...patch } }));
+  const busy = mutation.isPending;
+  return (
+    <form
+      className="space-y-4"
+      data-testid="scorecard-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (recommendation && !busy) setConfirming(true);
+      }}
+    >
+      <h3 className="font-display text-sm font-semibold">{t("pipeline.scorecards.yourScorecard")}</h3>
+      {attributes.map((attribute) => (
+        <div key={attribute.id} className="bg-card space-y-2 rounded-md border p-3" data-testid="scorecard-attribute">
+          <ChoiceGroup
+            legend={attribute.name}
+            name={`rating-${attribute.id}`}
+            value={drafts[attribute.id]?.rating}
+            options={[...RECOMMENDATIONS, NOT_ASSESSED]}
+            disabled={busy}
+            testId={`scorecard-rating-${attribute.id}`}
+            onChange={(rating) => change(attribute.id, { rating })}
+          />
+          {attribute.description && (
+            <p className="text-muted-foreground text-xs break-words">
+              <bdi {...USER_CONTENT}>{attribute.description}</bdi>
+            </p>
+          )}
+          <Input
+            aria-label={t("pipeline.scorecards.attributeNote", { attribute: attribute.name })}
+            data-testid={`scorecard-note-${attribute.id}`}
+            placeholder={t("pipeline.scorecards.notePlaceholder")}
+            maxLength={RATING_NOTE_LIMIT}
+            disabled={busy}
+            value={drafts[attribute.id]?.note ?? ""}
+            onChange={(event) => change(attribute.id, { note: event.target.value })}
+          />
+        </div>
+      ))}
+      <ChoiceGroup
+        legend={t("pipeline.scorecards.recommendation")}
+        name="recommendation"
+        value={recommendation}
+        options={RECOMMENDATIONS}
+        disabled={busy}
+        testId="scorecard-recommendation-choice"
+        onChange={(value) => setRecommendation(value === NOT_ASSESSED ? undefined : value)}
+      />
+      <div className="grid gap-1">
+        <label htmlFor="scorecard-notes-input" className="text-sm font-medium">
+          {t("pipeline.scorecards.notes")}
+        </label>
+        <Textarea
+          id="scorecard-notes-input"
+          data-testid="scorecard-notes-input"
+          maxLength={NOTES_LIMIT}
+          disabled={busy}
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </div>
+      {mutation.error && !confirming && (
+        <p role="alert" className="text-destructive text-sm" data-testid="scorecard-submit-error">
+          {scorecardError(t, mutation.error)}
+        </p>
+      )}
+      <Button type="submit" disabled={!recommendation || busy} data-testid="scorecard-submit">
+        {t("pipeline.scorecards.submit")}
+      </Button>
+      <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
+        <AlertDialogContent data-testid="scorecard-confirm-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display">{t("pipeline.scorecards.confirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("pipeline.scorecards.confirmDescription")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy} data-testid="scorecard-confirm-cancel">
+              {t("pipeline.cancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              data-testid="scorecard-confirm"
+              onClick={(event) => {
+                event.preventDefault();
+                mutation.mutate();
+              }}
+            >
+              {t("pipeline.scorecards.confirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </form>
+  );
+}

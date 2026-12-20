@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { type ShellPageSlug, settingsPage, shellPage } from "./route-shell-page";
 
-const SLUGS: readonly ShellPageSlug[] = ["jobs", "candidates", "pipeline", "interviews", "inbox", "documents"];
+const SLUGS: readonly ShellPageSlug[] = ["jobs", "candidates", "pipeline", "inbox", "documents"];
 
 describe("shellPage", () => {
   it("finds the nav item of every route shell", () => {

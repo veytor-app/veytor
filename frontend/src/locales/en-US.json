@@ -1042,12 +1042,92 @@
         "none": "None requested"
       },
       "clearAll": "Clear all"
+    },
+    "runs": {
+      "title": "Automations",
+      "type": {
+        "send_candidate_email": "Email to the candidate",
+        "notify_users": "Notification to the team"
+      },
+      "status": {
+        "pending": "Pending",
+        "sending": "Sending",
+        "sent": "Sent",
+        "skipped": "Skipped",
+        "failed": "Failed"
+      },
+      "outcome": {
+        "stage_left": "The application left the stage before this ran.",
+        "candidate_erased": "The candidate's data was erased.",
+        "no_email": "The candidate has no email address.",
+        "no_recipient": "The recipient can no longer read this application.",
+        "send_failed": "The email could not be sent."
+      }
+    },
+    "scorecards": {
+      "title": "Scorecard",
+      "yourScorecard": "Your scorecard",
+      "stagesTitle": "Scorecards",
+      "open": "Open scorecard",
+      "editPanel": "Edit panel",
+      "panel": "Panel",
+      "panelEmpty": "No one is on the panel yet.",
+      "panelDescription": "Choose who gives a scorecard for {{stage}}. A submitted scorecard stays on the panel.",
+      "status": {
+        "requested": "Not submitted",
+        "submitted": "Submitted"
+      },
+      "lockNotice": "The other scorecards unlock after you submit yours. Until then, you see who is on the panel and who has submitted.",
+      "noTemplate": "This stage has no scorecard template, so there is nothing to fill in.",
+      "unavailable": "This scorecard is not available.",
+      "submitted": "Submitted scorecards",
+      "none": "No scorecard has been submitted yet.",
+      "recommendation": "Overall recommendation",
+      "notes": "Notes",
+      "attributeNote": "Note on {{attribute}}",
+      "notePlaceholder": "Optional note",
+      "submit": "Submit scorecard",
+      "confirmTitle": "Submit this scorecard?",
+      "confirmDescription": "A submitted scorecard is final. You cannot change it afterward.",
+      "confirm": "Submit",
+      "rating": {
+        "strong_no": "Strong no",
+        "no": "No",
+        "yes": "Yes",
+        "strong_yes": "Strong yes",
+        "not_assessed": "Not assessed"
+      },
+      "error": {
+        "alreadySubmitted": "You already submitted this scorecard.",
+        "notPanelist": "You are not on the panel for this stage.",
+        "alreadyReadable": "This person can already read the submitted scorecards of this stage, so they cannot join its panel.",
+        "noTemplate": "Add a scorecard template to this stage first.",
+        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit."
+      },
+      "template": {
+        "open": "Scorecard",
+        "title": "Scorecard template",
+        "description": "The attributes interviewers rate in {{stage}}.",
+        "has": "Scorecard template",
+        "none": "No scorecard template",
+        "copy": "Copy from the job's scorecard template",
+        "copyEmpty": "The job has no scorecard template to copy.",
+        "name": "Attribute",
+        "attributeDescription": "Description",
+        "add": "Add attribute",
+        "remove": "Remove"
+      }
     }
   },
   "interviews": {
+    "description": "The scorecards you are asked to fill in, and the ones you submitted.",
     "empty": {
-      "title": "Interview scheduling is coming",
-      "description": "A calendar to plan and track interviews is coming to this page."
+      "title": "No scorecards to show",
+      "description": "Scorecards you are asked to fill in appear here."
+    },
+    "group": {
+      "requested": "Waiting for your scorecard",
+      "submitted": "Submitted"
     }
   },
   "inbox": {
@@ -2029,6 +2109,52 @@
       "noticeTitle": "The notice you saw",
       "noticeMissing": "This version of the notice is no longer available in this release. Its hash above still identifies it."
     },
+    "review": {
+      "title": "Ask for a review",
+      "description": "Your request changes nothing by itself. A person at the organization reads it and answers; you read the answer in this portal, and we email you when it is ready.",
+      "kindLabel": "What do you want?",
+      "kindHints": {
+        "human_review": "A person reviews an AI evaluation of your data and its outcome.",
+        "dispute": "You tell the organization that data it holds about you is wrong."
+      },
+      "evaluationLabel": "AI evaluation",
+      "evaluationHint": "Optional: choose the evaluation you want reviewed.",
+      "noEvaluations": "No AI evaluation of your data has been recorded. You can still ask for a review of how your application was handled.",
+      "anyEvaluation": "No specific evaluation",
+      "messageLabel": "Your message",
+      "messageHint": "Explain what you want reviewed or what is wrong. Up to {{max}} characters.",
+      "validation": {
+        "messageRequired": "Write a message of 1 to 2,000 characters.",
+        "messageTooLong": "Shorten your message to 2,000 characters or fewer."
+      },
+      "failed": "We could not send your request. Try again.",
+      "unconfirmed": "We could not confirm whether your request was sent. Check your requests before you try again, or send the same request again: it is stored once.",
+      "submit": "Send request",
+      "submitting": "Sending…",
+      "checkRequests": "Check your requests",
+      "sendAgain": "Send again"
+    },
+    "requestPage": {
+      "title": "Your request",
+      "description": "Your request and, once a person at the organization answers it, their answer.",
+      "loading": "Loading your request…",
+      "loadFailed": "We could not load this request.",
+      "notFoundTitle": "Request not found",
+      "notFoundDescription": "This request does not exist or belongs to someone else. Open your requests from your privacy portal.",
+      "sentTitle": "We received your request",
+      "sentDescription": "We emailed you a confirmation. A person at the organization will answer by the due date below.",
+      "status": "Status",
+      "created": "Made on",
+      "due": "Answer due by",
+      "executeAfter": "Scheduled for",
+      "completed": "Completed on",
+      "evaluation": "AI evaluation",
+      "requestId": "Request ID",
+      "messageTitle": "Your message",
+      "answerTitle": "Answer",
+      "resolution": "Outcome:",
+      "noAnswer": "No answer yet. A person at the organization will answer by {{date}}, and we will email you when the answer is ready."
+    },
     "evaluations": {
       "title": "AI evaluations of your data",
       "description": "Each time AI evaluated your data with your consent, it is recorded here. AI never decides alone: you can ask a person to review any evaluation.",
@@ -2049,7 +2175,8 @@
         "completed": "Completed on"
       },
       "answered": "Answered",
-      "notCompleted": "Not yet"
+      "notCompleted": "Not yet",
+      "new": "Ask for a review or dispute"
     },
     "erase": {
       "title": "Erase your data",

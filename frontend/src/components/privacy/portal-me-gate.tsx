@@ -11,10 +11,15 @@ import { usePortalMe } from "./portal-page";
 import { PortalRequestCard } from "./portal-request-card";
 
 /**
- * A portal sub-page that needs the signed-in candidate's overview. It renders the page only with
- * an overview read for the current session after the page opened, and only when that session
- * belongs to the organization of the page's address. A failed read comes first and hides earlier
- * data; without a portal session the link request form shows.
+ * A portal sub-page that needs the signed-in candidate's overview. The order of the branches is the
+ * contract: a signed-out session shows the link request form first (never earlier data), then the
+ * overview a page may show (only when its session belongs to the organization of the page's
+ * address), and only then any other error.
+ *
+ * A refetch that failed for any reason but a signed-out session keeps the overview this page's
+ * mount already read (`last`): the form below then keeps its draft, its lock and the key of the
+ * submission it may have sent. Data from before the mount never shows, and a `401` still ends the
+ * session.
  */
 export function PortalMeGate({
   organizationSlug,
@@ -34,6 +39,14 @@ export function PortalMeGate({
   if (me.isError && isSignedOutOfPortal(me.error)) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason="session-ended" />;
   }
+  const shown = me.current ?? (me.isError ? me.last : undefined);
+  if (shown) {
+    return isRecordedForAddress(organizationSlug, shown.controller) ? (
+      children(shown)
+    ) : (
+      <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
+    );
+  }
   if (me.isError) {
     return (
       <AuthCard testId={testId} title={title} description={t("privacy.home.loadFailed")}>
@@ -45,14 +58,6 @@ export function PortalMeGate({
           onRetry={() => void me.refetch()}
         />
       </AuthCard>
-    );
-  }
-  const { current } = me;
-  if (current) {
-    return isRecordedForAddress(organizationSlug, current.controller) ? (
-      children(current)
-    ) : (
-      <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );
   }
   return (
