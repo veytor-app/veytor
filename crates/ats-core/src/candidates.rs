@@ -327,8 +327,20 @@ pub fn effective_profile(
     unit_country: CountryCode,
     candidate_country: Option<CountryCode>,
 ) -> PrivacyProfile {
-    let unit = CountryPackRegistry::privacy_profile(unit_country);
-    match candidate_country.map(CountryPackRegistry::privacy_profile) {
+    effective_profile_with(
+        unit_country,
+        candidate_country,
+        CountryPackRegistry::privacy_profile,
+    )
+}
+
+pub(crate) fn effective_profile_with(
+    unit_country: CountryCode,
+    candidate_country: Option<CountryCode>,
+    profile: fn(CountryCode) -> PrivacyProfile,
+) -> PrivacyProfile {
+    let unit = profile(unit_country);
+    match candidate_country.map(profile) {
         Some(candidate) if candidate.pack != unit.pack => {
             PrivacyProfile::combine(&unit, &candidate)
         }

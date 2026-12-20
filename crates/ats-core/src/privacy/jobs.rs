@@ -159,6 +159,8 @@ pub enum PrivacyJobFailed {
     StorageNotConfigured,
     #[error("sweeping an organization failed")]
     Sweep,
+    #[error("recording the daily privacy sweep cutoff failed")]
+    DispatchCutoff,
     #[error("listing the organizations with due privacy work failed")]
     OrganizationsDue,
     #[error("enqueueing an organization sweep failed")]
@@ -285,7 +287,8 @@ pub async fn delete_objects_job(
         .await
 }
 
-/// Builds [`SWEEP_ORGANIZATION_JOB`]: [`sweep::sweep_organization`] at the clock's time.
+/// Sweep only work eligible at dispatch. Underway keeps the job ID across attempts.
+/// Tasks queued before the cutoff column existed use their original enqueue time.
 pub async fn sweep_organization_job(
     erasure: Erasure,
     clock: Arc<dyn Clock>,
@@ -295,16 +298,28 @@ pub async fn sweep_organization_job(
     let pool = erasure.pool().clone();
     let step_pool = pool.clone();
     Job::builder()
-        .step(move |_cx, input: SweepOrganization| {
+        .step(move |mut cx, input: SweepOrganization| {
             let (erasure, clock, dispatcher) = (erasure.clone(), clock.clone(), dispatcher.clone());
             let (pool, phone_notices) = (step_pool.clone(), phone_notices.clone());
             async move {
                 let organization = OrganizationId::from_uuid(input.organization_id);
-                sweep::sweep_organization(&erasure, organization, clock.now())
+                let failed = || underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string());
+                let micros: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(sweep_cutoff_us, (extract(epoch FROM created_at) * 1000000)::bigint)
+                     FROM underway.task WHERE task_queue_name = 'privacy.sweep_organization'
+                       AND id = $1
+                       AND input -> 'step_input' ->> 'organization_id' = $2",
+                )
+                .bind(*underway::worker::current_task_id().ok_or_else(failed)?)
+                .bind(input.organization_id.to_string())
+                .fetch_one(&mut *cx.tx)
+                .await
+                .map_err(|_| failed())?;
+                let cutoff = jiff::Timestamp::from_microsecond(micros).map_err(|_| failed())?;
+                let now = clock.now();
+                sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
                     .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
-                    })?;
+                    .map_err(|_| failed())?;
                 if let Some(dispatcher) = dispatcher {
                     notice::sweep(&dispatcher, organization)
                         .await
@@ -395,7 +410,7 @@ pub async fn retention_sweep_job(
             let (pool, sweep, clock) = (step_pool.clone(), sweep.clone(), clock.clone());
             let recovery = recover_key_notices.clone();
             async move {
-                let sweep_result = enqueue_due_sweeps(&pool, &sweep, clock.as_ref()).await;
+                let sweep_result = dispatch_sweeps(&pool, &sweep, clock.as_ref()).await;
                 let recovery_result =
                     enqueue_due_key_notice_audits(&pool, &recovery, clock.as_ref()).await;
                 sweep_result
@@ -435,22 +450,65 @@ async fn enqueue_due_key_notice_audits(
     Ok(())
 }
 
-/// Enqueues one `sweep` job per organization with due work at the clock's time. Returns how many.
+// Commit the cutoff independently of the step transaction before any child can commit.
+// A subsequent recovery failure rolls back the step but must never advance eligibility.
+async fn dispatch_sweeps(
+    pool: &PgPool,
+    sweep: &SweepOrganizationJob,
+    clock: &dyn Clock,
+) -> Result<usize, PrivacyJobFailed> {
+    let task = underway::worker::current_task_id().ok_or(PrivacyJobFailed::DispatchCutoff)?;
+    let micros: i64 = sqlx::query_scalar(
+        "UPDATE underway.task SET sweep_cutoff_us = COALESCE(sweep_cutoff_us, $1)
+         WHERE task_queue_name = $2 AND id = $3 RETURNING sweep_cutoff_us",
+    )
+    .bind(clock.now().as_microsecond())
+    .bind(RETENTION_SWEEP_JOB)
+    .bind(*task)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| PrivacyJobFailed::DispatchCutoff)?;
+    let cutoff =
+        jiff::Timestamp::from_microsecond(micros).map_err(|_| PrivacyJobFailed::DispatchCutoff)?;
+    enqueue_sweeps_at(pool, sweep, cutoff).await
+}
+
+/// Enqueues one organization job per due tenant for a standalone dispatch.
 pub async fn enqueue_due_sweeps(
     pool: &PgPool,
     sweep: &SweepOrganizationJob,
     clock: &dyn Clock,
 ) -> Result<usize, PrivacyJobFailed> {
-    let due = sweep::organizations_due(pool, clock.now())
+    enqueue_sweeps_at(pool, sweep, clock.now()).await
+}
+
+async fn enqueue_sweeps_at(
+    pool: &PgPool,
+    sweep: &SweepOrganizationJob,
+    cutoff: jiff::Timestamp,
+) -> Result<usize, PrivacyJobFailed> {
+    let due = sweep::organizations_due(pool, cutoff)
         .await
         .map_err(|_| PrivacyJobFailed::OrganizationsDue)?;
     for organization in &due {
-        sweep
-            .enqueue(&SweepOrganization {
-                organization_id: organization.as_uuid(),
-            })
+        // Transaction-local metadata stamps the new task without changing the ID-only input
+        // or leaking the cutoff to the next user of this pooled connection.
+        let mut tx = pool.begin().await.map_err(|_| PrivacyJobFailed::Enqueue)?;
+        sqlx::query("SELECT set_config('veytor.sweep_cutoff_us', $1, true)")
+            .bind(cutoff.as_microsecond().to_string())
+            .execute(&mut *tx)
             .await
             .map_err(|_| PrivacyJobFailed::Enqueue)?;
+        sweep
+            .enqueue_using(
+                &mut *tx,
+                &SweepOrganization {
+                    organization_id: organization.as_uuid(),
+                },
+            )
+            .await
+            .map_err(|_| PrivacyJobFailed::Enqueue)?;
+        tx.commit().await.map_err(|_| PrivacyJobFailed::Enqueue)?;
     }
     Ok(due.len())
 }
