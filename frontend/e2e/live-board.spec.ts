@@ -96,7 +96,8 @@ test.describe("Live board", () => {
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("1");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("0");
 
-      const moved = await page.request.post(`${job.url}/applications/${application.id}/move-stage`, {
+      const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
+      const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: origin },
         data: { to_stage_id: screening, from_stage_id: applied },
       });
@@ -191,7 +192,8 @@ test.describe("Live board", () => {
     try {
       await liveBoard(second.page);
       await second.context.setOffline(true);
-      const moved = await page.request.post(`${job.url}/applications/${application.id}/move-stage`, {
+      const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
+      const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: origin },
         data: { to_stage_id: screening, from_stage_id: applied },
       });
@@ -243,7 +245,8 @@ test.describe("Live board", () => {
         second.page.getByTestId(`pipeline-column-${applied}`).getByTestId(`pipeline-card-${application.id}`),
       ).toBeVisible();
 
-      const moved = await page.request.post(`${job.url}/applications/${application.id}/move-stage`, {
+      const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
+      const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
         headers: { Origin: origin },
         data: { to_stage_id: screening, from_stage_id: applied },
       });

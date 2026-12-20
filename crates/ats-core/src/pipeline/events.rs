@@ -355,12 +355,12 @@ const POLL: &str = "
 WITH snap AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS horizon,
            (SELECT frontier FROM pipeline_event_frontier) AS frontier,
-           (SELECT extract(epoch FROM clock_timestamp() - min(created_at))
+           (SELECT extract(epoch FROM clock_timestamp() - min(created_at))::float8
               FROM pipeline_events
-             WHERE tx_id >= pg_snapshot_xmin(pg_current_snapshot())) AS oldest_pending_secs
+             WHERE tx_id >= pg_snapshot_xmin(pg_current_snapshot())::text::bigint) AS oldest_pending_secs
 )
 SELECT e.tx_id, e.id, e.organization_id, e.job_id, e.kind, e.stage_ids, e.application_ids,
-       e.created_at, snap.horizon, snap.frontier, snap.oldest_pending_secs
+       (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at, snap.horizon, snap.frontier, snap.oldest_pending_secs
 FROM snap
 LEFT JOIN LATERAL (
     SELECT tx_id, id, organization_id, job_id, kind, stage_ids, application_ids, created_at
@@ -434,7 +434,7 @@ pub struct Replay {
 
 const REPLAY: &str = "
 SELECT e.tx_id, e.id, e.organization_id, e.job_id, e.kind, e.stage_ids, e.application_ids,
-       e.created_at, (SELECT frontier FROM pipeline_event_frontier) AS frontier
+       (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at
 FROM pipeline_events e
 WHERE e.organization_id = $1 AND e.job_id = $2
   AND (e.tx_id, e.id) > ($3, $4) AND (e.tx_id, e.id) <= ($5, $6)
@@ -451,7 +451,6 @@ struct ReplayRow {
     stage_ids: Vec<Uuid>,
     application_ids: Vec<Uuid>,
     created_at: i64,
-    frontier: i64,
 }
 
 /// Replays one job's events after `after` up to `through` (the delivered
@@ -465,7 +464,11 @@ pub async fn replay(
     through: Position,
     limit: usize,
 ) -> Result<Replay, DbError> {
-    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let mut tx = SystemTx::begin_read_snapshot(pool).await?;
+    // A quiet job may have lost every row to the sweep.
+    let frontier = sqlx::query_scalar("SELECT frontier FROM pipeline_event_frontier")
+        .fetch_one(tx.conn())
+        .await?;
     let rows: Vec<ReplayRow> = sqlx::query_as(REPLAY)
         .bind(organization.as_uuid())
         .bind(job.as_uuid())
@@ -477,9 +480,11 @@ pub async fn replay(
         .fetch_all(tx.conn())
         .await?;
     tx.commit().await?;
-    let mut replay = Replay::default();
+    let mut replay = Replay {
+        frontier,
+        events: Vec::new(),
+    };
     for row in rows {
-        replay.frontier = row.frontier;
         let Some(kind) = EventKind::parse(&row.kind) else {
             return Err(DbError::Query("unknown pipeline event kind".into()));
         };
@@ -538,7 +543,7 @@ pub async fn sweep(pool: &PgPool) -> Result<u64, DbError> {
     .execute(tx.conn())
     .await?;
     sqlx::query(
-        "DELETE FROM pipeline_event_horizons WHERE sampled_at < clock_timestamp() - $1::interval",
+        "DELETE FROM pipeline_event_horizons WHERE sampled_at < clock_timestamp() - $1::text::interval",
     )
     .bind(interval(SAMPLE_WINDOW))
     .execute(tx.conn())
@@ -548,7 +553,7 @@ pub async fn sweep(pool: &PgPool) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
     let candidate: Option<i64> = sqlx::query_scalar(
         "SELECT horizon FROM pipeline_event_horizons
-         WHERE sampled_at <= clock_timestamp() - $1::interval
+         WHERE sampled_at <= clock_timestamp() - $1::text::interval
          ORDER BY sampled_at DESC LIMIT 1",
     )
     .bind(interval(RETENTION))
@@ -667,9 +672,9 @@ impl CursorKeys {
         plaintext[..8].copy_from_slice(&position.tx_id.to_be_bytes());
         plaintext[8..].copy_from_slice(&position.id.to_be_bytes());
         let mut nonce = [0u8; NONCE_LEN];
-        // A random source failure would only make the cursor guessable, so a
-        // zero nonce is a safe last resort: it still binds the AAD.
-        let _ = self.random.fill(&mut nonce);
+        self.random
+            .fill(&mut nonce)
+            .expect("secure randomness required for cursor sealing");
         let mut sealed = plaintext.to_vec();
         let key = &self.keys[0];
         key.seal_in_place_append_tag(

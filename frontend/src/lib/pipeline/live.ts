@@ -39,9 +39,6 @@ const EVENT_KINDS = [...Object.keys(DATA_EVENTS), "resync", "delayed", "live", "
 /** The fallback poll while the board is not live (spec §7.10): every 15 seconds. */
 export const POLL_INTERVAL_MS = 15_000;
 
-/** How many frame ids the client remembers, so one it already applied is dropped on a replay. */
-const SEEN_LIMIT = 256;
-
 /**
  * The stream's URL for a board, after the position the board read covered. The ids are opaque:
  * the client never orders them or reads anything from them.
@@ -85,7 +82,6 @@ export function useBoardLive({
   const client = useQueryClient();
   const [state, setState] = useState<LiveState>("connecting");
   const source = useRef<EventSource | null>(null);
-  const seen = useRef<string[]>([]);
   const held = useRef<LiveEvent[]>([]);
   const holdRef = useRef(hold);
   holdRef.current = hold;
@@ -185,11 +181,8 @@ export function useBoardLive({
     events.onerror = () => setState((previous) => (previous === "ended" ? previous : "closed"));
     const receive = (message: MessageEvent<string>) => {
       const id = message.lastEventId;
-      if (id) {
-        if (seen.current.includes(id)) return;
-        seen.current.push(id);
-        if (seen.current.length > SEEN_LIMIT) seen.current.shift();
-      }
+      // EventSource repeats the previous ID on frames without an id field.
+      // Invalidation is idempotent, so apply every frame in a coalesced batch.
       const kind = message.type;
       const data = DATA_EVENTS[kind] ? (JSON.parse(message.data) as LiveEventData) : null;
       const event = { kind, id, data };

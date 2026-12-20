@@ -50,7 +50,7 @@ impl Frame {
         Self {
             id: None,
             event: Some(event.to_owned()),
-            data: None,
+            data: Some(String::new()),
         }
     }
 
@@ -458,7 +458,8 @@ impl LiveHub {
             .is_none_or(|at| at.elapsed() >= self.settings.delayed_threshold);
         let backlog = oldest_pending_secs
             .is_some_and(|secs| secs >= self.settings.delayed_threshold.as_secs_f64());
-        let delayed = stalled || backlog;
+        // The watchdog cannot clear a backlog observed by the last successful poll.
+        let delayed = stalled || backlog || (!poll_succeeded && state.delayed);
         if delayed == state.delayed {
             return;
         }
@@ -641,6 +642,7 @@ pub async fn open_stream(
         check.tick().await;
         loop {
             tokio::select! {
+                _ = sender.closed() => break,
                 _ = &mut lifetime => break,
                 _ = shutdown.changed() => {
                     let _ = sender.send(Arc::new(Frame::reconnect())).await;

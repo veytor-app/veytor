@@ -220,6 +220,10 @@ pub(crate) struct SystemTx {
 }
 
 impl SystemTx {
+    pub(crate) async fn begin_read_snapshot(pool: &PgPool) -> Result<Self, DbError> {
+        Self::bind_scope(begin_read_snapshot(pool).await?).await
+    }
+
     pub(crate) async fn begin(pool: &PgPool) -> Result<Self, DbError> {
         Self::bind_scope(pool.begin().await?).await
     }
