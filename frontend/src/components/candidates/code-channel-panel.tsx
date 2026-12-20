@@ -27,7 +27,7 @@ export function CodeChannelPanel() {
       />
     );
   const { day, lanes, today_ceiling, daily_ceiling, channel_configured } = query.data;
-  const pending = "deferred_privacy_notices" in query.data ? query.data.deferred_privacy_notices : undefined;
+  const pending = query.data.deferred_privacy_notices;
   const warning = publicWarning(lanes.public);
   return (
     <section className="bg-card mt-6 grid gap-4 rounded-md border p-4 text-sm" data-testid="code-channel">

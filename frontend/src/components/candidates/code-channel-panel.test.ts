@@ -40,7 +40,13 @@ it.each(["en-US", "pt-BR"] as const)("separates queued notices from daily sends 
     expect(html).toContain(i18n.t("channel.usage", { sent: 3, allowance: 10 }));
     expect(html).toContain(`>${total}</span></dd>`);
   }
-  for (const fields of [{}, { deferred_privacy_notices: -1 }, { deferred_privacy_notices: null }]) {
+  for (const fields of [
+    {},
+    { deferred_privacy_notices: -1 },
+    { deferred_privacy_notices: null },
+    { deferred_privacy_notices: 0.5 },
+    { deferred_privacy_notices: "0" },
+  ]) {
     expect(render(fields)).toContain(i18n.t("channel.unavailable"));
   }
 });
