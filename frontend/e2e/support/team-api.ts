@@ -108,6 +108,23 @@ export class OwnerApi {
     return unit?.id ?? "";
   }
 
+  async enrollCandidatePhone(unit: string, id: string): Promise<void> {
+    const path = `/v1/business-units/${unit}/candidates/${id}`;
+    const candidate = await ok<components["schemas"]["CandidateBody"]>(
+      await this.context.get(path),
+      "read the current phone revision",
+      200,
+    );
+    const data: components["schemas"]["EnrollPhone"] = {
+      phone_revision: candidate.phone_revision,
+      received_on: candidate.created_at.slice(0, 10),
+      received_via: "in_person",
+      identity_checked: true,
+      phone_checked: true,
+    };
+    await ok(await this.context.post(`${path}/phone-enrollment`, { data }), "enroll the candidate phone", 200);
+  }
+
   /**
    * Creates a candidate in a business unit, as a recruiter would, and returns its ID. The API then
    * emails the candidate the privacy notice with a portal link (consent spec §7.3).

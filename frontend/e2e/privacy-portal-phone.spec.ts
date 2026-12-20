@@ -61,12 +61,14 @@ test("an unknown phone receives no message and sees the same code form and help"
   }
 });
 
-for (const scenario of ["export", "erasure", "replaced"] as const) {
+for (const scenario of ["export", "erasure", "replaced", "consent"] as const) {
   const kind = scenario === "replaced" ? "export" : scenario;
   const title =
-    scenario === "replaced"
-      ? "a delayed phone request export cannot download after the email session changes"
-      : `file ${kind} by phone and confirm from the emailed link`;
+    scenario === "consent"
+      ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
+      : scenario === "replaced"
+        ? "a delayed phone request export cannot download after the email session changes"
+        : `file ${kind} by phone and confirm from the emailed link`;
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
@@ -79,7 +81,13 @@ for (const scenario of ["export", "erasure", "replaced"] as const) {
     try {
       organization_id = await owner.organizationId();
       const unit = await owner.createUnit(`Workforce Rights ${destination.slice(-8)}`);
-      await owner.createCandidate(unit, { fullName: "Ada Candidate", email, phone: destination, locale: app.locale });
+      const id = await owner.createCandidate(unit, {
+        fullName: "Ada Candidate",
+        email,
+        phone: destination,
+        locale: app.locale,
+      });
+      if (scenario === "consent") await owner.enrollCandidatePhone(unit, id);
     } finally {
       await owner.dispose();
     }
@@ -107,6 +115,24 @@ for (const scenario of ["export", "erasure", "replaced"] as const) {
     await page.getByTestId("portal-code-verify").click();
     const phone = (await (await overview).json()) as ApiPortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    if (scenario === "consent") {
+      expect(phone.can_grant_consent).toBe(true);
+      await expect(page.getByTestId("phone-grant-blocked")).toHaveCount(0);
+      const endpoint = url("consents/ai_scoring");
+      for (const action of ["grant", "withdraw"] as const) {
+        const request = page.waitForRequest((r) => r.url() === endpoint && r.method() === "PUT");
+        expect(
+          await answerTo(page, "PUT", endpoint, () => page.getByTestId(`consent-${action}-ai_scoring`).click()),
+        ).toBe(200);
+        expect((await request).postDataJSON()).toMatchObject({ action, session_reference: phone.session_reference });
+        await expect(page.getByTestId("consent-status-ai_scoring")).toHaveText(
+          app.t(action === "grant" ? "privacy.consents.status.active" : "privacy.consents.status.withdrawn"),
+        );
+        await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
+        await expect(page.getByTestId(/^consent-receipt-link-/)).toHaveCount(0);
+      }
+      return;
+    }
     expect(phone.can_grant_consent).toBe(false);
     await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
     await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
