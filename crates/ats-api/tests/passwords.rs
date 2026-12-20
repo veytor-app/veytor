@@ -889,12 +889,12 @@ async fn a_held_session_row_makes_the_change_answer_a_retryable_503() {
 
     let token = ats_core::auth::sessions::SessionToken::from_cookie_value(&acme.owner_token)
         .expect("the owner's session token");
-    let caller = ats_core::auth::sessions::resolve(&app.pool, &token, common::start_time())
+    let (caller, _) = ats_core::auth::sessions::resolve(&app.pool, &token, common::start_time())
         .await
         .unwrap()
         .expect("the owner's session");
     let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
-    ats_core::repo::sessions::share_times(&mut blocker, caller.session_id)
+    ats_core::repo::sessions::share_times(&mut blocker, caller.session_id())
         .await
         .unwrap()
         .expect("the session");
