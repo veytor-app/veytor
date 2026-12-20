@@ -315,6 +315,22 @@ async fn a_failure_after_writes_rolls_back_the_move_history_and_activity() {
     .unwrap_err();
     assert!(error.starts_with("22012:"), "{error}");
     drop(tx);
+    use ats_core::pipeline::events::{EventKind, Position, replay};
+    let rows = replay(
+        &world.pool,
+        world.org,
+        world.job(),
+        Position::at_horizon(0),
+        Position::at_horizon(i64::MAX),
+        100,
+    )
+    .await
+    .unwrap();
+    assert!(
+        rows.events
+            .iter()
+            .all(|event| event.kind != EventKind::ApplicationsMoved)
+    );
     assert_eq!(world.queue_count().await, 0);
     assert!(world.runs(app).await.is_empty());
 

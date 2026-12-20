@@ -623,3 +623,53 @@ pub async fn session_for(
         .cookie_value()
         .to_owned()
 }
+
+/// Inspect the entire outbox of a fixture job, including the schema of the
+/// stored rows. Every new column needs an explicit privacy decision.
+pub async fn pipeline_event_kinds(
+    pool: &PgPool,
+    org: ats_core::ids::OrganizationId,
+    job: uuid::Uuid,
+) -> Vec<String> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(e) FROM pipeline_events e WHERE organization_id = $1 AND job_id = $2 ORDER BY tx_id, id")
+        .bind(org.as_uuid()).bind(job).fetch_all(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    rows.into_iter()
+        .map(|row| {
+            let fields: std::collections::BTreeSet<_> = row
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(
+                fields,
+                std::collections::BTreeSet::from([
+                    "id",
+                    "tx_id",
+                    "organization_id",
+                    "business_unit_id",
+                    "job_id",
+                    "kind",
+                    "stage_ids",
+                    "application_ids",
+                    "created_at"
+                ])
+            );
+            for field in ["stage_ids", "application_ids"] {
+                for value in row[field].as_array().unwrap() {
+                    uuid::Uuid::parse_str(value.as_str().unwrap()).unwrap();
+                }
+            }
+            let kind = row["kind"].as_str().unwrap();
+            assert!(ats_core::pipeline::events::EventKind::parse(kind).is_some());
+            kind.to_owned()
+        })
+        .collect()
+}

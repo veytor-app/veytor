@@ -515,6 +515,24 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
     };
     assert_eq!(won.status, 200, "{}", won.text);
     assert_eq!(won.json()["items"].as_array().unwrap().len(), 100);
+    use ats_core::pipeline::events::{EventKind, Position, replay};
+    let rows = replay(
+        &board.app.pool,
+        board.org,
+        JobId::from_uuid(board.job.parse().unwrap()),
+        Position::at_horizon(0),
+        Position::at_horizon(i64::MAX),
+        200,
+    )
+    .await
+    .unwrap();
+    let moves: Vec<_> = rows
+        .events
+        .iter()
+        .filter(|event| event.kind == EventKind::ApplicationsMoved)
+        .collect();
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].application_ids.len(), 100);
     assert_eq!(stale.status, 409, "{}", stale.text);
     assert_eq!(stale.json()["items"].as_array().unwrap().len(), 100);
 
@@ -843,5 +861,142 @@ async fn live_board_refuses_keys_and_resyncs_on_missing_or_invalid_cursors() {
             .unwrap()
             .into_body();
         assert!(next_event(&mut body).await.contains("event: resync"));
+    }
+}
+
+#[test]
+fn live_board_write_inventory_tracks_the_openapi_contract() {
+    use std::collections::BTreeSet;
+    let api = serde_json::to_value(ats_api::openapi::document()).unwrap();
+    let mut writes = BTreeSet::new();
+    for (path, methods) in api["paths"].as_object().unwrap() {
+        if path.contains("/applications")
+            || path.contains("/stages")
+            || path.ends_with("/erasure")
+            || path.ends_with("/candidates/{candidate_id}")
+        {
+            for (method, operation) in methods.as_object().unwrap() {
+                if matches!(method.as_str(), "post" | "put" | "patch" | "delete") {
+                    writes.insert(operation["operationId"].as_str().unwrap());
+                }
+            }
+        }
+    }
+    assert_eq!(
+        writes,
+        BTreeSet::from([
+            "createPipelineApplication",
+            "movePipelineApplication",
+            "movePipelineApplications",
+            "createPipelineStage",
+            "updatePipelineStage",
+            "archivePipelineStage",
+            "setScorecardPanel",
+            "submitScorecard",
+            "putScorecardTemplate",
+            "updateCandidate",
+            "eraseCandidate",
+            "erasePortalCandidate",
+        ])
+    );
+}
+
+#[tokio::test]
+async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_card() {
+    use ats_core::ids::CandidateId;
+    use ats_core::pipeline::events::{EventKind, Position, replay};
+    use ats_core::privacy::{erasure::Erasure, sweep::sweep_organization};
+    for path in ["staff", "portal", "retention"] {
+        let board = Board::new().await;
+        let card = board.add(85).await;
+        let candidate = CandidateId::from_uuid(
+            serde_json::from_value(card["candidate"]["id"].clone()).unwrap(),
+        );
+        let job = JobId::from_uuid(board.job.parse().unwrap());
+        let uri = format!("/candidates/{candidate}");
+        let edited = board
+            .call("PATCH", &uri, Some(json!({"full_name":"Updated Canary"})))
+            .await;
+        assert_eq!(edited.status, 200, "{}", edited.text);
+        let read = format!("{}/pipeline", board.job_path());
+        let before = board.call("GET", &read, None).await.json();
+        assert_eq!(
+            before["stages"][0]["items"][0]["candidate"]["full_name"],
+            "Updated Canary"
+        );
+        match path {
+            "staff" => {
+                let response = board
+                    .call(
+                        "POST",
+                        &format!("{uri}/erasure"),
+                        Some(json!({"confirm":true})),
+                    )
+                    .await;
+                assert_eq!(response.status, 200, "{}", response.text);
+            }
+            "portal" => {
+                let (_, token) = common::portal::insert_portal_session(
+                    &board.app.pool,
+                    board.org,
+                    board.unit,
+                    candidate,
+                    "candidate-85@example.com",
+                    common::start_time(),
+                )
+                .await;
+                let response = common::portal::portal_call(
+                    &board.app.router,
+                    "POST",
+                    "/v1/portal/erasure",
+                    token.cookie_value(),
+                    Some(json!({"confirm":true})),
+                )
+                .await;
+                assert_eq!(response.status, 200, "{}", response.text);
+            }
+            _ => {
+                let mut tx = board.app.pool.begin().await.unwrap();
+                sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+                    .bind(board.org.to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                sqlx::query("UPDATE candidates SET retention_until = '2000-01-01' WHERE id = $1")
+                    .bind(candidate.as_uuid())
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                let erasure = Erasure::new(board.app.pool.clone(), testing::digest_keys());
+                sweep_organization(&erasure, board.org, common::start_time())
+                    .await
+                    .unwrap();
+            }
+        }
+        let after = board.call("GET", &read, None).await.json();
+        let erased = &after["stages"][0]["items"][0]["candidate"];
+        assert_eq!(erased["anonymized"], true, "{path}: {after}");
+        assert!(erased["full_name"].is_null() && erased["email"].is_null());
+        let rows = replay(
+            &board.app.pool,
+            board.org,
+            job,
+            Position::at_horizon(0),
+            Position::at_horizon(i64::MAX),
+            10,
+        )
+        .await
+        .unwrap()
+        .events;
+        let changes: Vec<_> = rows
+            .iter()
+            .filter(|e| e.kind == EventKind::CandidatesChanged)
+            .collect();
+        assert_eq!(changes.len(), 2, "{path}");
+        for event in changes {
+            assert_eq!(json!(event.application_ids), json!([card["id"]]));
+            assert!(event.stage_ids.is_empty());
+        }
     }
 }

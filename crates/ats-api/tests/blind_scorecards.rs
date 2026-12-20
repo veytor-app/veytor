@@ -113,6 +113,10 @@ async fn interviewer_and_admin_sessions_and_panelist_keys_obey_blind_review() {
     )
     .await;
     assert_eq!(first_response.status, 201, "{}", first_response.text);
+    assert_eq!(
+        common::pipeline_event_kinds(&app.pool, org, fixture.job_id).await,
+        ["stages_changed", "panel_changed", "scorecards_changed"]
+    );
 
     let peer_locked = call(&app.router, "GET", &scorecards, &peer_cookie, None).await;
     assert_eq!(peer_locked.status, 200, "{}", peer_locked.text);
