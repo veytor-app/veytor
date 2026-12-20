@@ -95,9 +95,9 @@ for (const kind of ["export", "erasure"] as const) {
     const input = page.getByTestId("portal-code");
     await expect(input).toHaveAttribute("type", "password");
     await input.fill(delivery.code);
-    const verified = post("codes/verify");
+    const overview = page.waitForResponse((response) => response.url() === url("me") && response.status() === 200);
     await page.getByTestId("portal-code-verify").click();
-    const phone = (await (await verified).json()) as PortalMe;
+    const phone = (await (await overview).json()) as PortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
     const filed = post("requests");
     await page.getByTestId(`phone-file-${kind}`).click();
