@@ -108,22 +108,6 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
     Ok(())
 }
 
-/// Deletes the closed rows older than [`RETAIN_CLOSED`]. Returns how many it deleted.
-pub async fn purge_closed(tx: &mut TenantTx, now: Timestamp) -> Result<u64, DbError> {
-    const PURGE: &str = "DELETE FROM privacy_notices
-WHERE /*tenant*/organization_id = $1 AND outcome <> 'pending'
-  AND closed_at < to_timestamp($2::float8 / 1000000)";
-    let cutoff = now
-        .checked_sub(RETAIN_CLOSED)
-        .unwrap_or(Timestamp::UNIX_EPOCH);
-    Ok(sqlx::query(&tenant_sql(PURGE))
-        .bind(tx.organization_id().as_uuid())
-        .bind(micros(cutoff))
-        .execute(tx.conn())
-        .await?
-        .rows_affected())
-}
-
 /// What the lane needs to send: the channel, the clock and the public origin of the link.
 #[derive(Clone)]
 pub struct NoticeLane {

@@ -10,6 +10,7 @@
 
 pub mod challenge;
 pub mod channel;
+pub mod cleanup;
 pub mod delivery;
 pub mod enroll;
 pub mod notice;
