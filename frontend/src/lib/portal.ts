@@ -256,9 +256,13 @@ export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = po
 export async function fetchPortalOverview(
   signal?: AbortSignal,
   client: ApiClient = portalClient,
+  locale?: string,
 ): Promise<ApiPortalMe> {
   try {
-    const me = await client.GET("/v1/portal/me", signal ? { signal } : {});
+    const me = await client.GET("/v1/portal/me", {
+      ...(signal ? { signal } : {}),
+      ...(locale ? { params: { query: { locale } } } : {}),
+    });
     return me.signed_in_with === "email_link" ? linkSession(me) : me;
   } catch (error) {
     if (isSignedOutOfPortal(error)) {

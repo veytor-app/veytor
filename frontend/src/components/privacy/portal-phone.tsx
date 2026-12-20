@@ -74,6 +74,7 @@ export function PortalPhone({
         return;
       }
       recordPortalSession({
+        phoneSession: true,
         organizationSlug,
         organizationName: me.controller.organization_name,
         businessUnitName: me.controller.business_unit_name,

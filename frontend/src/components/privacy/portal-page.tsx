@@ -15,7 +15,7 @@ import {
   lastPortalMe,
   PORTAL_ME_QUERY_KEY,
 } from "@/lib/portal";
-import { isRecordedForAddress } from "@/lib/portal-session";
+import { isRecordedForAddress, readPortalSessionRecord } from "@/lib/portal-session";
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 import { PortalHome } from "./portal-home";
@@ -29,10 +29,16 @@ import { PortalRequestCard } from "./portal-request-card";
  * what this mount read even when the latest refetch failed, for a page that holds a form.
  */
 export function usePortalMe(enabled = true) {
+  const { i18n } = useTranslation();
   const [mountedAt] = useState(() => Date.now());
   const query = useQuery({
     queryKey: PORTAL_ME_QUERY_KEY,
-    queryFn: ({ signal }) => fetchPortalOverview(signal),
+    queryFn: ({ signal }) =>
+      fetchPortalOverview(
+        signal,
+        undefined,
+        readPortalSessionRecord()?.phoneSession ? (i18n.resolvedLanguage ?? i18n.language) : undefined,
+      ),
     refetchOnWindowFocus: "always",
     staleTime: 0,
     gcTime: 0,

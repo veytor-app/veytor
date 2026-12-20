@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import {
+  type ApiPortalMe,
   type ConsentDecisionAction,
   type ConsentPurpose,
   type ConsentReceipt,
@@ -18,7 +19,6 @@ import {
   isSignedOutOfPortal,
   PORTAL_ME_QUERY_KEY,
   type PortalConsentState,
-  type PortalMe,
   type PortalNotice,
   portalReceiptQueryKey,
 } from "@/lib/portal";
@@ -40,6 +40,7 @@ export function ConsentCard({
   notice,
   noticeLocale,
   sessionReference,
+  phone,
 }: {
   organizationSlug: string;
   purpose: ConsentPurpose;
@@ -47,6 +48,7 @@ export function ConsentCard({
   notice: PortalNotice;
   noticeLocale: string;
   sessionReference: string;
+  phone?: { canGrant: boolean };
 }) {
   const { t } = useTranslation();
   const formatDate = useFormatDate();
@@ -55,14 +57,14 @@ export function ConsentCard({
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
     onSuccess: (result) => {
-      if (queryClient.getQueryData<PortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
+      if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
         return;
       }
-      const receipt = result.receipt ?? null;
+      const receipt = phone ? null : (result.receipt ?? null);
       if (receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
-      queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
+      queryClient.setQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
         me
           ? {
               ...me,
@@ -71,15 +73,15 @@ export function ConsentCard({
                 [purpose]: {
                   status: result.status,
                   since: result.since ?? null,
-                  expires_at: result.expires_at ?? null,
-                  receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
+                  expires_at: phone ? null : (result.expires_at ?? null),
+                  receipt_id: phone ? null : (receipt?.consent_id ?? state.receipt_id ?? null),
                 },
               },
             }
           : me,
       );
     },
-    onError: (error) => {
+    onError: (error, action) => {
       // Forget the stale overview after session expiry or replacement. Require a new overview
       // and a new decision before submitting any other change.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
@@ -93,7 +95,7 @@ export function ConsentCard({
         return;
       }
       // A changed notice: the overview loads again, with the current notice.
-      if (isNoticeChanged(error)) {
+      if (isNoticeChanged(error) || (phone && action === "grant")) {
         void queryClient.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
       }
     },
@@ -153,7 +155,7 @@ export function ConsentCard({
             </dd>
           </div>
         ) : null}
-        {active && state.expires_at ? (
+        {!phone && active && state.expires_at ? (
           <div className="flex items-baseline gap-1.5">
             <dt>{t("privacy.consents.expires")}</dt>
             <dd className={MONO_CLASSES} data-testid={`consent-expires-${purpose}`} {...USER_CONTENT}>
@@ -170,7 +172,7 @@ export function ConsentCard({
         ) : null}
       </div>
       <footer className="flex flex-wrap items-center justify-between gap-3">
-        {state.receipt_id ? (
+        {!phone && state.receipt_id ? (
           <Link
             to="/privacy/$organizationSlug/receipts/$consentId"
             params={{ organizationSlug, consentId: state.receipt_id }}
@@ -183,17 +185,19 @@ export function ConsentCard({
         ) : (
           <span />
         )}
-        <Button
-          variant={active ? "outline" : "default"}
-          data-testid={`consent-${action}-${purpose}`}
-          disabled={mutation.isPending}
-          onClick={() => mutation.mutate(action)}
-          aria-describedby={`consent-${purpose}-title`}
-        >
-          {mutation.isPending
-            ? t(active ? "privacy.consents.withdrawing" : "privacy.consents.granting")
-            : t(active ? "privacy.consents.withdraw" : "privacy.consents.grant")}
-        </Button>
+        {active || !phone || phone.canGrant ? (
+          <Button
+            variant={active ? "outline" : "default"}
+            data-testid={`consent-${action}-${purpose}`}
+            disabled={mutation.isPending}
+            onClick={() => mutation.mutate(action)}
+            aria-describedby={`consent-${purpose}-title`}
+          >
+            {mutation.isPending
+              ? t(active ? "privacy.consents.withdrawing" : "privacy.consents.granting")
+              : t(active ? "privacy.consents.withdraw" : "privacy.consents.grant")}
+          </Button>
+        ) : null}
       </footer>
     </article>
   );

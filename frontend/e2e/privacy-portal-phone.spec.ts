@@ -100,10 +100,17 @@ for (const scenario of ["export", "erasure", "replaced"] as const) {
     const input = page.getByTestId("portal-code");
     await expect(input).toHaveAttribute("type", "password");
     await input.fill(delivery.code);
-    const overview = page.waitForResponse((response) => response.url() === url("me") && response.status() === 200);
+    const overview = page.waitForResponse(
+      (response) => response.url() === url(`me?locale=${app.locale}`) && response.status() === 200,
+    );
     await page.getByTestId("portal-code-verify").click();
     const phone = (await (await overview).json()) as PortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    expect(phone.can_grant_consent).toBe(false);
+    await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
+    await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+    await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
+    await expect(page.getByTestId("consent-notice-ai_scoring")).toHaveAttribute("lang", app.locale);
     const filed = post("requests");
     await page.getByTestId(`phone-file-${kind}`).click();
     const response = await filed;

@@ -37,7 +37,7 @@ export function PortalHome({
   organizationSlug: string;
   me: ApiPortalMe;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -99,6 +99,29 @@ export function PortalHome({
             sessionReference={me.session_reference}
           />
           <PhoneRequests requests={me.requests} days={me.profile.response_days} />
+          <PortalSection id="privacy-consents" title={t("privacy.consents.title")}>
+            {!me.can_grant_consent ? (
+              <p className="text-sm" data-testid="phone-grant-blocked">
+                {me.grant_blocked_reason === "sign_in_again"
+                  ? t("privacy.phone.newCode")
+                  : me.grant_blocked_reason === "shared_number" && me.signed_in_with === "phone_code"
+                    ? t("privacy.phone.sharedNumber")
+                    : t("privacy.phone.identityCheck")}
+              </p>
+            ) : null}
+            {CONSENT_PURPOSES.map((purpose) => (
+              <ConsentCard
+                key={`${me.session_reference}-${purpose}`}
+                organizationSlug={organizationSlug}
+                purpose={purpose}
+                state={me.consents[purpose]}
+                notice={me.notices[purpose]}
+                noticeLocale={i18n.resolvedLanguage ?? i18n.language}
+                sessionReference={me.session_reference}
+                phone={{ canGrant: me.can_grant_consent }}
+              />
+            ))}
+          </PortalSection>
           <CodeHelp controller={signOut.isPending ? undefined : me.controller} />
         </div>
       )}
