@@ -159,6 +159,8 @@ pub enum PrivacyJobFailed {
     StorageNotConfigured,
     #[error("sweeping an organization failed")]
     Sweep,
+    #[error("recording the daily privacy sweep cutoff failed")]
+    DispatchCutoff,
     #[error("listing the organizations with due privacy work failed")]
     OrganizationsDue,
     #[error("enqueueing an organization sweep failed")]
@@ -302,10 +304,10 @@ pub async fn sweep_organization_job(
                 let micros: i64 = sqlx::query_scalar(
                     "SELECT COALESCE(sweep_cutoff_us, (extract(epoch FROM created_at) * 1000000)::bigint)
                      FROM underway.task WHERE task_queue_name = 'privacy.sweep_organization'
-                       AND input ->> 'job_id' = $1
+                       AND id = $1
                        AND input -> 'step_input' ->> 'organization_id' = $2",
                 )
-                .bind(cx.job_id.to_string())
+                .bind(*underway::worker::current_task_id().ok_or_else(failed)?)
                 .bind(input.organization_id.to_string())
                 .fetch_one(&mut *cx.tx)
                 .await
@@ -396,7 +398,7 @@ pub async fn retention_sweep_job(
             let (pool, sweep, clock) = (step_pool.clone(), sweep.clone(), clock.clone());
             let recovery = recover_key_notices.clone();
             async move {
-                let sweep_result = enqueue_due_sweeps(&pool, &sweep, clock.as_ref()).await;
+                let sweep_result = dispatch_sweeps(&pool, &sweep, clock.as_ref()).await;
                 let recovery_result =
                     enqueue_due_key_notice_audits(&pool, &recovery, clock.as_ref()).await;
                 sweep_result
@@ -436,13 +438,43 @@ async fn enqueue_due_key_notice_audits(
     Ok(())
 }
 
-/// Enqueues one `sweep` job per organization with due work at the clock's time. Returns how many.
+// Commit the cutoff independently of the step transaction before any child can commit.
+// A subsequent recovery failure rolls back the step but must never advance eligibility.
+async fn dispatch_sweeps(
+    pool: &PgPool,
+    sweep: &SweepOrganizationJob,
+    clock: &dyn Clock,
+) -> Result<usize, PrivacyJobFailed> {
+    let task = underway::worker::current_task_id().ok_or(PrivacyJobFailed::DispatchCutoff)?;
+    let micros: i64 = sqlx::query_scalar(
+        "UPDATE underway.task SET sweep_cutoff_us = COALESCE(sweep_cutoff_us, $1)
+         WHERE task_queue_name = $2 AND id = $3 RETURNING sweep_cutoff_us",
+    )
+    .bind(clock.now().as_microsecond())
+    .bind(RETENTION_SWEEP_JOB)
+    .bind(*task)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| PrivacyJobFailed::DispatchCutoff)?;
+    let cutoff =
+        jiff::Timestamp::from_microsecond(micros).map_err(|_| PrivacyJobFailed::DispatchCutoff)?;
+    enqueue_sweeps_at(pool, sweep, cutoff).await
+}
+
+/// Enqueues one organization job per due tenant for a standalone dispatch.
 pub async fn enqueue_due_sweeps(
     pool: &PgPool,
     sweep: &SweepOrganizationJob,
     clock: &dyn Clock,
 ) -> Result<usize, PrivacyJobFailed> {
-    let cutoff = clock.now();
+    enqueue_sweeps_at(pool, sweep, clock.now()).await
+}
+
+async fn enqueue_sweeps_at(
+    pool: &PgPool,
+    sweep: &SweepOrganizationJob,
+    cutoff: jiff::Timestamp,
+) -> Result<usize, PrivacyJobFailed> {
     let due = sweep::organizations_due(pool, cutoff)
         .await
         .map_err(|_| PrivacyJobFailed::OrganizationsDue)?;

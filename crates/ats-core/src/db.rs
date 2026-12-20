@@ -180,9 +180,7 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
              ALTER TABLE underway.task ALTER COLUMN sweep_cutoff_us SET DEFAULT
                NULLIF(current_setting('veytor.sweep_cutoff_us', true), '')::bigint;
            END IF;
-         END $$;
-         CREATE INDEX IF NOT EXISTS sweep_dispatch_job_idx ON underway.task ((input ->> 'job_id'))
-           WHERE task_queue_name = 'privacy.sweep_organization';",
+         END $$;",
     )
     .execute(&mut *conn)
     .await?;

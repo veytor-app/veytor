@@ -387,10 +387,33 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
         .await
         .unwrap();
     daily.enqueue(&RetentionSweep {}).await.unwrap();
-    daily.worker().process_next_task().await.unwrap().unwrap();
+    // Fail the daily task after the first organization job commits.
+    sqlx::query("ALTER TABLE key_notice_outcomes RENAME TO unavailable_notices")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let parent = daily.worker().process_next_task().await.unwrap().unwrap();
+    assert_eq!(sweep_inputs(&pool).await.len(), 1);
+    sqlx::query("ALTER TABLE unavailable_notices RENAME TO key_notice_outcomes")
+        .execute(&pool)
+        .await
+        .unwrap();
+    clock.set(start + SignedDuration::from_hours(8));
+    sqlx::query(
+        "UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1 AND id = $2",
+    )
+    .bind(RETENTION_SWEEP_JOB)
+    .bind(*parent)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        daily.worker().process_next_task().await.unwrap().unwrap(),
+        parent
+    );
     assert_eq!(
         sweep_inputs(&pool).await,
-        [format!("{{\"organization_id\": \"{org}\"}}")]
+        vec![format!("{{\"organization_id\": \"{org}\"}}"); 2]
     );
 
     let assert_pending = async |tx: &mut ats_core::tenancy::TenantTx| {
@@ -404,7 +427,6 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
     };
 
     // Fail stale outbox recovery after the erasure batches have committed.
-    clock.set(start + SignedDuration::from_hours(8));
     sqlx::query("ALTER TABLE object_deletions RENAME TO unavailable_outbox")
         .execute(&pool)
         .await
@@ -427,6 +449,20 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
         .execute(&pool)
         .await
         .unwrap();
+    // Keep the failed child out of contention until its sibling has finished.
+    sqlx::query(
+        "UPDATE underway.task SET delay = interval '1 day' WHERE task_queue_name = $1 AND id = $2",
+    )
+    .bind(SWEEP_ORGANIZATION_JOB)
+    .bind(*task)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let sibling = worker.process_next_task().await.unwrap().unwrap();
+    assert_ne!(sibling, task);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_pending(&mut tx).await;
+    tx.commit().await.unwrap();
     sqlx::query(
         "UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1 AND id = $2",
     )
@@ -443,6 +479,17 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
 
     clock.set(start + SignedDuration::from_hours(24));
     daily.enqueue(&RetentionSweep {}).await.unwrap();
+    // The recurring scheduler reuses its serialized input, including the job ID.
+    sqlx::query(
+        "UPDATE underway.task AS next SET input = first.input FROM underway.task AS first
+         WHERE next.task_queue_name = $1 AND first.task_queue_name = $1
+           AND first.id = $2 AND next.id <> first.id",
+    )
+    .bind(RETENTION_SWEEP_JOB)
+    .bind(*parent)
+    .execute(&pool)
+    .await
+    .unwrap();
     daily.worker().process_next_task().await.unwrap().unwrap();
     worker.process_next_task().await.unwrap().unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
