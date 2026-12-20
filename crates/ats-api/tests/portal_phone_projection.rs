@@ -650,3 +650,188 @@ async fn a_staff_locale_change_changes_no_phone_notice_or_grant_answer() {
         pt["notices"]["privacy"]["sha256"]
     );
 }
+
+async fn set_residence(f: &Fixture, country: Option<&str>) {
+    let response = common::call(
+        &f.router,
+        "PATCH",
+        &format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        Some(json!({"country_code": country})),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+}
+
+async fn scheduled_reads(
+    f: &Fixture,
+    tier: &str,
+    cookie: &str,
+    id: &str,
+    days: &Value,
+    dates: [jiff::Timestamp; 2],
+) -> Vec<String> {
+    let mut bodies = Vec::new();
+    let me = f.get("/v1/portal/me", cookie).await;
+    let detail = f.get(&format!("/v1/portal/requests/{id}"), cookie).await;
+    for response in [&me, &detail] {
+        assert_eq!(response.status, 200, "{tier}: {}", response.text);
+        for field in [
+            "execute_after",
+            "\"audit",
+            "deferred",
+            "erasure.scheduled",
+            "previous_execute_after",
+        ] {
+            assert!(!response.text.contains(field), "{tier}: {field}");
+        }
+        for date in dates {
+            for representation in [
+                date.to_string(),
+                date.to_string()[..10].to_owned(),
+                date.as_second().to_string(),
+                date.as_millisecond().to_string(),
+            ] {
+                assert!(
+                    !response.text.contains(&representation),
+                    "{tier}: {representation}"
+                );
+            }
+        }
+        bodies.push(response.text.clone());
+    }
+    let overview = me.json();
+    assert_eq!(
+        overview["signed_in_with"],
+        if tier == "recovery" {
+            "recovery_code"
+        } else {
+            "phone_code"
+        }
+    );
+    assert_eq!(overview["candidate"].is_null(), tier == "unenrolled");
+    if tier == "unenrolled" {
+        assert_eq!(overview["grant_blocked_reason"], "not_enrolled");
+    } else {
+        assert_eq!(overview["can_grant_consent"], true);
+    }
+    assert_eq!(
+        overview["profile"],
+        json!({
+            "response_days": days, "retention_until": null, "legal_hold_until": null
+        }),
+        "{tier}"
+    );
+    assert_eq!(overview.get("ai_evaluations"), Some(&Value::Null));
+    let entry = detail.json();
+    assert!(entry["created_at"].is_string());
+    let expected = json!({
+        "id": id, "kind": "erasure", "status": "scheduled", "received_via": "portal",
+        "created_at": entry["created_at"], "due_at": null, "completed_at": null
+    });
+    assert_eq!(entry, expected, "{tier}");
+    assert_eq!(overview["requests"], json!([expected]), "{tier}");
+    bodies
+}
+
+#[tokio::test]
+async fn scheduled_erasure_deferral_changes_only_the_link_view() {
+    for tier in ["unenrolled", "enrolled", "recovery"] {
+        check_deferral(tier).await;
+    }
+}
+
+async fn check_deferral(tier: &str) {
+    let mut f = fixture().await;
+    let initial = f.link().await;
+    let unit = f.get("/v1/portal/me", &initial).await.json();
+    let days = &unit["profile"]["response_days"];
+    set_residence(&f, Some("US")).await;
+    let receipt = portal_call(
+        &f.router,
+        "POST",
+        "/v1/portal/erasure",
+        &initial,
+        Some(json!({"confirm": true})),
+    )
+    .await;
+    assert_eq!(receipt.status, 200, "{}", receipt.text);
+    let first = receipt.json();
+    let id = first["request_id"].as_str().unwrap();
+    let path = format!("/v1/portal/requests/{id}");
+    let due = f.app.clock.now() + jiff::SignedDuration::from_hours(365 * 24);
+    assert_eq!(first["execute_after"], due.to_string());
+
+    // Start fresh sessions two days later, before staff activity extends the hold.
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(2 * 86400));
+    let later = due + jiff::SignedDuration::from_hours(48);
+    f.org.owner_token =
+        testing::insert_session(&f.app.pool, f.org.id, f.org.owner, f.app.clock.now())
+            .await
+            .cookie_value()
+            .to_owned();
+    let link = f.link().await;
+    // Enrollment is live, so each tier needs its own candidate for the entire sweep.
+    let cookie = match tier {
+        "unenrolled" => f.sign_in().await,
+        "enrolled" => {
+            f.enroll().await;
+            f.sign_in().await
+        }
+        "recovery" => f.recovery().await,
+        _ => unreachable!(),
+    };
+    let snapshot = || scheduled_reads(&f, tier, &cookie, id, days, [due, later]);
+    let before = snapshot().await;
+    let original = f.get(&path, &link).await.json();
+    assert!(original["due_at"].is_string());
+    assert_eq!(original["execute_after"], due.to_string());
+
+    set_residence(&f, None).await;
+    let local = f.get("/v1/portal/me", &link).await.json();
+    assert_eq!(local["profile"]["legal_hold_until"], Value::Null);
+    assert_eq!(snapshot().await, before);
+    set_residence(&f, Some("US")).await;
+    let changed = f.get("/v1/portal/me", &link).await.json();
+    assert_ne!(
+        changed["profile"]["retention_until"],
+        local["profile"]["retention_until"]
+    );
+    assert_eq!(changed["profile"]["legal_hold_until"], later.to_string());
+    assert_eq!(
+        f.get(&path, &link).await.json()["execute_after"],
+        due.to_string()
+    );
+    assert_eq!(snapshot().await, before);
+
+    // Give the worker the original cutoff without expiring the sessions under comparison.
+    let erasure =
+        ats_core::privacy::erasure::Erasure::new(f.app.pool.clone(), testing::digest_keys());
+    let report = ats_core::privacy::sweep::sweep_organization(&erasure, f.org.id, due)
+        .await
+        .unwrap();
+    assert_eq!(report.scheduled_erasures, 0);
+    let committed = f.get(&path, &link).await.json();
+    assert_eq!(committed["id"], id);
+    assert_eq!(committed["status"], "scheduled");
+    assert_eq!(committed["due_at"], original["due_at"]);
+    assert_eq!(committed["execute_after"], later.to_string());
+    let retry = portal_call(
+        &f.router,
+        "POST",
+        "/v1/portal/erasure",
+        &link,
+        Some(json!({"confirm": true})),
+    )
+    .await;
+    assert_eq!(retry.status, 200, "{}", retry.text);
+    assert_eq!(retry.json()["request_id"], id);
+    assert_eq!(retry.json()["status"], "scheduled");
+    assert_eq!(retry.json()["execute_after"], later.to_string());
+    assert_eq!(snapshot().await, before);
+}

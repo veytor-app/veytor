@@ -379,6 +379,7 @@ async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
         Erasure::new(pool.clone(), testing::digest_keys()),
         clock.clone(),
         None,
+        None,
     )
     .await
     .unwrap();
