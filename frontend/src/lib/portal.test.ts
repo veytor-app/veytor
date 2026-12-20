@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { type ApiClient, ApiError } from "./api-client";
 import {
+  confirmPortalRequest,
   createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
@@ -173,4 +174,38 @@ it.each(["export", "erasure"] as const)("files %s only as a request for the disp
       { body: { kind, session_reference: "displayed" }, params: { header: { "Idempotency-Key": "submission" } } },
     ],
   ]);
+});
+
+describe("email-link confirmation", () => {
+  const receipt = { request_id: "filed", status: "scheduled" };
+  const data = { format: "talvoro.candidate-export", version: 1 };
+  it.each(["export", "erasure"] as const)("confirms %s once with the displayed reference", async (kind) => {
+    const sent: unknown[] = [];
+    const result = await confirmPortalRequest("filed", kind, "shown", new AbortController().signal, async (request) => {
+      sent.push([request.method, new URL(request.url).pathname, await request.json()]);
+      return Response.json(kind === "export" ? data : receipt, {
+        headers: { "Content-Disposition": 'attachment; filename="mine.json"' },
+      });
+    });
+    expect(sent).toEqual([
+      ["POST", "/v1/portal/requests/filed/confirm", { confirm: true, session_reference: "shown" }],
+    ]);
+    expect(result).toEqual(kind === "export" ? { kind, file: { data, fileName: "mine.json" } } : { kind, receipt });
+  });
+  it.each(["export", "erasure"] as const)("rejects a mismatched %s outcome", async (kind) => {
+    await expect(
+      confirmPortalRequest("filed", kind, "shown", new AbortController().signal, async () =>
+        Response.json(kind === "export" ? receipt : data),
+      ),
+    ).rejects.toThrow("Unexpected portal confirmation");
+  });
+  it("discards a successful export after the displayed session ends", async () => {
+    const controller = new AbortController();
+    await expect(
+      confirmPortalRequest("filed", "export", "shown", controller.signal, async () => {
+        controller.abort();
+        return Response.json(data);
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

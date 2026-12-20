@@ -430,3 +430,50 @@ export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
 }
+
+type Confirmation = { kind: "export"; file: PortalExportFile } | { kind: "erasure"; receipt: ErasureReceipt };
+
+// The endpoint returns two JSON shapes. Never start a download for a receipt or vice versa.
+function confirmationResult(
+  kind: Confirmation["kind"],
+  data: CandidateExport | ErasureReceipt,
+  disposition: string | null,
+): Confirmation {
+  if (kind === "export" && "format" in data && data.format === "talvoro.candidate-export") {
+    return { kind, file: { data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME } };
+  }
+  if (
+    kind === "erasure" &&
+    "request_id" in data &&
+    typeof data.request_id === "string" &&
+    (data.status === "completed" || data.status === "scheduled")
+  ) {
+    return { kind, receipt: data };
+  }
+  throw new Error("Unexpected portal confirmation response");
+}
+
+export async function confirmPortalRequest(
+  id: string,
+  kind: Confirmation["kind"],
+  sessionReference: string,
+  signal: AbortSignal,
+  fetchImpl: (request: Request) => Promise<Response> = (request) => globalThis.fetch(request),
+): Promise<Confirmation> {
+  let disposition: string | null = null;
+  const client = createApiClient({
+    baseUrl: import.meta.env.VITE_API_BASE_URL,
+    fetch: async (request) => {
+      const response = await fetchImpl(request);
+      disposition = response.headers.get("content-disposition");
+      return response;
+    },
+  });
+  const data = await client.POST("/v1/portal/requests/{id}/confirm", {
+    params: { path: { id } },
+    body: { confirm: true, session_reference: sessionReference },
+    signal,
+  });
+  signal.throwIfAborted();
+  return confirmationResult(kind, data, disposition);
+}
