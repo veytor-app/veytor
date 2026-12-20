@@ -106,7 +106,11 @@ impl Fixture {
             .message
         {
             CodeMessage::Recovery { code, link } => {
-                let handle = link.split_once("/recover#").expect("a fragment link").1;
+                let (page, handle) = link.split_once('#').expect("a fragment link");
+                assert_eq!(
+                    page,
+                    format!("{}/privacy/{}/recover", common::ORIGIN, self.org.slug)
+                );
                 (code.clone(), handle.to_owned())
             }
             other => panic!("unexpected message {other:?}"),

@@ -121,7 +121,7 @@ async fn message_for(
             .keys
             .recovery_handle(organization, claimed.challenge_id, &nonce);
         let link = format!(
-            "{}/{}/recover#{}",
+            "{}/privacy/{}/recover#{}",
             sender.origin.trim_end_matches('/'),
             slug,
             handle.expose()
