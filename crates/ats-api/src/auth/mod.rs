@@ -571,10 +571,10 @@ impl FromRequestParts<AppState> for AuthContext {
         let ctx = Self::for_session(session, staff, state.pool.clone()).await?;
         // A GET the client made on its own (a live-board refetch) carries the background
         // marker: it reads the session without moving its idle expiry (spec §7.10).
-        if !background_read(parts) {
-            if let Some(session) = ctx.session() {
-                extend_accepted_session(state, session).await;
-            }
+        if !background_read(parts)
+            && let Some(session) = ctx.session()
+        {
+            extend_accepted_session(state, session).await;
         }
         Ok(ctx)
     }

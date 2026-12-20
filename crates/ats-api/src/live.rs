@@ -94,6 +94,12 @@ impl Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooManyStreams;
 
+struct EventBatch {
+    key: (Uuid, Uuid, EventKind),
+    stages: Vec<Uuid>,
+    applications: Vec<Uuid>,
+}
+
 struct Subscriber {
     organization: Uuid,
     job: Uuid,
@@ -381,7 +387,7 @@ impl LiveHub {
         .unwrap_or(state.delivered);
 
         // Coalesce one batch per (job, kind), in first-seen order.
-        let mut groups: Vec<((Uuid, Uuid, EventKind), Vec<Uuid>, Vec<Uuid>)> = Vec::new();
+        let mut groups = Vec::new();
         let mut index: HashMap<(Uuid, Uuid, EventKind), usize> = HashMap::new();
         for event in &poll.events {
             let key = (
@@ -390,24 +396,36 @@ impl LiveHub {
                 event.kind,
             );
             let entry = *index.entry(key).or_insert_with(|| {
-                groups.push((key, Vec::new(), Vec::new()));
+                groups.push(EventBatch {
+                    key,
+                    stages: Vec::new(),
+                    applications: Vec::new(),
+                });
                 groups.len() - 1
             });
             let group = &mut groups[entry];
+            if group.applications.len() > COALESCE_APPLICATIONS {
+                continue;
+            }
             for stage in &event.stage_ids {
-                if !group.1.contains(stage) {
-                    group.1.push(*stage);
+                if !group.stages.contains(stage) {
+                    group.stages.push(*stage);
                 }
             }
             for application in &event.application_ids {
-                if !group.2.contains(application) {
-                    group.2.push(*application);
+                if !group.applications.contains(application) {
+                    group.applications.push(*application);
                 }
             }
         }
         let mut frames: Vec<((Uuid, Uuid), Vec<Frame>)> = Vec::new();
         let mut frames_index: HashMap<(Uuid, Uuid), usize> = HashMap::new();
-        for ((organization, job, kind), stage_ids, application_ids) in groups {
+        for EventBatch {
+            key: (organization, job, kind),
+            stages: stage_ids,
+            applications: application_ids,
+        } in groups
+        {
             let frame = if application_ids.len() > COALESCE_APPLICATIONS {
                 Frame::resync()
             } else {
