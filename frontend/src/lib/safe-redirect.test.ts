@@ -50,7 +50,15 @@ describe("safeRedirectPath", () => {
 
 it("only forwards redirects accepted by SSO start", () => {
   expect(ssoRedirectPath("/jobs?view=open#new")).toBe("/jobs?view=open#new");
-  for (const path of ["/%2fhost", "/a%5Cb", "/?q=%2F", "//host", `/${"a".repeat(2048)}`]) {
+  for (const path of [
+    "/jobs?q=a\\b",
+    "/jobs#part\\two",
+    "/%2fhost",
+    "/a%5Cb",
+    "/?q=%2F",
+    "//host",
+    `/${"a".repeat(2048)}`,
+  ]) {
     expect(ssoRedirectPath(path)).toBeUndefined();
   }
 });

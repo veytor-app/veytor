@@ -1,7 +1,7 @@
 /**
  * Single sign-on in the app (multi-tenant workspaces spec §9.2, §11 S11b), against the real API
  * through the one-origin static server and a local test identity provider (`support/oidc-provider.ts`,
- * the `oidc-provider` package on a loopback port, started by the global setup). Nothing is stubbed.
+ * the `oidc-provider` package on a loopback port, started by the global setup). The restore test holds the first provider navigation on the current document.
  *
  * - The Enterprise scenarios run against the Enterprise API (`support/editions.ts`), in an
  *   organization of their own per project (`ssoAccountFor`): the configuration belongs to the
@@ -412,6 +412,32 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       await expect(page.getByTestId("field-organization")).toHaveValue(app.account.organizationSlug);
     },
   );
+
+  enterpriseTest("a restored sign-in page can restart SSO without an invalid redirect", async ({ app, page }) => {
+    enterpriseTest.setTimeout(180_000);
+    const recruiter = await arrange(app);
+    await useOwnClientAddress(page);
+    await app.open("/auth/sign-in?redirect=%2Fjobs%3Fq%3Da%5Cb", { layout: "auth" });
+    const startUrl = api(app, "v1/auth/sso/start");
+    const button = page.getByTestId("sso-sign-in");
+    // The real start succeeds. A 204 on the first navigation preserves the
+    // document and mutation state even in browsers that disable bfcache.
+    await page.route(`${identityProviderOrigin()}/**`, (route) => route.fulfill({ status: 204 }), { times: 1 });
+    const navigation = page.waitForResponse(
+      (response) => new URL(response.url()).origin === identityProviderOrigin() && response.status() === 204,
+    );
+    const first = page.waitForRequest((request) => request.url() === startUrl);
+    await startSso(app, recruiter.email);
+    expect((await first).postDataJSON()).not.toHaveProperty("redirect");
+    await navigation;
+    await expect(button).toBeDisabled();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect(button).toBeEnabled();
+    const second = page.waitForRequest((request) => request.url() === startUrl);
+    await button.click();
+    expect((await second).postDataJSON()).not.toHaveProperty("redirect");
+    await expectProviderLogin(page);
+  });
 
   enterpriseTest(
     "the redirect of the sign-in page is passed on and opened after an SSO sign-in",

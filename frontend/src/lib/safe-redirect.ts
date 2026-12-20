@@ -29,8 +29,8 @@ export function safeRedirectPath(value: unknown): string | undefined {
   return SAME_ORIGIN_PATH.test(path) ? path : undefined;
 }
 
-/** SSO start also checks encoded separators in the query and fragment (§9.2.3). */
+/** SSO start rejects literal backslashes and encoded separators in the query and fragment (§9.2.3). */
 export function ssoRedirectPath(value: unknown): string | undefined {
   const path = safeRedirectPath(value);
-  return path && path.length <= 2048 && !/%(?:2f|5c)/i.test(path) ? path : undefined;
+  return path && path.length <= 2048 && !path.includes("\\") && !/%(?:2f|5c)/i.test(path) ? path : undefined;
 }
