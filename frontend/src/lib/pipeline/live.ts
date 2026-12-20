@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { buildUrl, isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
+import { bindToIdentity } from "@/lib/session";
 
 import { pipelineKey } from "./api";
 
@@ -93,6 +94,7 @@ export function useBoardLive({
   if (firstPosition.current === undefined && position !== undefined) firstPosition.current = position;
   const hasPosition = position !== undefined;
 
+  const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
   const [denied, setDenied] = useState<number>();
   const running = useRef<symbol | null>(null);
@@ -132,7 +134,13 @@ export function useBoardLive({
             for (const stage of data.stage_ids) reads.push(read("column", job, stage));
           }
           if (!data || change?.kind === "stages_changed") reads.push(read("stages", job));
-          reads.push(read("application"), read("scorecards", "application"));
+          if (data && change?.kind === "candidates_changed") {
+            for (const id of data.application_ids) {
+              reads.push(read("application", id), read("scorecards", "application", id));
+            }
+          } else {
+            reads.push(read("application"), read("scorecards", "application"));
+          }
           await Promise.all(reads);
           if (running.current !== generation) return;
           change = undefined;
@@ -142,6 +150,7 @@ export function useBoardLive({
         if (running.current !== generation) return;
         if (isApiError(error) && [401, 403, 404].includes(error.status)) {
           source.current?.close();
+          source.current = null;
           setDenied(error.status);
           setState("ended");
         } else setFailed(true);
@@ -163,8 +172,10 @@ export function useBoardLive({
           held.current = [];
           source.current?.close();
           source.current = null;
-          setState("ended");
-          void refresh();
+          running.current = null;
+          queued.current = false;
+          setState("closed");
+          setChecking(true);
           return;
         case "reconnect":
           setState("closed");
@@ -187,10 +198,12 @@ export function useBoardLive({
   }, [apply]);
 
   useEffect(() => {
-    if (!hasPosition) return;
+    if (!hasPosition || denied || checking) return;
     const events = new EventSource(eventsUrl(unit, job, firstPosition.current), { withCredentials: true });
     source.current = events;
-    events.onopen = () => setState("live");
+    events.onopen = () => {
+      if (source.current === events) setState("live");
+    };
     let retry: ReturnType<typeof setTimeout> | undefined;
     events.onerror = () => {
       if (source.current !== events) return;
@@ -202,6 +215,7 @@ export function useBoardLive({
       }
     };
     const receive = (message: MessageEvent<string>) => {
+      if (source.current !== events) return;
       const id = message.lastEventId;
       // EventSource repeats the previous ID on frames without an id field.
       // Invalidation is idempotent, so apply every frame in a coalesced batch.
@@ -217,10 +231,47 @@ export function useBoardLive({
       events.close();
       if (source.current === events) source.current = null;
     };
-  }, [apply, attempt, hasPosition, job, unit, refresh]);
+  }, [apply, attempt, checking, denied, hasPosition, job, unit, refresh]);
+
+  // An expired guard stops delivery immediately, including late callbacks.
+  // A fresh authorized snapshot is required before starting another stream.
+  useEffect(() => {
+    if (!checking || denied || !hasPosition) return;
+    const identity = bindToIdentity();
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const authorize = async () => {
+      try {
+        const snapshots = await refreshActive(client, [...pipelineKey(unit), "board", job]);
+        if (!snapshots.length) throw new Error("No active board");
+        identity(() => {
+          if (!active) return;
+          // No cursor forces a resync also for composite snapshots and loaded pages.
+          firstPosition.current = "";
+          setChecking(false);
+          setAttempt((value) => value + 1);
+        });
+      } catch (error) {
+        identity(() => {
+          if (!active) return;
+          if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+            setDenied(error.status);
+            setState("ended");
+          } else {
+            timer = setTimeout(() => void authorize(), POLL_INTERVAL_MS);
+          }
+        });
+      }
+    };
+    void authorize();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [checking, client, denied, hasPosition, job, unit]);
 
   useEffect(() => {
-    if (state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
+    if (checking || state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
     const timer = setInterval(() => {
       if (holdRef.current()) {
         held.current.push({ kind: "resync", id: "", data: null });
@@ -229,7 +280,7 @@ export function useBoardLive({
       void refresh();
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [failed, refresh, state]);
+  }, [checking, failed, refresh, state]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }

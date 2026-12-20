@@ -9,6 +9,7 @@ import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
+import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
@@ -16,6 +17,7 @@ import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
+import { DrawerDraft, useScorecardDraft } from "./scorecard-sheet";
 
 export function ApplicationSheet({
   unit,
@@ -31,6 +33,7 @@ export function ApplicationSheet({
   restoreFocus: () => void;
 }) {
   const { t } = useTranslation();
+  const viewer = useMe();
   return (
     <Sheet
       open={Boolean(applicationId)}
@@ -52,7 +55,14 @@ export function ApplicationSheet({
           <SheetTitle className="font-display">{t("pipeline.application")}</SheetTitle>
           <SheetDescription>{t("pipeline.applicationDescription")}</SheetDescription>
         </SheetHeader>
-        {applicationId && <ApplicationDetails key={applicationId} unit={unit} job={job} id={applicationId} />}
+        {applicationId && (
+          <ApplicationDetails
+            key={`${viewer?.organization.id}:${viewer?.user?.id}:${unit}:${applicationId}`}
+            unit={unit}
+            job={job}
+            id={applicationId}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -78,6 +88,35 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   // first scorecard read after erasure would restart as a foreground GET.
   const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled: valid });
   const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
+  const draft = useScorecardDraft();
+  const { open, setOpen, setDrafts, setRecommendation, setNotes } = draft;
+  const denied = [application.error, scorecards.error, stages.error].some(
+    (error) => isApiError(error) && [401, 403, 404].includes(error.status),
+  );
+  const erased = application.data?.candidate.anonymized;
+  const requested = scorecards.data?.stages
+    .find((entry) => entry.stage_id === open)
+    ?.panel.some((member) => member.user.id === me?.user?.id && member.status === "requested");
+  useEffect(() => {
+    if (denied || erased || (application.isSuccess && !valid)) setOpen(undefined);
+    if (!open || denied || erased || (scorecards.isSuccess && !requested)) {
+      setDrafts({});
+      setRecommendation(undefined);
+      setNotes("");
+    }
+  }, [
+    open,
+    denied,
+    erased,
+    application.isSuccess,
+    valid,
+    scorecards.isSuccess,
+    requested,
+    setOpen,
+    setDrafts,
+    setRecommendation,
+    setNotes,
+  ]);
   if (application.isPending || (valid && stages.isPending)) {
     return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
   }
@@ -132,13 +171,15 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
         </ol>
       </div>
       <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
-      <ApplicationScorecardsSection
-        scorecards={scorecards.isSuccess ? scorecards.data : undefined}
-        unit={unit}
-        applicationId={id}
-        canManage={hasUnitPermission(me, unit, "applications.manage")}
-        stageName={name}
-      />
+      <DrawerDraft.Provider value={draft}>
+        <ApplicationScorecardsSection
+          scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+          unit={unit}
+          applicationId={id}
+          canManage={hasUnitPermission(me, unit, "applications.manage")}
+          stageName={name}
+        />
+      </DrawerDraft.Provider>
     </div>
   );
 }

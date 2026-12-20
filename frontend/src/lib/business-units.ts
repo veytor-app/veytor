@@ -7,6 +7,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
 import { SESSION_QUERY_KEY } from "./session";
 
 export type BusinessUnit = components["schemas"]["BusinessUnitBody"];
@@ -59,12 +60,14 @@ export function businessUnitQueryOptions(businessUnitId: string, client: ApiClie
 /** `GET /v1/business-units/{id}/members`: the people who can act in the unit (spec §7.6). */
 export function businessUnitMembersQueryOptions(businessUnitId: string, client: ApiClient = apiClient) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...BUSINESS_UNITS_QUERY_KEY, businessUnitId, "members"],
-    queryFn: async ({ signal }) =>
+    queryFn: async (context) =>
       (
         await client.GET("/v1/business-units/{business_unit_id}/members", {
           params: { path: { business_unit_id: businessUnitId } },
-          signal,
+          signal: context.signal,
+          ...backgroundHeaders(context),
         })
       ).members,
   });

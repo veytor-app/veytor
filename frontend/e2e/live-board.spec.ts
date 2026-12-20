@@ -101,6 +101,36 @@ test.describe("Live board", () => {
     const second = await secondBoard(browser, enterpriseAppOrigin(), appTheme, peer, job.path);
     try {
       await liveBoard(second.page);
+      const streams: string[] = [];
+      await second.page.addInitScript(() => {
+        window.EventSource = class extends EventSource {
+          constructor(url: string | URL, options?: EventSourceInit) {
+            super(url, options);
+            window.addEventListener("expire-guard", () => {
+              this.dispatchEvent(new MessageEvent("ended"));
+              this.dispatchEvent(new MessageEvent("ended"));
+              this.dispatchEvent(new MessageEvent("live"));
+            });
+          }
+        };
+      });
+      second.page.on("request", (request) => {
+        if (new URL(request.url()).pathname.endsWith("/pipeline/events")) streams.push(request.url());
+      });
+      await second.page.reload();
+      await liveBoard(second.page);
+      const authorize = second.page.waitForRequest(
+        (request) =>
+          new URL(request.url()).pathname.endsWith("/pipeline") && request.headers()["x-talvoro-background"] === "1",
+      );
+      const replacement = second.page.waitForRequest((request) =>
+        new URL(request.url()).pathname.endsWith("/pipeline/events"),
+      );
+      await second.page.evaluate(() => window.dispatchEvent(new Event("expire-guard")));
+      await authorize;
+      await replacement;
+      await liveBoard(second.page);
+      expect(streams).toHaveLength(2);
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("1");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("0");
 
@@ -120,6 +150,10 @@ test.describe("Live board", () => {
       ).toHaveCount(0);
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("0");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("1");
+      await endSessionThroughApi(second.page, enterpriseAppOrigin());
+      await second.page.evaluate(() => window.dispatchEvent(new Event("expire-guard")));
+      await expect(second.page.getByTestId("page-auth-sign-in")).toBeVisible();
+      expect(streams).toHaveLength(2);
       for (const width of [1440, 1024, 768, 390]) {
         await page.setViewportSize({ width, height: 900 });
         const status = page.getByTestId("pipeline-live-status");
@@ -468,10 +502,73 @@ test("a composite snapshot catches a move and later Interview feedback updates O
       reader.getByTestId(`pipeline-column-${stage}`).getByTestId(`pipeline-card-${card.id}`);
     await expect(inStage(interview)).toHaveCount(0);
     await expect(inStage(offer)).toBeVisible();
+    const stagePath = `${application}/stages/${interview}`;
+    const assignment = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [recruiter.id] } });
+    expect(assignment.status()).toBe(200);
+    await reader.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(url: string | URL, options?: EventSourceInit) {
+          super(url, options);
+          window.addEventListener("board-control", (e) => {
+            const kind = (e as CustomEvent<string>).detail;
+            this.dispatchEvent(
+              new MessageEvent(kind, { data: JSON.stringify({ application_ids: ["another"], stage_ids: [] }) }),
+            );
+          });
+        }
+      };
+    });
+    await reader.goto(job.path);
+    await liveBoard(reader);
+    await reader.getByTestId(`application-open-${card.id}`).click();
+    await reader.getByTestId(`scorecard-open-${interview}`).click();
+    const notes = reader.getByTestId("scorecard-notes-input");
+    const rating = reader.getByTestId(`scorecard-rating-${attribute}-yes`);
+    await rating.click();
+    await notes.fill("Unsubmitted feedback");
+    const checkDraft = async () => {
+      await expect(notes).toHaveValue("Unsubmitted feedback");
+      await expect(rating.locator("input")).toBeChecked();
+    };
+    let unblock!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    const matchDetail = (url: URL) => url.pathname === application;
+    const detailReads: string[] = [];
+    await reader.route(matchDetail, async (route) => {
+      detailReads.push(route.request().url());
+      await gate;
+      await route.continue();
+    });
+    try {
+      const boardRefresh = reader.waitForResponse((response) => new URL(response.url()).pathname === boardPath);
+      await control(reader, "candidates_changed");
+      await boardRefresh;
+      await checkDraft();
+      expect(detailReads).toHaveLength(0);
+      const heldRead = reader.waitForRequest((request) => matchDetail(new URL(request.url())));
+      await control(reader, "resync");
+      await heldRead;
+      await expect(notes).toHaveCount(0);
+      await expect(reader.getByTestId("pipeline-application-sheet")).not.toContainText("Snapshot Canary");
+    } finally {
+      unblock();
+    }
+    await checkDraft();
+    await reader.unroute(matchDetail);
+    await control(reader, "delayed");
+    const fallback = await reader.waitForResponse((response) => matchDetail(new URL(response.url())), {
+      timeout: 25000,
+    });
+    expect(fallback.request().headers()["x-talvoro-background"]).toBe("1");
+    await checkDraft();
+    await control(reader, "live");
+    const cleared = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [] } });
+    expect(cleared.status()).toBe(200);
     await reader.goto(`${job.path}?scorecards=pending`);
     await liveBoard(reader);
     await expect(inStage(offer)).toHaveCount(0);
-    const stagePath = `${application}/stages/${interview}`;
     const panel = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [interviewer.id] } });
     expect(panel.status()).toBe(200);
     await expect(inStage(offer)).toBeVisible({ timeout: 20000 });

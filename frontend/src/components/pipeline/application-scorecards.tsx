@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -21,7 +21,7 @@ import {
 } from "@/lib/pipeline/scorecards";
 
 import { scorecardError } from "./labels";
-import { PanelList, ScorecardSheet } from "./scorecard-sheet";
+import { DrawerDraft, PanelList, ScorecardSheet } from "./scorecard-sheet";
 
 /**
  * The scorecards of an application, stage by stage (spec §7.7): the panel with its statuses, the
@@ -42,9 +42,10 @@ export function ApplicationScorecardsSection({
   stageName: (stage: string) => string;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState<string>();
+  const draft = useContext(DrawerDraft);
   const [editing, setEditing] = useState<StageScorecards>();
-  if (!scorecards || scorecards.stages.length === 0) return null;
+  if (!draft || !scorecards || scorecards.stages.length === 0) return null;
+  const { open, setOpen } = draft;
   return (
     <div data-testid="application-scorecards">
       <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.scorecards.stagesTitle")}</h3>
