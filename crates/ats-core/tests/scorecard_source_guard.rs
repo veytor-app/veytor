@@ -62,7 +62,8 @@ LIMIT $7"#,
 
 // These exact test files contain guard fixtures, deliberately invalid schema writes,
 // independent row recounts, registry ownership assertions, or tenant-switch persistence
-// assertions. No production accessor is exempted.
+// assertions, plus the volume harness's seed and recount (a load dataset for a test database).
+// No production accessor is exempted.
 const FIXTURES: &[&str] = &[
     "crates/ats-core/tests/scorecard_source_guard.rs",
     "crates/ats-core/tests/scorecard_schema.rs",
@@ -70,6 +71,9 @@ const FIXTURES: &[&str] = &[
     "crates/ats-core/tests/scorecard_properties.rs",
     "crates/ats-core/tests/tenancy.rs",
     "crates/ats-api/tests/isolation/switches.rs",
+    "crates/ats-load/scenarios/pipeline-board/seed.sql",
+    "crates/ats-load/src/scenario/pipeline_board.rs",
+    "crates/ats-load/tests/pipeline_board_seed.rs",
 ];
 
 const WRITERS: &[&str] = &[

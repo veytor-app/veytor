@@ -13,6 +13,9 @@
 /** The offset of the Enterprise pair's ports from the Community pair's. */
 export const ENTERPRISE_PORT_OFFSET = 100;
 
+/** The offset of the local test identity provider's port from the Community web port (`oidc-provider.ts`). */
+export const IDENTITY_PROVIDER_PORT_OFFSET = 200;
+
 /** The Community and Enterprise ports, from `API_PORT` and `WEB_PORT` (CI's defaults otherwise). */
 export function e2ePorts(env: NodeJS.ProcessEnv = process.env) {
   const webPort = Number(env.WEB_PORT ?? 4173);
@@ -22,7 +25,13 @@ export function e2ePorts(env: NodeJS.ProcessEnv = process.env) {
     apiPort,
     enterpriseWebPort: webPort + ENTERPRISE_PORT_OFFSET,
     enterpriseApiPort: apiPort + ENTERPRISE_PORT_OFFSET,
+    identityProviderPort: webPort + IDENTITY_PROVIDER_PORT_OFFSET,
   };
+}
+
+/** The origin (and issuer) of the local test identity provider of the SSO scenarios. */
+export function identityProviderOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  return `http://127.0.0.1:${e2ePorts(env).identityProviderPort}`;
 }
 
 /** The origin of the app served with the Enterprise Edition API. */

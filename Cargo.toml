@@ -6,6 +6,7 @@ members = [
   "crates/ats-workers",
   "crates/ats-ee",
   "crates/ats-diff-oracle",
+  "crates/ats-load",
 ]
 # Vendored third-party crates are patched in below; they are not workspace members.
 exclude = ["vendor/underway"]

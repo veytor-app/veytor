@@ -510,11 +510,14 @@ async fn log_request(request: Request, next: Next) -> Response {
     let response = next.run(request).await;
     let route = route.as_deref().unwrap_or("<unmatched>");
     let status = response.status().as_u16();
-    let latency_ms = started.elapsed().as_millis() as u64;
+    let elapsed = started.elapsed();
+    let latency_ms = elapsed.as_millis() as u64;
+    // Microseconds too: the volume run (`ats-load`) reads its percentiles from this line.
+    let latency_us = elapsed.as_micros() as u64;
     if matches!(route, "/healthz" | "/readyz") {
-        tracing::debug!(%method, route, status, latency_ms, trace_id, "request");
+        tracing::debug!(%method, route, status, latency_ms, latency_us, trace_id, "request");
     } else {
-        tracing::info!(%method, route, status, latency_ms, trace_id, "request");
+        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, "request");
     }
     response
 }
