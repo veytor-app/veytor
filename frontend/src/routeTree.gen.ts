@@ -36,6 +36,7 @@ import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
+import { Route as AppSettingsSsoRouteImport } from './routes/_app/settings/sso'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
 import { Route as CareersOrganizationSlugIndexRouteImport } from './routes/careers/$organizationSlug/index'
 import { Route as PrivacyOrganizationSlugIndexRouteImport } from './routes/privacy/$organizationSlug/index'
@@ -183,6 +184,11 @@ const AppSettingsRolesRoute = AppSettingsRolesRouteImport.update({
   path: '/roles',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsSsoRoute = AppSettingsSsoRouteImport.update({
+  id: '/sso',
+  path: '/sso',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsTeamRoute = AppSettingsTeamRouteImport.update({
   id: '/team',
   path: '/team',
@@ -260,6 +266,7 @@ export interface FileRoutesByFullPath {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
+  '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
@@ -293,6 +300,7 @@ export interface FileRoutesByTo {
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
+  '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
@@ -332,6 +340,7 @@ export interface FileRoutesById {
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/roles': typeof AppSettingsRolesRoute
+  '/_app/settings/sso': typeof AppSettingsSsoRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
@@ -371,6 +380,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
+    | '/settings/sso'
     | '/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
@@ -404,6 +414,7 @@ export interface FileRouteTypes {
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
+    | '/settings/sso'
     | '/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
@@ -442,6 +453,7 @@ export interface FileRouteTypes {
     | '/_app/settings/business-units'
     | '/_app/settings/privacy'
     | '/_app/settings/roles'
+    | '/_app/settings/sso'
     | '/_app/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
@@ -654,6 +666,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRolesRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/sso': {
+      id: '/_app/settings/sso'
+      path: '/sso'
+      fullPath: '/settings/sso'
+      preLoaderRoute: typeof AppSettingsSsoRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/team': {
       id: '/_app/settings/team'
       path: '/team'
@@ -726,6 +745,7 @@ interface AppSettingsRouteRouteChildren {
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRolesRoute: typeof AppSettingsRolesRoute
+  AppSettingsSsoRoute: typeof AppSettingsSsoRoute
   AppSettingsTeamRoute: typeof AppSettingsTeamRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
@@ -736,6 +756,7 @@ const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRolesRoute: AppSettingsRolesRoute,
+  AppSettingsSsoRoute: AppSettingsSsoRoute,
   AppSettingsTeamRoute: AppSettingsTeamRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }

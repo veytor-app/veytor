@@ -15,6 +15,9 @@ export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
   "settings.ai.providers.anthropic",
   "settings.ai.providers.gemini",
   "settings.ai.providers.ollama",
+  // Example values in a placeholder: an address and a domain, not words.
+  "settings.sso.form.issuerPlaceholder",
+  "settings.sso.form.domainPlaceholder",
 ];
 
 /**
