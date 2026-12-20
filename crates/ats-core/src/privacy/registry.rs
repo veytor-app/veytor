@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
+use crate::privacy::ExportAudience;
 use crate::privacy::ai_audit::Weights;
 use crate::privacy::audit::{Actor, AuditEvent, TraceId};
 use crate::privacy::requests::{self, PrivacyRequest, RequestKind, RequestStatus, RequestedBy};
@@ -43,6 +44,7 @@ pub trait CandidateDataProvider: Send + Sync {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
+        audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
     /// Removes personal data. The caller has already locked the candidate and opened the
@@ -60,6 +62,7 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &Applications,
+    &crate::scorecards::PROVIDER,
 ];
 
 /// Assembles the versioned document and records the completed request and audit entry in the
@@ -68,10 +71,28 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
 pub async fn export(
     tx: &mut TenantTx,
     reference: &CandidateRef,
+    audience: &ExportAudience,
     requester: RequestedBy,
     actor: Actor,
     trace_id: Option<TraceId>,
 ) -> Result<Value, PrivacyError> {
+    let matched = match audience {
+        ExportAudience::Candidate(principal) => {
+            principal.organization_id() == tx.organization_id()
+                && principal.business_unit_id == reference.business_unit_id
+                && principal.candidate_id == reference.candidate_id
+                && requester == RequestedBy::Candidate
+                && actor == Actor::Candidate(reference.candidate_id)
+        }
+        ExportAudience::Staff(principal) => {
+            principal.organization_id() == tx.organization_id()
+                && requester == RequestedBy::Staff
+                && actor == Actor::User(principal.user_id())
+        }
+    };
+    if !matched {
+        return Err(PrivacyError::NotFound);
+    }
     let unit = reference.business_unit_id;
     let candidate = repo::candidates::get_for_update(tx, unit, reference.candidate_id)
         .await?
@@ -120,7 +141,7 @@ pub async fn export(
         ("generated_at".into(), json!(now.to_string())),
     ]);
     for provider in PROVIDERS {
-        for (name, section) in provider.export(tx, reference).await? {
+        for (name, section) in provider.export(tx, reference, audience).await? {
             if document.insert(name, section).is_some() {
                 return Err(DbError::Query("duplicate candidate export section".into()).into());
             }
@@ -142,6 +163,7 @@ impl CandidateDataProvider for Candidates {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let unit = reference.business_unit_id;
@@ -237,13 +259,14 @@ struct Applications;
 
 impl CandidateDataProvider for Applications {
     fn tables(&self) -> &'static [&'static str] {
-        &["applications", "stage_transitions"]
+        &["applications", "stage_transitions", "stage_automation_runs"]
     }
 
     fn export<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let rows = repo::candidate_data::application_history(
@@ -278,11 +301,34 @@ impl CandidateDataProvider for Applications {
 
     fn erase<'a>(
         &'a self,
-        _tx: &'a mut TenantTx,
-        _reference: &'a CandidateRef,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
-        // These rows contain no identifying fields and remain for funnel reporting.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let runs = repo::stage_automation_runs::erase(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+                reference.at,
+            )
+            .await?;
+            for run in runs {
+                repo::audit_logs::append(tx, &crate::privacy::audit::NewAuditEntry {
+                    business_unit_id: Some(reference.business_unit_id),
+                    actor: Actor::System,
+                    subject: crate::privacy::audit::Subject::Candidate(reference.candidate_id),
+                    event: AuditEvent::AutomationEmailSent {
+                        run_id: run.id,
+                        transition_id: run.transition_id,
+                        automation_id: run.automation_id,
+                        outcome: crate::privacy::audit::AutomationEmailOutcome::PossiblySentAfterErasure,
+                    },
+                    trace_id: None,
+                    occurred_at: reference.at,
+                }).await?;
+            }
+            Ok(Vec::new())
+        })
     }
 }
 
@@ -297,6 +343,7 @@ impl CandidateDataProvider for Requests {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let filter = repo::privacy_requests::Filter {
@@ -357,6 +404,7 @@ impl CandidateDataProvider for AiAudit {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
+        _audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
             let evaluations = repo::ai_audit::export_evaluations(
@@ -416,6 +464,7 @@ impl CandidateDataProvider for PortalSignIn {
         &'a self,
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
+        _audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         // Sign-in credentials and their hashes have no place in a candidate export.
         Box::pin(async { Ok(Map::new()) })

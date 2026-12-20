@@ -30,6 +30,18 @@ export function PortalSection({
   );
 }
 
+/** A label and its value in a portal definition list. */
+export function PortalDetail({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="text-sm break-words" data-testid={testId}>
+        {children}
+      </dd>
+    </div>
+  );
+}
+
 /** A row of a portal record (a receipt, a request): the label beside its value on wide screens. */
 export function PortalRow({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
   return (

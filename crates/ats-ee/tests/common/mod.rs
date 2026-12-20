@@ -119,7 +119,8 @@ impl EnterpriseApp {
         bytes: u64,
         deadline: Duration,
     ) -> ats_core::extensions::Extensions {
-        let mut extensions = ats_ee::extensions();
+        let mut extensions =
+            ats_ee::extensions().expect("the Enterprise extensions are configured");
         extensions.compliance_exporter = Arc::new(EnterpriseExporter::new(
             directory.path().to_path_buf(),
             bytes,

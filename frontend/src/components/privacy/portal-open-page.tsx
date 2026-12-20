@@ -27,7 +27,7 @@ export function PortalOpenPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationFn: (linkToken: string) => openPortalSession(queryClient, linkToken),
+    mutationFn: (linkToken: string) => openPortalSession(queryClient, linkToken, organizationSlug),
     onSuccess: () => {
       void navigate({ to: "/privacy/$organizationSlug", params: { organizationSlug }, replace: true });
     },

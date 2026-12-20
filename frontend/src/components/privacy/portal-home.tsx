@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -13,47 +11,17 @@ import { CONSENT_PURPOSES, type PortalMe, signOutOfPortal } from "@/lib/portal";
 
 import { ConsentCard } from "./consent-card";
 import { NoticeText } from "./notice-text";
+import { PortalEvaluations } from "./portal-evaluations";
+import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequests } from "./portal-requests";
-
-function Detail({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className="text-sm break-words" data-testid={testId}>
-        {children}
-      </dd>
-    </div>
-  );
-}
-
-function Section({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id: string;
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section aria-labelledby={`${id}-title`} data-testid={id} className="flex flex-col gap-3">
-      <header className="flex flex-col gap-1">
-        <h2 id={`${id}-title`} className="font-display text-lg font-semibold tracking-tight">
-          {title}
-        </h2>
-        {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}
-      </header>
-      {children}
-    </section>
-  );
-}
+import { PortalRights } from "./portal-rights";
+import { PortalDetail, PortalSection } from "./portal-section";
 
 /**
  * The portal home (`data-testid="privacy-portal"`, spec §7.3, §9 S4 AC 2): who the candidate is,
- * the controller, the privacy notice, and one card per consent purpose. Signing out ends the
+ * the controller, the privacy notice, one card per consent purpose, the AI evaluations of their
+ * data, their privacy requests, and their rights (S8 AC 1). Signing out ends the
  * portal session and shows the request form again.
  */
 export function PortalHome({ organizationSlug, me }: { organizationSlug: string; me: PortalMe }) {
@@ -117,21 +85,21 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
             {t("privacy.home.youTitle")}
           </h2>
           <dl className="grid gap-3">
-            <Detail label={t("privacy.home.name")} testId="privacy-candidate-name">
+            <PortalDetail label={t("privacy.home.name")} testId="privacy-candidate-name">
               <span className="font-medium" {...USER_CONTENT}>
                 {candidate.full_name}
               </span>
-            </Detail>
-            <Detail label={t("auth.fields.email")} testId="privacy-candidate-email">
+            </PortalDetail>
+            <PortalDetail label={t("auth.fields.email")} testId="privacy-candidate-email">
               <span className="break-all" {...USER_CONTENT}>
                 {candidate.email}
               </span>
-            </Detail>
-            <Detail label={t("privacy.home.retentionUntil")} testId="privacy-retention-until">
+            </PortalDetail>
+            <PortalDetail label={t("privacy.home.retentionUntil")} testId="privacy-retention-until">
               <span className={MONO_CLASSES} {...USER_CONTENT}>
                 {formatDate(profile.retention_until)}
               </span>
-            </Detail>
+            </PortalDetail>
           </dl>
         </section>
         <section
@@ -143,22 +111,22 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
             {t("privacy.home.controllerTitle")}
           </h2>
           <dl className="grid gap-3">
-            <Detail label={t("privacy.home.organization")} testId="privacy-controller-organization">
+            <PortalDetail label={t("privacy.home.organization")} testId="privacy-controller-organization">
               <span className="font-medium" {...USER_CONTENT}>
                 {controller.organization_name}
               </span>
-            </Detail>
-            <Detail label={t("privacy.home.businessUnit")} testId="privacy-controller-business-unit">
+            </PortalDetail>
+            <PortalDetail label={t("privacy.home.businessUnit")} testId="privacy-controller-business-unit">
               <span {...USER_CONTENT}>{controller.business_unit_name}</span>
-            </Detail>
-            <Detail label={t("privacy.home.country")} testId="privacy-controller-country">
+            </PortalDetail>
+            <PortalDetail label={t("privacy.home.country")} testId="privacy-controller-country">
               {countryName(controller.country_code) ?? (
                 <span className={MONO_CLASSES} {...USER_CONTENT}>
                   {controller.country_code}
                 </span>
               )}
-            </Detail>
-            <Detail label={t("privacy.home.privacyContact")} testId="privacy-controller-contact">
+            </PortalDetail>
+            <PortalDetail label={t("privacy.home.privacyContact")} testId="privacy-controller-contact">
               {controller.privacy_contact_email ? (
                 <a
                   href={`mailto:${controller.privacy_contact_email}`}
@@ -170,12 +138,12 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
               ) : (
                 <span className="text-muted-foreground">{t("privacy.home.noPrivacyContact")}</span>
               )}
-            </Detail>
+            </PortalDetail>
           </dl>
         </section>
       </div>
 
-      <Section
+      <PortalSection
         id="privacy-notice"
         title={t("privacy.home.noticeTitle")}
         description={t("privacy.home.noticeDescription")}
@@ -186,9 +154,9 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
           testId="privacy-notice-text"
           label={t("privacy.home.noticeTitle")}
         />
-      </Section>
+      </PortalSection>
 
-      <Section
+      <PortalSection
         id="privacy-consents"
         title={t("privacy.consents.title")}
         description={t("privacy.consents.description")}
@@ -206,9 +174,16 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
             />
           ))}
         </div>
-      </Section>
+      </PortalSection>
 
-      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} requests={me.requests} />
+      <PortalEvaluations evaluations={me.ai_evaluations} />
+      <PortalRequests requests={me.requests} />
+      <PortalExport
+        key={me.session_reference}
+        organizationSlug={organizationSlug}
+        sessionReference={me.session_reference}
+      />
+      <PortalRights organizationSlug={organizationSlug} />
     </section>
   );
 }

@@ -224,7 +224,9 @@ const USER_CONTENT_FILES = [
   "src/components/pipeline/stage-settings.tsx",
   "src/components/privacy/consent-card.tsx",
   "src/components/privacy/consent-receipt-page.tsx",
+  "src/components/privacy/erase-page.tsx",
   "src/components/privacy/notice-text.tsx",
+  "src/components/privacy/portal-evaluations.tsx",
   "src/components/privacy/portal-format.ts",
   "src/components/privacy/portal-home.tsx",
   "src/components/privacy/portal-request-page.tsx",
@@ -233,6 +235,7 @@ const USER_CONTENT_FILES = [
   "src/components/roles/roles-page.tsx",
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/user-menu.tsx",
+  "src/components/sso/sso-settings-page.tsx",
   "src/components/team/memberships-editor.tsx",
   "src/components/team/team-page.tsx",
 ];

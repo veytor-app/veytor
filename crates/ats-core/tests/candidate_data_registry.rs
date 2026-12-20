@@ -42,9 +42,9 @@ async fn every_table_with_candidate_data_is_claimed_by_one_provider() {
 #[tokio::test]
 async fn applications_export_includes_only_the_candidates_stage_history_and_survives_erasure() {
     use ats_core::ids::UserId;
-    use ats_core::privacy::audit::Actor;
     use ats_core::privacy::registry::{self, CandidateRef};
     use ats_core::privacy::requests::RequestedBy;
+    use ats_core::privacy::{ExportAudience, audit::Actor};
     use ats_core::testing::{self, pipeline::insert_application};
     use serde_json::json;
 
@@ -121,12 +121,33 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
     .unwrap();
     tx.commit().await.unwrap();
 
-    let mut tx = testing::tenant_tx(&pool, org).await;
+    let (_, token) = testing::insert_portal_session(
+        &pool,
+        org,
+        unit,
+        reference.candidate_id,
+        "registry@example.test",
+        at,
+    )
+    .await;
+    let clock = ats_core::ai::ManualClock::new(at);
+    let principal =
+        ats_core::portal::sessions::authenticate(&pool, &testing::digest_keys(), &token, &clock)
+            .await
+            .unwrap()
+            .unwrap();
+    let mut tx = principal
+        .begin(&pool, ats_core::portal::PortalAccess::Write, &clock)
+        .await
+        .unwrap()
+        .unwrap();
+    let audience = ExportAudience::Candidate(principal);
     let exported = registry::export(
         &mut tx,
         &reference,
+        &audience,
         RequestedBy::Candidate,
-        Actor::System,
+        Actor::Candidate(reference.candidate_id),
         None,
     )
     .await
@@ -148,6 +169,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         .find(|provider| provider.tables().contains(&"applications"))
         .unwrap();
     assert!(provider.tables().contains(&"stage_transitions"));
+    assert!(provider.tables().contains(&"stage_automation_runs"));
     for (organization, candidate_ref) in [
         (other_org, reference),
         (
@@ -159,7 +181,10 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         ),
     ] {
         let mut tx = testing::tenant_tx(&pool, organization).await;
-        let section = provider.export(&mut tx, &candidate_ref).await.unwrap();
+        let section = provider
+            .export(&mut tx, &candidate_ref, &audience)
+            .await
+            .unwrap();
         assert_eq!(section["applications"], json!([]));
     }
 

@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use ats_core::auth::UserStatus;
-use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::auth::permissions::UnitPermission;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
+use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
@@ -27,11 +27,11 @@ use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
     CreatePipelineStage, GetPipelineBoard, ListPipelineApplications, ListPipelineStages,
     MovePipelineApplication, MovePipelineApplications, PipelineApplication,
-    PipelineApplicationCard, PipelineApplicationPage, PipelineBoard, PipelineBoardColumn,
-    PipelineBoardJob, PipelineCandidate, PipelineFilters, PipelineIntakeConflict,
-    PipelineMoveConflict, PipelineScorecardCounts, PipelineStage, PipelineStages,
-    PipelineTransition, StageEntryAutomation, StageEntryAutomationInput, StalePipelineApplication,
-    UpdatePipelineStage,
+    PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
+    PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
+    PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
+    PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
+    StalePipelineApplication, UpdatePipelineStage,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -100,7 +100,7 @@ fn stage_body(stage: repo::pipeline::Stage) -> Result<PipelineStage, ApiError> {
             .into_iter()
             .map(StageEntryAutomation::from)
             .collect(),
-        has_scorecard_template: false,
+        has_scorecard_template: stage.has_scorecard_template,
         archived_at: stage.archived_at.map(timestamp).transpose()?,
         created_at: timestamp(stage.created_at)?,
         updated_at: timestamp(stage.updated_at)?,
@@ -256,7 +256,7 @@ async fn validate_automations(
                     ));
                 }
                 for (recipient, id) in user_ids.iter().copied().enumerate() {
-                    if !recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
+                    if !automations::recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
                         return Err(ApiError::Validation(vec![FieldError::with_code(
                             format!("{pointer}/user_ids/{recipient}"),
                             "automation.recipient_without_access",
@@ -283,23 +283,6 @@ async fn validate_automations(
         automations.push(automation);
     }
     Ok(automations)
-}
-
-async fn recipient_can_read(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    id: UserId,
-) -> Result<bool, ApiError> {
-    let Some(user) = repo::users::get(tx, id).await? else {
-        return Ok(false);
-    };
-    if user.status != UserStatus::Active {
-        return Ok(false);
-    }
-    let memberships = repo::memberships::for_user(tx, id).await?;
-    let permissions = Permissions::for_user(user.org_role, &memberships);
-    Ok(permissions.has_in(unit, UnitPermission::ApplicationsRead)
-        && permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
 }
 
 fn validate_placeholders(mut text: &str, pointer: &str) -> Result<(), ApiError> {
@@ -594,7 +577,26 @@ async fn application_body(
         })
     })
     .collect::<Result<_, ApiError>>()?;
+    let automation_runs = repo::stage_automation_runs::summaries(tx, unit, application.as_uuid())
+        .await?
+        .into_iter()
+        .map(|run| {
+            Ok(PipelineAutomationRun {
+                id: run.id,
+                transition_id: run.transition_id,
+                automation_id: run.automation_id,
+                automation_type: decode(Value::String(run.automation_type))?,
+                status: decode(Value::String(run.status))?,
+                outcome_code: run
+                    .outcome_code
+                    .map(|code| decode(Value::String(code)))
+                    .transpose()?,
+                completed_at: run.completed_at.map(timestamp).transpose()?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
     Ok(PipelineApplication {
+        automation_runs,
         card: card_body(state, scope, card)?,
         history,
     })
@@ -631,6 +633,7 @@ pub async fn create_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Intake {
         job,
@@ -640,7 +643,7 @@ pub async fn create_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let application = applications::create(&mut tx, unit, input)
+    let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
@@ -661,19 +664,86 @@ fn page_limit(limit: Option<&str>, field: &str) -> Result<u16, ApiError> {
         .ok_or_else(|| invalid(field, "Choose a page size from one to 100."))
 }
 
-fn reject_preview_filters(filters: PipelineFilters) -> Result<(), ApiError> {
+const SEARCH_UNAVAILABLE: &str = "Search is unavailable for this viewer.";
+
+/// The search and filter parameters of §7.11, validated. A viewer who sees the name or the email
+/// masked gets `search.unavailable` for any `q` before anything else is read of it, so the answer
+/// depends on no value and no term (a search would be an oracle for the masked fields).
+fn search_filters(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    filters: PipelineFilters,
+) -> Result<repo::applications::SearchFilters, ApiError> {
     if filters.q.is_some()
-        || filters.entered_after.is_some()
-        || filters.entered_before.is_some()
-        || filters.scorecards.is_some()
+        && !state.extensions.pii_masker.reveals(
+            scope.ctx.viewer(),
+            scope.business_unit.id,
+            &[PiiField::FullName, PiiField::Email],
+        )
     {
         return Err(ApiError::Validation(vec![FieldError::with_code(
             "/q",
             "search.unavailable",
-            "Pipeline search and filters are unavailable.",
+            SEARCH_UNAVAILABLE,
         )]));
     }
-    Ok(())
+    if filters.q.as_ref().is_some_and(|q| q.chars().count() > 100) {
+        return Err(invalid("/q", "Use at most 100 characters."));
+    }
+    if filters.q.as_ref().is_some_and(|q| q.contains('\0')) {
+        return Err(invalid("/q", "Remove the null character."));
+    }
+    let time = |value: Option<String>, pointer: &str| {
+        value
+            .map(|text| {
+                text.parse::<jiff::Timestamp>()
+                    .ok()
+                    .filter(|at| {
+                        at.as_microsecond() >= repo::applications::PG_MIN_UNIX_MICROSECONDS
+                    })
+                    .ok_or_else(|| {
+                        invalid(
+                            pointer,
+                            "Use an RFC 3339 timestamp, such as 2026-01-31T09:30:00Z.",
+                        )
+                    })
+            })
+            .transpose()
+    };
+    let entered_after = time(filters.entered_after, "/entered_after")?;
+    let entered_before = time(filters.entered_before, "/entered_before")?;
+    if entered_after
+        .zip(entered_before)
+        .is_some_and(|(after, before)| after > before)
+    {
+        return Err(invalid(
+            "/entered_after",
+            "Choose a start that is not later than the end.",
+        ));
+    }
+    let scorecards = filters
+        .scorecards
+        .map(|status| match status.as_str() {
+            "pending" => Ok(repo::applications::ScorecardStatus::Pending),
+            "complete" => Ok(repo::applications::ScorecardStatus::Complete),
+            "none" => Ok(repo::applications::ScorecardStatus::None),
+            _ => Err(invalid("/scorecards", "Choose pending, complete, or none.")),
+        })
+        .transpose()?;
+    Ok(repo::applications::SearchFilters {
+        q: filters.q,
+        entered_after,
+        entered_before,
+        scorecards,
+    })
+}
+
+fn search_too_short() -> ApiError {
+    ApiError::Validation(vec![FieldError::with_code(
+        "/q",
+        "search.too_short",
+        "Type at least three letters or digits.",
+    )])
 }
 
 fn application_page(
@@ -721,9 +791,17 @@ pub async fn get_pipeline_board(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
     let limit = page_limit(query.limit_per_stage.as_deref(), "/limit_per_stage")?;
-    reject_preview_filters(query.filters)?;
+    let filters = search_filters(&state, &scope, query.filters)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let rows = repo::applications::board(&mut tx, unit, job, limit + 1).await?;
+    let filtered = !filters.is_empty();
+    let rows = if filtered {
+        match repo::applications::board_filtered(&mut tx, unit, job, limit + 1, &filters).await? {
+            repo::applications::Searched::Found(rows) => rows,
+            repo::applications::Searched::TermTooShort => return Err(search_too_short()),
+        }
+    } else {
+        repo::applications::board(&mut tx, unit, job, limit + 1).await?
+    };
     tx.commit().await?;
     let header = rows.first().ok_or(ApiError::NotFound)?;
     let job = PipelineBoardJob {
@@ -745,7 +823,14 @@ pub async fn get_pipeline_board(
                 stage: stage_body(row.stage.ok_or(ApiError::PipelineNotReady)?.0)?,
                 application_count: u64::try_from(row.application_count)
                     .map_err(|_| ApiError::internal("invalid application count"))?,
-                matched_count: None,
+                matched_count: if filtered {
+                    Some(
+                        u64::try_from(row.matched_count.unwrap_or_default())
+                            .map_err(|_| ApiError::internal("invalid matched count"))?,
+                    )
+                } else {
+                    None
+                },
                 page: application_page(&state, &scope, row.cards.0, limit)?,
             })
         })
@@ -780,17 +865,33 @@ pub async fn list_pipeline_applications(
         .ctx
         .require_in(unit, UnitPermission::ApplicationsRead)?;
     let limit = page_limit(query.limit.as_deref(), "/limit")?;
-    reject_preview_filters(query.filters)?;
+    let filters = search_filters(&state, &scope, query.filters)?;
     let cursor = query
         .cursor
         .as_deref()
         .map(|text| repo::applications::Cursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let cards =
+    let cards = if filters.is_empty() {
         repo::applications::column_page(&mut tx, unit, job, query.stage_id, cursor, limit + 1)
             .await?
-            .ok_or(ApiError::NotFound)?;
+    } else {
+        match repo::applications::column_page_filtered(
+            &mut tx,
+            unit,
+            job,
+            query.stage_id,
+            cursor,
+            limit + 1,
+            &filters,
+        )
+        .await?
+        {
+            repo::applications::Searched::Found(cards) => cards,
+            repo::applications::Searched::TermTooShort => return Err(search_too_short()),
+        }
+    }
+    .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     Ok(Json(application_page(&state, &scope, cards, limit)?))
 }
@@ -910,6 +1011,7 @@ pub async fn move_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: None,
@@ -922,7 +1024,7 @@ pub async fn move_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    applications::move_stage(&mut tx, unit, input)
+    applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
@@ -961,6 +1063,7 @@ pub async fn move_pipeline_applications(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: Some(job),
@@ -977,7 +1080,7 @@ pub async fn move_pipeline_applications(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let moved = applications::move_stage(&mut tx, unit, input)
+    let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
     let mut items = Vec::with_capacity(moved.applications.len());

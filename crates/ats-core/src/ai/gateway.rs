@@ -778,12 +778,12 @@ impl LlmGateway {
         let mut retry = 0;
         loop {
             let held = self.reserve(ctx, estimate).await?;
-            if let Some(gate) = gate {
-                if let Err(stop) = self.authorize(gate).await {
-                    // Settlement reports its own failure. Preserve the authorization decision.
-                    let _ = held.settle(0).await;
-                    return Err(stop);
-                }
+            if let Some(gate) = gate
+                && let Err(stop) = self.authorize(gate).await
+            {
+                // Settlement reports its own failure. Preserve the authorization decision.
+                let _ = held.settle(0).await;
+                return Err(stop);
             }
             let started = self.clock.now();
             tally.attempts += 1;

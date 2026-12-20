@@ -462,26 +462,39 @@ pub enum StoredKeyCheckError {
     Db(#[from] DbError),
 }
 
-const STORED_KEY_VERSIONS: &str = "\
+const STORED_LLM_KEY_HEADERS: &str = "\
 SELECT DISTINCT substring(api_key_ciphertext FROM 1 FOR 5)
 FROM llm_credentials
 WHERE api_key_ciphertext IS NOT NULL";
 
-/// System scope (ADR 0003 §1): the key versions every stored key names, across organizations.
-/// Empty before the table exists. A value with an unknown layout is skipped here; it fails to
-/// decrypt when it is read.
+const STORED_OIDC_KEY_HEADERS: &str = "\
+SELECT DISTINCT substring(client_secret_ciphertext FROM 1 FOR 5)
+FROM sso_oidc_configurations";
+
+/// System scope (ADR 0003 §1 and §6): key versions named by encrypted credentials across
+/// organizations. Tables that have not been migrated yet contribute no versions. An unknown
+/// ciphertext format fails to decrypt when it is read.
 pub async fn stored_key_versions(pool: &PgPool) -> Result<BTreeSet<u32>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass('llm_credentials') IS NOT NULL")
-        .fetch_one(tx.conn())
-        .await?;
-    let headers: Vec<Vec<u8>> = if exists {
-        sqlx::query_scalar(STORED_KEY_VERSIONS)
-            .fetch_all(tx.conn())
-            .await?
-    } else {
-        Vec::new()
-    };
+    let (llm_exists, oidc_exists): (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('llm_credentials') IS NOT NULL,
+                to_regclass('sso_oidc_configurations') IS NOT NULL",
+    )
+    .fetch_one(tx.conn())
+    .await?;
+    let mut headers = Vec::new();
+    for (exists, sql) in [
+        (llm_exists, STORED_LLM_KEY_HEADERS),
+        (oidc_exists, STORED_OIDC_KEY_HEADERS),
+    ] {
+        if exists {
+            headers.extend(
+                sqlx::query_scalar::<_, Vec<u8>>(sql)
+                    .fetch_all(tx.conn())
+                    .await?,
+            );
+        }
+    }
     tx.commit().await?;
     Ok(headers
         .iter()

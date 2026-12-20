@@ -1513,7 +1513,8 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
             let principal = sessions::resolve(&fx.app.pool, &token, now)
                 .await
                 .unwrap()
-                .unwrap();
+                .unwrap()
+                .0;
             let (key_id, key) =
                 create_key(&fx.app, &fx.org.owner_token, json!({ "role": "admin" })).await;
             let before = fx.snapshot().await;
@@ -1538,7 +1539,7 @@ async fn a_user_write_waiting_for_the_lock_decides_on_the_committed_state() {
                     .await
                     .unwrap();
                 } else {
-                    repo::sessions::revoke(&mut tx, principal.session_id, now)
+                    repo::sessions::revoke(&mut tx, principal.session_id(), now)
                         .await
                         .unwrap();
                 }
@@ -2178,7 +2179,8 @@ async fn an_invitation_request_that_lost_its_credential_while_waiting_sends_noth
             let principal = sessions::resolve(&fx.app.pool, &token, now)
                 .await
                 .unwrap()
-                .unwrap();
+                .unwrap()
+                .0;
             let (key_id, key) =
                 create_key(&fx.app, &fx.org.owner_token, json!({ "role": "admin" })).await;
             let (method, uri, body) = match operation {
@@ -2215,7 +2217,7 @@ async fn an_invitation_request_that_lost_its_credential_while_waiting_sends_noth
                         .unwrap();
                     }
                     "sign-out" => {
-                        repo::sessions::revoke(&mut tx, principal.session_id, now)
+                        repo::sessions::revoke(&mut tx, principal.session_id(), now)
                             .await
                             .unwrap();
                     }

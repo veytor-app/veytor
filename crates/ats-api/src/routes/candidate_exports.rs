@@ -3,6 +3,7 @@
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::registry::{self, CandidateRef, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
@@ -41,6 +42,28 @@ pub struct CandidateExport {
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
+    pub scorecards: ScorecardExport,
+}
+
+/// Submitted content is projected for its authenticated export audience.
+#[derive(ToSchema)]
+pub struct ScorecardExport {
+    pub submissions: Vec<ScorecardExportItem>,
+    pub omitted_stages: Vec<ScorecardOmission>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ScorecardExportItem {
+    Staff(ats_core::scorecards::VisibleSubmission),
+    Candidate(ats_core::scorecards::ExportedSubmission),
+}
+
+#[derive(ToSchema)]
+pub struct ScorecardOmission {
+    #[schema(format = "uuid")]
+    pub stage_id: String,
+    pub reason: String,
 }
 
 #[derive(ToSchema)]
@@ -219,6 +242,7 @@ pub async fn portal_export(
             candidate_id: ctx.principal.candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Candidate(ctx.principal.clone()),
         RequestedBy::Candidate,
         Actor::Candidate(ctx.principal.candidate_id),
         TraceId::parse(trace_id(&request_id)),
@@ -273,6 +297,13 @@ pub async fn staff_export(
             candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Staff(
+            scope
+                .ctx
+                .staff_principal()
+                .ok_or(ApiError::Forbidden)?
+                .clone(),
+        ),
         RequestedBy::Staff,
         Actor::User(user_id),
         TraceId::parse(trace_id(&request_id)),

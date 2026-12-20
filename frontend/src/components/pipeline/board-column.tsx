@@ -16,7 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { type Card, type Column, columnQuery, type Stage } from "@/lib/pipeline/api";
+import { type BoardFilters, type Card, type Column, columnQuery, type Stage } from "@/lib/pipeline/api";
 import { cn } from "@/lib/utils";
 
 import { cardName, stageName } from "./labels";
@@ -29,6 +29,7 @@ export function BoardColumn({
   unit,
   job,
   column,
+  filters,
   stages,
   placements,
   snapshot,
@@ -43,6 +44,7 @@ export function BoardColumn({
   unit: string;
   job: string;
   column: Column;
+  filters: BoardFilters;
   stages: Stage[];
   placements: ReadonlyMap<string, CardPlacement>;
   snapshot: ColumnSnapshot | undefined;
@@ -61,7 +63,7 @@ export function BoardColumn({
   const focusRequest = useRef<{ index: number; handle: boolean } | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const { setNodeRef, isOver } = useDroppable({ id: stage, disabled: !canMove || busy });
-  const query = useInfiniteQuery(columnQuery(unit, job, column));
+  const query = useInfiniteQuery(columnQuery(unit, job, column, filters));
   const cards = new Map<string, Card>();
   for (const page of snapshot?.pages ?? query.data.pages) {
     for (const card of page.items) {
@@ -74,6 +76,9 @@ export function BoardColumn({
     }
   }
   const items = [...cards.values()];
+  const shown = (value: number) => new Intl.NumberFormat(i18n.language).format(Math.max(0, value));
+  const total = snapshot?.count ?? column.application_count;
+  const matched = Object.keys(filters).length > 0 ? column.matched_count : undefined;
   const focusedIndex = focused ? items.findIndex((item) => item.id === focused) : -1;
   const virtual = useVirtualizer({
     count: items.length,
@@ -181,7 +186,9 @@ export function BoardColumn({
           {stageName(t, column.stage)}
         </h2>
         <span data-testid={`pipeline-count-${stage}`} className="text-muted-foreground font-mono text-xs tabular-nums">
-          {new Intl.NumberFormat(i18n.language).format(Math.max(0, snapshot?.count ?? column.application_count))}
+          {matched === undefined
+            ? shown(total)
+            : t("pipeline.search.matched", { matched: shown(matched), total: shown(total) })}
         </span>
       </div>
       {/* Recycled rows and pinned focus must not become native scroll anchors. */}
@@ -190,7 +197,14 @@ export function BoardColumn({
         className="h-[min(61dvh,54rem)] overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
         data-testid={`pipeline-scroll-${stage}`}
       >
-        {items.length === 0 && <p className="text-muted-foreground px-3 py-4 text-sm">{t("pipeline.emptyStage")}</p>}
+        {items.length === 0 && (
+          <p
+            data-testid={matched === undefined ? `pipeline-empty-${stage}` : `pipeline-no-match-${stage}`}
+            className="text-muted-foreground px-3 py-4 text-sm"
+          >
+            {matched === undefined ? t("pipeline.emptyStage") : t("pipeline.search.noMatch")}
+          </p>
+        )}
         <div className="relative" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map((row) => {
             const card = items[row.index];

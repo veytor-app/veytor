@@ -237,10 +237,10 @@ impl ChainCheck {
         if *payload == PayloadState::Erased {
             self.erased_entries += 1;
         }
-        if self.broken.is_none() {
-            if let Some(reason) = self.problem(row, payload) {
-                self.broken = Some((Some(row.id), reason));
-            }
+        if self.broken.is_none()
+            && let Some(reason) = self.problem(row, payload)
+        {
+            self.broken = Some((Some(row.id), reason));
         }
         self.previous = ChainHead {
             chain_seq: row.chain_seq,

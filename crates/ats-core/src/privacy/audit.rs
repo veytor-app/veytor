@@ -68,6 +68,9 @@ pub enum AuditAction {
     PipelineStageArchived,
     ApplicationCreated,
     ApplicationStageMoved,
+    AutomationEmailSent,
+    ScorecardPanelChanged,
+    ScorecardSubmitted,
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
@@ -94,7 +97,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 47] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -128,6 +131,9 @@ impl AuditAction {
         Self::PipelineStageArchived,
         Self::ApplicationCreated,
         Self::ApplicationStageMoved,
+        Self::AutomationEmailSent,
+        Self::ScorecardPanelChanged,
+        Self::ScorecardSubmitted,
         Self::JobAiDraftGenerated,
         Self::JobSubmitted,
         Self::JobWithdrawn,
@@ -177,6 +183,9 @@ impl AuditAction {
             Self::PipelineStageArchived => "pipeline.stage_archived",
             Self::ApplicationCreated => "application.created",
             Self::ApplicationStageMoved => "application.stage_moved",
+            Self::AutomationEmailSent => "automation.email_sent",
+            Self::ScorecardPanelChanged => "scorecard.panel_changed",
+            Self::ScorecardSubmitted => "scorecard.submitted",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
@@ -432,6 +441,16 @@ pub enum PipelineStageField {
     EntryAutomations,
 }
 
+/// The closed delivery outcomes of stage-entry email audits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationEmailOutcome {
+    Sent,
+    SentAfterErasure,
+    SentSuperseded,
+    PossiblySentAfterErasure,
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -453,12 +472,29 @@ pub enum AuditEvent {
         application_id: Uuid,
         job_id: JobId,
     },
+    AutomationEmailSent {
+        run_id: Uuid,
+        transition_id: Uuid,
+        automation_id: Uuid,
+        outcome: AutomationEmailOutcome,
+    },
     ApplicationStageMoved {
         application_id: Uuid,
         job_id: JobId,
         from_stage_id: Uuid,
         to_stage_id: Uuid,
         bulk_move_id: Option<Uuid>,
+    },
+    ScorecardPanelChanged {
+        application_id: Uuid,
+        stage_id: Uuid,
+        added: Vec<UserId>,
+        removed: Vec<UserId>,
+    },
+    ScorecardSubmitted {
+        application_id: Uuid,
+        stage_id: Uuid,
+        submission_id: Uuid,
     },
     /// The AI Job Architect generated a draft proposal for a job (ADR 0005 §3). `provider` is
     /// the provider kind name, `model` the model name, `outcome` the gateway outcome name
@@ -661,6 +697,9 @@ impl AuditEvent {
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
             Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
+            Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
+            Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
+            Self::ScorecardSubmitted { .. } => AuditAction::ScorecardSubmitted,
             Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
             Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
             Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
@@ -719,6 +758,29 @@ impl AuditEvent {
                 job_id,
             } => {
                 json!({ "application_id": application_id, "job_id": job_id })
+            }
+            Self::AutomationEmailSent {
+                run_id,
+                transition_id,
+                automation_id,
+                outcome,
+            } => json!({
+                "run_id": run_id, "transition_id": transition_id, "automation_id": automation_id, "outcome": outcome,
+            }),
+            Self::ScorecardPanelChanged {
+                application_id,
+                stage_id,
+                added,
+                removed,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "added": added, "removed": removed })
+            }
+            Self::ScorecardSubmitted {
+                application_id,
+                stage_id,
+                submission_id,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "submission_id": submission_id })
             }
             Self::ApplicationStageMoved {
                 application_id,
