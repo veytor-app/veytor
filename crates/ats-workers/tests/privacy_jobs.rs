@@ -77,6 +77,7 @@ async fn the_daily_sweep_enqueues_one_job_per_organization_with_due_work() {
         Erasure::new(pool.clone(), testing::digest_keys()),
         clock.clone(),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -205,6 +206,7 @@ async fn a_failed_key_notice_audit_does_not_stop_privacy_notice_delivery() {
             trusted_origins: Vec::new(),
             recovery_origin: None,
         }),
+        None,
     )
     .await
     .unwrap();

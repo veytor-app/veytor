@@ -266,8 +266,10 @@ pub(crate) async fn erase_identity_proofs(
     const RECOVERY: &str = "DELETE FROM identity_challenges
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
           AND purpose = 'recovery'";
+    const NOTICES: &str = "DELETE FROM privacy_notices
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     let organization = tx.organization_id().as_uuid();
-    for query in [SELECTIONS, HOLDERS, EVIDENCE, RECOVERY] {
+    for query in [SELECTIONS, HOLDERS, EVIDENCE, RECOVERY, NOTICES] {
         sqlx::query(&tenant_sql(query))
             .bind(organization)
             .bind(unit.as_uuid())

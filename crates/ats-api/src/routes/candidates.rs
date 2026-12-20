@@ -653,6 +653,57 @@ fn notice_audit(
     }
 }
 
+/// What the candidate's phone offers the privacy notice: the code channel's account decides
+/// between the notice row and `channel_unavailable` (ADR 0010 section 7).
+fn phone_channel(
+    state: &AppState,
+    organization: ats_core::ids::OrganizationId,
+    has_phone: bool,
+) -> ats_core::privacy::notice::PhoneChannel {
+    use ats_core::privacy::notice::PhoneChannel;
+    if !has_phone {
+        PhoneChannel::None
+    } else if state.extensions.code_channel.is_configured(organization) {
+        PhoneChannel::Configured
+    } else {
+        PhoneChannel::Unavailable
+    }
+}
+
+/// Gives the phone notice its first turn after the commit, when the candidate has an open row:
+/// the claim, the last check and the one provider call run in a background task, and the sweep
+/// is the retry. Nothing happens without a code channel account or a public origin.
+fn send_phone_notice(
+    state: &AppState,
+    organization: ats_core::ids::OrganizationId,
+    candidate: CandidateId,
+) {
+    let (true, Some(origin)) = (
+        state.extensions.code_channel.is_configured(organization),
+        state.auth.public_origin.clone(),
+    ) else {
+        return;
+    };
+    let lane = ats_core::identity::notice::NoticeLane {
+        channel: std::sync::Arc::clone(&state.extensions.code_channel),
+        clock: state.clock.clone(),
+        origin,
+    };
+    let pool = state.pool.clone();
+    state.background.spawn(async move {
+        let step =
+            ats_core::identity::notice::process_candidate(&pool, &lane, organization, candidate)
+                .await;
+        tracing::info!(
+            event = "candidate.privacy_notice",
+            step = ?step.as_ref().map_err(|_| "database_error"),
+            organization_id = %organization,
+            candidate_id = %candidate,
+            "privacy notice by phone"
+        );
+    });
+}
+
 /// Dispatches an attempt for a router running without the durable workers (in-process tests).
 /// The serving application enqueues the attempt in the candidate's transaction.
 fn send_notice(
@@ -941,7 +992,7 @@ pub async fn create_candidate(
         scope.business_unit.id,
         candidate.id,
         valid.email.as_deref(),
-        valid.phone.is_some(),
+        phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some()),
         state.auth.public_origin.as_deref(),
         &notice_audit(&scope, &request_id),
         now,
@@ -968,6 +1019,7 @@ pub async fn create_candidate(
         "candidate created"
     );
     send_notice(&state, &scope, candidate.id, attempt, &request_id);
+    send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
     let consents = summary_of(&summaries, candidate.id);
     let body = body(&scope, &state, candidate, consents);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1359,19 +1411,41 @@ pub async fn update_candidate(
     let attempt = if !contact_changed {
         None
     } else {
-        notice::after_change(
+        let channel = phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some());
+        let email_attempt = notice::after_change(
             &mut tx,
             &state.digest_keys,
             unit,
             id,
             stored.email.as_deref(),
             valid.email.as_deref(),
-            valid.phone.is_some(),
+            channel,
             state.auth.public_origin.as_deref(),
             &notice_audit(&scope, &request_id),
             now,
         )
-        .await?
+        .await?;
+        // A correction of the phone ends the number's open notice row and, when the notice is
+        // still owed by phone (or was sent to the number that changed), gives it to the new keys.
+        let phone_attempt = if stored.phone == valid.phone {
+            None
+        } else {
+            notice::after_phone_change(
+                &mut tx,
+                &state.digest_keys,
+                unit,
+                id,
+                stored.phone.as_deref(),
+                valid.phone.as_deref(),
+                valid.email.as_deref(),
+                channel,
+                state.auth.public_origin.as_deref(),
+                &notice_audit(&scope, &request_id),
+                now,
+            )
+            .await?
+        };
+        email_attempt.or(phone_attempt)
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
     let candidate = if contact_changed {
@@ -1385,6 +1459,7 @@ pub async fn update_candidate(
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     send_notice(&state, &scope, id, attempt, &request_id);
+    send_phone_notice(&state, scope.ctx.organization_id, id);
     send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);

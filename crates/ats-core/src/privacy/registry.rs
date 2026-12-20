@@ -520,6 +520,7 @@ impl CandidateDataProvider for IdentityProofs {
             "identity_delivery_holders",
             "identity_evidence_links",
             "identity_selections",
+            "privacy_notices",
         ]
     }
 

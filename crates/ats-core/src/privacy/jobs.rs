@@ -290,11 +290,14 @@ pub async fn sweep_organization_job(
     erasure: Erasure,
     clock: Arc<dyn Clock>,
     dispatcher: Option<notice::Dispatcher>,
+    phone_notices: Option<crate::identity::notice::NoticeLane>,
 ) -> Result<SweepOrganizationJob, underway::job::Error> {
     let pool = erasure.pool().clone();
+    let step_pool = pool.clone();
     Job::builder()
         .step(move |_cx, input: SweepOrganization| {
             let (erasure, clock, dispatcher) = (erasure.clone(), clock.clone(), dispatcher.clone());
+            let (pool, phone_notices) = (step_pool.clone(), phone_notices.clone());
             async move {
                 let organization = OrganizationId::from_uuid(input.organization_id);
                 sweep::sweep_organization(&erasure, organization, clock.now())
@@ -308,6 +311,15 @@ pub async fn sweep_organization_job(
                         .map_err(|_| {
                             underway::task::Error::Retryable(
                                 "sweeping privacy notices failed".to_owned(),
+                            )
+                        })?;
+                }
+                if let Some(lane) = phone_notices {
+                    crate::identity::notice::sweep_organization(&pool, &lane, organization)
+                        .await
+                        .map_err(|_| {
+                            underway::task::Error::Retryable(
+                                "sweeping phone privacy notices failed".to_owned(),
                             )
                         })?;
                 }

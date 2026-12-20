@@ -115,7 +115,7 @@ impl Allowances {
 }
 
 /// The UTC day of an instant, `YYYY-MM-DD`.
-fn day_of(at: Timestamp) -> String {
+pub(crate) fn day_of(at: Timestamp) -> String {
     at.to_string().chars().take(10).collect()
 }
 
@@ -295,10 +295,35 @@ async fn reserve(
     lane: QuotaLane,
     today: &str,
 ) -> Result<bool, DbError> {
+    if !take_quota(tx.conn(), organization, digest, lane, today).await? {
+        return Ok(false);
+    }
+    sqlx::query(
+        "UPDATE identity_deliveries SET reserved_lane = $2, reserved_day = $3::date
+         WHERE challenge_id = $1",
+    )
+    .bind(challenge_id)
+    .bind(lane.as_str())
+    .bind(today)
+    .execute(tx.conn())
+    .await?;
+    Ok(true)
+}
+
+/// The two conditional takes of a reservation: one send of `today` from the number's cap in the
+/// lane and one from the lane's allowance of the organization. Both go through the same
+/// statements for a challenge and for a privacy notice, so they share one budget.
+pub(crate) async fn take_quota(
+    conn: &mut sqlx::PgConnection,
+    organization: Uuid,
+    digest: &[u8],
+    lane: QuotaLane,
+    today: &str,
+) -> Result<bool, DbError> {
     let ceiling: Option<i32> =
         sqlx::query_scalar("SELECT daily_code_send_ceiling FROM organizations WHERE id = $1")
             .bind(organization)
-            .fetch_one(tx.conn())
+            .fetch_one(&mut *conn)
             .await?;
     sqlx::query(
         "INSERT INTO identity_send_quota (organization_id, day) VALUES ($1, $2::date)
@@ -306,14 +331,14 @@ async fn reserve(
     )
     .bind(organization)
     .bind(today)
-    .execute(tx.conn())
+    .execute(&mut *conn)
     .await?;
     let raise: i32 = sqlx::query_scalar(
         "SELECT recovery_raise FROM identity_send_quota WHERE organization_id = $1 AND day = $2::date",
     )
     .bind(organization)
     .bind(today)
-    .fetch_one(tx.conn())
+    .fetch_one(&mut *conn)
     .await?;
     let allowance = Allowances::of(
         ceiling.map_or(DEFAULT_DAILY_CEILING, i64::from),
@@ -337,7 +362,7 @@ async fn reserve(
     .bind(lane.number_lane())
     .bind(today)
     .bind(lane.number_cap())
-    .fetch_optional(tx.conn())
+    .fetch_optional(&mut *conn)
     .await?;
     if number.is_none() {
         return Ok(false);
@@ -346,21 +371,9 @@ async fn reserve(
         .bind(organization)
         .bind(today)
         .bind(allowance)
-        .fetch_optional(tx.conn())
+        .fetch_optional(&mut *conn)
         .await?;
-    if lane_row.is_none() {
-        return Ok(false);
-    }
-    sqlx::query(
-        "UPDATE identity_deliveries SET reserved_lane = $2, reserved_day = $3::date
-         WHERE challenge_id = $1",
-    )
-    .bind(challenge_id)
-    .bind(lane.as_str())
-    .bind(today)
-    .execute(tx.conn())
-    .await?;
-    Ok(true)
+    Ok(lane_row.is_some())
 }
 
 /// What the worker does after the last check.

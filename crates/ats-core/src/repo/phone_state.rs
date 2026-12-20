@@ -89,7 +89,25 @@ WHERE /*tenant*/organization_id = $1 AND phone_digest = $2";
             .await?;
     }
     touch(tx, unit, digest, now).await?;
+    crate::identity::notice::cancel_open(tx, unit, candidate).await?;
     forget_proofs(tx, unit, candidate, now).await
+}
+
+/// Deletes every phone notice row of `candidate` (an erasure).
+pub(crate) async fn delete_notice_rows(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<(), DbError> {
+    const DELETE: &str = "DELETE FROM privacy_notices
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    sqlx::query(&tenant_sql(DELETE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// Ends what ties `candidate` to a proof of its old number: holder rows, evidence links and

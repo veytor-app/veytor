@@ -85,6 +85,9 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND a
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
+    // The erasure deletes the candidate's phone notice rows (ADR 0010 section 7): a notice queued
+    // for the number is never sent after it, and a late provider outcome finds no row.
+    phone_state::delete_notice_rows(tx, unit, candidate).await?;
     if let Some(digest) = held.flatten().and_then(|bytes| Digest::from_bytes(&bytes)) {
         phone_state::lost(tx, unit, candidate, &digest, now).await?;
         phone_state::delete_sign_in_challenges_if_unheld(tx, &digest).await?;
