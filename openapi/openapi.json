@@ -341,6 +341,33 @@
         ],
         "type": "string"
       },
+      "ApplicationScorecards": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageScorecards"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "candidate",
+          "job",
+          "stages"
+        ],
+        "type": "object"
+      },
       "ApprovalBody": {
         "description": "One submission of a job for approval, and how it ended.",
         "properties": {
@@ -1041,6 +1068,9 @@
             },
             "type": "array"
           },
+          "scorecards": {
+            "$ref": "#/components/schemas/ScorecardExport"
+          },
           "version": {
             "format": "int32",
             "minimum": 0,
@@ -1057,7 +1087,8 @@
           "ai_evaluations",
           "requests",
           "files",
-          "applications"
+          "applications",
+          "scorecards"
         ],
         "type": "object"
       },
@@ -2427,6 +2458,18 @@
         ],
         "type": "string"
       },
+      "EditionInfo": {
+        "description": "The edition shown before sign-in.",
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/EditionName"
+          }
+        },
+        "required": [
+          "edition"
+        ],
+        "type": "object"
+      },
       "EditionName": {
         "description": "The build's edition.",
         "enum": [
@@ -3035,6 +3078,55 @@
         "required": [
           "kind",
           "on_file"
+        ],
+        "type": "object"
+      },
+      "ExportedSubmission": {
+        "description": "A submitted scorecard in the candidate's export, without interviewer identity.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "stage_id",
+          "stage",
+          "job_title",
+          "submitted_at",
+          "ratings",
+          "recommendation",
+          "notes"
         ],
         "type": "object"
       },
@@ -4238,6 +4330,80 @@
         ],
         "type": "object"
       },
+      "PanelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_ids"
+        ],
+        "type": "object"
+      },
+      "PanelMember": {
+        "properties": {
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "$ref": "#/components/schemas/PanelUser"
+          }
+        },
+        "required": [
+          "user",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "PanelResponse": {
+        "properties": {
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "panel"
+        ],
+        "type": "object"
+      },
+      "PanelUser": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "PasswordChange": {
         "additionalProperties": false,
         "description": "A password change by the signed-in user.",
@@ -4397,6 +4563,12 @@
           },
           {
             "properties": {
+              "automation_runs": {
+                "items": {
+                  "$ref": "#/components/schemas/PipelineAutomationRun"
+                },
+                "type": "array"
+              },
               "history": {
                 "description": "Most recent transition first.",
                 "items": {
@@ -4406,7 +4578,8 @@
               }
             },
             "required": [
-              "history"
+              "history",
+              "automation_runs"
             ],
             "type": "object"
           }
@@ -4480,6 +4653,82 @@
           "next_cursor"
         ],
         "type": "object"
+      },
+      "PipelineAutomationOutcome": {
+        "enum": [
+          "stage_left",
+          "candidate_erased",
+          "no_email",
+          "no_recipient",
+          "send_failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationRun": {
+        "properties": {
+          "automation_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineAutomationOutcome"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PipelineAutomationStatus"
+          },
+          "transition_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PipelineAutomationType"
+          }
+        },
+        "required": [
+          "id",
+          "transition_id",
+          "automation_id",
+          "type",
+          "status",
+          "outcome_code",
+          "completed_at"
+        ],
+        "type": "object"
+      },
+      "PipelineAutomationStatus": {
+        "enum": [
+          "pending",
+          "sending",
+          "sent",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationType": {
+        "enum": [
+          "send_candidate_email",
+          "notify_users"
+        ],
+        "type": "string"
       },
       "PipelineBoard": {
         "properties": {
@@ -5628,6 +5877,41 @@
         ],
         "type": "object"
       },
+      "PutSsoConfiguration": {
+        "additionalProperties": false,
+        "description": "A complete OIDC provider configuration. A secret is required on the first save or when the\nissuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "allowed_email_domains",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "RangeRequiredName": {
         "description": "When a salary range is required.",
         "enum": [
@@ -5842,6 +6126,32 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "RequestStage": {
+        "properties": {
+          "default_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "default_key",
+          "name"
         ],
         "type": "object"
       },
@@ -6159,6 +6469,37 @@
         ],
         "type": "string"
       },
+      "ScorecardAttribute": {
+        "description": "One attribute of a scorecard template.",
+        "properties": {
+          "criterion_id": {
+            "description": "The criterion of the same job it rates, if any.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "At most 500 characters.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 120 characters, trimmed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "criterion_id"
+        ],
+        "type": "object"
+      },
       "ScorecardAttributeBody": {
         "description": "An attribute interviewers rate.",
         "properties": {
@@ -6219,6 +6560,201 @@
         ],
         "type": "object"
       },
+      "ScorecardCandidate": {
+        "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "ScorecardExport": {
+        "description": "Submitted content is projected for its authenticated export audience.",
+        "properties": {
+          "omitted_stages": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardOmission"
+            },
+            "type": "array"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardExportItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "submissions",
+          "omitted_stages"
+        ],
+        "type": "object"
+      },
+      "ScorecardExportItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisibleSubmission"
+          },
+          {
+            "$ref": "#/components/schemas/ExportedSubmission"
+          }
+        ]
+      },
+      "ScorecardJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ScorecardOmission": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ScorecardRating": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardRecommendation"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attribute_id"
+        ],
+        "type": "object"
+      },
+      "ScorecardRecommendation": {
+        "enum": [
+          "strong_no",
+          "no",
+          "yes",
+          "strong_yes"
+        ],
+        "type": "string"
+      },
+      "ScorecardRequest": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/RequestStage"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "candidate",
+          "job",
+          "stage",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "ScorecardRequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRequest"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ScorecardStatus": {
+        "enum": [
+          "requested",
+          "submitted"
+        ],
+        "type": "string"
+      },
       "ScorecardTemplateBody": {
         "description": "The attributes interviewers rate.",
         "properties": {
@@ -6275,6 +6811,62 @@
           "organization_slug",
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "SsoAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "SsoConfiguration": {
+        "description": "An organization's OIDC provider configuration without its client secret.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "client_secret_set",
+          "allowed_email_domains",
+          "enabled",
+          "redirect_uri",
+          "updated_at",
+          "updated_by"
         ],
         "type": "object"
       },
@@ -6415,6 +7007,98 @@
           }
         ]
       },
+      "StageScorecardTemplate": {
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stage_id",
+          "attributes",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "StageScorecards": {
+        "properties": {
+          "locked": {
+            "type": "boolean"
+          },
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/VisibleSubmission"
+            },
+            "type": "array"
+          },
+          "template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StageScorecardTemplate"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stage_id",
+          "template",
+          "panel",
+          "locked",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "StageTemplateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttributeRequest"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "attributes"
+        ],
+        "type": "object"
+      },
       "StalePipelineApplication": {
         "properties": {
           "application_id": {
@@ -6429,6 +7113,55 @@
         "required": [
           "application_id",
           "current_stage_id"
+        ],
+        "type": "object"
+      },
+      "StartSso": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "organization_slug": {
+            "type": "string"
+          },
+          "redirect": {
+            "description": "A path on this API's public origin. Defaults to `/`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "email"
+        ],
+        "type": "object"
+      },
+      "SubmissionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          }
+        },
+        "required": [
+          "ratings",
+          "recommendation"
         ],
         "type": "object"
       },
@@ -6821,6 +7554,63 @@
           "deactivated"
         ],
         "type": "string"
+      },
+      "VisibleSubmission": {
+        "description": "Submitted content can be constructed only after the blind rule permits its reader.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "$ref": "#/components/schemas/PanelUser"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "template_snapshot": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "interviewer",
+          "template_snapshot",
+          "ratings",
+          "recommendation",
+          "notes",
+          "submitted_at"
+        ],
+        "type": "object"
       },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
@@ -7830,6 +8620,189 @@
         ]
       }
     },
+    "/v1/auth/sso/callback": {
+      "get": {
+        "operationId": "finishSso",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
+            "headers": {
+              "Location": {
+                "description": "A same-origin redirect path.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Enterprise Feature: OIDC single sign-on requires Enterprise."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Complete a browser OIDC flow and redirect to the application.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/sso/start": {
+      "post": {
+        "operationId": "startSso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSso"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoAuthorization"
+                }
+              }
+            },
+            "description": "The browser must visit the authorization URL.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The short-lived OIDC flow cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Not Available for this organization and email domain."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The sign-in input is invalid."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many sign-in failures for this IP address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Provider Unavailable."
+          }
+        },
+        "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/business-units": {
       "get": {
         "description": "The units the caller can read, by name. Owners and admins see every unit; members see the\nunits of their memberships. `include_archived=true` needs `business_units.manage`.",
@@ -8374,6 +9347,374 @@
               }
             },
             "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
+      "get": {
+        "operationId": "getApplicationScorecards",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "Scorecards visible to the authenticated staff member under blind review."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No scorecard read permission, or an API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope or the interviewer is on no panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
+      "put": {
+        "operationId": "setScorecardPanel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelResponse"
+                }
+              }
+            },
+            "description": "The panel with status only."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires applications.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No template, or a new panelist could already read a submitted scorecard."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard": {
+      "post": {
+        "operationId": "submitScorecard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "The saved final scorecard and the unlocked stage."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff panelist with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A scorecard was already submitted."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid ratings or notes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
           }
         },
         "tags": [
@@ -9802,7 +11143,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -9812,6 +11153,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -9821,6 +11163,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -9830,6 +11173,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -11096,7 +12440,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -11106,6 +12450,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -11115,6 +12460,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -11124,6 +12470,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -11822,6 +13169,222 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template": {
+      "get": {
+        "operationId": "getScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The stage's current scorecard template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope, or has no template."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "put": {
+        "operationId": "putScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageTemplateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The saved template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job is closed or filled."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid attributes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
       "post": {
         "description": "Needs `jobs.manage` in the unit. Moves a ready `draft` to `pending_approval` and records the\nsubmission: the headcount, the pay, the guardrail rule set version, and the `warn` rule IDs the\napprover sees. `422 job-not-ready` lists everything that is missing at once.",
@@ -12462,6 +14025,124 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/scorecard-requests": {
+      "get": {
+        "operationId": "listScorecardRequests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ScorecardStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardRequestPage"
+                }
+              }
+            },
+            "description": "The authenticated staff member's own scorecard requests."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid cursor or query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff session with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The business unit is outside the scope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid page limit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/unarchive": {
       "post": {
         "description": "Needs `business_units.manage`. Unarchiving an active unit changes nothing.",
@@ -12793,6 +14474,37 @@
         "summary": "Get a country's privacy profile.",
         "tags": [
           "countries"
+        ]
+      }
+    },
+    "/v1/edition": {
+      "get": {
+        "operationId": "getEdition",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditionInfo"
+                }
+              }
+            },
+            "description": "The build's edition."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Report the build's edition without requiring credentials.",
+        "tags": [
+          "meta"
         ]
       }
     },
@@ -15075,6 +16787,188 @@
         "summary": "The role matrix.",
         "tags": [
           "roles"
+        ]
+      }
+    },
+    "/v1/sso/oidc": {
+      "delete": {
+        "operationId": "deleteSsoConfiguration",
+        "responses": {
+          "204": {
+            "description": "The organization has no OIDC configuration."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "operationId": "getSsoConfiguration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The OIDC configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or Enterprise Feature."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No configuration exists for this organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "operationId": "putSsoConfiguration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSsoConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The saved configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The configuration or the issuer's discovery document is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured."
+          }
+        },
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "tags": [
+          "auth"
         ]
       }
     },

@@ -222,6 +222,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
     }
     tx.commit().await.unwrap();
 
+    let queue = testing::pipeline::stage_entry_queue(&pool).await;
     for (application, destination) in moving.into_iter().zip(destinations) {
         use crate::ids::{ApplicationId, PipelineStageId, UserId};
         use crate::pipeline::applications::{Move, MoveItem, move_stage};
@@ -253,6 +254,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 trace_id: None,
                 at: AT.parse().unwrap(),
             },
+            &queue,
         )
         .await
         .unwrap();
@@ -276,6 +278,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 ("audit_logs".into(), 1, 0),
                 ("candidates".into(), 0, 1),
                 ("stage_transitions".into(), 1, 0),
+                ("task".into(), 1, 0),
             ]
         );
         drop(move_tx);
@@ -314,6 +317,10 @@ fn pipeline_reads_never_use_offset() {
         FOR_CANDIDATE,
         HISTORY,
         GET_CARD,
+        super::search::BOARD_FILTERED_SQL,
+        super::search::BOARD_SEARCHED_SQL,
+        super::search::COLUMN_FILTERED_SQL,
+        super::search::COLUMN_SEARCHED_SQL,
     ] {
         assert!(!sql.to_ascii_uppercase().contains("OFFSET"));
     }

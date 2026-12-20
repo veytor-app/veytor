@@ -723,10 +723,11 @@ async fn the_initiating_session_ending_while_the_change_verifies_refuses_it() {
     let caller = sessions::resolve(&app.pool, &token, common::start_time())
         .await
         .unwrap()
-        .expect("the owner's session");
+        .expect("the owner's session")
+        .0;
     let mut tx = testing::tenant_tx(&app.pool, acme.id).await;
     assert!(
-        repo::sessions::revoke(&mut tx, caller.session_id, common::start_time())
+        repo::sessions::revoke(&mut tx, caller.session_id(), common::start_time())
             .await
             .unwrap()
     );

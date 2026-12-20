@@ -40,7 +40,7 @@ function apiEnvironment(
   publicOrigin: string,
   peerOrigin: string,
   smtpPort: string,
-  { fakeLlm = false } = {},
+  { fakeLlm = false, privateIssuers = false } = {},
 ): Record<string, string> {
   return {
     VEYTOR_LISTEN_ADDR: `127.0.0.1:${listenPort}`,
@@ -72,6 +72,9 @@ function apiEnvironment(
     // fixtures (ADR 0005 A5), with no real key: an organization without a stored configuration
     // falls back to it. The Enterprise API has no LLM configuration, so there an organization
     // without one is "not configured".
+    // The SSO scenarios' identity provider is a loopback `http` server (spec §9.2.5, P15), which
+    // only the Enterprise API reaches.
+    ...(privateIssuers ? { SSO_ALLOW_PRIVATE_ISSUERS: "true" } : {}),
     ...(fakeLlm ? { LLM_PROVIDER: "fake", LLM_MODEL: "fake-model", LLM_CREDENTIALS_FALLBACK: "env" } : {}),
   };
 }
@@ -109,10 +112,15 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
     use: { ...browser, baseURL, trace: "retain-on-failure" },
     webServer: [
       {
-        // The Community Edition API, built from this checkout. The first run compiles it.
-        command: "cargo run --locked --quiet -p ats-api --no-default-features",
+        // The portal erasure journey uses the API log to see when its background link request finishes.
+        command:
+          "mkdir -p frontend/test-results && bash -c 'exec cargo run --locked --quiet -p ats-api --no-default-features 2> >(tee frontend/test-results/community-api.log >&2)'",
         cwd: "..",
-        env: apiEnvironment(apiPort, communityOrigin, enterpriseOrigin, smtpPort, { fakeLlm: true }),
+        env: {
+          ...apiEnvironment(apiPort, communityOrigin, enterpriseOrigin, smtpPort, { fakeLlm: true }),
+          RUST_LOG: "info",
+          NO_COLOR: "1",
+        },
         url: `${apiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,
@@ -134,7 +142,7 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         // compiles it.
         command: "cargo run --locked --quiet -p ats-ee --features enterprise --bin veytor-ee",
         cwd: "..",
-        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, communityOrigin, smtpPort),
+        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, communityOrigin, smtpPort, { privateIssuers: true }),
         url: `${enterpriseApiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,

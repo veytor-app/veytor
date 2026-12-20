@@ -272,6 +272,7 @@
     "settingsApiKeys": "Chaves de API",
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsAi": "Provedor de IA",
+    "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade"
   },
   "shell": {
@@ -1013,6 +1014,34 @@
       "unavailableRecipient": "Destinatário indisponível",
       "message": "Mensagem (opcional)",
       "addAutomation": "Adicionar automação"
+    },
+    "search": {
+      "label": "Buscar candidatos",
+      "placeholder": "Nome ou e-mail",
+      "tooShort": "Digite pelo menos 3 letras ou números para buscar.",
+      "matched": "{{matched}} de {{total}}",
+      "noMatch": "Nenhuma candidatura corresponde"
+    },
+    "filters": {
+      "column": "Coluna",
+      "allColumns": "Todas as colunas",
+      "entered": "Tempo na etapa",
+      "anyTime": "Qualquer tempo",
+      "enteredOptions": {
+        "over-7d": "Mais de 7 dias",
+        "over-14d": "Mais de 14 dias",
+        "over-30d": "Mais de 30 dias",
+        "under-7d": "Menos de 7 dias",
+        "under-30d": "Menos de 30 dias"
+      },
+      "scorecards": "Avaliações",
+      "anyScorecards": "Qualquer status",
+      "scorecardOptions": {
+        "pending": "Pendentes",
+        "complete": "Concluídas",
+        "none": "Nenhuma solicitada"
+      },
+      "clearAll": "Limpar tudo"
     }
   },
   "interviews": {
@@ -1480,6 +1509,72 @@
       },
       "openCandidate": "Abrir candidato",
       "unknownUnit": "Outra unidade de negócio"
+    },
+    "sso": {
+      "description": "Permita que sua equipe entre com o provedor de identidade da sua organização (OpenID Connect). O login com senha continua funcionando para todos.",
+      "loading": "Carregando o login único…",
+      "loadFailed": "Não foi possível carregar as configurações de login único.",
+      "retry": "Tentar novamente",
+      "enterprise": {
+        "title": "Recurso Enterprise",
+        "description": "O login único faz parte da Edição Enterprise. Esta instalação usa a Edição Community, então não há nada para configurar aqui."
+      },
+      "status": {
+        "title": "Configuração atual",
+        "signIn": "Login com SSO",
+        "on": "Ativado",
+        "off": "Desativado",
+        "clientSecret": "Segredo do cliente",
+        "secretSet": "Segredo definido",
+        "secretNotSet": "Sem segredo",
+        "updatedAt": "Última gravação",
+        "never": "Nunca",
+        "emptyHint": "Ninguém consegue entrar com SSO até que um provedor seja salvo.",
+        "saved": "Configuração salva.",
+        "removed": "Configuração removida."
+      },
+      "form": {
+        "title": "Provedor de identidade",
+        "redirectUri": "URI de redirecionamento",
+        "redirectUriHint": "Cadastre este endereço no seu provedor de identidade como o redirecionamento de login.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "issuer": "Emissor",
+        "issuerHint": "O endereço HTTPS do seu provedor de identidade, exatamente como ele se identifica.",
+        "issuerPlaceholder": "https://login.example.com",
+        "clientId": "ID do cliente",
+        "clientSecret": "Segredo do cliente",
+        "clientSecretRequired": "Segredo do cliente",
+        "clientSecretHintRequired": "Obrigatório. O segredo é somente de escrita: fica guardado criptografado e nunca é mostrado de novo.",
+        "clientSecretHintKeep": "Há um segredo guardado. Deixe vazio para mantê-lo ou informe um novo para substituí-lo.",
+        "identityChanged": "Você mudou o emissor ou o ID do cliente. Informe o segredo do cliente de novo: um segredo guardado só é enviado ao provedor para o qual foi salvo.",
+        "domains": "Domínios de email permitidos",
+        "domainsHint": "Só quem tem email em um destes domínios pode iniciar o login com SSO. Adicione até 20.",
+        "domainPlaceholder": "example.com",
+        "domainAdd": "Adicionar",
+        "domainRemove": "Remover {{domain}}",
+        "domainRefused": "{{domain}} não é um domínio de email válido.",
+        "enabled": "Permitir login com SSO",
+        "enabledHint": "Desative para pausar o SSO sem perder a configuração.",
+        "save": "Salvar configuração",
+        "saving": "Salvando…"
+      },
+      "validation": {
+        "issuerRequired": "Informe o endereço do emissor.",
+        "clientIdRequired": "Informe o ID do cliente."
+      },
+      "remove": {
+        "action": "Remover configuração",
+        "title": "Remover o login único?",
+        "description": "O provedor e o segredo do cliente guardado são apagados. As pessoas ainda podem entrar com a senha, mas o SSO para de funcionar até que um provedor seja salvo de novo.",
+        "cancel": "Cancelar",
+        "confirm": "Remover"
+      },
+      "errors": {
+        "failed": "Não funcionou. Tente novamente em instantes.",
+        "forbidden": "Só um proprietário pode alterar o login único.",
+        "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      }
     }
   },
   "auth": {
@@ -1507,7 +1602,21 @@
         "rateLimitedLater": "Muitas tentativas de entrar. Tente novamente mais tarde.",
         "unavailable": "Não é possível entrar agora. Tente novamente em instantes."
       },
-      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha."
+      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha.",
+      "sso": {
+        "action": "Entrar com SSO",
+        "starting": "Abrindo seu provedor de identidade…",
+        "errors": {
+          "notAvailable": "O SSO não está configurado para esta organização e este email. Você ainda pode entrar com a senha.",
+          "providerUnavailable": "Não foi possível falar com seu provedor de identidade. Tente novamente em instantes ou entre com a senha."
+        },
+        "results": {
+          "cancelled": "O login com SSO foi cancelado. Tente de novo ou entre com a senha.",
+          "expired": "O login com SSO demorou demais ou já foi usado. Comece de novo.",
+          "no_account": "Seu provedor de identidade confirmou você, mas esta organização não tem uma conta ativa para você. Peça a um administrador para convidá-lo.",
+          "failed": "O login com SSO não funcionou. Tente de novo ou entre com a senha."
+        }
+      }
     },
     "forgotPassword": {
       "title": "Redefina sua senha",
@@ -1752,6 +1861,24 @@
       },
       "given_on": {
         "out_of_range": "Selecione uma data entre a criação do registro e hoje."
+      },
+      "issuer": {
+        "invalid_url": "Informe um endereço https sem credenciais, consulta ou fragmento, com até 2.048 caracteres.",
+        "private_address": "Este endereço aponta para uma rede privada ou interna, o que não é permitido.",
+        "unreachable": "O provedor de identidade não respondeu. Confira o endereço e tente novamente.",
+        "invalid_discovery": "Este endereço não descreve um provedor OpenID Connect compatível."
+      },
+      "client_id": {
+        "invalid": "Informe um ID do cliente de 1 a 255 caracteres."
+      },
+      "client_secret": {
+        "required": "Informe o segredo do cliente para salvar.",
+        "invalid": "Informe um segredo de 1 a 1.024 caracteres."
+      },
+      "allowed_email_domains": {
+        "required": "Adicione pelo menos um domínio de email.",
+        "too_many": "Use no máximo 20 domínios de email.",
+        "invalid": "Informe um domínio como example.com."
       }
     }
   },
@@ -1801,7 +1928,8 @@
       "signedOut": "Você saiu do portal de privacidade.",
       "sessionEnded": "Sua sessão no portal de privacidade terminou. Peça um novo link para continuar. Nada foi alterado.",
       "sessionChanged": "Sua sessão no portal de privacidade mudou. Sua ação não alterou nada. Carregue a visão geral atual antes de tomar uma nova decisão.",
-      "refreshOverview": "Carregar visão geral atual"
+      "refreshOverview": "Carregar visão geral atual",
+      "organizationMismatch": "Este link é de outra organização. Solicite abaixo um novo link de acesso para este portal."
     },
     "open": {
       "title": "Abrindo o seu portal de privacidade",
@@ -1868,6 +1996,14 @@
         "summary": "Permite que a organização mantenha os seus dados após este processo seletivo, para vagas futuras."
       }
     },
+    "export": {
+      "title": "Baixar meus dados",
+      "description": "Uma cópia de tudo o que a organização guarda sobre você, em um arquivo JSON: o seu cadastro, os seus consentimentos, as avaliações de IA dos seus dados e as suas solicitações.",
+      "download": "Baixar meus dados",
+      "downloading": "Preparando os seus dados…",
+      "done": "Os seus dados foram baixados como {{file}}.",
+      "failed": "Não foi possível preparar os seus dados. Tente de novo."
+    },
     "receipt": {
       "title": "Comprovante de consentimento",
       "description": "Um registro da sua decisão e do aviso exato que você viu. Guarde-o como prova do que você aceitou.",
@@ -1892,6 +2028,83 @@
       "receiptId": "ID do comprovante",
       "noticeTitle": "O aviso que você viu",
       "noticeMissing": "Esta versão do aviso não está mais disponível nesta versão do sistema. O hash acima ainda a identifica."
+    },
+    "evaluations": {
+      "title": "Avaliações de IA dos seus dados",
+      "description": "Cada vez que a IA avaliou os seus dados com o seu consentimento, isso fica registrado aqui. A IA nunca decide sozinha: você pode pedir que uma pessoa revise qualquer avaliação.",
+      "empty": "Nenhuma avaliação de IA dos seus dados foi registrada.",
+      "purpose": "Finalidade",
+      "occurredAt": "Quando",
+      "model": "Recurso, provedor e modelo"
+    },
+    "requests": {
+      "title": "Suas solicitações",
+      "description": "As suas solicitações de privacidade, com a situação e a data até a qual a organização precisa responder.",
+      "empty": "Você não fez nenhuma solicitação de privacidade.",
+      "columns": {
+        "kind": "Solicitação",
+        "status": "Situação",
+        "created": "Feita em",
+        "due": "Resposta até",
+        "completed": "Concluída em"
+      },
+      "answered": "Respondida",
+      "notCompleted": "Ainda não"
+    },
+    "erase": {
+      "title": "Excluir seus dados",
+      "description": "A exclusão remove os seus dados pessoais desta organização. Ela não pode ser desfeita.",
+      "removedTitle": "O que é removido",
+      "removed": {
+        "record": "O seu nome, email e todos os outros dados pessoais do seu cadastro.",
+        "messages": "As mensagens das suas solicitações de privacidade e as respostas a elas.",
+        "evaluations": "As entradas e os resultados das avaliações de IA dos seus dados.",
+        "files": "Os seus arquivos, como currículos.",
+        "sessions": "As suas sessões e links do portal de privacidade: você sai do portal."
+      },
+      "keptTitle": "O que é mantido",
+      "kept": {
+        "counts": "Contagens sem dados pessoais: que um cadastro existiu, a unidade de negócio dele e quando foi criado.",
+        "consents": "A prova das suas decisões de consentimento, sem o seu nome ou email.",
+        "requests": "O registro das suas solicitações de privacidade e desta exclusão, sem o texto delas.",
+        "audit": "O registro de auditoria de IA, que não guarda dados pessoais."
+      },
+      "holdTitle": "Uma retenção legal se aplica ao seu cadastro",
+      "holdDescription": "A lei exige que a organização guarde o seu cadastro até a data abaixo. Excluir agora agenda a exclusão para essa data e retira todos os consentimentos de imediato, então nenhum processamento por IA acontece até lá.",
+      "holdUntil": "Retenção legal até:",
+      "recentSignInRule": "Para a sua segurança, a exclusão exige um acesso feito nos últimos 15 minutos. Se o seu acesso for mais antigo, pedimos que você abra um novo link antes.",
+      "recentSignInTitle": "Entre de novo para excluir os seus dados",
+      "recentSignInDescription": "Você entrou há mais de 15 minutos. Peça um novo link, abra-o e exclua os seus dados em até 15 minutos. Nada foi excluído.",
+      "newLink": "Enviar um novo link por email",
+      "linkSentDescription": "Enviamos um novo link para o email do seu cadastro. Abra-o e volte a esta página para excluir os seus dados.",
+      "failed": "Não foi possível excluir os seus dados. Nada foi excluído. Tente de novo.",
+      "start": "Excluir meus dados",
+      "confirmTitle": "Excluir os seus dados?",
+      "confirmNow": "Isto não pode ser desfeito. Os seus dados pessoais são removidos imediatamente, e você sai do portal de privacidade.",
+      "confirmScheduled": "Isto não pode ser desfeito. A sua exclusão fica agendada para o fim da retenção legal, e todos os consentimentos são retirados agora.",
+      "cancel": "Manter meus dados",
+      "confirm": "Sim, excluir meus dados",
+      "erasing": "Excluindo…",
+      "receiptTitle": "Os seus dados foram excluídos",
+      "receiptDescription": "Guarde este comprovante: ele prova quando os seus dados foram excluídos.",
+      "erasedAt": "Excluídos em",
+      "receiptSignedOut": "Você saiu do portal. A organização não guarda mais os seus dados pessoais, então este portal não pode mais exibi-los.",
+      "scheduledTitle": "A sua exclusão está agendada",
+      "scheduledDescription": "Uma retenção legal exige que a organização guarde o seu cadastro até a data abaixo; os seus dados são excluídos nessa data. Todos os consentimentos foram retirados, então nenhum processamento por IA acontece até lá.",
+      "scheduledFor": "Exclusão agendada para",
+      "unconfirmedTitle": "Não foi possível confirmar a exclusão",
+      "unconfirmedDescription": "A resposta à sua exclusão não chegou, então não sabemos se os seus dados foram excluídos. Abra a sua visão geral de privacidade e confira as suas solicitações antes de tentar de novo.",
+      "unconfirmedCheck": "Conferir a sua visão geral de privacidade",
+      "unconfirmedDialog": "Não foi possível confirmar se os seus dados foram excluídos. Confira a sua visão geral de privacidade antes de tentar de novo."
+    },
+    "rights": {
+      "title": "Seus direitos",
+      "description": "Obtenha uma cópia dos seus dados, peça que uma pessoa revise uma decisão ou peça a exclusão dos seus dados.",
+      "erasure": {
+        "title": "Excluir meus dados",
+        "description": "Remova os seus dados pessoais desta organização. Explicamos o que é removido e o que é mantido, e pedimos a sua confirmação, antes de qualquer ação.",
+        "action": "Ver a exclusão"
+      }
     }
   }
 }

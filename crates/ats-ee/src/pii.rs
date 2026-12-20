@@ -26,7 +26,7 @@ impl PiiMasker for ExternalClientMasker {
         field: PiiField,
         value: &str,
     ) -> FieldView {
-        if viewer.role_in(business_unit) != Some(BusinessUnitRole::ClientReviewer) {
+        if shows_in_full(viewer, business_unit) {
             return FieldView::Visible(value.to_owned());
         }
         match field {
@@ -39,6 +39,21 @@ impl PiiMasker for ExternalClientMasker {
             | PiiField::ProfileUrl => FieldView::Masked,
         }
     }
+
+    fn reveals(
+        &self,
+        viewer: Viewer<'_>,
+        business_unit: BusinessUnitId,
+        _fields: &[PiiField],
+    ) -> bool {
+        shows_in_full(viewer, business_unit)
+    }
+}
+
+/// The viewers shown both the name and the email in full, which is what a search needs: every
+/// viewer except a `client_reviewer` of the unit (the rule `mask` applies).
+fn shows_in_full(viewer: Viewer<'_>, business_unit: BusinessUnitId) -> bool {
+    viewer.role_in(business_unit) != Some(BusinessUnitRole::ClientReviewer)
 }
 
 /// The given name and the initial of the last name: `Ana Maria Souza` becomes `Ana S.`. A name
@@ -61,6 +76,37 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    proptest! {
+        /// ATS-004 S7 AC 4: `reveals` is true exactly when `mask` returns both the full name and
+        /// the email unchanged, for every viewer kind and every sample value.
+        #[test]
+        fn reveals_is_true_exactly_when_mask_returns_the_name_and_email_unchanged(
+            role in unit_role(),
+            other_role in unit_role(),
+            name in value(),
+            email in value(),
+        ) {
+            let masker = crate::extensions().expect("the Enterprise extensions are configured").pii_masker;
+            let unit = BusinessUnitId::new();
+            let mut roles = BTreeMap::new();
+            if let Some(role) = role {
+                roles.insert(unit, role);
+            }
+            if let Some(other_role) = other_role {
+                roles.insert(BusinessUnitId::new(), other_role);
+            }
+            let viewer = Viewer::new(&roles);
+            let unchanged = |field, text: &String| {
+                masker.mask(viewer, unit, field, text) == FieldView::Visible(text.clone())
+            };
+            let both = unchanged(PiiField::FullName, &name) && unchanged(PiiField::Email, &email);
+            prop_assert_eq!(
+                masker.reveals(viewer, unit, &[PiiField::FullName, PiiField::Email]),
+                both
+            );
+        }
+    }
 
     #[test]
     fn names_keep_the_given_name_and_the_initial_of_the_last_name() {
@@ -96,7 +142,7 @@ mod tests {
             field in prop::sample::select(PiiField::ALL.to_vec()),
             value in value(),
         ) {
-            let masker = crate::extensions().pii_masker;
+            let masker = crate::extensions().expect("the Enterprise extensions are configured").pii_masker;
             let unit = BusinessUnitId::new();
             let mut roles = BTreeMap::new();
             if let Some(role) = role {

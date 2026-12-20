@@ -390,8 +390,8 @@ async fn a_role_change_committed_while_the_sign_in_verifies_is_the_session_role(
     tx.commit().await.unwrap();
     let signed_in = held.finish().await.expect("the password still matches");
 
-    assert_eq!(signed_in.principal.org_role, OrgRole::Admin);
-    assert_eq!(signed_in.principal.user_id, created.owner_id);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Admin);
+    assert_eq!(signed_in.principal.user_id(), created.owner_id);
     assert_eq!(sessions_of(&pool, &created).await, 1);
     pool.close().await;
 }
@@ -404,7 +404,7 @@ async fn a_sign_in_with_nothing_changed_while_it_verifies_succeeds() {
     let held = HeldSignIn::start(&pool, PASSWORD).await;
     let signed_in = held.finish().await.expect("the sign-in succeeds");
 
-    assert_eq!(signed_in.principal.org_role, OrgRole::Owner);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Owner);
     assert_eq!(sessions_of(&pool, &created).await, 1);
     pool.close().await;
 }
@@ -485,7 +485,7 @@ async fn a_role_change_holding_the_organization_row_commits_and_is_the_session_r
         .await
         .unwrap()
         .expect("the password still matches");
-    assert_eq!(signed_in.principal.org_role, OrgRole::Admin);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Admin);
     assert_eq!(sessions_of(&pool, &created).await, 1);
     pool.close().await;
 }
@@ -531,7 +531,8 @@ async fn a_password_change_committed_while_the_sign_in_verifies_refuses_the_sign
         .await
         .unwrap()
         .expect("the other session")
-        .session_id;
+        .0
+        .session_id();
 
     let held = HeldSignIn::start(&pool, PASSWORD).await;
     change_password_as_the_route_does(&pool, &created, other_id, NEW_PASSWORD).await;
@@ -657,7 +658,8 @@ async fn a_sign_in_past_the_user_lock_is_revoked_by_a_password_change() {
         .await
         .unwrap()
         .expect("the other session")
-        .session_id;
+        .0
+        .session_id();
     let (holder, holder_pid) = pause_session_inserts(&pool).await;
 
     let mut held = HeldSignIn::start(&pool, PASSWORD).await;
@@ -720,7 +722,7 @@ async fn a_concurrent_rehash_of_the_same_password_does_not_refuse_the_sign_in() 
         .await
         .expect("the correct password is not refused by a concurrent rehash");
 
-    assert_eq!(signed_in.principal.user_id, created.owner_id);
+    assert_eq!(signed_in.principal.user_id(), created.owner_id);
     assert_eq!(sessions_of(&pool, &created).await, 2);
     assert_eq!(
         last_sign_in_at(&pool, &created).await,

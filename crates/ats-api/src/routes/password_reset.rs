@@ -300,15 +300,15 @@ pub async fn change_password(
     let trace_id = trace_id(&request_id);
     // Self-service writes need a user session (§7.3): an API key gets `403` and changes
     // nothing, whoever created it.
-    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
+    let session = ctx.session().ok_or(ApiError::Forbidden)?.clone();
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let user = repo::users::get(&mut tx, session.user_id)
+    let user = repo::users::get(&mut tx, session.user_id())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let stored = repo::users::password_hash(&mut tx, session.user_id)
+    let stored = repo::users::password_hash(&mut tx, session.user_id())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;
@@ -331,7 +331,7 @@ pub async fn change_password(
                 outcome = "rate_limited",
                 limit = throttled.limit.as_str(),
                 organization_id = %session.organization_id(),
-                user_id = %session.user_id,
+                user_id = %session.user_id(),
                 trace_id,
                 "security event"
             );
@@ -359,7 +359,7 @@ pub async fn change_password(
             event = "auth.password.changed",
             outcome = "failure",
             organization_id = %session.organization_id(),
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             trace_id,
             "security event"
         );
@@ -379,7 +379,7 @@ pub async fn change_password(
     // `REPEATABLE READ` cannot fail a locked read with a serialization error, and a bounded
     // `lock_timeout`, so a lock held for long answers the retryable `503` and writes nothing.
     let lock_timeout = state.lock_timeout;
-    let mut tx = TenantTx::begin_guarded(&state.pool, &session.scope, lock_timeout)
+    let mut tx = TenantTx::begin_guarded(&state.pool, session.scope(), lock_timeout)
         .await
         .map_err(|error| database_error(error, lock_timeout))?;
     let locked_write = guarded_checks(&mut tx, &state, &session, stored.as_deref()).await;
@@ -389,19 +389,19 @@ pub async fn change_password(
             event = "auth.password.changed",
             outcome = "failure",
             organization_id = %session.organization_id(),
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             trace_id,
             "security event"
         );
         return Err(ApiError::InvalidCredentials);
     }
-    repo::users::set_password_hash(&mut tx, session.user_id, &hash)
+    repo::users::set_password_hash(&mut tx, session.user_id(), &hash)
         .await
         .map_err(|error| database_error(error, lock_timeout))?;
     let sessions_ended = repo::sessions::revoke_for_user(
         &mut tx,
-        session.user_id,
-        Some(session.session_id),
+        session.user_id(),
+        Some(session.session_id()),
         state.clock.now(),
     )
     .await
@@ -414,7 +414,7 @@ pub async fn change_password(
         event = "auth.password.changed",
         outcome = "success",
         organization_id = %session.organization_id(),
-        user_id = %session.user_id,
+        user_id = %session.user_id(),
         sessions_ended,
         trace_id,
         "security event"
@@ -435,13 +435,13 @@ async fn guarded_checks(
 ) -> Result<bool, DbError> {
     // Two sessions changing the password concurrently: the second waits here, then its
     // rechecks refuse it.
-    repo::authorization::lock_user(tx, session.user_id).await?;
-    let locked = repo::users::lock_for_sign_in(tx, session.user_id).await?;
+    repo::authorization::lock_user(tx, session.user_id()).await?;
+    let locked = repo::users::lock_for_sign_in(tx, session.user_id()).await?;
     if !repo::users::may_change_password(verified, locked.as_ref()) {
         return Ok(false);
     }
-    let times = repo::sessions::lock_times(tx, session.session_id).await?;
+    let times = repo::sessions::lock_times(tx, session.session_id()).await?;
     let now = state.clock.now();
     Ok(times
-        .is_some_and(|times| times.user_id == session.user_id && !times.revoked_or_expired(now)))
+        .is_some_and(|times| times.user_id == session.user_id() && !times.revoked_or_expired(now)))
 }

@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 60] = [
+pub const SWITCH_STEPS: [(&str, &str); 66] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -132,6 +132,18 @@ pub const SWITCH_STEPS: [(&str, &str); 60] = [
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}",
     ),
     (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+    ),
+    (
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
     ),
@@ -176,6 +188,9 @@ pub const SWITCH_STEPS: [(&str, &str); 60] = [
     ("delete", "/v1/api-keys/{api_key_id}"),
     ("put", "/v1/llm-credentials"),
     ("delete", "/v1/llm-credentials"),
+    ("put", "/v1/sso/oidc"),
+    ("delete", "/v1/sso/oidc"),
+    ("post", "/v1/auth/sso/start"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
@@ -232,6 +247,8 @@ struct Caller {
     application: Option<String>,
     applied: Option<String>,
     stage: Option<String>,
+    scorecard_template: Option<String>,
+    scorecard_attribute: Option<String>,
     opening: Option<String>,
     /// The job's opening the PUT added.
     second_opening: Option<String>,
@@ -745,6 +762,8 @@ async fn run_switch_pass(
             application: None,
             applied: None,
             stage: None,
+            scorecard_template: None,
+            scorecard_attribute: None,
             opening: None,
             second_opening: None,
             target_opening: None,
@@ -906,6 +925,29 @@ async fn switch(
         ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => {
             (Auth::Staff, Some(json!({"name":"Switched review"})), 200)
         }
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Auth::Staff,
+            Some(json!({"attributes":[{"name":"Switch communication"}]})),
+            200,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (Auth::Staff, Some(json!({"user_ids":[caller.owner]})), 200),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            Auth::Staff,
+            Some(
+                json!({"ratings":[{"attribute_id":Caller::id(&caller.scorecard_attribute, "scorecard attribute"),"rating":"yes"}],
+                "recommendation":"yes","notes":"Switch scorecard"}),
+            ),
+            201,
+        ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
@@ -1074,6 +1116,23 @@ async fn switch(
                 "api_key": format!("sk-switch-{n}"),
             })),
             200,
+        ),
+        ("put", "/v1/sso/oidc") => (
+            Auth::Staff,
+            Some(json!({
+                "issuer": format!("https://{slug}.example.com/"),
+                "client_id": own_id,
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+            403,
+        ),
+        ("delete", "/v1/sso/oidc") => (Auth::Staff, None, 403),
+        ("post", "/v1/auth/sso/start") => (
+            Auth::Public,
+            Some(json!({ "organization_slug": slug, "email": caller.owner_email })),
+            403,
         ),
         ("post", "/v1/portal/links") => (
             Auth::Public,
@@ -1389,6 +1448,44 @@ async fn switch(
             caller.application = Some(id.clone());
             stored = Some(("applications", "id", id));
         }
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => {
+            let id = json["id"].as_str().unwrap().to_owned();
+            let attribute = json["attributes"][0]["id"].as_str().unwrap().to_owned();
+            caller.created.extend([id.clone(), attribute.clone()]);
+            caller.scorecard_template = Some(id.clone());
+            caller.scorecard_attribute = Some(attribute);
+            stored = Some(("scorecard_templates", "id", id));
+        }
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => {
+            assert_eq!(
+                json["panel"][0]["user"]["id"],
+                caller.owner.to_string(),
+                "{what}"
+            );
+            assert_eq!(json["panel"][0]["status"], "requested", "{what}");
+            stored = Some((
+                "scorecard_submissions",
+                "application_id",
+                Caller::id(&caller.application, "application"),
+            ));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => {
+            let submission = &json["stages"][0]["submissions"][0];
+            let id = submission["id"].as_str().unwrap().to_owned();
+            caller.created.insert(id.clone());
+            assert_eq!(submission["notes"], "Switch scorecard", "{what}");
+            assert_eq!(json["stages"][0]["locked"], false, "{what}");
+            stored = Some(("scorecard_submissions", "id", id));
+        }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
             let id = json["id"].as_str().unwrap().to_owned();
             caller.created.insert(id.clone());
@@ -1582,6 +1679,12 @@ async fn switch(
             may_be_gone = true;
             stored = Some(("llm_credentials", "model", caller.model.clone()));
         }
+        ("put" | "delete", "/v1/sso/oidc") | ("post", "/v1/auth/sso/start") => {
+            assert_eq!(
+                json["type"], "urn:talvoro:problem:enterprise-feature",
+                "{what}"
+            );
+        }
         ("post", "/v1/ai-audit-logs/verify") => {}
         ("post", "/v1/portal/links") => {
             let candidate = Caller::id(&caller.candidate, "candidate");
@@ -1718,6 +1821,67 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => {
+            let row = one_row(
+                &app.pool,
+                "scorecard_templates",
+                "id",
+                &Caller::id(&caller.scorecard_template, "template"),
+                &what,
+            )
+            .await;
+            assert_eq!(
+                row["stage_id"],
+                Caller::id(&caller.stage, "stage"),
+                "{what}"
+            );
+            assert_eq!(
+                row["attributes"][0]["name"], "Switch communication",
+                "{what}"
+            );
+        }
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => {
+            let application = Caller::id(&caller.application, "application");
+            let row = one_row(
+                &app.pool,
+                "scorecard_submissions",
+                "application_id",
+                &application,
+                &what,
+            )
+            .await;
+            caller
+                .created
+                .insert(row["id"].as_str().unwrap().to_owned());
+            assert_eq!(
+                row["interviewer_user_id"],
+                caller.owner.to_string(),
+                "{what}"
+            );
+            let application_row =
+                one_row(&app.pool, "applications", "id", &application, &what).await;
+            if method == "put" {
+                assert_eq!(row["status"], "requested", "{what}");
+                assert_eq!(application_row["scorecards_requested"], 1, "{what}");
+                assert_eq!(application_row["scorecards_submitted"], 0, "{what}");
+            } else {
+                assert_eq!(row["status"], "submitted", "{what}");
+                assert_eq!(row["notes"], "Switch scorecard", "{what}");
+                assert_eq!(row["recommendation"], "yes", "{what}");
+                assert_eq!(application_row["scorecards_requested"], 0, "{what}");
+                assert_eq!(application_row["scorecards_submitted"], 1, "{what}");
+            }
+        }
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications")
         | (
             "post",
