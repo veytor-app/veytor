@@ -89,6 +89,8 @@ fn expected_readers() -> BTreeSet<String> {
         "post /v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
         "post /v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
         "get /v1/portal/export",
+        // A link session can download the same candidate export when confirming a waiting request.
+        "post /v1/portal/requests/{id}/confirm",
     ].into_iter().map(str::to_owned).collect()
 }
 

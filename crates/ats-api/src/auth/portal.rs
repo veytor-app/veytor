@@ -108,6 +108,15 @@ impl PortalContext {
         Ok(())
     }
 
+    /// Refuses a session that a phone code opened (`403 identity-check-required`): it never
+    /// exports or erases directly (ADR 0010 section 5). It files a request instead.
+    pub fn require_link_session(&self) -> Result<(), ApiError> {
+        if self.principal.proof.is_phone() {
+            return Err(ApiError::IdentityCheckRequired);
+        }
+        Ok(())
+    }
+
     /// A tenant transaction that revalidates the session and holds the candidate lock.
     pub async fn tenant_tx(&self, access: PortalAccess) -> Result<TenantTx, ApiError> {
         self.principal

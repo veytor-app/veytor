@@ -105,7 +105,9 @@ impl ErasureReceipt {
         let status = match request.status {
             RequestStatus::Completed => ErasureStatus::Completed,
             RequestStatus::Scheduled => ErasureStatus::Scheduled,
-            RequestStatus::Open | RequestStatus::Rejected => {
+            RequestStatus::AwaitingIdentityCheck
+            | RequestStatus::Open
+            | RequestStatus::Rejected => {
                 return Err(DbError::Query(
                     "an erasure request is neither scheduled nor completed".into(),
                 ));
@@ -250,6 +252,17 @@ impl Erasure {
             .await?
             .ok_or(PrivacyError::NotFound)?;
         let existing = repo::privacy_requests::erasure_request(tx, unit, candidate.id).await?;
+        let (pending, existing) = match existing {
+            Some(request)
+                if matches!(
+                    request.status,
+                    RequestStatus::AwaitingIdentityCheck | RequestStatus::Open
+                ) =>
+            {
+                (Some(request), None)
+            }
+            other => (None, other),
+        };
         if let Some(request) = &existing {
             if request.status != RequestStatus::Scheduled
                 || request.execute_after.is_none_or(|after| after > cutoff)
@@ -301,6 +314,68 @@ impl Erasure {
                 .await?;
             return Ok(ErasureReceipt::of(&completed)?);
         }
+        // A request the candidate filed in a phone session waits for an identity check. The
+        // candidate's own email proof, or the retention sweeper, runs it; staff release it first.
+        let pending = match pending {
+            Some(request) if request.status == RequestStatus::AwaitingIdentityCheck => {
+                match &requester {
+                    Requester::Staff(_) => return Err(PrivacyError::IdentityCheckPending),
+                    Requester::Retention => Some(request),
+                    Requester::Candidate { .. } => Some(
+                        repo::privacy_requests::release(
+                            tx,
+                            unit,
+                            request.id,
+                            repo::privacy_requests::Release {
+                                via: crate::privacy::requests::IdentityConfirmedVia::EmailLink,
+                                checked_by: None,
+                                phone_revision: None,
+                            },
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            DbError::Query("a waiting erasure changed under its lock".into())
+                        })?,
+                    ),
+                }
+            }
+            other => other,
+        };
+        if let Some(request) = pending {
+            if let Some(hold_until) = hold {
+                let request =
+                    repo::privacy_requests::schedule_erasure(tx, unit, request.id, hold_until)
+                        .await?
+                        .ok_or_else(|| {
+                            DbError::Query("an open erasure changed under its lock".into())
+                        })?;
+                withdraw_active_consents(tx, reference, &requester, trace_id.clone()).await?;
+                audit(
+                    tx,
+                    reference,
+                    requester.actor(candidate.id),
+                    AuditEvent::ErasureScheduled {
+                        request_id: request.id,
+                        execute_after: hold_until,
+                        previous_execute_after: None,
+                    },
+                    trace_id,
+                )
+                .await?;
+                return Ok(ErasureReceipt::of(&request)?);
+            }
+            let completed = self
+                .execute(
+                    tx,
+                    reference,
+                    &request,
+                    &requester,
+                    candidate.phone.as_deref(),
+                    trace_id,
+                )
+                .await?;
+            return Ok(ErasureReceipt::of(&completed)?);
+        }
         let request = PrivacyRequest {
             id: Uuid::new_v4(),
             business_unit_id: unit,
@@ -321,6 +396,7 @@ impl Erasure {
             execute_after: hold,
             created_at: now,
             completed_at: hold.is_none().then_some(now),
+            intake: crate::privacy::requests::Intake::default(),
         };
         repo::privacy_requests::insert(tx, &request).await?;
         if let Some(hold_until) = hold {

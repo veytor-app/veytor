@@ -7,6 +7,7 @@ import {
   eraseMyData,
   exportFileName,
   fetchPortalExport,
+  fetchPortalRequest,
   isErasureRefused,
   isPortalLinkConsumed,
   isPortalOutcomeUnknown,
@@ -80,6 +81,40 @@ describe("portal overview and erasure", () => {
     expect(isErasureRefused(problem("recent-sign-in-required", 403))).toBe(true);
     expect(isErasureRefused(problem("internal", 500))).toBe(false);
     expect(isErasureRefused(new Error("network"))).toBe(false);
+  });
+});
+
+describe("portal request detail", () => {
+  const entry = {
+    id: "r1",
+    business_unit_id: "u1",
+    candidate_id: "c1",
+    created_at: "2026-01-01T00:00:00Z",
+    due_at: "2026-02-01T00:00:00Z",
+    kind: "export",
+    received_via: "portal",
+    status: "open",
+    resolution: null,
+  };
+
+  it("reads the full entry a link session gets", async () => {
+    const client = { GET: async () => entry } as unknown as ApiClient;
+    await expect(fetchPortalRequest("r1", undefined, client)).resolves.toEqual(entry);
+  });
+
+  it("refuses the status-only projection a phone session reads", async () => {
+    const phone = {
+      id: "r1",
+      created_at: "2026-01-01T00:00:00Z",
+      due_at: null,
+      kind: "export",
+      received_via: "portal",
+      status: "open",
+    };
+    const client = { GET: async () => phone } as unknown as ApiClient;
+    await expect(fetchPortalRequest("r1", undefined, client)).rejects.toThrow(
+      "This page needs a session opened by an email link.",
+    );
   });
 });
 

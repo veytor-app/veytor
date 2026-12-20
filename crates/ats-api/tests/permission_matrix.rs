@@ -568,6 +568,37 @@ fn requirement(
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
+        // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/portal/codes") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": "nobody", "phone": "+14155550100" })),
+        ),
+        ("post", "/v1/portal/codes/verify") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/recover") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/select") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": "unknown" })),
+        ),
+        ("get", "/v1/portal/capabilities") => (
+            Nothing,
+            "GET",
+            "/v1/portal/capabilities?organization_slug=nobody",
+            None,
+        ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,
@@ -678,6 +709,84 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/recovery-code",
+            Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/phone-enrollment",
+            Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/code-channel",
+            None,
+        ),
+        ("put", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("put", "/v1/privacy/code-channel/today") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/privacy-requests/{review}/identity-check",
+            Some(json!({ "identity_checked": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-requests",
+            Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/portal/requests/{id}/confirm") => (
+            Nothing,
+            "POST",
+            "/v1/portal/requests/{review}/confirm",
+            Some(json!({ "confirm": true })),
         ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),

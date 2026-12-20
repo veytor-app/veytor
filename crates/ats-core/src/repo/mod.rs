@@ -19,6 +19,7 @@ pub mod authorization;
 pub mod business_units;
 pub(crate) mod candidate_data;
 pub mod candidates;
+pub mod identity_quota;
 pub mod invitations;
 pub mod job_public;
 /// Read access to job approvals. Status writes live in the workflow.
@@ -32,6 +33,7 @@ pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
 pub mod password_resets;
+pub(crate) mod phone_state;
 pub mod pipeline;
 pub mod portal;
 pub mod privacy_consents;

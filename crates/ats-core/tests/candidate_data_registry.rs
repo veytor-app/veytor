@@ -148,6 +148,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         &audience,
         RequestedBy::Candidate,
         Actor::Candidate(reference.candidate_id),
+        ats_core::privacy::registry::ExportFor::NewRequest,
         None,
     )
     .await
@@ -294,6 +295,7 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
             execute_after: None,
             created_at: at,
             completed_at: Some(at),
+            intake: ats_core::privacy::requests::Intake::default(),
         },
     )
     .await

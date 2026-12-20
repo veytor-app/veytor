@@ -171,9 +171,32 @@ pub struct Claim {
     pub at: Timestamp,
 }
 
+/// What the candidate's phone offers the notice (ADR 0010 section 7): no phone, a phone with no
+/// messaging channel for the organization (`channel_unavailable`), or a phone the code channel
+/// can reach, which gets a `privacy_notices` row of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneChannel {
+    None,
+    Unavailable,
+    Configured,
+}
+
+impl From<bool> for PhoneChannel {
+    /// A phone that exists, on an installation whose channel the caller did not ask about.
+    fn from(has_phone: bool) -> Self {
+        if has_phone {
+            Self::Unavailable
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// What a state change asks of its caller, after the transaction commits or as an audit row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
+    /// Open a `privacy_notices` row for the candidate's current phone.
+    PhoneNotice,
     /// A correction of the covered address reopened a `sent` notice.
     Reopened(ContactKey),
     /// The notice reached nobody: no email, and the phone has no channel.
@@ -206,9 +229,10 @@ impl NoticeState {
     pub fn on_created(
         now: Timestamp,
         email: Option<Digest>,
-        has_phone: bool,
+        has_phone: impl Into<PhoneChannel>,
         attempt_id: Uuid,
     ) -> (Self, Vec<Effect>) {
+        let has_phone = has_phone.into();
         let base = Self {
             due_at: now.checked_add(LEGAL_DEADLINE).ok(),
             ..Self::default()
@@ -224,9 +248,10 @@ impl NoticeState {
         now: Timestamp,
         old_email: Option<&Digest>,
         new_email: Option<&Digest>,
-        has_phone: bool,
+        has_phone: impl Into<PhoneChannel>,
         attempt_id: Uuid,
     ) -> (Self, Vec<Effect>) {
+        let has_phone = has_phone.into();
         let unchanged = (self.clone(), Vec::new());
         let Some(status) = self.status else {
             return unchanged;
@@ -295,12 +320,64 @@ impl NoticeState {
         }
     }
 
+    /// The state after a write changed the candidate's phone from `old_phone` to `new_phone`,
+    /// with the email the candidate holds after the write. A `sent` notice whose covered address
+    /// was the old phone is reopened and given again to the current keys, with the original
+    /// deadline unchanged; a notice still owed by phone follows the number (its old row ends
+    /// and the new number gets a row of its own, with a claim limit 30 days after the
+    /// correction).
+    pub fn after_phone_change(
+        &self,
+        now: Timestamp,
+        old_phone: Option<&Digest>,
+        new_phone: Option<&Digest>,
+        email: Option<&Digest>,
+        phone: impl Into<PhoneChannel>,
+        attempt_id: Uuid,
+    ) -> (Self, Vec<Effect>) {
+        let phone = phone.into();
+        let unchanged = (self.clone(), Vec::new());
+        if old_phone == new_phone {
+            return unchanged;
+        }
+        match self.status {
+            Some(NoticeStatus::Sent) => {
+                let covered = matches!(
+                    &self.address,
+                    Some((kind, digest)) if kind == "phone" && Some(digest) == old_phone
+                );
+                if !covered {
+                    return unchanged;
+                }
+                let reopened = Self {
+                    status: Some(NoticeStatus::Pending),
+                    outcome: None,
+                    at: None,
+                    address: None,
+                    reopened_at: Some(now),
+                    attempt: None,
+                    claim: None,
+                    ..self.clone()
+                };
+                let (next, mut effects) = reopened.deliver(email.copied(), phone, attempt_id);
+                effects.insert(0, Effect::Reopened(ContactKey::Phone));
+                (next, effects)
+            }
+            Some(NoticeStatus::Pending | NoticeStatus::Ambiguous)
+                if self.outcome == Some(NoticeOutcome::Phone) =>
+            {
+                self.clone().deliver(email.copied(), phone, attempt_id)
+            }
+            _ => unchanged,
+        }
+    }
+
     /// Delivers to `email` by a new attempt, or settles on the undelivered outcome. Keeps the
     /// deadline and the reopening marker (cleared when nothing is left to send).
     fn deliver(
         mut self,
         email: Option<Digest>,
-        has_phone: bool,
+        has_phone: PhoneChannel,
         attempt_id: Uuid,
     ) -> (Self, Vec<Effect>) {
         self.claim = None;
@@ -318,8 +395,18 @@ impl NoticeState {
                 });
                 (self, vec![Effect::Dispatch(attempt_id)])
             }
+            None if has_phone == PhoneChannel::Configured => {
+                // The notice goes by the phone, through the code channel, on a row of its own.
+                // Its legal deadline stays `due_at`; the row has its claim limit.
+                self.status = Some(NoticeStatus::Pending);
+                self.outcome = Some(NoticeOutcome::Phone);
+                self.at = None;
+                self.address = None;
+                self.attempt = None;
+                (self, vec![Effect::PhoneNotice])
+            }
             None => {
-                let reason = if has_phone {
+                let reason = if has_phone == PhoneChannel::Unavailable {
                     Undelivered::ChannelUnavailable
                 } else {
                     Undelivered::NoAddress
@@ -460,8 +547,18 @@ async fn write(
     now: Timestamp,
 ) -> Result<(), DbError> {
     repo::privacy_notice::put(tx, unit, candidate, state).await?;
+    // An open phone row exists only while the notice is `pending` by phone: any other state ends
+    // it, and a new phone notice replaces the row of the number it no longer covers.
+    if effects.contains(&Effect::PhoneNotice) {
+        crate::identity::notice::ensure_row(tx, unit, candidate, now).await?;
+    } else if !(state.status == Some(NoticeStatus::Pending)
+        && state.outcome == Some(NoticeOutcome::Phone))
+    {
+        crate::identity::notice::cancel_open(tx, unit, candidate).await?;
+    }
     for effect in effects {
         let event = match effect {
+            Effect::PhoneNotice => continue,
             Effect::Reopened(address) => AuditEvent::PrivacyNoticeReopened { address: *address },
             Effect::Undelivered(outcome) => {
                 AuditEvent::PrivacyNoticeUndelivered { outcome: *outcome }
@@ -482,7 +579,7 @@ pub async fn on_created(
     unit: BusinessUnitId,
     candidate: CandidateId,
     email: Option<&str>,
-    has_phone: bool,
+    has_phone: impl Into<PhoneChannel>,
     public_origin: Option<&str>,
     context: &AuditContext,
     now: Timestamp,
@@ -504,7 +601,7 @@ pub async fn after_change(
     candidate: CandidateId,
     old_email: Option<&str>,
     new_email: Option<&str>,
-    has_phone: bool,
+    has_phone: impl Into<PhoneChannel>,
     public_origin: Option<&str>,
     context: &AuditContext,
     now: Timestamp,
@@ -521,6 +618,48 @@ pub async fn after_change(
         Uuid::new_v4(),
     );
     if state == current {
+        return Ok(None);
+    }
+    let attempt = bind_origin(&mut state, &effects, public_origin);
+    write(tx, unit, candidate, &state, &effects, context, now).await?;
+    Ok(attempt)
+}
+
+/// Applies a write that changed the candidate's phone, in the write's transaction and under the
+/// candidate's lock (and the number lock). Returns the email attempt to send after the commit,
+/// if the reopened notice goes to an email.
+#[allow(clippy::too_many_arguments)]
+pub async fn after_phone_change(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    old_phone: Option<&str>,
+    new_phone: Option<&str>,
+    email: Option<&str>,
+    phone: impl Into<PhoneChannel>,
+    public_origin: Option<&str>,
+    context: &AuditContext,
+    now: Timestamp,
+) -> Result<Option<Uuid>, DbError> {
+    let Some(current) = repo::privacy_notice::get(tx, unit, candidate).await? else {
+        return Ok(None);
+    };
+    let organization = tx.organization_id();
+    let phone_digest = |phone: Option<&str>| {
+        phone.map(|phone| keys.proof_key_digest(organization, ProofKind::Phone, phone))
+    };
+    let (mut state, effects) = current.after_phone_change(
+        now,
+        phone_digest(old_phone).as_ref(),
+        phone_digest(new_phone).as_ref(),
+        email_digest(keys, organization, email).as_ref(),
+        phone,
+        Uuid::new_v4(),
+    );
+    if state == current && !effects.contains(&Effect::PhoneNotice) {
+        // The number moved but the notice is not owed by phone: the old row, if any, still ends.
+        crate::identity::notice::cancel_open(tx, unit, candidate).await?;
         return Ok(None);
     }
     let attempt = bind_origin(&mut state, &effects, public_origin);

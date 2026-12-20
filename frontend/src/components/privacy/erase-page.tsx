@@ -421,7 +421,11 @@ function ErasureScheduledView({
     staleTime: 0,
     refetchOnMount: "always",
   });
-  const executeAfter = known ? known.executeAfter : (request.data?.execute_after ?? null);
+  const executeAfter = known
+    ? known.executeAfter
+    : request.data && "execute_after" in request.data
+      ? (request.data.execute_after ?? null)
+      : null;
 
   return (
     <section

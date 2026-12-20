@@ -15,7 +15,41 @@ import type { components } from "./api-types.gen";
 import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
 import { bindToIdentity } from "./session";
 
-export type PortalMe = components["schemas"]["PortalMe"];
+type ApiPortalMe = components["schemas"]["PortalMe"];
+type ApiPortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
+/** A privacy request as an email-link session reads it: it always carries its deadline. */
+export type PortalPrivacyRequest = Omit<ApiPortalPrivacyRequest, "due_at"> & { due_at: string };
+/**
+ * The overview of an email-link session. A phone session reads less (no candidate on an
+ * unenrolled phone, no AI evaluations, no retention date, no deadlines); its pages come with the
+ * phone sign-in screens, so this portal shows only link sessions (`linkSession`).
+ */
+export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profile" | "requests"> & {
+  candidate: NonNullable<ApiPortalMe["candidate"]>;
+  ai_evaluations: NonNullable<ApiPortalMe["ai_evaluations"]>;
+  profile: Omit<ApiPortalMe["profile"], "retention_until"> & { retention_until: string };
+  requests: PortalPrivacyRequest[];
+};
+
+/** Narrows an overview to an email-link session, the only kind these pages show. */
+export function linkSession(me: ApiPortalMe): PortalMe {
+  const { candidate, ai_evaluations: evaluations, profile } = me;
+  if (me.signed_in_with !== "email_link" || !candidate || !evaluations || !profile.retention_until) {
+    throw new Error("This page needs a session opened by an email link.");
+  }
+  return {
+    ...me,
+    candidate,
+    ai_evaluations: evaluations,
+    profile: { ...profile, retention_until: profile.retention_until },
+    requests: me.requests.map((request) => {
+      if (request.due_at == null) {
+        throw new Error("This page needs a session opened by an email link.");
+      }
+      return { ...request, due_at: request.due_at };
+    }),
+  };
+}
 export type PortalNotice = components["schemas"]["NoticeBody"];
 export type ConsentPurpose = components["schemas"]["PurposeBody"];
 export type PortalConsentState = components["schemas"]["PortalConsentState"];
@@ -24,8 +58,23 @@ export type ConsentDecisionAction = components["schemas"]["ConsentDecisionAction
 export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult"];
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
 export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
-export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
-export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+export type ErasureReceipt = components["schemas"]["ErasureBody"];
+type ApiPortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+type ApiRequestEntry = components["schemas"]["RequestEntry"];
+/**
+ * A request as an email-link session reads it: the full entry with its deadline, its message and
+ * the staff answer. A phone session reads its status only; its pages come with the phone sign-in
+ * screens, so this portal shows only link sessions (`linkRequest`).
+ */
+export type PortalRequestDetail = ApiRequestEntry & { response?: string | null };
+
+/** Narrows a request detail to an email-link session, the only kind these pages show. */
+export function linkRequest(detail: ApiPortalRequestDetail): PortalRequestDetail {
+  if (!("business_unit_id" in detail)) {
+    throw new Error("This page needs a session opened by an email link.");
+  }
+  return detail;
+}
 export type PortalRequestEntry = components["schemas"]["RequestEntry"];
 export type ReviewKind = components["schemas"]["ReviewKind"];
 export type CreateReviewRequest = components["schemas"]["CreateReviewRequest"];
@@ -35,7 +84,6 @@ export const REVIEW_KINDS = ["human_review", "dispute"] as const satisfies reado
 
 /** A review request's message: 1 to 2,000 characters (spec §5.6). */
 export const REVIEW_MESSAGE_MAX = 2000;
-export type ErasureReceipt = components["schemas"]["ErasureBody"];
 export type CandidateExport = components["schemas"]["CandidateExport"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
@@ -188,7 +236,7 @@ export async function openPortalSession(
   client: ApiClient = portalClient,
 ): Promise<PortalMe> {
   const sameIdentity = bindToIdentity();
-  const me = await client.POST("/v1/portal/sessions", { body: { token } });
+  const me = linkSession(await client.POST("/v1/portal/sessions", { body: { token } }));
   sameIdentity(() => queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me));
   recordPortalSession({
     organizationSlug,
@@ -201,7 +249,7 @@ export async function openPortalSession(
 /** `GET /v1/portal/me`. A `401` means there is no portal session, and its record goes with it. */
 export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
   try {
-    return await client.GET("/v1/portal/me", signal ? { signal } : {});
+    return linkSession(await client.GET("/v1/portal/me", signal ? { signal } : {}));
   } catch (error) {
     if (isSignedOutOfPortal(error)) {
       clearPortalSessionRecord();
@@ -235,15 +283,16 @@ export function lastPortalMe(
 }
 
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
-export function fetchPortalRequest(
+export async function fetchPortalRequest(
   requestId: string,
   signal?: AbortSignal,
   client: ApiClient = portalClient,
 ): Promise<PortalRequestDetail> {
-  return client.GET("/v1/portal/requests/{id}", {
+  const detail = await client.GET("/v1/portal/requests/{id}", {
     params: { path: { id: requestId } },
     ...(signal ? { signal } : {}),
   });
+  return linkRequest(detail);
 }
 
 /**

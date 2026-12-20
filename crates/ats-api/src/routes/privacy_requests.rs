@@ -7,7 +7,7 @@ use ats_core::portal::PortalAccess;
 use ats_core::portal::emails::{self, ReviewNotification};
 use ats_core::privacy::audit::{Actor, AuditEvent, TraceId};
 use ats_core::privacy::requests::{
-    self, PrivacyRequest, RequestKind, RequestStatus, RequestedBy, Resolution,
+    self, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy, Resolution,
 };
 use ats_core::repo::candidates::Candidate;
 use ats_core::repo::{self, privacy_requests as store};
@@ -37,6 +37,10 @@ use crate::routes::team::path_id;
 pub enum ReviewKind {
     HumanReview,
     Dispute,
+    /// Only in a phone session: it waits for an identity check.
+    Export,
+    /// Only in a phone session: it waits for an identity check.
+    Erasure,
 }
 
 impl From<ReviewKind> for RequestKind {
@@ -44,6 +48,8 @@ impl From<ReviewKind> for RequestKind {
         match value {
             ReviewKind::HumanReview => Self::HumanReview,
             ReviewKind::Dispute => Self::Dispute,
+            ReviewKind::Export => Self::Export,
+            ReviewKind::Erasure => Self::Erasure,
         }
     }
 }
@@ -62,8 +68,9 @@ pub struct CreateReviewRequest {
     /// Optional for human review. Must identify an evaluation of this candidate.
     #[schema(value_type = Option<String>, format = "uuid")]
     ai_audit_entry_id: Option<Uuid>,
+    /// Required for a review or a dispute; absent for an export or an erasure.
     #[schema(min_length = 1, max_length = 2000)]
-    message: String,
+    message: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -112,8 +119,13 @@ pub struct RequestEntry {
     business_unit_id: Uuid,
     /// Export, erasure, human review, or dispute.
     kind: &'static str,
-    /// Open, scheduled, completed, or rejected.
+    /// Awaiting identity check, open, scheduled, completed, or rejected.
     status: &'static str,
+    /// For a request staff recorded: `in_person`, `phone_call`, `letter`, or `other`.
+    received_via: Option<&'static str>,
+    /// For a request that left `awaiting_identity_check` or that staff recorded: `staff_check` or
+    /// `email_link`.
+    identity_confirmed_via: Option<&'static str>,
     #[schema(value_type = Option<String>, format = "uuid")]
     ai_audit_entry_id: Option<Uuid>,
     message: Option<String>,
@@ -135,7 +147,7 @@ pub struct RequestEntry {
 }
 
 impl RequestEntry {
-    fn new(request: PrivacyRequest, now: Timestamp) -> Self {
+    pub(crate) fn new(request: PrivacyRequest, now: Timestamp) -> Self {
         let overdue = request.overdue(now);
         Self {
             id: request.id,
@@ -143,6 +155,11 @@ impl RequestEntry {
             business_unit_id: request.business_unit_id.as_uuid(),
             kind: request.kind.as_str(),
             status: request.status.as_str(),
+            received_via: request.intake.received_via.map(|via| via.as_str()),
+            identity_confirmed_via: request
+                .intake
+                .identity_confirmed_via
+                .map(|via| via.as_str()),
             ai_audit_entry_id: request.ai_audit_entry_id.map(AiAuditEntryId::as_uuid),
             message: request.message,
             resolution: request.resolution.map(Into::into),
@@ -157,11 +174,67 @@ impl RequestEntry {
     }
 }
 
+/// A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it
+/// arrived, and the dates it was created and completed. Never the message, the evaluation, the
+/// answer, who filed it, a deadline or a date the staff set.
+#[derive(Serialize, ToSchema)]
+pub struct PhoneRequestEntry {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    /// Export, erasure, human review, or dispute.
+    kind: &'static str,
+    /// Awaiting identity check, open, scheduled, completed, or rejected.
+    status: &'static str,
+    /// How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`.
+    received_via: &'static str,
+    #[schema(format = "date-time")]
+    created_at: String,
+    /// Always `null`: a date computed from the unit's profile alone would differ from the date
+    /// the organization works to.
+    due_at: Option<String>,
+    #[schema(format = "date-time")]
+    completed_at: Option<String>,
+}
+
+impl PhoneRequestEntry {
+    fn new(request: &PrivacyRequest) -> Self {
+        Self {
+            id: request.id,
+            kind: request.kind.as_str(),
+            status: request.status.as_str(),
+            received_via: request
+                .intake
+                .received_via
+                .map_or("portal", |via| via.as_str()),
+            created_at: request.created_at.to_string(),
+            due_at: None,
+            completed_at: request.completed_at.map(|at| at.to_string()),
+        }
+    }
+}
+
+/// The body of a request a portal session reads: the full entry in a link session, the status-only
+/// projection in a phone session.
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum PortalRequestBody {
+    Full(RequestEntry),
+    Phone(PhoneRequestEntry),
+}
+
+fn portal_body(request: PrivacyRequest, now: Timestamp, phone: bool) -> PortalRequestBody {
+    if phone {
+        PortalRequestBody::Phone(PhoneRequestEntry::new(&request))
+    } else {
+        PortalRequestBody::Full(RequestEntry::new(request, now))
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct PortalRequestDetail {
     #[serde(flatten)]
-    request: RequestEntry,
-    /// The answer, when staff resolved the request. Only the signed-in candidate can read it.
+    request: PortalRequestBody,
+    /// The answer, when staff resolved the request. Only a signed-in link session can read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<String>,
 }
@@ -203,7 +276,7 @@ pub struct RegisterFilters {
     overdue: Option<bool>,
 }
 
-fn validate_text(text: &str, field: &str, max: usize) -> Result<(), ApiError> {
+pub(crate) fn validate_text(text: &str, field: &str, max: usize) -> Result<(), ApiError> {
     if text.trim().is_empty() || text.contains('\0') || text.chars().count() > max {
         return Err(ApiError::Validation(vec![FieldError::with_code(
             format!("/{field}"),
@@ -214,7 +287,7 @@ fn validate_text(text: &str, field: &str, max: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn no_store(body: impl Serialize) -> impl IntoResponse {
+pub(crate) fn no_store(body: impl Serialize) -> impl IntoResponse {
     ([(CACHE_CONTROL, "private, no-store")], Json(body))
 }
 
@@ -307,6 +380,30 @@ pub async fn create_portal_request(
     ctx.check_session_reference(input.session_reference.as_deref())?;
     let key = idempotency_key(&headers)?;
     let kind = RequestKind::from(input.kind);
+    let phone = ctx.principal.proof.is_phone();
+    // An export or an erasure is filed only in a phone session, where it waits for an identity
+    // check; a link session downloads or erases directly (ADR 0010 section 5).
+    let waits = matches!(kind, RequestKind::Export | RequestKind::Erasure);
+    if waits && !phone {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            "/kind",
+            "kind.direct",
+            "Download or erase your data directly after signing in with an email link.",
+        )]));
+    }
+    if waits && (input.message.is_some() || input.ai_audit_entry_id.is_some()) {
+        return Err(ApiError::Validation(vec![FieldError::new(
+            "/message",
+            "An export or an erasure carries no message.",
+        )]));
+    }
+    if !waits && input.message.is_none() {
+        return Err(ApiError::Validation(vec![FieldError::with_code(
+            "/message",
+            "message.invalid",
+            "Enter 1 to 2000 characters.",
+        )]));
+    }
     let unit = ctx.principal.business_unit_id;
     let candidate_id = ctx.principal.candidate_id;
     let evaluation = input.ai_audit_entry_id.map(AiAuditEntryId::from_uuid);
@@ -318,7 +415,7 @@ pub async fn create_portal_request(
     // stored under the candidate's key is the answer. The key is never the request's ID.
     if let Some(stored) = store::find_by_key(&mut tx, unit, candidate_id, key).await? {
         if stored.kind != kind
-            || stored.message.as_deref() != Some(input.message.as_str())
+            || stored.message.as_deref() != input.message.as_deref()
             || stored.ai_audit_entry_id != evaluation
         {
             return Err(ApiError::Conflict {
@@ -327,7 +424,37 @@ pub async fn create_portal_request(
         }
         let now = state.clock.now();
         tx.commit().await.map_err(ApiError::commit_failed)?;
-        return Ok((StatusCode::OK, no_store(RequestEntry::new(stored, now))).into_response());
+        return Ok((StatusCode::OK, no_store(portal_body(stored, now, phone))).into_response());
+    }
+    if waits {
+        // One erasure request exists per candidate, and a second export while one waits or is
+        // open adds nothing: the person gets the request that exists.
+        let existing = store::list(
+            &mut tx,
+            store::Filter {
+                unit: Some(unit),
+                candidate: Some(candidate_id),
+                kind: Some(kind),
+                ..Default::default()
+            },
+            state.clock.now(),
+        )
+        .await?
+        .into_iter()
+        .find(|request| {
+            kind == RequestKind::Erasure
+                || matches!(
+                    request.status,
+                    RequestStatus::AwaitingIdentityCheck | RequestStatus::Open
+                )
+        });
+        if let Some(existing) = existing {
+            let now = state.clock.now();
+            tx.commit().await.map_err(ApiError::commit_failed)?;
+            return Ok(
+                (StatusCode::OK, no_store(portal_body(existing, now, phone))).into_response(),
+            );
+        }
     }
     if let Some(evaluation) = evaluation {
         if kind != RequestKind::HumanReview {
@@ -340,7 +467,9 @@ pub async fn create_portal_request(
             return Err(ApiError::NotFound);
         }
     }
-    validate_text(&input.message, "message", 2000)?;
+    if let Some(message) = &input.message {
+        validate_text(message, "message", 2000)?;
+    }
     let country = repo::business_units::get(&mut tx, unit)
         .await?
         .ok_or(ApiError::Unauthenticated)?
@@ -352,9 +481,13 @@ pub async fn create_portal_request(
         business_unit_id: unit,
         candidate_id,
         kind,
-        status: RequestStatus::Open,
+        status: if waits {
+            RequestStatus::AwaitingIdentityCheck
+        } else {
+            RequestStatus::Open
+        },
         ai_audit_entry_id: evaluation,
-        message: Some(input.message),
+        message: input.message,
         resolution: None,
         response: None,
         resolved_by: None,
@@ -363,6 +496,7 @@ pub async fn create_portal_request(
         execute_after: None,
         created_at: now,
         completed_at: None,
+        intake: Intake::default(),
     };
     store::insert_keyed(&mut tx, &request, Some(key)).await?;
     request
@@ -374,19 +508,25 @@ pub async fn create_portal_request(
             now,
         )
         .await?;
-    let email = prepare_notification(
-        &mut tx,
-        &state,
-        &candidate,
-        ReviewNotification::Received,
-        id,
-    )
-    .await?;
+    // An export or an erasure sends no message: a phone-only candidate has no mailbox, and the
+    // portal shows the request's status.
+    let email = if waits {
+        None
+    } else {
+        prepare_notification(
+            &mut tx,
+            &state,
+            &candidate,
+            ReviewNotification::Received,
+            id,
+        )
+        .await?
+    };
     tx.commit().await.map_err(ApiError::commit_failed)?;
     notify(&state, id, email);
     Ok((
         StatusCode::CREATED,
-        no_store(RequestEntry::new(request, now)),
+        no_store(portal_body(request, now, phone)),
     )
         .into_response())
 }
@@ -420,10 +560,12 @@ pub async fn get_portal_request(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
-    let response = request.response.take();
+    let phone = ctx.principal.proof.is_phone();
+    // A phone session never reads the answer, whoever filed the request.
+    let response = request.response.take().filter(|_| !phone);
     tx.commit().await?;
     Ok(no_store(PortalRequestDetail {
-        request: RequestEntry::new(request, state.clock.now()),
+        request: portal_body(request, state.clock.now(), phone),
         response,
     }))
 }

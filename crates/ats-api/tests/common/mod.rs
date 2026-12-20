@@ -327,6 +327,29 @@ impl AuthApp {
         ats_api::app::router(state, LayerConfig::default())
     }
 
+    /// A router on this app's database whose build sends one-time codes through `channel`.
+    pub fn router_with_code_channel(
+        &self,
+        channel: Arc<dyn ats_core::identity::CodeChannel>,
+    ) -> Router {
+        let mut extensions = ats_core::extensions::Extensions::community();
+        extensions.code_channel = channel;
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(extensions);
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
     /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
     /// sender and background tasks.
     pub fn router_on(&self, pool: &PgPool) -> Router {
