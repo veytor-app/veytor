@@ -1,4 +1,18 @@
 {
+  "staffPhone": {
+    "confirm": "Confirm phone",
+    "recover": "Send recovery code (to sign in)",
+    "left": "Recovery messages left today: {{left}}",
+    "spent": "No more recovery messages can be sent today.",
+    "off": "Recovery messages are unavailable.",
+    "changed": "The phone changed since you opened this page. Check it again.",
+    "confirmed": "Phone confirmed.",
+    "queued": "Recovery code queued for delivery.",
+    "date": "Date checked",
+    "identity": "I checked this person’s identity.",
+    "phone": "I also checked that this person holds the phone number on file.",
+    "failed": "Could not record the check. Review the details and try again."
+  },
   "channel": {
     "deferred": "Phone privacy notices awaiting delivery across the organization (all days)",
     "unavailable": "Unavailable",

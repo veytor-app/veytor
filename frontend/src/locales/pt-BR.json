@@ -1,4 +1,18 @@
 {
+  "staffPhone": {
+    "confirm": "Confirmar telefone",
+    "recover": "Enviar código de recuperação para entrar",
+    "left": "Mensagens de recuperação restantes hoje: {{left}}",
+    "spent": "Não é possível enviar mais mensagens de recuperação hoje.",
+    "off": "Mensagens de recuperação indisponíveis.",
+    "changed": "O telefone mudou desde que você abriu esta página. Confira novamente.",
+    "confirmed": "Telefone confirmado.",
+    "queued": "Código de recuperação na fila de envio.",
+    "date": "Data da verificação",
+    "identity": "Verifiquei a identidade desta pessoa.",
+    "phone": "Também verifiquei que esta pessoa possui o número de telefone cadastrado.",
+    "failed": "Não foi possível registrar a verificação. Confira os dados e tente novamente."
+  },
   "channel": {
     "deferred": "Avisos de privacidade por telefone pendentes de envio em toda a organização (todos os dias)",
     "unavailable": "Indisponível",

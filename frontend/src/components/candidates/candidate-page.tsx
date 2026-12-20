@@ -36,6 +36,7 @@ import { ConsentSummary } from "./consent-summary";
 import { CandidateDialog } from "./create-candidate-dialog";
 import { PrivacyRequestStatus } from "./privacy-request-status";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
+import { StaffPhone } from "./staff-phone";
 
 /**
  * `/candidates/{candidate_id}` (spec §9 S9 AC 1): a candidate of the active business unit, with
@@ -139,6 +140,9 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
               </p>
             ) : null}
             <ConsentSummary consents={candidate.data.consents} testIdPrefix="candidate-consent" detailed />
+            {live && unmasked && hasOrgPermission(me, "privacy.manage") ? (
+              <StaffPhone candidate={candidate.data} writing={writing} />
+            ) : null}
           </Card>
         </div>
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
