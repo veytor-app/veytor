@@ -1484,3 +1484,137 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
         );
     }
 }
+
+#[tokio::test]
+async fn live_board_cancelled_poll_releases_the_only_connection_under_a_table_lock() {
+    use ats_core::pipeline::events::{Position, poll_after};
+    use std::time::Duration;
+    let board = Board::new().await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(board.app.test_db.connect_options())
+        .await
+        .unwrap();
+    let mut blocker = board.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE pipeline_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let worker = pool.clone();
+    let task = tokio::spawn(async move { poll_after(&worker, Position::at_horizon(0)).await });
+    tokio::time::timeout(Duration::from_secs(4),async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND relation = 'pipeline_events'::regclass AND NOT granted)").fetch_one(&mut *blocker).await.unwrap();
+            if waiting { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    // Keep the lock until the same one-slot pool becomes usable again.
+    let value: i32 = tokio::time::timeout(
+        Duration::from_secs(8),
+        sqlx::query_scalar("SELECT 1").fetch_one(&pool),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(value, 1);
+    blocker.rollback().await.unwrap();
+    poll_after(&pool, Position::at_horizon(0)).await.unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn live_board_held_horizon_recovers_and_mid_batch_reconnect_replays_both_kinds() {
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let (router, hub) = stream_router(&board, Default::default());
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    let mut hold = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    hub.poll_once().await.unwrap();
+    let cursor = hub.seal(board.org, job, hub.delivered());
+    let uri = format!(
+        "{}{}/pipeline/events?after={cursor}",
+        board.scope,
+        board.job_path()
+    );
+    let request = || common::session_request("GET", &uri, Some(&board.session), None);
+    let mut body = router.clone().oneshot(request()).await.unwrap().into_body();
+    let mut tx = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO pipeline_events (organization_id,business_unit_id,job_id,kind,created_at)
+        VALUES ($1,$2,$3,'stages_changed',now()-interval '10 seconds'),
+               ($1,$2,$3,'candidates_changed',now()-interval '10 seconds')",
+    )
+    .bind(board.org.as_uuid())
+    .bind(board.unit.as_uuid())
+    .bind(job.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let held = hub.poll_once().await.unwrap();
+    assert!(held.events.is_empty());
+    assert!(next_event(&mut body).await.contains("event: delayed"));
+    hold.rollback().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        loop {
+            tick.tick().await;
+            if !hub.poll_once().await.unwrap().events.is_empty() {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let first = next_event(&mut body).await;
+    assert!(first.contains("event: stages_changed"));
+    assert!(!first.lines().any(|line| line.starts_with("id:")));
+    let mut resumed = router.oneshot(request()).await.unwrap().into_body();
+    assert!(
+        next_event(&mut body)
+            .await
+            .contains("event: candidates_changed")
+    );
+    assert!(next_event(&mut body).await.contains("event: live"));
+    // A commit while the new stream drains replay belongs to its live queue.
+    let application = board.add(97).await;
+    assert!(
+        next_event(&mut resumed)
+            .await
+            .contains("event: stages_changed")
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        loop {
+            tick.tick().await;
+            if !hub.poll_once().await.unwrap().events.is_empty() {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        next_event(&mut resumed)
+            .await
+            .contains("event: candidates_changed")
+    );
+    assert!(
+        next_event(&mut resumed)
+            .await
+            .contains(application["id"].as_str().unwrap())
+    );
+}

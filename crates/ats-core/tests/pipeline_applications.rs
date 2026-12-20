@@ -2027,7 +2027,39 @@ async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_front
         .execute(&world.pool)
         .await
         .unwrap();
-    assert_eq!(events::sweep(&world.pool).await.unwrap(), 2);
+    // A row lock stalls deletion after publication of the frontier. A reader
+    // starting in that window must observe the gap even with both rows intact.
+    let mut blocker = world.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.to_string())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let locked = sqlx::query(
+        "SELECT id FROM pipeline_events WHERE organization_id = $1 AND job_id = $2 FOR UPDATE",
+    )
+    .bind(world.org.as_uuid())
+    .bind(world.job().as_uuid())
+    .fetch_all(&mut *blocker)
+    .await
+    .unwrap();
+    assert_eq!(locked.len(), 2);
+    let sweep_pool = world.pool.clone();
+    let sweeping = tokio::spawn(async move { events::sweep(&sweep_pool).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while events::read_frontier(&world.pool).await.unwrap() < poll.horizon {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let racing = events::replay(&world.pool, world.org, world.job(), start, through, 1001)
+        .await
+        .unwrap();
+    assert_eq!(racing.frontier, poll.horizon);
+    assert_eq!(racing.events.len(), 2);
+    blocker.rollback().await.unwrap();
+    assert_eq!(sweeping.await.unwrap().unwrap(), 2);
     sqlx::query("UPDATE pipeline_event_horizons SET sampled_at = sampled_at - interval '2 hours'")
         .execute(&world.pool)
         .await

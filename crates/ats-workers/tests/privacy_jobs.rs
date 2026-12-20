@@ -307,6 +307,14 @@ async fn the_workers_record_the_retention_sweep_schedule() {
     .await
     .unwrap();
     assert_eq!(recorded, ("0 30 4 * * 1".to_owned(), "UTC".to_owned()));
+    let live: (String, String) = sqlx::query_as(
+        "SELECT schedule, timezone FROM underway.task_schedule WHERE task_queue_name = $1",
+    )
+    .bind(ats_workers::PIPELINE_EVENTS_SWEEP_JOB)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, ("0 * * * * *".to_owned(), "UTC".to_owned()));
     workers.shutdown().await.unwrap();
 }
 
@@ -324,4 +332,24 @@ fn the_retention_sweep_schedule_is_a_five_field_utc_cron_expression() {
     ] {
         assert!(retention_sweep_schedule(invalid).is_err(), "{invalid}");
     }
+}
+
+#[tokio::test]
+async fn live_board_scheduled_job_samples_the_quiet_horizon() {
+    let test_db = TestDatabase::create().await;
+    let pool = db::connect(&test_db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let job = ats_workers::sweep_pipeline_events_job(pool.clone())
+        .await
+        .unwrap();
+    job.enqueue(&ats_workers::SweepPipelineEvents {})
+        .await
+        .unwrap();
+    assert!(job.worker().process_next_task().await.unwrap().is_some());
+    let samples: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pipeline_event_horizons WHERE horizon > 0")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(samples, 1);
 }
