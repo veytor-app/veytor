@@ -34,9 +34,18 @@ export function CodeHelp({ controller }: { controller?: components["schemas"]["P
   );
 }
 
-export function PortalPhone({ organizationSlug, onBack }: { organizationSlug: string; onBack: () => void }) {
+export function PortalPhone({
+  organizationSlug,
+  recoveryHandle,
+  onBack,
+}: {
+  organizationSlug: string;
+  recoveryHandle?: string;
+  onBack: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const [challenge, setChallenge] = useState("");
+  const enteringCode = Boolean(recoveryHandle || challenge);
   const [units, setUnits] = useState<components["schemas"]["PortalUnitChoice"][]>([]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -46,7 +55,9 @@ export function PortalPhone({ organizationSlug, onBack }: { organizationSlug: st
     setFailed(false);
     try {
       let me: components["schemas"]["PortalMe"];
-      if (units.length) {
+      if (recoveryHandle) {
+        me = await api.recover(recoveryHandle, value);
+      } else if (units.length) {
         me = await api.select(value);
       } else if (challenge) {
         const result = await api.verify(challenge, value);
@@ -97,32 +108,32 @@ export function PortalPhone({ organizationSlug, onBack }: { organizationSlug: st
           onSubmit={(event) => {
             event.preventDefault();
             const value = String(new FormData(event.currentTarget).get("value"));
-            if (challenge && !/^\d{6}$/.test(value)) {
+            if (enteringCode && !/^\d{6}$/.test(value)) {
               setFailed(true);
               return;
             }
             void submit(value);
           }}
-          noValidate={!!challenge}
+          noValidate={enteringCode}
         >
-          <Label htmlFor="portal-value">{challenge ? t("privacy.phone.code") : t("privacy.phone.number")}</Label>
+          <Label htmlFor="portal-value">{enteringCode ? t("privacy.phone.code") : t("privacy.phone.number")}</Label>
           <Input
             className="font-mono"
             id="portal-value"
             name="value"
             required
             disabled={pending}
-            type={challenge ? "text" : "tel"}
-            inputMode={challenge ? "numeric" : "tel"}
-            autoComplete={challenge ? "one-time-code" : "tel"}
-            data-testid={challenge ? "portal-code" : "portal-phone"}
+            type={enteringCode ? "text" : "tel"}
+            inputMode={enteringCode ? "numeric" : "tel"}
+            autoComplete={enteringCode ? "one-time-code" : "tel"}
+            data-testid={enteringCode ? "portal-code" : "portal-phone"}
           />
           <Button
             type="submit"
             disabled={pending}
-            data-testid={challenge ? "portal-code-verify" : "portal-code-request"}
+            data-testid={enteringCode ? "portal-code-verify" : "portal-code-request"}
           >
-            {challenge ? t("privacy.phone.verify") : t("privacy.phone.send")}
+            {enteringCode ? t("privacy.phone.verify") : t("privacy.phone.send")}
           </Button>
         </form>
       )}

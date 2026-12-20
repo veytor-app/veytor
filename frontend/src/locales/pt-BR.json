@@ -1997,6 +1997,8 @@
       "help": "Não recebeu o código?",
       "limits": "Ao entrar pelo telefone, você não pode exportar nem apagar seus dados ou consultar avaliações de IA.",
       "requestHelp": "Peça à organização que atenda à sua solicitação.",
+      "recoveryTitle": "Entrar com código de recuperação",
+      "recoveryDescription": "Digite o código de seis dígitos enviado com este link.",
       "recoveryHelp": "Peça à organização um código de recuperação para entrar.",
       "choose": "Escolha sua unidade de negócio",
       "code": "Código de seis dígitos",

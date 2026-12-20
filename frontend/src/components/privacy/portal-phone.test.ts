@@ -18,6 +18,13 @@ it.each(["en-US", "pt-BR"] as const)(
     expect(anonymous).toContain(i18n.t("privacy.phone.recoveryHelp"));
     expect(anonymous).not.toContain("mailto:");
     expect(render(createElement(PortalPhone, { organizationSlug: "north", onBack: () => {} }))).toContain(anonymous);
+    const recovery = render(
+      createElement(PortalPhone, { organizationSlug: "north", recoveryHandle: "secret-handle", onBack: () => {} }),
+    );
+    expect(recovery).toContain(anonymous);
+    expect(recovery).toContain('data-testid="portal-code"');
+    expect(recovery).not.toContain("secret-handle");
+    expect(recovery).not.toContain('data-testid="portal-phone"');
     const help = (business_unit_name: string, privacy_contact_email?: string | null) =>
       render(
         createElement(CodeHelp, {
