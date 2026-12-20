@@ -716,3 +716,132 @@ async fn erased_candidates_and_uninitialized_pipelines_fail_closed() {
     }
     assert_eq!(testing::tenant_digest(&board.app.pool).await, before);
 }
+
+async fn next_event(body: &mut axum::body::Body) -> String {
+    use http_body_util::BodyExt;
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(10), body.frame())
+        .await
+        .expect("event deadline")
+        .expect("stream ended")
+        .expect("body error");
+    String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_ends_on_signout() {
+    use ats_api::app::{LayerConfig, router};
+    use ats_api::live::LiveHub;
+    use ats_core::pipeline::events::{CursorKeys, LiveSettings};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let board = Board::new().await;
+    let hub = LiveHub::for_tests(
+        LiveSettings {
+            check_interval: std::time::Duration::from_millis(50),
+            ..Default::default()
+        },
+        Arc::new(CursorKeys::for_tests(0x42)),
+        board.app.clock.clone(),
+        board.app.pool.clone(),
+    );
+    let subscriber = router(
+        common::state(board.app.pool.clone())
+            .with_clock(board.app.clock.clone())
+            .with_live(hub.clone()),
+        LayerConfig::default(),
+    );
+    let path = format!("{}/pipeline", board.job_path());
+    let read = board.call("GET", &path, None).await.json();
+    let after = read["events_position"].as_str().unwrap();
+    let application = board.add(71).await;
+    hub.poll_once().await.unwrap();
+    let uri = format!("{}{path}/events?after={after}", board.scope);
+    let response = subscriber
+        .clone()
+        .oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&board.session),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["x-accel-buffering"], "no");
+    let mut body = response.into_body();
+    let first = next_event(&mut body).await;
+    assert!(first.contains("event: application_created"), "{first}");
+    assert!(first.contains(application["id"].as_str().unwrap()));
+    assert!(!first.contains("Candidate 71") && !first.contains("candidate-71@example.com"));
+    let moved = board
+        .call(
+            "POST",
+            &format!(
+                "/applications/{}/move-stage",
+                application["id"].as_str().unwrap()
+            ),
+            Some(json!({
+                "from_stage_id": read["stages"][0]["stage"]["id"],
+                "to_stage_id": read["stages"][1]["stage"]["id"]
+            })),
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    hub.poll_once().await.unwrap();
+    let second = next_event(&mut body).await;
+    assert!(second.contains("event: applications_moved"), "{second}");
+    let data: Value = serde_json::from_str(
+        second
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data.as_object().unwrap().len(), 3);
+    assert_eq!(data["job_id"], board.job);
+    assert_eq!(data["application_ids"], json!([application["id"]]));
+    let signed_out = common::sign_out(
+        &board.app.router,
+        Some(&board.session),
+        Some(common::ORIGIN),
+    )
+    .await;
+    assert!(signed_out.status.is_success());
+    assert!(next_event(&mut body).await.contains("event: ended"));
+}
+
+#[tokio::test]
+async fn live_board_refuses_keys_and_resyncs_on_missing_or_invalid_cursors() {
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let uri = format!("{}{}/pipeline/events", board.scope, board.job_path());
+    let mut request = common::session_request("GET", &uri, None, None);
+    request
+        .headers_mut()
+        .insert("authorization", "Bearer invalid".parse().unwrap());
+    assert_eq!(
+        board
+            .app
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    for suffix in ["", "?after=invalid"] {
+        let request =
+            common::session_request("GET", &format!("{uri}{suffix}"), Some(&board.session), None);
+        let mut body = board
+            .app
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap()
+            .into_body();
+        assert!(next_event(&mut body).await.contains("event: resync"));
+    }
+}
