@@ -6,8 +6,11 @@ import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { hasUnitPermission, useMe } from "@/lib/access";
 import { applicationQuery, stagesQuery } from "@/lib/pipeline/api";
 
+import { ApplicationScorecardsSection } from "./application-scorecards";
+import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
 
 export function ApplicationSheet({
@@ -54,7 +57,13 @@ export function ApplicationSheet({
 function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: string }) {
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
-  const application = useQuery(applicationQuery(unit, id));
+  const me = useMe();
+  const application = useQuery({
+    ...applicationQuery(unit, id),
+    // A run that is still queued ends on its own; follow it until it does.
+    refetchInterval: ({ state }) =>
+      state.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending") ? 2000 : false,
+  });
   const valid = application.data?.job_id === job;
   const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
   if (application.isPending || (valid && stages.isPending)) {
@@ -110,6 +119,13 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           ))}
         </ol>
       </div>
+      <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
+      <ApplicationScorecardsSection
+        unit={unit}
+        applicationId={id}
+        canManage={hasUnitPermission(me, unit, "applications.manage")}
+        stageName={name}
+      />
     </div>
   );
 }
