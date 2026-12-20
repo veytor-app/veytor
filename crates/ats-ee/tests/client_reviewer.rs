@@ -172,6 +172,20 @@ async fn a_reviewer_invitation_that_lost_its_only_grant_is_refused_at_acceptance
         let refused = app
             .send("POST", "/v1/invitations/accept", None, body.clone())
             .await;
+        let session = refused
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .find_map(|value| {
+                value
+                    .to_str()
+                    .unwrap()
+                    .split(';')
+                    .next()?
+                    .strip_prefix("__Host-talvoro_session=")
+            });
+        let directory = app.send("GET", "/v1/users", session, Value::Null).await;
+        assert_problem(&directory, 401, "unauthenticated");
         assert_problem(&refused, 422, "validation-failed");
         assert_eq!(error_codes(&refused), ["memberships.archived_unit"]);
         assert!(refused.headers.get("set-cookie").is_none());
