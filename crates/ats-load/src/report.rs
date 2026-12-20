@@ -1,0 +1,354 @@
+//! The verdict of a run: percentiles per operation against the budgets, and the report the
+//! workflow uploads.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::Serialize;
+
+use crate::api::RequestLine;
+use crate::budgets::Budgets;
+use crate::stats::percentile;
+
+/// An operation of a scenario, and the route the API logs it under.
+#[derive(Debug, Clone, Copy)]
+pub struct OperationSpec {
+    pub name: &'static str,
+    pub method: &'static str,
+    pub route: &'static str,
+}
+
+/// What the sessions saw on the client side.
+#[derive(Debug, Default, Clone)]
+pub struct Tally {
+    /// Requests sent, by operation.
+    pub requests: BTreeMap<&'static str, u64>,
+    /// Responses that were not the expected `2xx`, timeouts, and connection errors, by operation.
+    pub errors: BTreeMap<&'static str, u64>,
+    /// A few distinct error descriptions, for the report. Never a URL or a body.
+    pub samples: Vec<String>,
+}
+
+impl Tally {
+    pub fn merge(&mut self, other: Tally) {
+        for (name, count) in other.requests {
+            *self.requests.entry(name).or_default() += count;
+        }
+        for (name, count) in other.errors {
+            *self.errors.entry(name).or_default() += count;
+        }
+        for sample in other.samples {
+            if self.samples.len() < 10 && !self.samples.contains(&sample) {
+                self.samples.push(sample);
+            }
+        }
+    }
+}
+
+/// The result of one operation.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OperationResult {
+    pub operation: String,
+    pub requests: u64,
+    pub errors: u64,
+    pub p50_us: Option<u64>,
+    pub p95_us: Option<u64>,
+    pub p99_us: Option<u64>,
+    pub budget_p95_us: Option<u64>,
+    pub within_budget: bool,
+}
+
+/// The count of the board, read from its plan after the run.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct HeapFetches {
+    pub rows_counted: u64,
+    pub heap_fetches: u64,
+    pub limit_percent: u32,
+    pub within_limit: bool,
+}
+
+/// Where the numbers were measured: a latency means nothing without its machine.
+#[derive(Debug, Clone, Serialize)]
+pub struct Runner {
+    pub name: String,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub cpus: usize,
+}
+
+impl Runner {
+    pub fn detect() -> Self {
+        Self {
+            name: std::env::var("ATS_LOAD_RUNNER").unwrap_or_else(|_| "unnamed runner".to_owned()),
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+            cpus: std::thread::available_parallelism().map_or(1, usize::from),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub scenario: String,
+    pub runner: Runner,
+    pub seed: u64,
+    pub sessions: usize,
+    pub operations: u64,
+    pub elapsed_secs: f64,
+    pub results: Vec<OperationResult>,
+    pub heap_fetches: Option<HeapFetches>,
+    pub failures: Vec<String>,
+    pub passed: bool,
+}
+
+/// Compares the server's log with the budgets. A budget with no operation, an operation with no
+/// budget, an error, or a log that does not hold every request fails the run.
+pub fn evaluate(
+    specs: &[OperationSpec],
+    budgets: &Budgets,
+    requests: &[RequestLine],
+    tally: &Tally,
+) -> (Vec<OperationResult>, Vec<String>) {
+    let mut failures = Vec::new();
+    for name in budgets.p95_ms.keys() {
+        if !specs.iter().any(|spec| spec.name == name) {
+            failures.push(format!(
+                "the budgets file names {name}, which the scenario does not run"
+            ));
+        }
+    }
+    let mut results = Vec::new();
+    for spec in specs {
+        let lines: Vec<&RequestLine> = requests
+            .iter()
+            .filter(|line| line.method == spec.method && line.route == spec.route)
+            .collect();
+        let mut latencies: Vec<u64> = lines
+            .iter()
+            .filter(|line| (200..300).contains(&line.status))
+            .map(|line| line.latency_us)
+            .collect();
+        latencies.sort_unstable();
+        let sent = tally.requests.get(spec.name).copied().unwrap_or(0);
+        let server_errors = lines.len() - latencies.len();
+        let errors = tally
+            .errors
+            .get(spec.name)
+            .copied()
+            .unwrap_or(0)
+            .max(server_errors as u64);
+        let budget = budgets.p95_micros(spec.name);
+        let p95 = percentile(&latencies, 95);
+        if budget.is_none() {
+            failures.push(format!("{} has no budget in the budgets file", spec.name));
+        }
+        if sent == 0 {
+            failures.push(format!("{} never ran", spec.name));
+        }
+        if (lines.len() as u64) < sent.saturating_sub(errors) {
+            failures.push(format!(
+                "the API logged {} {} requests; the sessions sent {sent}",
+                lines.len(),
+                spec.name
+            ));
+        }
+        if errors > 0 {
+            failures.push(format!("{} had {errors} errors", spec.name));
+        }
+        let within_budget = match (p95, budget) {
+            (Some(p95), Some(budget)) => p95 <= budget,
+            _ => false,
+        };
+        if !within_budget && budget.is_some() && p95.is_some() {
+            failures.push(format!(
+                "{} p95 {} ms is over its budget of {} ms",
+                spec.name,
+                millis(p95.unwrap_or(0)),
+                millis(budget.unwrap_or(0))
+            ));
+        }
+        results.push(OperationResult {
+            operation: spec.name.to_owned(),
+            requests: sent,
+            errors,
+            p50_us: percentile(&latencies, 50),
+            p95_us: p95,
+            p99_us: percentile(&latencies, 99),
+            budget_p95_us: budget,
+            within_budget,
+        });
+    }
+    (results, failures)
+}
+
+/// Microseconds as milliseconds with three decimals.
+pub fn millis(micros: u64) -> String {
+    format!("{}.{:03}", micros / 1_000, micros % 1_000)
+}
+
+impl Report {
+    /// The Markdown summary: one row per operation, the runner it was measured on, the verdict.
+    pub fn markdown(&self) -> String {
+        let mut out = String::new();
+        let verdict = if self.passed { "passed" } else { "FAILED" };
+        let _ = writeln!(out, "## Volume run `{}`: {verdict}\n", self.scenario);
+        let _ = writeln!(
+            out,
+            "Runner: {} ({} {}, {} CPUs). {} operations over {} sessions, seed {}, {:.1} s.\n",
+            self.runner.name,
+            self.runner.os,
+            self.runner.arch,
+            self.runner.cpus,
+            self.operations,
+            self.sessions,
+            self.seed,
+            self.elapsed_secs
+        );
+        let _ = writeln!(
+            out,
+            "| Operation | Requests | Errors | p50 ms | p95 ms | p99 ms | p95 budget ms |"
+        );
+        let _ = writeln!(out, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
+        let cell = |value: Option<u64>| value.map_or_else(|| "n/a".to_owned(), millis);
+        for result in &self.results {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} | {} |",
+                result.operation,
+                result.requests,
+                result.errors,
+                cell(result.p50_us),
+                cell(result.p95_us),
+                cell(result.p99_us),
+                cell(result.budget_p95_us)
+            );
+        }
+        if let Some(heap) = &self.heap_fetches {
+            let _ = writeln!(
+                out,
+                "\nCount of the board: {} heap fetches for {} rows counted (limit {}%).",
+                heap.heap_fetches, heap.rows_counted, heap.limit_percent
+            );
+        }
+        if !self.failures.is_empty() {
+            let _ = writeln!(out, "\nFailures:");
+            for failure in &self.failures {
+                let _ = writeln!(out, "- {failure}");
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPECS: [OperationSpec; 1] = [OperationSpec {
+        name: "board_load",
+        method: "GET",
+        route: "/board",
+    }];
+
+    fn budgets(p95_ms: u64) -> Budgets {
+        Budgets::parse(&format!(
+            r#"{{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{{"board_load":{p95_ms}}}}}"#
+        ))
+        .unwrap()
+    }
+
+    fn lines(count: u64, latency_us: u64, status: u16) -> Vec<RequestLine> {
+        (0..count)
+            .map(|_| RequestLine {
+                method: "GET".to_owned(),
+                route: "/board".to_owned(),
+                status,
+                latency_us,
+            })
+            .collect()
+    }
+
+    fn tally(requests: u64, errors: u64) -> Tally {
+        let mut tally = Tally::default();
+        tally.requests.insert("board_load", requests);
+        if errors > 0 {
+            tally.errors.insert("board_load", errors);
+        }
+        tally
+    }
+
+    #[test]
+    fn a_p95_within_its_budget_passes() {
+        let (results, failures) = evaluate(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 149_999, 200),
+            &tally(100, 0),
+        );
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(results[0].p95_us, Some(149_999));
+        assert!(results[0].within_budget);
+    }
+
+    #[test]
+    fn a_p95_over_its_budget_fails() {
+        let (_, failures) = evaluate(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 150_001, 200),
+            &tally(100, 0),
+        );
+        assert_eq!(
+            failures,
+            ["board_load p95 150.001 ms is over its budget of 150.000 ms"]
+        );
+    }
+
+    #[test]
+    fn any_error_fails_the_run() {
+        let (_, failures) = evaluate(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 1_000, 200),
+            &tally(101, 1),
+        );
+        assert_eq!(failures, ["board_load had 1 errors"]);
+        let (_, failures) = evaluate(
+            &SPECS,
+            &budgets(150),
+            &lines(100, 1_000, 500),
+            &tally(100, 0),
+        );
+        assert!(
+            failures.iter().any(|f| f.contains("had 100 errors")),
+            "{failures:?}"
+        );
+    }
+
+    #[test]
+    fn a_log_that_misses_requests_fails_the_run() {
+        let (_, failures) = evaluate(
+            &SPECS,
+            &budgets(150),
+            &lines(90, 1_000, 200),
+            &tally(100, 0),
+        );
+        assert_eq!(
+            failures,
+            ["the API logged 90 board_load requests; the sessions sent 100"]
+        );
+    }
+
+    #[test]
+    fn a_budget_for_an_operation_nobody_runs_fails_the_run() {
+        let budgets = Budgets::parse(
+            r#"{"scenario":"t","max_heap_fetch_percent":5,"p95_ms":{"board_load":150,"ghost":5}}"#,
+        )
+        .unwrap();
+        let (_, failures) = evaluate(&SPECS, &budgets, &lines(10, 1, 200), &tally(10, 0));
+        assert_eq!(
+            failures,
+            ["the budgets file names ghost, which the scenario does not run"]
+        );
+    }
+}
