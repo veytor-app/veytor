@@ -208,7 +208,11 @@ export function useBoardLive({
     events.onerror = () => {
       if (source.current !== events) return;
       setState("closed");
-      if (!holdRef.current()) void refresh();
+      // A failed subscription retry can coincide with the fallback timer or a
+      // focus read. Leave that snapshot in flight, including optimistic moves.
+      if (!holdRef.current() && !client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) {
+        void refresh();
+      }
       // A non-200 response such as 429 permanently closes this EventSource.
       if (events.readyState === EventSource.CLOSED) {
         retry = setTimeout(() => setAttempt(attempt + 1), POLL_INTERVAL_MS);
@@ -231,7 +235,7 @@ export function useBoardLive({
       events.close();
       if (source.current === events) source.current = null;
     };
-  }, [apply, attempt, checking, denied, hasPosition, job, unit, refresh]);
+  }, [apply, attempt, checking, client, denied, hasPosition, job, unit, refresh]);
 
   // An expired guard stops delivery immediately, including late callbacks.
   // A fresh authorized snapshot is required before starting another stream.
