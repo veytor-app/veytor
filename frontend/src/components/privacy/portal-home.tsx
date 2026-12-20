@@ -177,7 +177,7 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
       </PortalSection>
 
       <PortalEvaluations evaluations={me.ai_evaluations} />
-      <PortalRequests requests={me.requests} />
+      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} requests={me.requests} />
       <PortalExport
         key={me.session_reference}
         organizationSlug={organizationSlug}

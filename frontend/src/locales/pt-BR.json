@@ -2109,6 +2109,52 @@
       "noticeTitle": "O aviso que você viu",
       "noticeMissing": "Esta versão do aviso não está mais disponível nesta versão do sistema. O hash acima ainda a identifica."
     },
+    "review": {
+      "title": "Pedir uma revisão",
+      "description": "A sua solicitação não muda nada sozinha. Uma pessoa da organização a lê e responde; você lê a resposta neste portal, e avisamos por email quando ela estiver pronta.",
+      "kindLabel": "O que você quer?",
+      "kindHints": {
+        "human_review": "Uma pessoa revisa uma avaliação de IA dos seus dados e o resultado dela.",
+        "dispute": "Você avisa a organização que dados que ela guarda sobre você estão errados."
+      },
+      "evaluationLabel": "Avaliação de IA",
+      "evaluationHint": "Opcional: escolha a avaliação que você quer revisar.",
+      "noEvaluations": "Nenhuma avaliação de IA dos seus dados foi registrada. Você ainda pode pedir a revisão de como a sua candidatura foi tratada.",
+      "anyEvaluation": "Nenhuma avaliação específica",
+      "messageLabel": "Sua mensagem",
+      "messageHint": "Explique o que você quer revisar ou o que está errado. Até {{max}} caracteres.",
+      "validation": {
+        "messageRequired": "Escreva uma mensagem de 1 a 2.000 caracteres.",
+        "messageTooLong": "Reduza a sua mensagem para no máximo 2.000 caracteres."
+      },
+      "failed": "Não foi possível enviar a sua solicitação. Tente de novo.",
+      "unconfirmed": "Não conseguimos confirmar se a sua solicitação foi enviada. Confira as suas solicitações antes de tentar de novo, ou envie a mesma solicitação outra vez: ela é registrada uma só vez.",
+      "submit": "Enviar solicitação",
+      "submitting": "Enviando…",
+      "checkRequests": "Conferir as suas solicitações",
+      "sendAgain": "Enviar de novo"
+    },
+    "requestPage": {
+      "title": "Sua solicitação",
+      "description": "A sua solicitação e, quando uma pessoa da organização responder, a resposta dela.",
+      "loading": "Carregando a sua solicitação…",
+      "loadFailed": "Não foi possível carregar esta solicitação.",
+      "notFoundTitle": "Solicitação não encontrada",
+      "notFoundDescription": "Esta solicitação não existe ou pertence a outra pessoa. Abra as suas solicitações pelo seu portal de privacidade.",
+      "sentTitle": "Recebemos a sua solicitação",
+      "sentDescription": "Enviamos uma confirmação por email. Uma pessoa da organização vai responder até o prazo abaixo.",
+      "status": "Situação",
+      "created": "Feita em",
+      "due": "Resposta até",
+      "executeAfter": "Agendada para",
+      "completed": "Concluída em",
+      "evaluation": "Avaliação de IA",
+      "requestId": "ID da solicitação",
+      "messageTitle": "Sua mensagem",
+      "answerTitle": "Resposta",
+      "resolution": "Resultado:",
+      "noAnswer": "Ainda sem resposta. Uma pessoa da organização vai responder até {{date}}, e avisaremos por email quando a resposta estiver pronta."
+    },
     "evaluations": {
       "title": "Avaliações de IA dos seus dados",
       "description": "Cada vez que a IA avaliou os seus dados com o seu consentimento, isso fica registrado aqui. A IA nunca decide sozinha: você pode pedir que uma pessoa revise qualquer avaliação.",
@@ -2129,7 +2175,8 @@
         "completed": "Concluída em"
       },
       "answered": "Respondida",
-      "notCompleted": "Ainda não"
+      "notCompleted": "Ainda não",
+      "new": "Pedir uma revisão ou contestar"
     },
     "erase": {
       "title": "Excluir seus dados",

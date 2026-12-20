@@ -12,6 +12,7 @@ import {
   isPortalOutcomeUnknown,
   isRecentSignInRequired,
   isRetryablePortalFailure,
+  lastPortalMe,
   newIdempotencyKey,
   type PortalMe,
 } from "./portal";
@@ -51,6 +52,13 @@ describe("portal overview and erasure", () => {
     expect(currentPortalMe({ isError: false, dataUpdatedAt: 100, data: me }, 100)).toBe(me);
     expect(currentPortalMe({ isError: true, dataUpdatedAt: 200, data: me }, 100)).toBeUndefined();
     expect(currentPortalMe({ isError: false, dataUpdatedAt: 200, data: undefined }, 100)).toBeUndefined();
+  });
+
+  it("keeps the overview of this mount through a failed read, never one from before it", () => {
+    expect(lastPortalMe({ dataUpdatedAt: 99, data: me }, 100)).toBeUndefined();
+    expect(lastPortalMe({ dataUpdatedAt: 100, data: me }, 100)).toBe(me);
+    expect(lastPortalMe({ dataUpdatedAt: 200, data: me }, 100)).toBe(me);
+    expect(lastPortalMe({ dataUpdatedAt: 200, data: undefined }, 100)).toBeUndefined();
   });
 
   it("sends the displayed overview's reference with the confirmation", async () => {

@@ -70,6 +70,11 @@ export class OwnerApi {
     );
   }
 
+  /** The organization's audit rows of one action. */
+  async readAudit(action: string): Promise<components["schemas"]["AuditLogList"]> {
+    return ok(await this.context.get("/v1/audit-logs", { params: { action } }), "list audit events", 200);
+  }
+
   /** Creates a business unit and returns its ID. */
   async createUnit(name: string, { externalClient = false, countryCode = "BR" } = {}): Promise<string> {
     const unit = await ok<{ id: string }>(
@@ -131,6 +136,24 @@ export class OwnerApi {
       201,
     );
     return created.id;
+  }
+
+  /**
+   * Answers a human review or dispute request as a person with `candidates.manage` in the unit
+   * (consent spec §7.5). The answer reaches the candidate only in the portal.
+   */
+  async resolveReview(
+    businessUnitId: string,
+    requestId: string,
+    resolution: { resolution: "confirmed" | "changed" | "not_applicable"; response: string },
+  ): Promise<void> {
+    await ok(
+      await this.context.post(`/v1/business-units/${businessUnitId}/privacy-requests/${requestId}/resolve`, {
+        data: resolution,
+      }),
+      "resolve a review request",
+      200,
+    );
   }
 
   async invite(email: string, orgRole: OrgRole, memberships: Membership[] = []): Promise<string> {
