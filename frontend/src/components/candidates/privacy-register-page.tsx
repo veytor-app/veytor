@@ -17,6 +17,7 @@ import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isResolvable, type PrivacyRequest, privacyRegisterQueryOptions } from "@/lib/candidates";
 
 import { useRequestLabels } from "./candidate-labels";
+import { CodeChannelPanel } from "./code-channel-panel";
 import { PrivacyRequestStatus } from "./privacy-request-status";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
 
@@ -58,6 +59,7 @@ export function PrivacyRegisterPage() {
       {register.data && register.data.items.length > 0 ? (
         <RegisterTable requests={register.data.items} onResolve={setResolving} />
       ) : null}
+      <CodeChannelPanel />
       <ReviewResolutionDialog
         request={resolving}
         onOpenChange={(open) => {

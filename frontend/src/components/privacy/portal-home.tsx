@@ -106,7 +106,7 @@ export function PortalHome({
                   ? t("privacy.phone.newCode")
                   : me.grant_blocked_reason === "shared_number" && me.signed_in_with === "phone_code"
                     ? t("privacy.phone.sharedNumber")
-                    : t("privacy.phone.identityCheck")}
+                    : t("privacy.phone.consentIdentityCheck")}
               </p>
             ) : null}
             {CONSENT_PURPOSES.map((purpose) => (
