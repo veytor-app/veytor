@@ -18,10 +18,12 @@ async function secondBoard(
   appTheme: "light" | "dark",
   user: Parameters<typeof signInAs>[2],
   path: string,
+  beforeOpen?: (page: Page) => Promise<void>,
 ) {
   const context = await browser.newContext({ baseURL: origin, colorScheme: appTheme });
   const page = await context.newPage();
   await signInAs(page, origin, user);
+  await beforeOpen?.(page);
   await page.goto(path);
   return { context, page };
 }
@@ -98,11 +100,9 @@ test.describe("Live board", () => {
     await app.open(job.path);
     await liveBoard(page);
     // The writer and the subscriber run in separate serving processes.
-    const second = await secondBoard(browser, enterpriseAppOrigin(), appTheme, peer, job.path);
-    try {
-      await liveBoard(second.page);
-      const streams: string[] = [];
-      await second.page.addInitScript(() => {
+    const streams: string[] = [];
+    const second = await secondBoard(browser, enterpriseAppOrigin(), appTheme, peer, job.path, async (reader) => {
+      await reader.addInitScript(() => {
         window.EventSource = class extends EventSource {
           constructor(url: string | URL, options?: EventSourceInit) {
             super(url, options);
@@ -114,10 +114,11 @@ test.describe("Live board", () => {
           }
         };
       });
-      second.page.on("request", (request) => {
+      reader.on("request", (request) => {
         if (new URL(request.url()).pathname.endsWith("/pipeline/events")) streams.push(request.url());
       });
-      await second.page.reload();
+    });
+    try {
       await liveBoard(second.page);
       const authorize = second.page.waitForRequest(
         (request) =>
