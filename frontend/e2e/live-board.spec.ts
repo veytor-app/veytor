@@ -5,6 +5,7 @@ import { enterpriseAccountFor, otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
 import { enterpriseAppOrigin } from "./support/editions";
 import { openJob } from "./support/pipeline-job";
+import { idleExpiry } from "./support/pipeline-seed";
 import { endSessionThroughApi } from "./support/session";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
@@ -598,6 +599,39 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     expect(fallback.request().headers()["x-talvoro-background"]).toBe("1");
     await checkDraft();
     await control(reader, "live");
+    const me: Schema["Me"] = await (await page.request.get(app.monitor.sessionUrl())).json();
+    const expiry = idleExpiry(me.organization.id, recruiter.id);
+    const feedbackReads: (string | undefined)[] = [];
+    reader.on("request", (request) => {
+      if (new URL(request.url()).pathname === `${application}/scorecards`)
+        feedbackReads.push(request.headers()["x-talvoro-background"]);
+    });
+    for (const recovery of ["fallback", "rename"]) {
+      await reader.clock.setFixedTime(Date.now() + (recovery === "fallback" ? 240_000 : 360_000));
+      stagesReads.length = 0;
+      feedbackReads.length = 0;
+      const attempts: (string | undefined)[] = [];
+      await reader.route(
+        matchDetail,
+        (route) => {
+          attempts.push(route.request().headers()["x-talvoro-background"]);
+          return route.fulfill({ status: 503, json: { status: 503, title: "Unavailable" } });
+        },
+        { times: 3 },
+      );
+      await rename(candidate, `Snapshot Canary ${recovery}`);
+      await expect(reader.getByTestId("pipeline-application-error")).toBeVisible({ timeout: 15000 });
+      expect(attempts).toEqual(["1", "1", "1"]);
+      if (recovery === "rename") await rename(candidate, "Snapshot Canary Recovered");
+      await expect(reader.getByTestId("scorecard-sheet")).toContainText(
+        recovery === "rename" ? "Snapshot Canary Recovered" : "Snapshot Canary fallback",
+        { timeout: 25000 },
+      );
+      await checkDraft();
+      expect.soft(stagesReads).toEqual(recovery === "fallback" ? ["1"] : []);
+      expect.soft(feedbackReads).toEqual(["1", "1"]);
+      expect.soft(idleExpiry(me.organization.id, recruiter.id)).toBe(expiry);
+    }
     // Complete the old feedback read but hold a column until the panel event
     // has been superseded by a candidate change for a different application.
     let releaseColumn!: () => void;

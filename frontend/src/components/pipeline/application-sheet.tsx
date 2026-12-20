@@ -13,6 +13,7 @@ import { isApiError } from "@/lib/api-client";
 import { refreshActive } from "@/lib/background-reads";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
+import { shouldRetryQuery } from "@/lib/query-client";
 
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
@@ -84,14 +85,15 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     return () => clearInterval(timer);
   }, [client, unit, id, pending]);
   const valid = application.data?.job_id === job;
-  // The drawer is keyed by viewer, unit, job and application. Keep its
-  // authorized observers active through a temporary reset. Re-enabling a
-  // stale observer would otherwise turn a live update into user activity.
+  // The drawer key scopes confirmation to this viewer, unit, job and application.
+  // A transient reset failure can outlast every retry. Keep observers active so
+  // the next live refresh supplies background metadata even after that error.
   const [confirmed, setConfirmed] = useState(valid);
+  const recovering = application.isPending || (application.isError && shouldRetryQuery(0, application.error));
   useEffect(() => {
-    if (!application.isPending) setConfirmed(valid);
-  }, [application.isPending, valid]);
-  const enabled = valid || (application.isPending && confirmed);
+    if (!recovering) setConfirmed(valid);
+  }, [recovering, valid]);
+  const enabled = recovering ? confirmed : valid;
   const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled });
   const stages = useQuery({ ...stagesQuery(unit, job), enabled });
   const draft = useScorecardDraft();
