@@ -285,22 +285,6 @@ export function createReviewRequest(
   return client.POST("/v1/portal/requests", { body, params: { header: { "Idempotency-Key": idempotencyKey } } });
 }
 
-export function portalRequestQueryKey(requestId: string) {
-  return ["portal", "request", requestId] as const;
-}
-
-/** `GET /v1/portal/requests/{id}`: the request with its message and, once resolved, the answer. */
-export function fetchPortalRequest(
-  requestId: string,
-  signal?: AbortSignal,
-  client: ApiClient = portalClient,
-): Promise<PortalRequestDetail> {
-  return client.GET("/v1/portal/requests/{id}", {
-    params: { path: { id: requestId } },
-    ...(signal ? { signal } : {}),
-  });
-}
-
 /**
  * A privacy request, read again each time its page opens or the tab regains focus: an answer can
  * arrive at any time and who may read it can change. It leaves the cache as soon as no page shows it.
@@ -314,6 +298,8 @@ export function portalRequestQuery(requestId: string, client: ApiClient = portal
     refetchOnWindowFocus: true,
     retry: false,
   });
+}
+
 /** The export document with the file name the API gave it. */
 export type PortalExportFile = { data: CandidateExport; fileName: string };
 
