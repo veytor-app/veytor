@@ -880,4 +880,44 @@ mod tests {
         assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::live());
         assert!(hub.keep_alive(id).is_some());
     }
+
+    #[tokio::test]
+    async fn quiet_keep_alive_advances_only_after_delivery_and_a_frontier_gap_resyncs() {
+        let hub = hub();
+        let org = OrganizationId::new();
+        let job = JobId::new();
+        let first = hub
+            .subscribe(org, job, SessionId::new(), UserId::new())
+            .unwrap()
+            .id;
+        let second = hub
+            .subscribe(org, job, SessionId::new(), UserId::new())
+            .unwrap()
+            .id;
+        let quiet = |horizon, frontier| Poll {
+            horizon,
+            frontier,
+            ..Default::default()
+        };
+        hub.record_poll(quiet(5, 0));
+        let cursor = |id| {
+            hub.open(org, job, hub.keep_alive(id).unwrap().id.as_ref().unwrap())
+                .unwrap()
+        };
+        let pending = quiet(30, 5);
+        assert_eq!(cursor(first), Position::at_horizon(5));
+        hub.record_poll(pending);
+        assert_eq!(cursor(first), Position::at_horizon(30));
+        hub.record_poll(quiet(50, 31));
+        for id in [first, second] {
+            assert!(hub.keep_alive(id).is_none());
+            assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::resync());
+            assert_eq!(cursor(id), Position::at_horizon(50));
+        }
+        hub.shutdown();
+        for id in [first, second] {
+            assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::reconnect());
+            assert!(hub.next_frame(id).await.is_none());
+        }
+    }
 }
