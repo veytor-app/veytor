@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -57,7 +57,7 @@ export function ApplicationSheet({
         </SheetHeader>
         {applicationId && (
           <ApplicationDetails
-            key={`${viewer?.organization.id}:${viewer?.user?.id}:${unit}:${applicationId}`}
+            key={`${viewer?.organization.id}:${viewer?.user?.id}:${unit}:${job}:${applicationId}`}
             unit={unit}
             job={job}
             id={applicationId}
@@ -84,10 +84,16 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     return () => clearInterval(timer);
   }, [client, unit, id, pending]);
   const valid = application.data?.job_id === job;
-  // Keep the observer mounted through an application reset. Otherwise the
-  // first scorecard read after erasure would restart as a foreground GET.
-  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled: valid });
-  const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
+  // The drawer is keyed by viewer, unit, job and application. Keep its
+  // authorized observers active through a temporary reset. Re-enabling a
+  // stale observer would otherwise turn a live update into user activity.
+  const [confirmed, setConfirmed] = useState(valid);
+  useEffect(() => {
+    if (!application.isPending) setConfirmed(valid);
+  }, [application.isPending, valid]);
+  const enabled = valid || (application.isPending && confirmed);
+  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled });
+  const stages = useQuery({ ...stagesQuery(unit, job), enabled });
   const draft = useScorecardDraft();
   const { open, setOpen, setDrafts, setRecommendation, setNotes } = draft;
   const denied = [application.error, scorecards.error, stages.error].some(

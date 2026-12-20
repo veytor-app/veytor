@@ -506,10 +506,28 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     const stagePath = `${application}/stages/${interview}`;
     const assignment = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [recruiter.id] } });
     expect(assignment.status()).toBe(200);
+    const other = await owner.createCandidate(unit, {
+      fullName: "Other Candidate",
+      email: uniqueEmail(account, "other"),
+      locale: app.locale,
+    });
+    const added = await page.request.post(`${job.url}/applications`, { headers, data: { candidate_id: other } });
+    expect(added.status()).toBe(201);
+    const otherCard: Schema["PipelineApplicationCard"] = await added.json();
+    const rename = async (id: string, name: string) => {
+      const result = await page.request.patch(`/v1/business-units/${unit}/candidates/${id}`, {
+        headers,
+        data: { full_name: name },
+      });
+      expect(result.status()).toBe(200);
+    };
     await reader.addInitScript(() => {
       window.EventSource = class extends EventSource {
         constructor(url: string | URL, options?: EventSourceInit) {
           super(url, options);
+          this.addEventListener("panel_changed", () => {
+            document.documentElement.dataset.panelReceived = "true";
+          });
           window.addEventListener("board-control", (e) => {
             const kind = (e as CustomEvent<string>).detail;
             this.dispatchEvent(
@@ -521,43 +539,58 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     });
     await reader.goto(job.path);
     await liveBoard(reader);
+    const stagesPath = `${new URL(job.url).pathname}/stages`;
+    const stagesReads: (string | undefined)[] = [];
+    reader.on("request", (request) => {
+      if (new URL(request.url()).pathname === stagesPath) stagesReads.push(request.headers()["x-talvoro-background"]);
+    });
     await reader.getByTestId(`application-open-${card.id}`).click();
     await reader.getByTestId(`scorecard-open-${interview}`).click();
     const notes = reader.getByTestId("scorecard-notes-input");
     const rating = reader.getByTestId(`scorecard-rating-${attribute}-yes`);
+    expect(stagesReads).toEqual([undefined]);
+    stagesReads.length = 0;
+    await reader.clock.setFixedTime(Date.now() + 120_000);
     await rating.click();
     await notes.fill("Unsubmitted feedback");
     const checkDraft = async () => {
       await expect(notes).toHaveValue("Unsubmitted feedback");
       await expect(rating.locator("input")).toBeChecked();
     };
-    let unblock!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      unblock = resolve;
-    });
     const matchDetail = (url: URL) => url.pathname === application;
-    const detailReads: string[] = [];
-    await reader.route(matchDetail, async (route) => {
-      detailReads.push(route.request().url());
-      await gate;
-      await route.continue();
-    });
-    try {
-      const boardRefresh = reader.waitForResponse((response) => new URL(response.url()).pathname === boardPath);
-      await control(reader, "candidates_changed");
-      await boardRefresh;
+    const holdDetail = async (trigger: () => Promise<void>) => {
+      let unblock!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+      const detailReads: string[] = [];
+      await reader.route(matchDetail, async (route) => {
+        detailReads.push(route.request().url());
+        await gate;
+        await route.continue();
+      });
+      try {
+        const boardRefresh = reader.waitForResponse((response) => new URL(response.url()).pathname === boardPath);
+        await control(reader, "candidates_changed");
+        await boardRefresh;
+        await checkDraft();
+        expect(detailReads).toHaveLength(0);
+        const heldRead = reader.waitForRequest((request) => matchDetail(new URL(request.url())));
+        await trigger();
+        expect((await heldRead).headers()["x-talvoro-background"]).toBe("1");
+        await expect(notes).toHaveCount(0);
+        await expect(reader.getByTestId("pipeline-application-sheet")).not.toContainText("Snapshot Canary");
+      } finally {
+        unblock();
+      }
       await checkDraft();
-      expect(detailReads).toHaveLength(0);
-      const heldRead = reader.waitForRequest((request) => matchDetail(new URL(request.url())));
-      await control(reader, "resync");
-      await heldRead;
-      await expect(notes).toHaveCount(0);
-      await expect(reader.getByTestId("pipeline-application-sheet")).not.toContainText("Snapshot Canary");
-    } finally {
-      unblock();
-    }
-    await checkDraft();
-    await reader.unroute(matchDetail);
+      await reader.unroute(matchDetail);
+    };
+    await holdDetail(() => rename(candidate, "Snapshot Canary Updated"));
+    await expect(reader.getByTestId("scorecard-sheet")).toContainText("Snapshot Canary Updated");
+    expect(stagesReads).toEqual([]);
+    await holdDetail(() => control(reader, "resync"));
+    expect(stagesReads).toEqual(["1"]);
     await control(reader, "delayed");
     const fallback = await reader.waitForResponse((response) => matchDetail(new URL(response.url())), {
       timeout: 25000,
@@ -565,8 +598,49 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     expect(fallback.request().headers()["x-talvoro-background"]).toBe("1");
     await checkDraft();
     await control(reader, "live");
-    const cleared = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [] } });
-    expect(cleared.status()).toBe(200);
+    // Complete the old feedback read but hold a column until the panel event
+    // has been superseded by a candidate change for a different application.
+    let releaseColumn!: () => void;
+    const columnGate = new Promise<void>((resolve) => {
+      releaseColumn = resolve;
+    });
+    const columnPath = `${new URL(job.url).pathname}/applications`;
+    const isColumn = (url: URL) => url.pathname === columnPath;
+    await reader.route(
+      isColumn,
+      async (route) => {
+        const snapshot = await route.fetch();
+        await columnGate;
+        await route.fulfill({ response: snapshot });
+      },
+      { times: 1 },
+    );
+    const oldFeedback = reader.waitForResponse((response) => response.url().endsWith(`${application}/scorecards`));
+    const column = reader.waitForRequest((request) => isColumn(new URL(request.url())));
+    await control(reader, "applications_moved");
+    await column;
+    await (await oldFeedback).finished();
+    await checkDraft();
+    try {
+      const cleared = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [] } });
+      expect(cleared.status()).toBe(200);
+      await reader.waitForFunction(() => document.documentElement.dataset.panelReceived === "true");
+      await rename(other, "Other Updated");
+      await expect(reader.getByTestId(`pipeline-card-${otherCard.id}`)).toContainText("Other Updated", {
+        timeout: 20000,
+      });
+      await expect(reader.getByTestId("scorecard-sheet").getByTestId("scorecard-panel-empty")).toBeVisible({
+        timeout: 20000,
+      });
+      await expect(notes).toHaveCount(0);
+    } finally {
+      releaseColumn();
+    }
+    const restored = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [recruiter.id] } });
+    expect(restored.status()).toBe(200);
+    await expect(notes).toHaveValue("", { timeout: 20000 });
+    await expect(rating.locator("input")).not.toBeChecked();
+    expect((await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [] } })).status()).toBe(200);
     await reader.goto(`${job.path}?scorecards=pending`);
     await liveBoard(reader);
     await expect(inStage(offer)).toHaveCount(0);

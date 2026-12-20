@@ -2260,3 +2260,22 @@ async fn live_board_automatic_session_drawer_and_column_reads_preserve_idle_expi
         401
     );
 }
+
+#[tokio::test]
+async fn live_board_explicit_drawer_stages_read_extends_idle_expiry() {
+    use ats_core::auth::SessionSettings;
+    use std::time::Duration;
+
+    let board = Board::new().await;
+    board.app.clock.advance(Duration::from_secs(120));
+    let stages = format!("{}/stages?include_archived=true", board.job_path());
+    assert_eq!(board.call("GET", &stages, None).await.status, 200);
+    board
+        .app
+        .clock
+        .advance(SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120));
+    assert_eq!(
+        common::me(&board.app.router, &board.session).await.status,
+        200
+    );
+}

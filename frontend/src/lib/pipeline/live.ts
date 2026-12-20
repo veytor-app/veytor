@@ -110,7 +110,11 @@ export function useBoardLive({
       const generation = Symbol();
       running.current = generation;
       const prefix = pipelineKey(unit);
-      let change = event;
+      // A targeted reset can supersede an in-flight move, but it cannot
+      // consume an unrelated panel invalidation. Include queued work in
+      // the replacement snapshot before clearing the flag. A full reset
+      // also cancels obsolete drawer reads before they can publish data.
+      let change = queued.current ? undefined : event;
       const read = async (...key: string[]) => {
         const detail = key[0] === "application" || key[0] === "scorecards";
         try {
