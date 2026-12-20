@@ -1,5 +1,7 @@
 {
   "channel": {
+    "deferred": "Phone privacy notices awaiting delivery across the organization (all days)",
+    "unavailable": "Unavailable",
     "title": "Phone messages",
     "loading": "Loading phone message usage",
     "failed": "Could not load phone message usage.",

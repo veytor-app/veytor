@@ -27,6 +27,7 @@ export function CodeChannelPanel() {
       />
     );
   const { day, lanes, today_ceiling, daily_ceiling, channel_configured } = query.data;
+  const pending = "deferred_privacy_notices" in query.data ? query.data.deferred_privacy_notices : undefined;
   const warning = publicWarning(lanes.public);
   return (
     <section className="bg-card mt-6 grid gap-4 rounded-md border p-4 text-sm" data-testid="code-channel">
@@ -44,6 +45,16 @@ export function CodeChannelPanel() {
             </dd>
           </div>
         ))}
+      </dl>
+      <dl className="flex flex-wrap items-baseline justify-between gap-2">
+        <dt>{t("channel.deferred")}</dt>
+        <dd data-testid="channel-deferred" aria-live="polite">
+          {typeof pending === "number" && Number.isSafeInteger(pending) && pending >= 0 ? (
+            <span className="font-mono tabular-nums">{pending}</span>
+          ) : (
+            t("channel.unavailable")
+          )}
+        </dd>
       </dl>
       {warning && (manage || warning === "spent") && (
         <p role="status" data-testid="channel-warning" className="rounded-md border p-3">

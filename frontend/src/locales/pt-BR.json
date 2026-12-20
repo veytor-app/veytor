@@ -1,5 +1,7 @@
 {
   "channel": {
+    "deferred": "Avisos de privacidade por telefone pendentes de envio em toda a organização (todos os dias)",
+    "unavailable": "Indisponível",
     "title": "Mensagens por telefone",
     "loading": "Carregando uso de mensagens por telefone",
     "failed": "Não foi possível carregar o uso de mensagens por telefone.",
