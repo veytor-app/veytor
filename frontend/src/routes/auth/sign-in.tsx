@@ -14,11 +14,11 @@ export type SignInSearch = { redirect?: string; notice?: "password-reset"; sso_e
 
 export const Route = createFileRoute("/auth/sign-in")({
   validateSearch: (search: Record<string, unknown>): SignInSearch => {
-    const result = parseSsoError(search.sso_error);
     return {
       ...(typeof search.redirect === "string" ? { redirect: search.redirect } : {}),
       ...(search.notice === "password-reset" ? { notice: "password-reset" as const } : {}),
-      ...(result ? { sso_error: result } : {}),
+      // Override unknown values explicitly because the router merges in raw search parameters.
+      sso_error: parseSsoError(search.sso_error),
     };
   },
   // AC 4: a signed-in user opening sign-in goes to the Overview.
