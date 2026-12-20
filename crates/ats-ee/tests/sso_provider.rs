@@ -529,11 +529,9 @@ async fn missing_s256_or_token_endpoint_is_invalid_discovery() {
     );
 }
 
-/// The address policy covers every endpoint the document names, not only the issuer: a
-/// `jwks_uri` or a `token_endpoint` outside the allowed schemes and ranges (here a plain-`http`
-/// metadata address, which even the private-issuer setting refuses) is invalid discovery.
+/// Even with private issuers enabled, discovery rejects disallowed endpoint schemes.
 #[tokio::test]
-async fn a_refused_jwks_uri_or_token_endpoint_is_invalid_discovery() {
+async fn discovery_rejects_disallowed_jwks_and_token_endpoint_schemes() {
     for refused in [
         "http://169.254.169.254/x",
         "http://10.0.0.5/x",
