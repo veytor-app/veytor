@@ -776,17 +776,13 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
     let after = read["events_position"].as_str().unwrap();
     let application = board.add(71).await;
     hub.poll_once().await.unwrap();
-    let uri = format!("{}{path}/events?after={after}", board.scope);
-    let response = subscriber
-        .clone()
-        .oneshot(common::session_request(
-            "GET",
-            &uri,
-            Some(&board.session),
-            None,
-        ))
-        .await
-        .unwrap();
+    hub.spawn();
+    let uri = format!("{}{path}/events?after=invalid", board.scope);
+    let mut request = common::session_request("GET", &uri, Some(&board.session), None);
+    request
+        .headers_mut()
+        .insert("last-event-id", after.parse().unwrap());
+    let response = subscriber.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["x-accel-buffering"], "no");
     let mut body = response.into_body();
@@ -808,7 +804,6 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.text);
-    hub.spawn();
     let second = next_event(&mut body).await;
     assert!(second.contains("event: applications_moved"), "{second}");
     let data: Value = serde_json::from_str(

@@ -1981,7 +1981,20 @@ async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_front
     assert!(held.events.is_empty());
     assert!(held.oldest_pending_secs.is_some());
     first.commit().await.unwrap();
-    let poll = events::poll_after(&world.pool, start).await.unwrap();
+    // Other databases on this cluster can still hold the snapshot horizon.
+    // Observe the first nonempty batch and assert both writes arrive together.
+    let poll = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut ticks = tokio::time::interval(std::time::Duration::from_millis(50));
+        loop {
+            ticks.tick().await;
+            let poll = events::poll_after(&world.pool, start).await.unwrap();
+            if !poll.events.is_empty() {
+                break poll;
+            }
+        }
+    })
+    .await
+    .expect("event deadline");
     assert_eq!(
         poll.events
             .iter()
