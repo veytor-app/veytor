@@ -9,8 +9,9 @@ import { accountFor, enterpriseAccountFor, llmCredentialsAccountFor, otherAccoun
 import { enterpriseAppOrigin, identityProviderOrigin } from "./editions";
 import { startIdentityProvider } from "./oidc-provider";
 import { databaseFor, type Edition, phoneDirectory, phoneEdition } from "./phone-launch";
+import { checkProductionPhone } from "./production-phone";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -37,6 +38,12 @@ function apiCommand(edition: Edition, args: readonly string[], input: string): s
 }
 
 export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
+  for (const edition of ["ce", "ee"] as const) {
+    const files = readdirSync(phoneDirectory(edition));
+    if (!files.includes("drain.sock") || files.some((file) => file.endsWith(".json"))) {
+      throw new Error("Expected a fresh phone inspector with a drain socket");
+    }
+  }
   // Existing database fixtures seed the Community API.
   process.env.DATABASE_URL = databaseFor("ce");
   for (const { name } of config.projects) {
@@ -73,6 +80,13 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
         account.password,
       );
       if (phone) writeFileSync(join(phoneDirectory(phone), id), "", { mode: 0o600, flag: "wx" });
+    }
+  }
+  if (process.env.VEYTOR_CHECK_PHONE_LIFECYCLE === "1") {
+    for (const edition of ["ce", "ee"] as const) {
+      const project = config.projects.find(({ name }) => phoneEdition(name) === edition);
+      if (!project?.use.baseURL) throw new Error("Missing phone project");
+      await checkProductionPhone(edition, accountFor(project.name).organizationSlug, project.use.baseURL);
     }
   }
   // The SSO scenarios' identity provider: in this process, on a loopback port, until the run ends.

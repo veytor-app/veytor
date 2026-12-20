@@ -46,11 +46,18 @@ test("the private inspector drains the live delivery worker", async ({ request, 
         return item.organization_id === organization.id && item.destination === phone ? [item] : [];
       });
   };
-  const ask = async () => {
+  const requestCode = async (phone: string) => {
     const response = await request.post("/v1/portal/codes", { headers, data: { organization_slug, phone } });
     expect(response.status()).toBe(202);
+  };
+  const ask = async () => {
+    await requestCode(phone);
     return records();
   };
+  const channel = "/v1/privacy/code-channel";
+  const ceiling = await request.put(channel, { headers, data: { daily_ceiling: 40 } });
+  expect(ceiling.status()).toBe(200);
+  expect((await ceiling.json()).lanes.public).toEqual({ sent: 0, allowance: 10 });
   expect((await ask()).length).toBe(0);
   const created = await request.post(path, { headers, data: { full_name: "Delivery Check", phone } });
   expect(created.status()).toBe(201);
@@ -63,6 +70,21 @@ test("the private inspector drains the live delivery worker", async ({ request, 
       sent[0].link === null &&
       /^\d{6}$/.test(sent[0].code),
   ).toBe(true);
+  // Spend the remaining allowance on distinct held numbers. The original
+  // number still has capacity, so only the organization limit can stop it.
+  for (let i = 1; i < 10; i++) {
+    const filler = `${phone.slice(0, -1)}${i}`;
+    const added = await request.post(path, { headers, data: { full_name: "Quota Check", phone: filler } });
+    expect(added.status()).toBe(201);
+    await requestCode(filler);
+  }
+  const before = new Set(records().map((item) => item.challenge_id));
+  const status = await request.get(channel);
+  expect(status.status()).toBe(200);
+  expect((await status.json()).lanes.public).toEqual({ sent: 10, allowance: 10 });
+  const after = await ask();
+  expect(after.filter((item) => !before.has(item.challenge_id)).length).toBe(0);
+
   const recovery = await request.post(`${path}/${candidate.id}/recovery-code`, {
     headers,
     data: {
