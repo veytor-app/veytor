@@ -17,7 +17,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
-use crate::privacy::erasure::{Erasure, Requester};
+use crate::privacy::erasure::{Erasure, ErasureStatus, Requester};
 use crate::privacy::registry::{CandidateRef, PrivacyError};
 use crate::repo;
 use crate::repo::candidate_data::SweepStep;
@@ -279,14 +279,16 @@ async fn erase_batches(
                 candidate_id,
                 at: now,
             };
-            if let Err(error) = erasure
+            match erasure
                 .erase(&mut tx, &reference, Requester::Retention, None)
                 .await
             {
-                failed = Some((candidate_id, error));
-                break;
+                Ok(receipt) => erased += u64::from(receipt.status == ErasureStatus::Completed),
+                Err(error) => {
+                    failed = Some((candidate_id, error));
+                    break;
+                }
             }
-            erased += 1;
         }
         if let Some((candidate_id, error)) = failed {
             // The failed statement poisons the transaction: roll the whole batch back, leave the

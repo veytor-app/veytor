@@ -314,6 +314,32 @@ pub(crate) async fn erasure_scheduled(
         .await?)
 }
 
+/// Move a scheduled erasure later under the candidate lock. Never shorten an existing hold.
+pub(crate) async fn defer_erasure(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    until: Timestamp,
+) -> Result<PrivacyRequest, DbError> {
+    const DEFER: &str = concat!(
+        "UPDATE privacy_requests
+         SET execute_after = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND kind = 'erasure' AND status = 'scheduled'
+           AND execute_after < to_timestamp($4::float8 / 1000000)
+         RETURNING ",
+        columns!()
+    );
+    let row = sqlx::query(&tenant_sql(DEFER))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(micros(until))
+        .fetch_one(tx.conn())
+        .await?;
+    read(row)
+}
+
 /// Marks a scheduled erasure completed at `now`. The caller holds the candidate's row.
 pub(crate) async fn complete_erasure(
     tx: &mut TenantTx,
