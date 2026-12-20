@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
 import { candidatesListRequests } from "./support/candidates";
+import { interviewsListRequests } from "./support/interviews-list";
 import { jobsListRequests } from "./support/jobs-list";
 import { type AppLocale, translate } from "./support/locale-bundles";
 
@@ -56,7 +57,7 @@ const SETTINGS_PAGES = [
  * and candidates (none for the owner's default unit), so every audit declares them.
  */
 function listRequests(monitor: AppDriver["monitor"]): string[] {
-  return [...jobsListRequests(monitor), ...candidatesListRequests(monitor)];
+  return [...jobsListRequests(monitor), ...candidatesListRequests(monitor), ...interviewsListRequests(monitor)];
 }
 
 /** `GET /v1/roles`, which the Roles page calls. */
@@ -181,7 +182,7 @@ test.describe("Workspace and settings routes", () => {
     await app.expectGlobalCriteria("nav.settingsTeam", { apiRequests: [rolesUrl(app), ...teamUrls(app)] });
   });
 
-  test("/interviews says the feature is coming, with no date", async ({ app, page }) => {
+  test("/interviews says no scorecard is waiting, with no date", async ({ app, page }) => {
     await app.open("/interviews");
     const emptyState = page.getByTestId("empty-state");
     await expect(emptyState.getByRole("heading")).toHaveText(app.t("interviews.empty.title"));

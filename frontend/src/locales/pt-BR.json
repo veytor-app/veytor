@@ -1042,12 +1042,92 @@
         "none": "Nenhuma solicitada"
       },
       "clearAll": "Limpar tudo"
+    },
+    "runs": {
+      "title": "Automações",
+      "type": {
+        "send_candidate_email": "E-mail para a pessoa candidata",
+        "notify_users": "Notificação para a equipe"
+      },
+      "status": {
+        "pending": "Pendente",
+        "sending": "Enviando",
+        "sent": "Enviada",
+        "skipped": "Ignorada",
+        "failed": "Com falha"
+      },
+      "outcome": {
+        "stage_left": "A candidatura saiu da etapa antes da execução.",
+        "candidate_erased": "Os dados da pessoa candidata foram apagados.",
+        "no_email": "A pessoa candidata não tem e-mail.",
+        "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "send_failed": "Não foi possível enviar o e-mail."
+      }
+    },
+    "scorecards": {
+      "title": "Ficha de avaliação",
+      "yourScorecard": "Sua ficha de avaliação",
+      "stagesTitle": "Fichas de avaliação",
+      "open": "Abrir ficha",
+      "editPanel": "Editar painel",
+      "panel": "Painel",
+      "panelEmpty": "Ninguém está no painel ainda.",
+      "panelDescription": "Escolha quem avalia a etapa {{stage}}. Uma ficha enviada permanece no painel.",
+      "status": {
+        "requested": "Não enviada",
+        "submitted": "Enviada"
+      },
+      "lockNotice": "As outras fichas são liberadas depois que você enviar a sua. Até lá, você vê quem está no painel e quem já enviou.",
+      "noTemplate": "Esta etapa não tem modelo de ficha, então não há nada a preencher.",
+      "unavailable": "Esta ficha não está disponível.",
+      "submitted": "Fichas enviadas",
+      "none": "Nenhuma ficha foi enviada ainda.",
+      "recommendation": "Recomendação geral",
+      "notes": "Observações",
+      "attributeNote": "Observação sobre {{attribute}}",
+      "notePlaceholder": "Observação opcional",
+      "submit": "Enviar ficha",
+      "confirmTitle": "Enviar esta ficha?",
+      "confirmDescription": "Uma ficha enviada é definitiva. Você não poderá alterá-la depois.",
+      "confirm": "Enviar",
+      "rating": {
+        "strong_no": "Não, com certeza",
+        "no": "Não",
+        "yes": "Sim",
+        "strong_yes": "Sim, com certeza",
+        "not_assessed": "Não avaliado"
+      },
+      "error": {
+        "alreadySubmitted": "Você já enviou esta ficha.",
+        "notPanelist": "Você não está no painel desta etapa.",
+        "alreadyReadable": "Esta pessoa já pode ler as fichas enviadas desta etapa, por isso não pode entrar no painel.",
+        "noTemplate": "Adicione primeiro um modelo de ficha a esta etapa.",
+        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio."
+      },
+      "template": {
+        "open": "Ficha",
+        "title": "Modelo de ficha de avaliação",
+        "description": "Os atributos que os entrevistadores avaliam na etapa {{stage}}.",
+        "has": "Modelo de ficha",
+        "none": "Sem modelo de ficha",
+        "copy": "Copiar do modelo de ficha da vaga",
+        "copyEmpty": "A vaga não tem modelo de ficha para copiar.",
+        "name": "Atributo",
+        "attributeDescription": "Descrição",
+        "add": "Adicionar atributo",
+        "remove": "Remover"
+      }
     }
   },
   "interviews": {
+    "description": "As fichas que pedem para você preencher e as que você enviou.",
     "empty": {
-      "title": "O agendamento de entrevistas está chegando",
-      "description": "Um calendário para planejar e acompanhar entrevistas está chegando a esta página."
+      "title": "Nenhuma ficha para mostrar",
+      "description": "As fichas que pedirem para você preencher aparecem aqui."
+    },
+    "group": {
+      "requested": "Aguardando sua ficha",
+      "submitted": "Enviadas"
     }
   },
   "inbox": {

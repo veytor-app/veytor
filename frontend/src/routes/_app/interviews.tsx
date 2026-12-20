@@ -1,10 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { RouteShellPage, shellPage } from "@/components/shell/route-shell-page";
-
-const page = shellPage("interviews");
+import { InterviewsList } from "@/components/pipeline/interviews-list";
+import { RequireAccess } from "@/components/shell/forbidden-page";
 
 export const Route = createFileRoute("/_app/interviews")({
-  staticData: { page: page.meta },
-  component: () => <RouteShellPage page={page} />,
+  staticData: { page: { titleKey: "nav.interviews", groupKey: "nav.groups.workspace" } },
+  component: () => (
+    <RequireAccess access={{ unit: "interviews.feedback.write" }}>
+      <InterviewsList />
+    </RequireAccess>
+  ),
 });
