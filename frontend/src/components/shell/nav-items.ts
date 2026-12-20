@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
+import type { EditionName } from "@/lib/sso";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -49,7 +50,7 @@ export type NavItem = {
    */
   access?: PageAccess;
   /** The only build that offers the page: navigation hides the item in any other edition. */
-  edition?: "enterprise";
+  edition?: EditionName;
 };
 
 /** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */

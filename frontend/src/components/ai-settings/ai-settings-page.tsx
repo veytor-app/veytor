@@ -9,6 +9,9 @@ import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { RemoveConfigurationDialog } from "@/components/settings/remove-configuration-dialog";
+import { useErrorText, useFormatDateTime } from "@/components/settings/settings-fields";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +20,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isApiError } from "@/lib/api-client";
 import { FORBIDDEN_TYPE } from "@/lib/business-units";
-import { isTranslationKey } from "@/lib/i18n";
 import {
   ENCRYPTION_NOT_CONFIGURED_TYPE,
   formValuesOf,
@@ -35,12 +37,9 @@ import {
   saveLlmCredentials,
 } from "@/lib/llm-credentials";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
+import { settingsSave, submission } from "@/lib/settings-save";
 
 import { aiSettingsSchema } from "./ai-settings-schema";
-import { RemoveConfigurationDialog } from "./remove-configuration-dialog";
-
-/** A value the API formats (a date): not app copy, so the E2E string audit skips it. */
-const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
 /** The message the API's `api_key.required` code shows, also when the page finds it first. */
 const KEY_REQUIRED_KEY = "errors.fields.api_key.required" satisfies ParseKeys;
@@ -79,12 +78,6 @@ export function AiSettingsPage() {
       ) : null}
     </div>
   );
-}
-
-function useFormatDateTime(): (iso: string) => string {
-  const { i18n } = useTranslation();
-  const format = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
-  return (iso) => format.format(new Date(iso));
 }
 
 /** Whether a configuration and a key are stored, and when it was last saved. Never the key. */
@@ -153,17 +146,6 @@ function StatusCard({ stored, outcome }: { stored: LlmCredentials | null; outcom
   );
 }
 
-/** The translated text of a field error: a key from the schema, the page, or a server error code. */
-function useErrorText(): (message: string | undefined) => string | undefined {
-  const { t, i18n } = useTranslation();
-  return (message) => {
-    if (message === undefined) {
-      return undefined;
-    }
-    return t(isTranslationKey(i18n, message) ? message : FALLBACK_FIELD_ERROR_KEY);
-  };
-}
-
 /** The key field's hint for the current rule. */
 function keyHintKey(rule: KeyRule): ParseKeys {
   if (rule.kind === "required") {
@@ -209,7 +191,7 @@ function AiSettingsForm({
   }, [keyRequired, form]);
 
   const mutation = useMutation({
-    mutationFn: (values: LlmCredentialsFormValues) => saveLlmCredentials(queryClient, putBody(values)),
+    ...settingsSave((values: LlmCredentialsFormValues) => saveLlmCredentials(queryClient, putBody(values))),
     onSuccess: (saved) => {
       // The typed key is dropped at once; the field never shows a stored key.
       form.reset(formValuesOf(saved));
@@ -261,7 +243,7 @@ function AiSettingsForm({
       form.setFocus("api_key");
       return;
     }
-    mutation.mutate(values);
+    mutation.mutate(submission(values));
   });
 
   const onRemoved = () => {
@@ -419,7 +401,12 @@ function AiSettingsForm({
           </Button>
         </div>
       </form>
-      <RemoveConfigurationDialog open={removing} onClose={() => setRemoving(false)} onRemoved={onRemoved} />
+      <RemoveConfigurationDialog
+        section="ai"
+        open={removing}
+        onClose={() => setRemoving(false)}
+        onRemoved={onRemoved}
+      />
     </section>
   );
 }

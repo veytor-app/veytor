@@ -184,7 +184,18 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
           await page.getByTestId("field-domain").fill("Spare.Example.COM");
           await page.getByTestId("sso-domain-add").click();
           await expect(page.getByTestId("sso-domain-spare.example.com")).toBeVisible();
-          await page.getByTestId("sso-domain-remove-spare.example.com").click();
+          const remove = page.getByTestId("sso-domain-remove-spare.example.com");
+          const viewport = page.viewportSize();
+          for (const width of [1440, 1024, 768, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(remove).toHaveCSS("width", "24px");
+            await expect(remove).toHaveCSS("height", "24px");
+            await screenshot(page, `sso-domain-${width}-${testInfo.project.name}.png`, (name) =>
+              testInfo.outputPath(name),
+            );
+          }
+          if (viewport) await page.setViewportSize(viewport);
+          await remove.click();
           await expect(page.getByTestId("sso-domain-spare.example.com")).toHaveCount(0);
           await page.getByTestId("field-domain").fill(domainOf(app));
           await page.getByTestId("field-domain").press("Enter");
@@ -266,6 +277,19 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
         await expect(page.getByTestId("sso-identity-notice")).toHaveCount(0);
       });
 
+      await enterpriseTest.step("changing the issuer asks for the secret again and says why (P12)", async () => {
+        await expect(page.getByTestId("sso-identity-notice")).toHaveCount(0);
+        await page.getByTestId("field-issuer").fill(`${identityProviderOrigin()}/other`);
+        await expect(page.getByTestId("sso-identity-notice")).toHaveText(app.t("settings.sso.form.identityChanged"));
+        await expect(page.getByTestId("field-client-secret")).toHaveAttribute("data-secret-required", "true");
+        await page.getByTestId("sso-save").click();
+        await expect(page.getByTestId("field-client-secret-error")).toHaveText(
+          app.t("errors.fields.client_secret.required"),
+        );
+        await page.getByTestId("field-issuer").fill(identityProviderOrigin());
+        await expect(page.getByTestId("sso-identity-notice")).toHaveCount(0);
+      });
+
       await enterpriseTest.step("turning SSO off keeps the stored secret", async () => {
         await page.getByTestId("field-enabled").click();
         const answer = page.waitForResponse(
@@ -325,6 +349,19 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
         expect(app.monitor.requests.slice(requestsBefore), "requests on an invalid start").toEqual([]);
       });
 
+      for (const [status, key] of [
+        [502, "auth.signIn.sso.errors.providerUnavailable"],
+        [429, "auth.signIn.errors.rateLimitedLater"],
+      ] as const) {
+        app.monitor.expectErrorResponse({ url: startUrl, status });
+        await page.route(startUrl, (route) => route.fulfill({ status, json: { status, title: "SSO start failed" } }), {
+          times: 1,
+        });
+        await startSso(app, app.account.email);
+        await expect(page.getByTestId("auth-error")).toHaveText(app.t(key));
+        await expect(action).toBeEnabled();
+      }
+
       await enterpriseTest.step("an email outside the allowed domains gets the not-available message", async () => {
         app.monitor.expectErrorResponse({ url: startUrl, status: 400 });
         const answer = page.waitForResponse((response) => response.url() === startUrl);
@@ -372,6 +409,7 @@ enterpriseTest.describe("Single sign-on (Enterprise)", () => {
       app.signedOut();
       await expect(page.getByTestId("page-auth-sign-in")).toBeVisible();
       await expect(page.getByTestId("user-menu")).toHaveCount(0);
+      await expect(page.getByTestId("field-organization")).toHaveValue(app.account.organizationSlug);
     },
   );
 

@@ -15,50 +15,56 @@ import {
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/lib/api-client";
 import { removeLlmCredentials } from "@/lib/llm-credentials";
+import { removeSsoConfiguration } from "@/lib/sso";
 
+type Section = "ai" | "sso";
 /**
  * Confirms removing the configuration and its key. It stays open until the API answers, so a
  * failure is shown here, translated.
  */
 export function RemoveConfigurationDialog({
+  section,
   open,
   onClose,
   onRemoved,
 }: {
+  section: Section;
   open: boolean;
   onClose: () => void;
   onRemoved: () => void;
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
-      {open ? <RemoveConfigurationContent onRemoved={onRemoved} /> : null}
+      {open ? <RemoveConfigurationContent section={section} onRemoved={onRemoved} /> : null}
     </AlertDialog>
   );
 }
 
-function RemoveConfigurationContent({ onRemoved }: { onRemoved: () => void }) {
+function RemoveConfigurationContent({ section, onRemoved }: { section: Section; onRemoved: () => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const mutation = useMutation({ mutationFn: () => removeLlmCredentials(queryClient), onSuccess: onRemoved });
+  const prefix = section === "ai" ? "ai-settings" : "sso";
+  const remove = section === "ai" ? removeLlmCredentials : removeSsoConfiguration;
+  const mutation = useMutation({ mutationFn: () => remove(queryClient), onSuccess: onRemoved });
   const error = (() => {
     if (!mutation.isError) {
       return null;
     }
     return isApiError(mutation.error) && mutation.error.status === 403
-      ? t("settings.ai.errors.forbidden")
-      : t("settings.ai.errors.failed");
+      ? t(`settings.${section}.errors.forbidden`)
+      : t(`settings.${section}.errors.failed`);
   })();
 
   return (
-    <AlertDialogContent data-testid="ai-settings-remove-dialog">
+    <AlertDialogContent data-testid={`${prefix}-remove-dialog`}>
       <AlertDialogHeader>
-        <AlertDialogTitle>{t("settings.ai.remove.title")}</AlertDialogTitle>
-        <AlertDialogDescription>{t("settings.ai.remove.description")}</AlertDialogDescription>
+        <AlertDialogTitle>{t(`settings.${section}.remove.title`)}</AlertDialogTitle>
+        <AlertDialogDescription>{t(`settings.${section}.remove.description`)}</AlertDialogDescription>
       </AlertDialogHeader>
       {error ? (
         <p
           role="alert"
-          data-testid="ai-settings-remove-error"
+          data-testid={`${prefix}-remove-error`}
           className="text-destructive flex items-start gap-2 text-sm font-medium"
         >
           <CircleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
@@ -66,14 +72,16 @@ function RemoveConfigurationContent({ onRemoved }: { onRemoved: () => void }) {
         </p>
       ) : null}
       <AlertDialogFooter>
-        <AlertDialogCancel data-testid="ai-settings-remove-cancel">{t("settings.ai.remove.cancel")}</AlertDialogCancel>
+        <AlertDialogCancel data-testid={`${prefix}-remove-cancel`}>
+          {t(`settings.${section}.remove.cancel`)}
+        </AlertDialogCancel>
         <Button
           variant="destructive"
           disabled={mutation.isPending}
           onClick={() => mutation.mutate()}
-          data-testid="ai-settings-remove-confirm"
+          data-testid={`${prefix}-remove-confirm`}
         >
-          {t("settings.ai.remove.confirm")}
+          {t(`settings.${section}.remove.confirm`)}
         </Button>
       </AlertDialogFooter>
     </AlertDialogContent>
