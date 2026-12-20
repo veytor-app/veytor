@@ -315,7 +315,7 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
             pipeline.job.parse().unwrap()
         )
         .await,
-        vec!["stages_changed"; 1]
+        vec!["stages_changed"; 2]
     );
     assert!(returned["entry_automations"][1]["id"].is_string());
     assert_ne!(

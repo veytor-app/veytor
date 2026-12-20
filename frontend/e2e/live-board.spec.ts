@@ -112,6 +112,12 @@ test.describe("Live board", () => {
       ).toHaveCount(0);
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("0");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("1");
+      for (const width of [1440, 1024, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const status = page.getByTestId("pipeline-live-status");
+        await expect(status).toBeInViewport();
+        await page.screenshot({ path: test.info().outputPath(`live-board-${width}.png`) });
+      }
     } finally {
       await second.context.close();
     }

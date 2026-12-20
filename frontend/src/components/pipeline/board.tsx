@@ -98,8 +98,12 @@ function LiveStatus({ state }: { state: LiveState }) {
       role="status"
       data-testid="pipeline-live-status"
       data-live={live ? "true" : "false"}
-      className="text-muted-foreground mb-3 text-xs"
+      className="text-muted-foreground inline-flex items-center gap-1.5 text-xs"
     >
+      <span
+        aria-hidden="true"
+        className={live ? "bg-signal size-1.5 rounded-full" : "bg-warning size-1.5 rounded-full"}
+      />
       {live ? t("pipeline.live.live") : t("pipeline.live.notLive")}
     </p>
   );
@@ -374,6 +378,7 @@ function UnitBoard({
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
+        <LiveStatus state={live.state} />
         <Button asChild variant="outline" size="sm">
           <Link to="/pipeline" data-testid="pipeline-index-link">
             {t("pipeline.allJobs")}
@@ -393,7 +398,6 @@ function UnitBoard({
         )}
       </div>
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
-      <LiveStatus state={live.state} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2">
           <span className="text-sm" role="status">
