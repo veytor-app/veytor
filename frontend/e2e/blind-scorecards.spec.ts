@@ -170,7 +170,24 @@ test("a blind scorecard unlocks the others' scorecards only after the reader sub
     await pageB.getByTestId("scorecard-recommendation-choice-strong_yes").click();
     await animationsFinished(pageB);
     expect(await findContrastFailures(pageB, '[data-testid="scorecard-sheet"]')).toEqual([]);
-    await pageB.screenshot({ path: info.outputPath("scorecard-locked.png") });
+    const original = pageB.viewportSize();
+    if (!original) throw new Error("The browser has no configured viewport.");
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 768, height: 768 },
+      { width: 390, height: 800 },
+    ]) {
+      await pageB.setViewportSize(viewport);
+      await animationsFinished(pageB);
+      const sheet = pageB.getByTestId("scorecard-sheet");
+      expect(
+        await sheet.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        "no horizontal scroll",
+      ).toBe(true);
+      await pageB.screenshot({ path: info.outputPath(`scorecard-locked-${viewport.width}.png`) });
+    }
+    await pageB.setViewportSize(original);
     await pageB.getByTestId("scorecard-submit").click();
     await pageB.getByTestId("scorecard-confirm").click();
     expect((await listed).status()).toBe(201);
