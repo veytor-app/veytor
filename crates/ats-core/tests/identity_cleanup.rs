@@ -31,9 +31,14 @@ async fn world() -> World {
     let pool = db::connect(&db.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
     let (org, unit) = testing::create_organization(&pool, "acme").await;
-    let user: UserId =
-        testing::insert_user(&pool, org, "owner@acme.test", ats_core::auth::OrgRole::Owner, None)
-            .await;
+    let user: UserId = testing::insert_user(
+        &pool,
+        org,
+        "owner@acme.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
     let candidate = testing::insert_candidate(
         &pool,
         org,
@@ -244,12 +249,7 @@ async fn the_limits_and_the_closed_notices_age_out() {
 
     let report = purge_expired(&world.pool, base()).await.unwrap();
     assert_eq!(
-        (
-            report.budgets,
-            report.sends,
-            report.quotas,
-            report.notices
-        ),
+        (report.budgets, report.sends, report.quotas, report.notices),
         (2, 1, 1, 1)
     );
     assert_eq!(world.count("identity_phone_budget").await, 1);
