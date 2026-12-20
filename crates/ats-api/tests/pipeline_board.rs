@@ -1117,6 +1117,15 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
 
 #[tokio::test]
 async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
+    check_access_window(ACCESS_WINDOW, false).await;
+}
+
+#[tokio::test]
+async fn live_board_revocation_after_a_successful_guard_takes_at_most_50ms() {
+    check_access_window(std::time::Duration::from_millis(50), true).await;
+}
+
+async fn check_access_window(window: std::time::Duration, short: bool) {
     use ats_api::app::{LayerConfig, router};
     use ats_api::live::LiveHub;
     use ats_core::pipeline::events::{CursorKeys, LiveSettings};
@@ -1125,7 +1134,7 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
     let board = Board::new().await;
     let hub = LiveHub::for_tests(
         LiveSettings {
-            check_interval: ACCESS_WINDOW,
+            check_interval: window,
             ..Default::default()
         },
         Arc::new(CursorKeys::for_tests(0x42)),
@@ -1153,7 +1162,7 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             "revoke",
             "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND organization_id = $2",
         ),
-        ("idle", ""),
+        (if short { "signout" } else { "idle" }, ""),
     ] {
         let user = testing::insert_user(
             &board.app.pool,
@@ -1196,7 +1205,18 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
         assert_eq!(response.status(), 200);
         let mut body = response.into_body();
         assert!(next_event(&mut body).await.contains("event: resync"));
-        if case == "idle" {
+        let mut checked = hub.guard_checks();
+        if short {
+            tokio::time::timeout(ACCESS_WINDOW, checked.changed())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        if case == "signout" {
+            let result =
+                common::sign_out(&board.app.router, Some(&token), Some(common::ORIGIN)).await;
+            assert!(result.status.is_success());
+        } else if case == "idle" {
             hub.poll_once().await.unwrap();
             hub.spawn();
             board.add(90).await;
@@ -1235,7 +1255,18 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             assert_eq!(role, "recruiter");
             tx.commit().await.unwrap();
         }
-        assert_stream_ended(&mut body).await;
+        let deadline = tokio::time::Instant::now() + window;
+        tokio::time::timeout_at(deadline, assert_stream_ended(&mut body))
+            .await
+            .expect("one authorization window");
+        assert!(tokio::time::Instant::now() <= deadline);
+        use http_body_util::BodyExt;
+        assert!(
+            tokio::time::timeout(window, body.frame())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     hub.shutdown();
 }
@@ -1451,10 +1482,12 @@ async fn live_board_counts_open_bodies_and_returns_retry_after_on_the_sixth() {
 async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
     use ats_core::auth::SessionSettings;
     use std::time::Duration;
-    for (method, background, survives) in [
-        ("GET", true, false),
-        ("GET", false, true),
-        ("POST", true, true),
+    for (method, background, survives, members) in [
+        ("GET", true, false, false),
+        ("GET", true, false, true),
+        ("GET", false, true, true),
+        ("GET", false, true, false),
+        ("POST", true, true, false),
     ] {
         let board = Board::new().await;
         board.app.clock.advance(Duration::from_secs(120));
@@ -1464,6 +1497,13 @@ async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
                 &format!("{}/candidates", board.scope),
                 Some(&board.session),
                 Some(&json!({"full_name":"Activity Example","email":"activity@example.test"})),
+            )
+        } else if members {
+            common::session_request(
+                method,
+                &format!("{}/members", board.scope),
+                Some(&board.session),
+                None,
             )
         } else {
             common::session_request(
@@ -1782,6 +1822,158 @@ async fn live_board_two_authorized_tenants_receive_only_their_own_writes() {
 }
 
 #[tokio::test]
+async fn live_board_supervisor_recovers_from_a_blocked_connection() {
+    supervisor_recovery(false).await;
+}
+
+#[tokio::test]
+async fn live_board_supervisor_recovers_from_a_panicked_child() {
+    supervisor_recovery(true).await;
+}
+
+async fn supervisor_recovery(crash: bool) {
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let card = board.add(79).await;
+    let read = board
+        .call("GET", &format!("{}/pipeline", board.job_path()), None)
+        .await
+        .json();
+    use ats_api::{
+        app::{LayerConfig, router},
+        live::LiveHub,
+    };
+    use ats_core::pipeline::events::CursorKeys;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let armed = Arc::new(AtomicBool::new(false));
+    let (entered, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let poll_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect({
+            let armed = armed.clone();
+            let gate = gate.clone();
+            let entered = entered.clone();
+            move |_, _| {
+                let armed = armed.clone();
+                let gate = gate.clone();
+                let entered = entered.clone();
+                Box::pin(async move {
+                    if armed.load(Ordering::SeqCst) {
+                        entered.send(false).unwrap();
+                        let _permit = gate.acquire().await.unwrap();
+                    }
+                    Ok(())
+                })
+            }
+        })
+        .before_acquire({
+            let armed = armed.clone();
+            let gate = gate.clone();
+            let mut_crash = AtomicBool::new(crash);
+            move |_, _| {
+                let active = armed.load(Ordering::SeqCst);
+                let terminate = active && mut_crash.swap(false, Ordering::SeqCst);
+                let gate = gate.clone();
+                let entered = entered.clone();
+                Box::pin(async move {
+                    if active {
+                        entered.send(terminate).unwrap();
+                        assert!(!terminate, "injected failure of the poll child");
+                        let _permit = gate.acquire().await.unwrap();
+                    }
+                    Ok(true)
+                })
+            }
+        })
+        .connect_with(board.app.test_db.connect_options())
+        .await
+        .unwrap();
+    let hub = LiveHub::new(
+        ats_core::pipeline::events::LiveSettings {
+            delayed_threshold: Duration::from_millis(500),
+            poll_interval: Duration::from_millis(50),
+            ..Default::default()
+        },
+        Arc::new(CursorKeys::for_tests(0x42)),
+        board.app.clock.clone(),
+        poll_pool,
+    );
+    let router = router(
+        common::state(board.app.pool.clone())
+            .with_clock(board.app.clock.clone())
+            .with_live(hub.clone()),
+        LayerConfig::default(),
+    );
+    hub.poll_once().await.unwrap();
+    let before = hub.delivered();
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    let cursor = hub.seal(board.org, job, before);
+    let uri = format!(
+        "{}{}/pipeline/events?after={cursor}",
+        board.scope,
+        board.job_path()
+    );
+    let mut body = router
+        .oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&board.session),
+            None,
+        ))
+        .await
+        .unwrap()
+        .into_body();
+    armed.store(true, Ordering::SeqCst);
+    hub.spawn();
+    let limit = Duration::from_secs(5);
+    if crash {
+        assert_eq!(
+            tokio::time::timeout(limit, attempts.recv()).await.unwrap(),
+            Some(true)
+        );
+    }
+    assert_eq!(
+        tokio::time::timeout(limit, attempts.recv()).await.unwrap(),
+        Some(false)
+    );
+    assert!(next_event(&mut body).await.contains("event: delayed"));
+    let moved = board
+        .call(
+            "POST",
+            &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
+            Some(json!({
+                "from_stage_id":read["stages"][0]["stage"]["id"],
+                "to_stage_id":read["stages"][1]["stage"]["id"]
+            })),
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    assert_eq!(hub.delivered(), before);
+    armed.store(false, Ordering::SeqCst);
+    gate.add_permits(1);
+    let change = next_event(&mut body).await;
+    assert!(
+        change.contains("event: applications_moved")
+            && change.contains(card["id"].as_str().unwrap()),
+        "{change}"
+    );
+    assert!(next_event(&mut body).await.contains("event: live"));
+    let later = board.add(80).await;
+    let event = next_event(&mut body).await;
+    assert!(
+        event.contains("event: application_created")
+            && event.contains(later["id"].as_str().unwrap()),
+        "{event}"
+    );
+    hub.shutdown();
+}
+
+#[tokio::test]
 async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move() {
     use std::time::Duration;
     use tower::ServiceExt;
@@ -2001,6 +2193,7 @@ async fn live_board_automatic_session_drawer_and_column_reads_preserve_idle_expi
     board.app.clock.advance(Duration::from_secs(120));
     for path in [
         "/v1/me".to_owned(),
+        format!("{}/members", board.scope),
         format!("{job}/pipeline"),
         format!("{job}/stages?include_archived=true"),
         format!(

@@ -114,3 +114,30 @@ it("marks focus, reconnect and visible pages but not explicit pagination", async
   stop();
   client.clear();
 });
+
+it("marks stale panel members on focus and reconnect only", async () => {
+  const { businessUnitMembersQueryOptions } = await import("./business-units");
+  const client = new QueryClient();
+  const reads: unknown[] = [];
+  const api = {
+    GET: async (_url: string, options: { headers?: unknown }) => {
+      reads.push(options.headers);
+      return { members: [] };
+    },
+  } as unknown as import("./api-client").ApiClient;
+  const options = businessUnitMembersQueryOptions("unit", api);
+  const observer = new QueryObserver(client, { ...options, staleTime: 0 });
+  const stop = observer.subscribe(() => {});
+  const query = client.getQueryCache().find({ queryKey: options.queryKey });
+  if (!query) throw new Error("No panel query");
+  await query.promise;
+  query.onFocus();
+  await query.promise;
+  query.onOnline();
+  await query.promise;
+  await observer.refetch();
+  const marked = { "X-Talvoro-Background": "1" };
+  expect(reads).toEqual([undefined, marked, marked, undefined]);
+  stop();
+  client.clear();
+});

@@ -170,6 +170,7 @@ pub struct LiveHub {
     changed: watch::Sender<u64>,
     /// Wakes the poller when this instance wrote an event.
     poll_wake: tokio::sync::Notify,
+    guard_checks: Option<watch::Sender<()>>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -206,6 +207,7 @@ impl LiveHub {
             }),
             changed,
             poll_wake: tokio::sync::Notify::new(),
+            guard_checks: None,
             shutdown,
         })
     }
@@ -217,7 +219,14 @@ impl LiveHub {
         clock: Arc<dyn Clock>,
         pool: PgPool,
     ) -> Arc<Self> {
-        Self::new(settings, keys, clock, pool)
+        let mut hub = Self::new(settings, keys, clock, pool);
+        Arc::get_mut(&mut hub).unwrap().guard_checks = Some(watch::channel(()).0);
+        hub
+    }
+
+    /// Synchronize a test with a completed lease renewal, never the initial subscription.
+    pub fn guard_checks(&self) -> watch::Receiver<()> {
+        self.guard_checks.as_ref().expect("test hub").subscribe()
     }
 
     pub fn keys(&self) -> &CursorKeys {
@@ -702,6 +711,7 @@ pub async fn open_stream(
                             return Some(Frame::ended());
                         }
                         *until = started + window;
+                        if let Some(checks)=&hub.guard_checks { checks.send_replace(()); }
                     }
                     _ = &mut deliver => return None,
                 }
