@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use ats_core::auth::permissions::OrgPermission;
-use ats_core::country_packs::NoticeLocale;
 use ats_core::identity::recovery::{self, RecoveryError, RecoverySend};
 use ats_core::identity::send::{Sender, deliver};
 use ats_core::ids::CandidateId;
@@ -146,7 +145,7 @@ pub async fn send_candidate_recovery_code(
             user,
             seen_revision: request.phone_revision,
             received_via: via,
-            locale: NoticeLocale::EnUs,
+            locale: candidate.locale,
             trace_id: TraceId::parse(trace_id(&request_id)),
             now,
         },

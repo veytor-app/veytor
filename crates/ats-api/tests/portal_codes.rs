@@ -384,3 +384,26 @@ async fn the_phone_must_be_valid_and_the_origin_and_key_rules_hold() {
         assert_eq!(send(&f.router, request).await.status, 401, "{uri}");
     }
 }
+
+/// The `202` arrives before the channel is released (consent spec I3 criterion 4): the send
+/// runs after the response.
+#[tokio::test]
+async fn the_accepted_response_arrives_before_the_channel_is_released() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana", "+14155550100").await;
+    let held = f.channel.hold();
+    let accepted = f
+        .post(
+            "/v1/portal/codes",
+            json!({ "organization_slug": "acme", "phone": "+14155550100" }),
+        )
+        .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.text);
+    assert!(
+        f.channel.sent().is_empty(),
+        "the send waited for the response"
+    );
+    held.release();
+    f.app.background.idle().await;
+    assert_eq!(f.channel.sent().len(), 1);
+}

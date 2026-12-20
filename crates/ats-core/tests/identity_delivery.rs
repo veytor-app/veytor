@@ -5,9 +5,11 @@ use ats_core::candidates::identity::{DigestKeys, ProofKind};
 use ats_core::candidates::{CandidateDraft, ValidCandidate, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
 use ats_core::db;
+use ats_core::db::DbError;
+use ats_core::email::BoxFuture;
 use ats_core::identity::delivery::{
-    Allowances, Dispatch, NotClaimed, Outcome, authorize_dispatch, claim, record_outcome,
-    sweep_stale_claims,
+    Allowances, Dispatch, NotClaimed, Outcome, SubmissionContact, SubmissionDirectory,
+    authorize_dispatch, claim, claim_in_scope, record_outcome, sweep_stale_claims,
 };
 use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::repo;
@@ -80,12 +82,16 @@ fn candidate(org: OrganizationId, keys: &DigestKeys, name: &str, phone: &str) ->
 
 impl World {
     async fn holder(&self, name: &str, phone: &str) -> CandidateId {
+        self.holder_in(self.unit, name, phone).await
+    }
+
+    async fn holder_in(&self, unit: BusinessUnitId, name: &str, phone: &str) -> CandidateId {
         let id = CandidateId::new();
         let mut tx = testing::tenant_tx(&self.pool, self.org).await;
         repo::candidates::create(
             &mut tx,
             &self.keys,
-            self.unit,
+            unit,
             id,
             &candidate(self.org, &self.keys, name, phone),
             CreatedBy::User(self.user),
@@ -421,4 +427,104 @@ async fn the_allowances_split_the_ceiling_and_a_raise_adds_to_recovery_only() {
             recovery: 10
         }
     );
+}
+
+/// A submission the directory knows: its unit and the number it was submitted with.
+#[derive(Debug)]
+struct OneSubmission {
+    id: Uuid,
+    unit: BusinessUnitId,
+    phone: String,
+}
+
+impl SubmissionDirectory for OneSubmission {
+    fn contact<'a>(
+        &'a self,
+        submission_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<SubmissionContact>, DbError>> {
+        Box::pin(async move {
+            Ok((submission_id == self.id).then(|| SubmissionContact {
+                business_unit_id: self.unit,
+                phone: self.phone.clone(),
+            }))
+        })
+    }
+}
+
+/// A `submission_confirm` challenge of `submission`, for `phone`, stored directly.
+async fn submission_challenge(w: &World, submission: Uuid, phone: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    let digest = w.keys.proof_key_digest(w.org, ProofKind::Phone, phone);
+    testing::system_execute(
+        &w.pool,
+        &format!(
+            "INSERT INTO identity_challenges
+               (id, organization_id, purpose, submission_id, phone_digest, token_sha256,
+                code_nonce, locale, created_at, expires_at)
+             VALUES ('{id}', '{}', 'submission_confirm', '{submission}', '\\x{}', '\\x{}',
+                     '\\x{}', 'en-US', '{}', '{}')",
+            w.org.as_uuid(),
+            hex(digest.as_bytes()),
+            hex(&[id.as_bytes().as_slice(), id.as_bytes().as_slice()].concat()),
+            hex(&id.as_bytes()[..]),
+            t0(),
+            expires(),
+        ),
+    )
+    .await;
+    id
+}
+
+#[tokio::test]
+async fn a_confirmation_is_scoped_to_its_submission_unit_and_number() {
+    let w = world().await;
+    let berlin = testing::create_business_unit(&w.pool, w.org, "Berlin").await;
+    let home = w.holder("Ana", "+14155550100").await;
+    let remote = w.holder_in(berlin, "Bruno", "+14155550100").await;
+    let submission = Uuid::new_v4();
+    let id = submission_challenge(&w, submission, "+14155550100").await;
+    // A staff write holds the other unit's candidate; the confirmation never waits for it.
+    let mut held = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM candidates WHERE id = $1 FOR UPDATE")
+        .bind(remote.as_uuid())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let directory = OneSubmission {
+        id: submission,
+        unit: w.unit,
+        phone: "+14155550999".to_owned(),
+    };
+    let claimed = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        claim_in_scope(&w.pool, id, t0(), &directory),
+    )
+    .await
+    .expect("the claim waits for no candidate of another unit")
+    .unwrap()
+    .unwrap();
+    // The destination is the submission's number, never a candidate's.
+    assert_eq!(claimed.destination, "+14155550999");
+    let holders = w
+        .scalar(&format!(
+            "SELECT coalesce(string_agg(candidate_id::text, ',' ORDER BY candidate_id), '')
+             FROM identity_delivery_holders WHERE challenge_id = '{id}'"
+        ))
+        .await;
+    assert_eq!(holders, home.to_string());
+    held.rollback().await.unwrap();
+
+    // A confirmation for a number no candidate holds is still delivered.
+    let other = Uuid::new_v4();
+    let unheld = submission_challenge(&w, other, "+14155550999").await;
+    let directory = OneSubmission {
+        id: other,
+        unit: w.unit,
+        phone: "+14155550999".to_owned(),
+    };
+    let claimed = claim_in_scope(&w.pool, unheld, t0(), &directory)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.destination, "+14155550999");
 }

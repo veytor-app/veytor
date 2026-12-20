@@ -491,3 +491,50 @@ async fn a_retry_after_a_definitive_refusal_sends_the_same_code_and_ambiguous_is
     assert_eq!(w.send(second).await, Delivered::NotSent);
     assert_eq!(w.channel.sent().len(), 1);
 }
+
+#[tokio::test]
+async fn two_concurrent_verifications_of_one_code_open_at_most_one_session() {
+    let w = world().await;
+    w.holder("Ana", "+14155550100").await;
+    let (id, token) = w.request("+14155550100").await;
+    w.send(id).await;
+    let code = w.sent_code();
+    let (a, b) = tokio::join!(w.verify(&token, &code), w.verify(&token, &code));
+    let sessions = [&a, &b]
+        .iter()
+        .filter(|verified| matches!(verified, Verified::Session(_)))
+        .count();
+    assert_eq!(sessions, 1, "{a:?} {b:?}");
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM portal_sessions").await,
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_verification_completes_while_a_delivery_claim_is_held_open() {
+    let w = world().await;
+    w.holder("Ana", "+14155550100").await;
+    let (id, token) = w.request("+14155550100").await;
+    w.send(id).await;
+    let code = w.sent_code();
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    // A claim in flight holds its delivery row; verification must never wait for it.
+    let mut held = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM identity_deliveries WHERE challenge_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let bound = Duration::from_secs(30);
+    let held_number = tokio::time::timeout(bound, w.verify(&token, wrong))
+        .await
+        .expect("a failed verification of a held number waits for no delivery claim");
+    assert!(matches!(held_number, Verified::Invalid));
+    let (_, unheld) = w.request("+14155550199").await;
+    let unheld_number = tokio::time::timeout(bound, w.verify(&unheld, wrong))
+        .await
+        .expect("a failed verification of an unheld number waits for no delivery claim");
+    assert!(matches!(unheld_number, Verified::Invalid));
+    held.rollback().await.unwrap();
+}

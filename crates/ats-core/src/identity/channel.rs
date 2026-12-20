@@ -1,7 +1,7 @@
 //! The code channel (ADR 0010 section 5, **Sending is a seam, not a provider**).
 
 use std::fmt;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use uuid::Uuid;
 
@@ -24,7 +24,38 @@ pub enum CodeMessage {
     Notice { link: String },
 }
 
+/// Why a message template cannot produce the message it is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TemplateError {
+    /// The template has no code placeholder.
+    #[error("the template has no code")]
+    MissingCode,
+    /// The recovery template has no link placeholder.
+    #[error("the recovery template has no link")]
+    MissingLink,
+}
+
 impl CodeMessage {
+    /// Checks that `template`, the adapter's text for `kind`, carries what that message needs:
+    /// the code for a `code`, and the code and the link for a `recovery`. The production
+    /// adapter (I5) checks its templates with it when it loads them, so a template that lacks
+    /// one fails before any send.
+    pub fn check_template(kind: &str, template: &str) -> Result<(), TemplateError> {
+        match kind {
+            "recovery" => {
+                if !template.contains("{code}") {
+                    return Err(TemplateError::MissingCode);
+                }
+                if !template.contains("{link}") {
+                    return Err(TemplateError::MissingLink);
+                }
+                Ok(())
+            }
+            "code" if !template.contains("{code}") => Err(TemplateError::MissingCode),
+            _ => Ok(()),
+        }
+    }
+
     /// The kind of message, for a template check and a log line.
     pub fn kind(&self) -> &'static str {
         match self {
@@ -127,6 +158,7 @@ impl fmt::Debug for RecordedCode {
 pub struct RecordingCodeChannel {
     sent: Mutex<Vec<RecordedCode>>,
     script: Mutex<std::collections::VecDeque<CodeSendError>>,
+    gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl RecordingCodeChannel {
@@ -143,6 +175,31 @@ impl RecordingCodeChannel {
     /// order. A failed send is not recorded, also when it is [`CodeSendError::Ambiguous`].
     pub fn fail_next(&self, error: CodeSendError) {
         lock(&self.script).push_back(error);
+    }
+
+    /// Holds every send until the handle is released, so a test can prove what happens before
+    /// the provider is called.
+    pub fn hold(&self) -> HeldSends<'_> {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        *lock(&self.gate) = Some(Arc::clone(&gate));
+        HeldSends {
+            channel: self,
+            gate,
+        }
+    }
+}
+
+/// A hold on a [`RecordingCodeChannel`]'s sends, from [`RecordingCodeChannel::hold`].
+pub struct HeldSends<'a> {
+    channel: &'a RecordingCodeChannel,
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl HeldSends<'_> {
+    /// Lets the held send (and every later one) run.
+    pub fn release(self) {
+        *lock(&self.channel.gate) = None;
+        self.gate.add_permits(1);
     }
 }
 
@@ -173,7 +230,11 @@ impl CodeChannel for RecordingCodeChannel {
             message: message.clone(),
             challenge_id,
         };
+        let gate = lock(&self.gate).clone();
         Box::pin(async move {
+            if let Some(gate) = gate {
+                let _permit = gate.acquire().await;
+            }
             if let Some(error) = lock(&self.script).pop_front() {
                 return Err(error);
             }
@@ -186,6 +247,30 @@ impl CodeChannel for RecordingCodeChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_template_without_what_its_message_needs_fails() {
+        assert_eq!(
+            CodeMessage::check_template("code", "Your code: {code}"),
+            Ok(())
+        );
+        assert_eq!(
+            CodeMessage::check_template("code", "Your code"),
+            Err(TemplateError::MissingCode)
+        );
+        assert_eq!(
+            CodeMessage::check_template("recovery", "Sign in at {link} with {code}"),
+            Ok(())
+        );
+        assert_eq!(
+            CodeMessage::check_template("recovery", "Sign in with {code}"),
+            Err(TemplateError::MissingLink)
+        );
+        assert_eq!(
+            CodeMessage::check_template("recovery", "Sign in at {link}"),
+            Err(TemplateError::MissingCode)
+        );
+    }
 
     #[test]
     fn a_message_prints_its_kind_and_nothing_else() {
