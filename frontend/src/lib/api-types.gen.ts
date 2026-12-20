@@ -3922,6 +3922,7 @@ export interface components {
             status: string;
         };
         PipelineApplication: components["schemas"]["PipelineApplicationCard"] & {
+            automation_runs: components["schemas"]["PipelineAutomationRun"][];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
         };
@@ -3945,6 +3946,25 @@ export interface components {
             items: components["schemas"]["PipelineApplicationCard"][];
             next_cursor: string | null;
         };
+        /** @enum {string} */
+        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "send_failed";
+        PipelineAutomationRun: {
+            /** Format: uuid */
+            automation_id: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: uuid */
+            id: string;
+            outcome_code: null | components["schemas"]["PipelineAutomationOutcome"];
+            status: components["schemas"]["PipelineAutomationStatus"];
+            /** Format: uuid */
+            transition_id: string;
+            type: components["schemas"]["PipelineAutomationType"];
+        };
+        /** @enum {string} */
+        PipelineAutomationStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
+        /** @enum {string} */
+        PipelineAutomationType: "send_candidate_email" | "notify_users";
         PipelineBoard: {
             job: components["schemas"]["PipelineBoardJob"];
             stages: components["schemas"]["PipelineBoardColumn"][];

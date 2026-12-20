@@ -170,6 +170,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         .find(|provider| provider.tables().contains(&"applications"))
         .unwrap();
     assert!(provider.tables().contains(&"stage_transitions"));
+    assert!(provider.tables().contains(&"stage_automation_runs"));
     for (organization, candidate_ref) in [
         (other_org, reference),
         (

@@ -308,7 +308,7 @@ struct Applications;
 
 impl CandidateDataProvider for Applications {
     fn tables(&self) -> &'static [&'static str] {
-        &["applications", "stage_transitions"]
+        &["applications", "stage_transitions", "stage_automation_runs"]
     }
 
     fn export<'a>(
@@ -350,11 +350,34 @@ impl CandidateDataProvider for Applications {
 
     fn erase<'a>(
         &'a self,
-        _tx: &'a mut TenantTx,
-        _reference: &'a CandidateRef,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
-        // These rows contain no identifying fields and remain for funnel reporting.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let runs = repo::stage_automation_runs::erase(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+                reference.at,
+            )
+            .await?;
+            for run in runs {
+                repo::audit_logs::append(tx, &crate::privacy::audit::NewAuditEntry {
+                    business_unit_id: Some(reference.business_unit_id),
+                    actor: Actor::System,
+                    subject: crate::privacy::audit::Subject::Candidate(reference.candidate_id),
+                    event: AuditEvent::AutomationEmailSent {
+                        run_id: run.id,
+                        transition_id: run.transition_id,
+                        automation_id: run.automation_id,
+                        outcome: crate::privacy::audit::AutomationEmailOutcome::PossiblySentAfterErasure,
+                    },
+                    trace_id: None,
+                    occurred_at: reference.at,
+                }).await?;
+            }
+            Ok(Vec::new())
+        })
     }
 }
 

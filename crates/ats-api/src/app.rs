@@ -20,11 +20,13 @@ use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
+use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
@@ -33,7 +35,7 @@ use axum::response::Response;
 use ipnet::IpNet;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OnceCell, Semaphore};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
@@ -289,6 +291,7 @@ pub struct AppState {
     privacy_notice_trusted_origins: Vec<String>,
     privacy_notice_recovery_origin: Option<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
+    stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -355,11 +358,37 @@ impl AppState {
             privacy_notice_trusted_origins: Vec::new(),
             privacy_notice_recovery_origin: None,
             deliver_notice: None,
+            stage_entry: Arc::new(OnceCell::new()),
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
         }
+    }
+
+    fn stage_entry_settings(&self) -> StageEntrySettings {
+        StageEntrySettings {
+            sender: self.email.clone(),
+            clock: self.clock.clone(),
+            public_origin: self.auth.public_origin.clone(),
+            lock_timeout: self.lock_timeout,
+            send_deadline: self.email_send_deadline,
+        }
+    }
+
+    /// Production initializes the queue from its running worker. A directly composed router
+    /// registers its producer on first use, without starting background workers.
+    pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryDispatch, ApiError> {
+        let queue = self
+            .stage_entry
+            .get_or_try_init(|| async {
+                StageEntryJob::build(self.pool.clone(), self.stage_entry_settings())
+                    .await
+                    .map(|job| Arc::new(job) as Arc<dyn StageEntryDispatch>)
+                    .map_err(ApiError::internal)
+            })
+            .await?;
+        Ok(queue.as_ref())
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
@@ -741,6 +770,7 @@ impl PreparedApi {
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
+            stage_entry: Some(self.state.stage_entry_settings()),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -750,6 +780,11 @@ impl PreparedApi {
             }
         };
         self.state.deliver_notice = workers.deliver_notice().cloned();
+        if let Some(queue) = workers.stage_entry() {
+            self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
+                Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
+            )));
+        }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");
