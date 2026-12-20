@@ -8,7 +8,7 @@
  * - `POST /v1/portal/links` answers the same `202` whatever the account (decision B1), so the page
  *   shows the same confirmation whatever happens and this call never rejects.
  */
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
@@ -25,8 +25,17 @@ export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
 export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
 export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
-export type ErasureReceipt = components["schemas"]["ErasureBody"];
 export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+export type PortalRequestEntry = components["schemas"]["RequestEntry"];
+export type ReviewKind = components["schemas"]["ReviewKind"];
+export type CreateReviewRequest = components["schemas"]["CreateReviewRequest"];
+
+/** The kinds of request a candidate files in the portal (spec §7.5), in the order the form offers them. */
+export const REVIEW_KINDS = ["human_review", "dispute"] as const satisfies readonly ReviewKind[];
+
+/** A review request's message: 1 to 2,000 characters (spec §5.6). */
+export const REVIEW_MESSAGE_MAX = 2000;
+export type ErasureReceipt = components["schemas"]["ErasureBody"];
 export type CandidateExport = components["schemas"]["CandidateExport"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
@@ -102,6 +111,24 @@ export function isPortalOutcomeUnknown(error: unknown): error is ApiError {
 /** A new `Idempotency-Key`: one per submission of a privacy write, reused on each retry of it. */
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
+}
+
+/**
+ * Whether a failed review or dispute submission may have been saved: the connection was lost, the
+ * API answered `outcome-unknown`, or it failed with a status that says nothing about the write.
+ * A refusal (`4xx`) or a known rollback (`service-unavailable`) certainly saved nothing.
+ */
+export function isReviewOutcomeUncertain(error: unknown): boolean {
+  if (!isApiError(error)) {
+    return true;
+  }
+  if (error.type === OUTCOME_UNKNOWN_TYPE) {
+    return true;
+  }
+  if (error.type === SERVICE_UNAVAILABLE_TYPE) {
+    return false;
+  }
+  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 /** Whether the displayed overview belongs to another session. */
@@ -195,6 +222,18 @@ export function currentPortalMe(
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/**
+ * The overview of this page's mount even when the latest read failed: data read after the page
+ * opened (`mountedAt`) only. A page that holds a form keeps it, and the idempotency key of its
+ * submission, through a failed refetch; data from before the mount still never shows.
+ */
+export function lastPortalMe(
+  query: { dataUpdatedAt: number; data: PortalMe | undefined },
+  mountedAt: number,
+): PortalMe | undefined {
+  return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
 export function fetchPortalRequest(
   requestId: string,
@@ -242,6 +281,34 @@ export function fetchConsentReceipt(
   return client.GET("/v1/portal/consents/receipts/{consent_id}", {
     params: { path: { consent_id: consentId } },
     ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * `POST /v1/portal/requests`: a human review or a dispute (spec §7.5). The body carries the session
+ * reference of the overview the form was opened from, and `idempotencyKey` is the submission's own:
+ * the API stores one request per key, so sending the same submission again cannot make a second.
+ */
+export function createReviewRequest(
+  body: CreateReviewRequest,
+  idempotencyKey: string,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestEntry> {
+  return client.POST("/v1/portal/requests", { body, params: { header: { "Idempotency-Key": idempotencyKey } } });
+}
+
+/**
+ * A privacy request, read again each time its page opens or the tab regains focus: an answer can
+ * arrive at any time and who may read it can change. It leaves the cache as soon as no page shows it.
+ */
+export function portalRequestQuery(requestId: string, client: ApiClient = portalClient) {
+  return queryOptions({
+    queryKey: portalRequestQueryKey(requestId),
+    queryFn: ({ signal }) => fetchPortalRequest(requestId, signal, client),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
   });
 }
 
