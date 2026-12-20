@@ -285,7 +285,8 @@ pub async fn delete_objects_job(
         .await
 }
 
-/// Builds [`SWEEP_ORGANIZATION_JOB`]: [`sweep::sweep_organization`] at the clock's time.
+/// Sweep only work eligible at dispatch. Underway keeps the job ID across attempts.
+/// Tasks queued before the cutoff column existed use their original enqueue time.
 pub async fn sweep_organization_job(
     erasure: Erasure,
     clock: Arc<dyn Clock>,
@@ -293,15 +294,27 @@ pub async fn sweep_organization_job(
 ) -> Result<SweepOrganizationJob, underway::job::Error> {
     let pool = erasure.pool().clone();
     Job::builder()
-        .step(move |_cx, input: SweepOrganization| {
+        .step(move |mut cx, input: SweepOrganization| {
             let (erasure, clock, dispatcher) = (erasure.clone(), clock.clone(), dispatcher.clone());
             async move {
                 let organization = OrganizationId::from_uuid(input.organization_id);
-                sweep::sweep_organization(&erasure, organization, clock.now())
+                let failed = || underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string());
+                let micros: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(sweep_cutoff_us, (extract(epoch FROM created_at) * 1000000)::bigint)
+                     FROM underway.task WHERE task_queue_name = 'privacy.sweep_organization'
+                       AND input ->> 'job_id' = $1
+                       AND input -> 'step_input' ->> 'organization_id' = $2",
+                )
+                .bind(cx.job_id.to_string())
+                .bind(input.organization_id.to_string())
+                .fetch_one(&mut *cx.tx)
+                .await
+                .map_err(|_| failed())?;
+                let cutoff = jiff::Timestamp::from_microsecond(micros).map_err(|_| failed())?;
+                let now = clock.now();
+                sweep::sweep_dispatched(&erasure, organization, cutoff.min(now), now)
                     .await
-                    .map_err(|_| {
-                        underway::task::Error::Retryable(PrivacyJobFailed::Sweep.to_string())
-                    })?;
+                    .map_err(|_| failed())?;
                 if let Some(dispatcher) = dispatcher {
                     notice::sweep(&dispatcher, organization)
                         .await
@@ -429,16 +442,29 @@ pub async fn enqueue_due_sweeps(
     sweep: &SweepOrganizationJob,
     clock: &dyn Clock,
 ) -> Result<usize, PrivacyJobFailed> {
-    let due = sweep::organizations_due(pool, clock.now())
+    let cutoff = clock.now();
+    let due = sweep::organizations_due(pool, cutoff)
         .await
         .map_err(|_| PrivacyJobFailed::OrganizationsDue)?;
     for organization in &due {
-        sweep
-            .enqueue(&SweepOrganization {
-                organization_id: organization.as_uuid(),
-            })
+        // Transaction-local metadata stamps the new task without changing the ID-only input
+        // or leaking the cutoff to the next user of this pooled connection.
+        let mut tx = pool.begin().await.map_err(|_| PrivacyJobFailed::Enqueue)?;
+        sqlx::query("SELECT set_config('veytor.sweep_cutoff_us', $1, true)")
+            .bind(cutoff.as_microsecond().to_string())
+            .execute(&mut *tx)
             .await
             .map_err(|_| PrivacyJobFailed::Enqueue)?;
+        sweep
+            .enqueue_using(
+                &mut *tx,
+                &SweepOrganization {
+                    organization_id: organization.as_uuid(),
+                },
+            )
+            .await
+            .map_err(|_| PrivacyJobFailed::Enqueue)?;
+        tx.commit().await.map_err(|_| PrivacyJobFailed::Enqueue)?;
     }
     Ok(due.len())
 }

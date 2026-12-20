@@ -230,6 +230,20 @@ impl Erasure {
         requester: Requester,
         trace_id: Option<TraceId>,
     ) -> Result<ErasureReceipt, PrivacyError> {
+        self.erase_due(tx, reference, requester, trace_id, reference.at)
+            .await
+    }
+
+    /// Recheck the scheduled date under the candidate lock. A concurrent deferral may
+    /// have moved it past dispatch between batch selection and acquiring the lock.
+    pub(super) async fn erase_due(
+        &self,
+        tx: &mut TenantTx,
+        reference: &CandidateRef,
+        requester: Requester,
+        trace_id: Option<TraceId>,
+        cutoff: Timestamp,
+    ) -> Result<ErasureReceipt, PrivacyError> {
         let unit = reference.business_unit_id;
         let now = reference.at;
         let candidate = repo::candidates::get_for_update(tx, unit, reference.candidate_id)
@@ -238,7 +252,7 @@ impl Erasure {
         let existing = repo::privacy_requests::erasure_request(tx, unit, candidate.id).await?;
         if let Some(request) = &existing {
             if request.status != RequestStatus::Scheduled
-                || request.execute_after.is_none_or(|after| after > now)
+                || request.execute_after.is_none_or(|after| after > cutoff)
             {
                 return Ok(ErasureReceipt::of(request)?);
             }

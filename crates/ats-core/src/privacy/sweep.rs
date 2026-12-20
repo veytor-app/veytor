@@ -135,15 +135,26 @@ pub async fn sweep_organization(
     organization: OrganizationId,
     now: Timestamp,
 ) -> Result<SweepReport, PrivacyError> {
+    sweep_dispatched(erasure, organization, now, now).await
+}
+
+/// Select erasures at dispatch, but check live holds and record completion at execution.
+pub(super) async fn sweep_dispatched(
+    erasure: &Erasure,
+    organization: OrganizationId,
+    cutoff: Timestamp,
+    now: Timestamp,
+) -> Result<SweepReport, PrivacyError> {
     let scope = TenantScope::new(organization);
     let mut report = SweepReport {
         expired_grants: expire_grants(erasure.pool(), &scope, now).await?,
         ..SweepReport::default()
     };
-    let scheduled = erase_batches(erasure, &scope, SweepStep::ScheduledErasures, now).await?;
+    let scheduled =
+        erase_batches(erasure, &scope, SweepStep::ScheduledErasures, cutoff, now).await?;
     report.skipped_candidates = scheduled.skipped;
     report.scheduled_erasures = scheduled.erased;
-    let retention = erase_batches(erasure, &scope, SweepStep::RetentionEnded, now).await?;
+    let retention = erase_batches(erasure, &scope, SweepStep::RetentionEnded, cutoff, now).await?;
     report.retention_anonymized = retention.erased;
     report.skipped_candidates += retention.skipped;
     report.deletions_enqueued = reenqueue_stale_deletions(erasure, &scope, now).await?;
@@ -239,6 +250,7 @@ async fn erase_batches(
     erasure: &Erasure,
     scope: &TenantScope,
     step: SweepStep,
+    cutoff: Timestamp,
     now: Timestamp,
 ) -> Result<BatchOutcome, PrivacyError> {
     let mut outcome = BatchOutcome::default();
@@ -246,7 +258,7 @@ async fn erase_batches(
     loop {
         let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
         let batch =
-            repo::candidate_data::lock_sweep_batch(&mut tx, step, now, BATCH_SIZE, &skipped)
+            repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, BATCH_SIZE, &skipped)
                 .await?;
         if batch.is_empty() {
             return Ok(outcome);
@@ -268,7 +280,7 @@ async fn erase_batches(
                     &mut tx,
                     business_unit_id,
                     candidate_id,
-                    now,
+                    cutoff,
                 )
                 .await?
             {
@@ -280,7 +292,7 @@ async fn erase_batches(
                 at: now,
             };
             match erasure
-                .erase(&mut tx, &reference, Requester::Retention, None)
+                .erase_due(&mut tx, &reference, Requester::Retention, None, cutoff)
                 .await
             {
                 Ok(receipt) => erased += u64::from(receipt.status == ErasureStatus::Completed),

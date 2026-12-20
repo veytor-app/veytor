@@ -325,3 +325,139 @@ fn the_retention_sweep_schedule_is_a_five_field_utc_cron_expression() {
         assert!(retention_sweep_schedule(invalid).is_err(), "{invalid}");
     }
 }
+
+#[tokio::test]
+async fn delayed_sweep_and_retry_keep_the_daily_dispatch_cutoff() {
+    use ats_core::privacy::requests::RequestStatus;
+    use ats_core::repo::privacy_requests;
+
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let start: Timestamp = "2026-12-01T03:00:00Z".parse().unwrap();
+    let due = start + SignedDuration::from_hours(7);
+    let clock = Arc::new(ManualClock::new(start));
+    let (org, unit) = testing::create_organization(&pool, "delayed").await;
+    let owner = testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
+    let early = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        owner,
+        "Early",
+        "early@example.test",
+        start - SignedDuration::from_hours(400 * 24),
+    )
+    .await;
+    let later = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        owner,
+        "Later",
+        "later@example.test",
+        due - SignedDuration::from_hours(365 * 24),
+    )
+    .await;
+    let request = uuid::Uuid::new_v4();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO privacy_requests (id, organization_id, business_unit_id, candidate_id,
+         kind, status, requested_by, due_at, execute_after, created_at)
+         VALUES ('{request}', '{org}', '{unit}', '{later}', 'erasure', 'scheduled',
+         'candidate', '{due}', '{due}', '{start}')"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let sweep = jobs::sweep_organization_job(
+        Erasure::new(pool.clone(), testing::digest_keys()),
+        clock.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+    let recovery = jobs::recover_key_notices_job(pool.clone(), clock.clone())
+        .await
+        .unwrap();
+    let daily = jobs::retention_sweep_job(pool.clone(), sweep.clone(), recovery, clock.clone())
+        .await
+        .unwrap();
+    daily.enqueue(&RetentionSweep {}).await.unwrap();
+    daily.worker().process_next_task().await.unwrap().unwrap();
+    assert_eq!(
+        sweep_inputs(&pool).await,
+        [format!("{{\"organization_id\": \"{org}\"}}")]
+    );
+
+    let assert_pending = async |tx: &mut ats_core::tenancy::TenantTx| {
+        let pending = privacy_requests::find(tx, unit, request, Some(later))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending.status, RequestStatus::Scheduled);
+        assert_eq!(pending.execute_after, Some(due));
+        assert!(pending.completed_at.is_none());
+    };
+
+    // Fail stale outbox recovery after the erasure batches have committed.
+    clock.set(start + SignedDuration::from_hours(8));
+    sqlx::query("ALTER TABLE object_deletions RENAME TO unavailable_outbox")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let worker = sweep.worker();
+    let task = worker.process_next_task().await.unwrap().unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_eq!(
+        ats_core::repo::candidates::get(&mut tx, unit, early)
+            .await
+            .unwrap()
+            .unwrap()
+            .anonymized_at,
+        Some(start + SignedDuration::from_hours(8))
+    );
+    assert_pending(&mut tx).await;
+    tx.commit().await.unwrap();
+
+    sqlx::query("ALTER TABLE unavailable_outbox RENAME TO object_deletions")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE underway.task SET delay = interval '0' WHERE task_queue_name = $1 AND id = $2",
+    )
+    .bind(SWEEP_ORGANIZATION_JOB)
+    .bind(*task)
+    .execute(&pool)
+    .await
+    .unwrap();
+    clock.set(start + SignedDuration::from_hours(9));
+    assert_eq!(worker.process_next_task().await.unwrap().unwrap(), task);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_pending(&mut tx).await;
+    tx.commit().await.unwrap();
+
+    clock.set(start + SignedDuration::from_hours(24));
+    daily.enqueue(&RetentionSweep {}).await.unwrap();
+    daily.worker().process_next_task().await.unwrap().unwrap();
+    worker.process_next_task().await.unwrap().unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let completed = privacy_requests::find(&mut tx, unit, request, Some(later))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed.status, RequestStatus::Completed);
+    tx.commit().await.unwrap();
+    assert_eq!(
+        testing::snapshot(&pool, "audit_logs")
+            .await
+            .iter()
+            .filter(|row| row.contains("erasure.completed") && row.contains(&later.to_string()))
+            .count(),
+        1
+    );
+}
