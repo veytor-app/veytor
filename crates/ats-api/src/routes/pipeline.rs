@@ -26,7 +26,7 @@ use ats_core::tenancy::TenantTx;
 use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope, Principal, StreamGuard, session_token};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
-use crate::live::{self, FrameStream};
+use crate::live;
 use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
     CreatePipelineStage, GetPipelineBoard, GetPipelineEvents, ListPipelineApplications,
@@ -897,9 +897,7 @@ pub async fn get_pipeline_events(
     let job = job_id(&raw_job)?;
     let mut tx = ctx.tenant_read_snapshot().await?;
     let unit_row = repo::business_units::get(&mut tx, unit).await?;
-    let unit = crate::auth::scope::resolve(ctx.permissions(), unit_row)?;
-    ctx.permissions()
-        .require_in(unit.id, UnitPermission::ApplicationsRead)?;
+    let unit = crate::auth::scope::live_unit(ctx.permissions(), unit_row)?;
     repo::jobs::get(&mut tx, unit.id, job)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -938,7 +936,7 @@ pub async fn get_pipeline_events(
             axum::http::HeaderName::from_static("x-accel-buffering"),
             axum::http::HeaderValue::from_static("no"),
         )],
-        Sse::new(FrameStream::new(receiver)),
+        Sse::new(receiver),
     ))
 }
 

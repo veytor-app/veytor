@@ -12,8 +12,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
 use jiff::Timestamp;
-use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -390,6 +393,9 @@ struct PollRow {
 /// transaction, reading IDs and kinds only.
 pub async fn poll_after(pool: &PgPool, after: Position) -> Result<Poll, DbError> {
     let mut tx = SystemTx::begin_read_committed(pool).await?;
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(tx.conn())
+        .await?;
     let rows: Vec<PollRow> = sqlx::query_as(POLL)
         .bind(after.tx_id)
         .bind(after.id)
@@ -575,11 +581,10 @@ fn interval(duration: Duration) -> String {
 
 /// The sealed, opaque cursor of ADR 0009 §5.
 ///
-/// A position is sealed with ChaCha20-Poly1305 under a random 96-bit nonce (safe
-/// for random nonces, unlike AES-GCM at this seal rate), bound as associated
-/// data to the organization and job of the board it was issued for.
+/// XChaCha20-Poly1305 uses a fresh random 192-bit nonce per seal.
+/// Associated data binds each cursor to its organization and job.
 pub struct CursorKeys {
-    keys: Vec<LessSafeKey>,
+    keys: Vec<XChaCha20Poly1305>,
     random: SystemRandom,
 }
 
@@ -588,7 +593,8 @@ pub const CURSOR_KEY_VARIABLE: &str = "PIPELINE_CURSOR_KEY";
 /// The key that only opens, during a rotation.
 pub const PREVIOUS_CURSOR_KEY_VARIABLE: &str = "PIPELINE_CURSOR_PREVIOUS_KEY";
 
-const CURSOR_FORMAT: u8 = 1;
+const NONCE_LEN: usize = 24;
+const CURSOR_FORMAT: u8 = 2;
 
 impl CursorKeys {
     /// Reads `PIPELINE_CURSOR_KEY` (required) and the optional previous key of a
@@ -617,9 +623,9 @@ impl CursorKeys {
             let bytes = URL_SAFE_NO_PAD
                 .decode(raw.trim())
                 .map_err(|_| ConfigError::Invalid { name })?;
-            let key = UnboundKey::new(&CHACHA20_POLY1305, &bytes)
+            let key = XChaCha20Poly1305::new_from_slice(&bytes)
                 .map_err(|_| ConfigError::Invalid { name })?;
-            keys.push(LessSafeKey::new(key));
+            keys.push(key);
         }
         Ok(Self {
             keys,
@@ -629,9 +635,9 @@ impl CursorKeys {
 
     /// A fixed key for tests. Never use outside tests.
     pub fn for_tests(fill: u8) -> Self {
-        let key = UnboundKey::new(&CHACHA20_POLY1305, &[fill; 32]).expect("a 32-byte key");
+        let key = XChaCha20Poly1305::new(&[fill; 32].into());
         Self {
-            keys: vec![LessSafeKey::new(key)],
+            keys: vec![key],
             random: SystemRandom::new(),
         }
     }
@@ -653,14 +659,15 @@ impl CursorKeys {
         self.random
             .fill(&mut nonce)
             .expect("secure randomness required for cursor sealing");
-        let mut sealed = plaintext.to_vec();
-        let key = &self.keys[0];
-        key.seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(Self::aad(organization, job)),
-            &mut sealed,
-        )
-        .expect("a 16-byte plaintext fits the tag limit");
+        let sealed = self.keys[0]
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: &plaintext,
+                    aad: &Self::aad(organization, job),
+                },
+            )
+            .expect("a 16-byte plaintext fits the tag limit");
         let mut wire = Vec::with_capacity(NONCE_LEN + sealed.len());
         wire.extend_from_slice(&nonce);
         wire.extend_from_slice(&sealed);
@@ -675,14 +682,14 @@ impl CursorKeys {
             return None;
         }
         let (nonce, sealed) = wire.split_at(NONCE_LEN);
-        let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
         let aad = Self::aad(organization, job);
         for key in &self.keys {
-            let mut buffer = sealed.to_vec();
-            if let Ok(plaintext) = key.open_in_place(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(aad),
-                &mut buffer,
+            if let Ok(plaintext) = key.decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: sealed,
+                    aad: &aad,
+                },
             ) {
                 let tx_id = i64::from_be_bytes(plaintext[..8].try_into().ok()?);
                 let id = i64::from_be_bytes(plaintext[8..].try_into().ok()?);
@@ -718,6 +725,22 @@ mod tests {
         let keys = CursorKeys::for_tests(7);
         let position = Position { tx_id: 42, id: 9 };
         let cursor = keys.seal(org(), job(), position);
+        let wire = URL_SAFE_NO_PAD.decode(&cursor).unwrap();
+        assert_eq!(wire.len(), 24 + 16 + 16);
+        let cipher = XChaCha20Poly1305::new(&[7; 32].into());
+        let decoded = cipher
+            .decrypt(
+                XNonce::from_slice(&wire[..24]),
+                Payload {
+                    msg: &wire[24..],
+                    aad: &CursorKeys::aad(org(), job()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            decoded,
+            [42_i64.to_be_bytes(), 9_i64.to_be_bytes()].concat()
+        );
         assert_eq!(keys.open(org(), job(), &cursor), Some(position));
         let other_job = JobId::from_uuid(Uuid::from_u128(3));
         assert_eq!(keys.open(org(), other_job, &cursor), None);

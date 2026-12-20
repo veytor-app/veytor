@@ -913,8 +913,8 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("UPDATE business_units SET country_code = 'BR', currency_code = 'BRL', distance_unit = 'km' WHERE id = $1")
-            .bind(board.unit.as_uuid()).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE business_units SET country_code = 'BR', currency_code = 'BRL', distance_unit = 'km' WHERE id = $1 AND organization_id = $2")
+            .bind(board.unit.as_uuid()).bind(board.org.as_uuid()).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         let card = board.add(85).await;
         let candidate = CandidateId::from_uuid(
@@ -970,8 +970,8 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
                     .execute(&mut *tx)
                     .await
                     .unwrap();
-                sqlx::query("UPDATE candidates SET retention_until = '2000-01-01' WHERE id = $1")
-                    .bind(candidate.as_uuid())
+                sqlx::query("UPDATE candidates SET retention_until = '2000-01-01' WHERE id = $1 AND organization_id = $2")
+                    .bind(candidate.as_uuid()).bind(board.org.as_uuid())
                     .execute(&mut *tx)
                     .await
                     .unwrap();
@@ -1033,18 +1033,19 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
         LayerConfig::default(),
     );
     let board_url = format!("{}{}/pipeline", board.scope, board.job_path());
+    let other = testing::create_business_unit(&board.app.pool, board.org, "Remaining unit").await;
     for (case, statement) in [
         (
             "role",
-            "UPDATE business_unit_memberships SET role = 'interviewer' WHERE user_id = $1",
+            "UPDATE business_unit_memberships SET role = 'interviewer' WHERE user_id = $1 AND organization_id = $2 AND business_unit_id = $3",
         ),
         (
             "remove",
-            "DELETE FROM business_unit_memberships WHERE user_id = $1",
+            "DELETE FROM business_unit_memberships WHERE user_id = $1 AND organization_id = $2 AND business_unit_id = $3",
         ),
         (
             "revoke",
-            "UPDATE sessions SET revoked_at = now() WHERE user_id = $1",
+            "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND organization_id = $2",
         ),
         ("idle", ""),
     ] {
@@ -1060,11 +1061,26 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             &board.app.pool,
             board.org,
             user,
-            board.unit,
+            other,
             BusinessUnitRole::Recruiter,
         )
         .await;
         let token = common::session_for(&board.app.pool, board.org, user).await;
+        let uri = format!("{board_url}/events");
+        let request = common::session_request("GET", &uri, Some(&token), None);
+        assert_eq!(
+            subscriber.clone().oneshot(request).await.unwrap().status(),
+            404
+        );
+        testing::insert_membership(
+            &board.app.pool,
+            board.org,
+            user,
+            board.unit,
+            BusinessUnitRole::Recruiter,
+        )
+        .await;
+
         if case == "idle" {
             board.app.clock.advance(Duration::from_secs(120));
         }
@@ -1098,12 +1114,19 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
                 .execute(&mut *tx)
                 .await
                 .unwrap();
-            let changed = sqlx::query(statement)
+            let update = sqlx::query(statement)
                 .bind(user.as_uuid())
-                .execute(&mut *tx)
-                .await
-                .unwrap();
+                .bind(board.org.as_uuid());
+            let update = if case == "revoke" {
+                update
+            } else {
+                update.bind(board.unit.as_uuid())
+            };
+            let changed = update.execute(&mut *tx).await.unwrap();
             assert_eq!(changed.rows_affected(), 1);
+            let role: String = sqlx::query_scalar("SELECT role FROM business_unit_memberships WHERE organization_id = $1 AND user_id = $2 AND business_unit_id = $3")
+                .bind(board.org.as_uuid()).bind(user.as_uuid()).bind(other.as_uuid()).fetch_one(&mut *tx).await.unwrap();
+            assert_eq!(role, "recruiter");
             tx.commit().await.unwrap();
         }
         assert!(
@@ -1111,6 +1134,45 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             "{case}"
         );
     }
+    let owner = common::session_for(
+        &board.app.pool,
+        board.org,
+        testing::insert_user(
+            &board.app.pool,
+            board.org,
+            "archive@example.test",
+            OrgRole::Owner,
+            None,
+        )
+        .await,
+    )
+    .await;
+    let uri = format!("{board_url}/events");
+    let request = || common::session_request("GET", &uri, Some(&owner), None);
+    let mut body = subscriber
+        .clone()
+        .oneshot(request())
+        .await
+        .unwrap()
+        .into_body();
+    assert!(next_event(&mut body).await.contains("event: resync"));
+    let mut tx = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE business_units SET archived_at = now() WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(board.org.as_uuid())
+    .bind(board.unit.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(next_event(&mut body).await.contains("event: ended"));
+    assert_eq!(subscriber.oneshot(request()).await.unwrap().status(), 404);
 }
 
 #[tokio::test]

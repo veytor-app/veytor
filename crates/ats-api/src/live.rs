@@ -153,6 +153,7 @@ struct State {
     counts: Counts,
     next_id: u64,
     delayed: bool,
+    draining: bool,
     last_poll_ok: Option<Instant>,
 }
 
@@ -200,6 +201,7 @@ impl LiveHub {
                 counts: Counts::default(),
                 next_id: 1,
                 delayed: false,
+                draining: false,
                 last_poll_ok: None,
             }),
             changed,
@@ -379,7 +381,8 @@ impl LiveHub {
             self.notify();
             return;
         }
-        let delivered = if poll.events.len() >= events::POLL_LIMIT {
+        state.draining = poll.events.len() >= events::POLL_LIMIT;
+        let delivered = if state.draining {
             poll.events.last().map(|event| event.position)
         } else {
             Some(Position::at_horizon(poll.horizon))
@@ -484,7 +487,7 @@ impl LiveHub {
         let backlog = oldest_pending_secs
             .is_some_and(|secs| secs >= self.settings.delayed_threshold.as_secs_f64());
         // The watchdog cannot clear a backlog observed by the last successful poll.
-        let delayed = stalled || backlog || (!poll_succeeded && state.delayed);
+        let delayed = stalled || backlog || ((!poll_succeeded || state.draining) && state.delayed);
         if delayed == state.delayed {
             return;
         }
@@ -611,7 +614,7 @@ pub async fn open_stream(
     session: SessionId,
     user: UserId,
     after: Option<Position>,
-) -> Result<mpsc::Receiver<Arc<Frame>>, ApiError> {
+) -> Result<FrameStream, ApiError> {
     let subscription =
         hub.subscribe(organization, job, session, user)
             .map_err(|TooManyStreams| ApiError::TooManyStreams {
@@ -619,95 +622,98 @@ pub async fn open_stream(
             })?;
     let Subscription { id, delivered } = subscription;
     let (sender, receiver) = mpsc::channel(16);
+    let (finish, terminal) = tokio::sync::oneshot::channel();
     let hub = Arc::clone(hub);
     let pool = state.pool.clone();
     let settings = hub.settings.clone();
     let mut shutdown = hub.shutdown_handle();
     state.background.spawn(async move {
-        let mut first = Vec::new();
-        match after {
-            None => first.push(Arc::new(Frame::resync())),
-            Some(after) => {
-                match events::replay(
-                    &pool,
-                    organization,
-                    job,
-                    after,
-                    delivered,
-                    events::POLL_LIMIT + 1,
-                )
-                .await
-                {
-                    Ok(replay)
-                        if after.tx_id < replay.frontier
-                            || replay.events.len() > events::POLL_LIMIT =>
+        // Pause the entire delivery future (including replay and blocked sends)
+        // while checking access. Shutdown and lifetime also bound the check.
+        let deliver = async {
+            let mut first = Vec::new();
+            match after {
+                None => first.push(Arc::new(Frame::resync())),
+                Some(after) => {
+                    match events::replay(
+                        &pool,
+                        organization,
+                        job,
+                        after,
+                        delivered,
+                        events::POLL_LIMIT + 1,
+                    )
+                    .await
                     {
-                        first.push(Arc::new(Frame::resync()));
-                    }
-                    Ok(replay) => {
-                        for event in replay.events {
-                            first.push(Arc::new(event_frame(&hub, organization, job, &event)));
+                        Ok(replay)
+                            if after.tx_id < replay.frontier
+                                || replay.events.len() > events::POLL_LIMIT =>
+                        {
+                            first.push(Arc::new(Frame::resync()));
                         }
-                    }
-                    Err(_) => first.push(Arc::new(Frame::resync())),
-                }
-            }
-        }
-        for frame in first {
-            if !matches!(
-                tokio::time::timeout(SEND_TIMEOUT, sender.send(frame)).await,
-                Ok(Ok(()))
-            ) {
-                hub.unsubscribe(id);
-                return;
-            }
-        }
-        let lifetime = tokio::time::sleep(settings.stream_lifetime);
-        tokio::pin!(lifetime);
-        let mut keep_alive = tokio::time::interval(settings.keep_alive);
-        keep_alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        keep_alive.tick().await;
-        let mut check = tokio::time::interval(settings.check_interval);
-        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        check.tick().await;
-        loop {
-            tokio::select! {
-                _ = sender.closed() => break,
-                _ = &mut lifetime => break,
-                _ = shutdown.changed() => {
-                    let _ = sender.send(Arc::new(Frame::reconnect())).await;
-                    break;
-                }
-                _ = check.tick() => {
-                    if !guard.still_authorized().await {
-                        let _ = tokio::time::timeout(
-                            SEND_TIMEOUT,
-                            sender.send(Arc::new(Frame::ended())),
-                        )
-                        .await;
-                        break;
-                    }
-                }
-                _ = keep_alive.tick() => {
-                    if let Some(frame) = hub.keep_alive(id)
-                        && tokio::time::timeout(SEND_TIMEOUT, sender.send(Arc::new(frame)))
-                            .await
-                            .is_err()
-                    {
-                        break;
-                    }
-                }
-                frame = hub.next_frame(id) => {
-                    let Some(frame) = frame else { break };
-                    if tokio::time::timeout(SEND_TIMEOUT, sender.send(frame)).await.is_err() {
-                        break;
+                        Ok(replay) => {
+                            for event in replay.events {
+                                first.push(Arc::new(event_frame(&hub, organization, job, &event)));
+                            }
+                        }
+                        Err(_) => first.push(Arc::new(Frame::resync())),
                     }
                 }
             }
-        }
+            let send = |frame| tokio::time::timeout(SEND_TIMEOUT, sender.send(frame));
+            for frame in first {
+                if !matches!(send(frame).await, Ok(Ok(()))) {
+                    return;
+                }
+            }
+            let mut keep_alive = tokio::time::interval(settings.keep_alive);
+            keep_alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            keep_alive.tick().await;
+            loop {
+                let frame = tokio::select! {
+                    _ = keep_alive.tick() => {
+                        let Some(frame) = hub.keep_alive(id) else { continue };
+                        Arc::new(frame)
+                    }
+                    frame = hub.next_frame(id) => {
+                        let Some(frame) = frame else { return };
+                        frame
+                    }
+                };
+                if !matches!(send(frame).await, Ok(Ok(()))) {
+                    return;
+                }
+            }
+        };
+        let authorized_delivery = async {
+            tokio::pin!(deliver);
+            let mut check = tokio::time::interval(settings.check_interval);
+            check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            check.tick().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = check.tick() => {
+                        if !guard.still_authorized().await { return Some(Frame::ended()); }
+                    }
+                    _ = &mut deliver => return None,
+                }
+            }
+        };
+        let last = tokio::select! {
+            biased;
+            _ = sender.closed() => None,
+            _ = shutdown.wait_for(|stopped| *stopped) => Some(Frame::reconnect()),
+            _ = tokio::time::sleep(settings.stream_lifetime) => None,
+            last = authorized_delivery => last,
+        };
+        let _ = finish.send(last);
         hub.unsubscribe(id);
     });
-    Ok(receiver)
+    Ok(FrameStream {
+        receiver,
+        terminal: Some(terminal),
+    })
 }
 
 fn event_frame(
@@ -733,12 +739,7 @@ fn event_frame(
 /// The SSE body of one stream: the frames its task sends, in order.
 pub struct FrameStream {
     receiver: mpsc::Receiver<Arc<Frame>>,
-}
-
-impl FrameStream {
-    pub fn new(receiver: mpsc::Receiver<Arc<Frame>>) -> Self {
-        Self { receiver }
-    }
+    terminal: Option<tokio::sync::oneshot::Receiver<Option<Frame>>>,
 }
 
 fn sse_event(frame: &Frame) -> axum::response::sse::Event {
@@ -762,6 +763,15 @@ impl futures_util::Stream for FrameStream {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        let Some(terminal) = &mut self.terminal else {
+            return Poll::Ready(None);
+        };
+        if let Poll::Ready(result) = std::pin::Pin::new(terminal).poll(cx) {
+            self.terminal = None;
+            self.receiver.close();
+            return Poll::Ready(result.ok().flatten().map(|frame| Ok(sse_event(&frame))));
+        }
         match self.receiver.poll_recv(cx) {
             std::task::Poll::Ready(Some(frame)) => {
                 std::task::Poll::Ready(Some(Ok(sse_event(&frame))))
@@ -815,6 +825,65 @@ mod tests {
             .unwrap();
         assert_eq!(hub.settings.check_interval, Duration::from_secs(30));
         assert_eq!(hub.settings.retry_after, Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn terminal_control_supersedes_a_full_output_buffer() {
+        use futures_util::StreamExt;
+        let (sender, receiver) = mpsc::channel(1);
+        sender.try_send(Arc::new(Frame::live())).unwrap();
+        let (finish, terminal) = tokio::sync::oneshot::channel();
+        let mut stream = FrameStream {
+            receiver,
+            terminal: Some(terminal),
+        };
+        finish.send(Some(Frame::ended())).unwrap();
+        assert!(stream.next().await.unwrap().is_ok());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn recovery_follows_the_last_readable_batch() {
+        let hub = hub();
+        let org = OrganizationId::new();
+        let job = JobId::new();
+        hub.record_poll(Poll {
+            horizon: 10,
+            ..Default::default()
+        });
+        let id = hub
+            .subscribe(org, job, SessionId::new(), UserId::new())
+            .unwrap()
+            .id;
+        hub.evaluate_delay(Some(1000.0), true);
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::delayed());
+        let event = |job_id, id| PolledEvent {
+            position: Position { tx_id: 10, id },
+            organization_id: org,
+            job_id,
+            kind: EventKind::ApplicationsMoved,
+            stage_ids: vec![Uuid::new_v4()],
+            application_ids: vec![Uuid::new_v4()],
+            created_at: hub.clock.now(),
+        };
+        let other = JobId::new();
+        hub.record_poll(Poll {
+            horizon: 11,
+            events: (1..=1000).map(|n| event(other, n)).collect(),
+            ..Default::default()
+        });
+        hub.evaluate_delay(None, true);
+        hub.record_poll(Poll {
+            horizon: 11,
+            events: vec![event(job, 1001)],
+            ..Default::default()
+        });
+        hub.evaluate_delay(None, true);
+        assert_eq!(
+            hub.next_frame(id).await.unwrap().event.as_deref(),
+            Some("applications_moved")
+        );
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::live());
     }
 
     #[tokio::test]

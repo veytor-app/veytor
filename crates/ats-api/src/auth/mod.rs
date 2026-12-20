@@ -724,12 +724,7 @@ impl StreamGuard {
         if job.is_none() {
             return false;
         }
-        let Ok(unit) = scope::resolve(ctx.permissions(), unit) else {
-            return false;
-        };
-        ctx.permissions()
-            .require_in(unit.id, UnitPermission::ApplicationsRead)
-            .is_ok()
+        scope::live_unit(ctx.permissions(), unit).is_ok()
     }
 }
 
