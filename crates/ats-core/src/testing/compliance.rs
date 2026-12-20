@@ -300,6 +300,7 @@ pub async fn seed_in(
             AuditEvent::ErasureScheduled {
                 request_id: Uuid::new_v4(),
                 execute_after: at(15, 9),
+                previous_execute_after: None,
             },
             unit_a,
             cy,

@@ -666,6 +666,7 @@ pub enum AuditEvent {
     ErasureScheduled {
         request_id: Uuid,
         execute_after: Timestamp,
+        previous_execute_after: Option<Timestamp>,
     },
     /// The candidate's personal data was erased on request; `objects` stored objects were queued
     /// for deletion.
@@ -949,7 +950,15 @@ impl AuditEvent {
             Self::ErasureScheduled {
                 request_id,
                 execute_after,
-            } => json!({ "request_id": request_id, "execute_after": execute_after.to_string() }),
+                previous_execute_after,
+            } => {
+                let mut details =
+                    json!({ "request_id": request_id, "execute_after": execute_after.to_string() });
+                if let Some(previous) = previous_execute_after {
+                    details["previous_execute_after"] = json!(previous.to_string());
+                }
+                details
+            }
             Self::ErasureCompleted {
                 request_id,
                 objects,
@@ -1128,7 +1137,7 @@ mod tests {
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: Some(PortalSessionId::new()) },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: None },
                 AuditEvent::ConsentExpired { purpose, consent_id: ConsentId::new(), grant_id: ConsentId::new(), notice_version: version },
-                AuditEvent::ErasureScheduled { request_id: Uuid::new_v4(), execute_after: Timestamp::UNIX_EPOCH },
+                AuditEvent::ErasureScheduled { request_id: Uuid::new_v4(), execute_after: Timestamp::UNIX_EPOCH, previous_execute_after: None },
                 AuditEvent::ErasureCompleted { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::RetentionAnonymized { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },

@@ -142,6 +142,16 @@ use crate::{
 };
 pub(crate) type Result<T = ()> = std::result::Result<T, Error>;
 
+tokio::task_local! {
+    static CURRENT_TASK_ID: TaskId;
+}
+
+/// Returns the queue row ID during task execution, including retries.
+/// Separate firings of a recurring schedule have distinct task IDs.
+pub fn current_task_id() -> Option<TaskId> {
+    CURRENT_TASK_ID.try_with(|id| *id).ok()
+}
+
 /// Worker errors.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -775,7 +785,7 @@ impl<T: Task + Sync> Worker<T> {
         let execute_tx = tx.begin().await?;
 
         tokio::select! {
-            result = self.task.execute(execute_tx, input) => {
+            result = CURRENT_TASK_ID.scope(task_id, self.task.execute(execute_tx, input)) => {
                 match result {
                     Ok(_) => {
                         in_progress_task.mark_succeeded(&mut tx).await?;
