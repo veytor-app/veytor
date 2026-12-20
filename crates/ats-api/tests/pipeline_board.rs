@@ -808,7 +808,7 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.text);
-    hub.poll_once().await.unwrap();
+    hub.spawn();
     let second = next_event(&mut body).await;
     assert!(second.contains("event: applications_moved"), "{second}");
     let data: Value = serde_json::from_str(
@@ -1081,8 +1081,8 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
         assert!(next_event(&mut body).await.contains("event: resync"));
         if case == "idle" {
             hub.poll_once().await.unwrap();
+            hub.spawn();
             board.add(90).await;
-            hub.poll_once().await.unwrap();
             assert!(
                 next_event(&mut body)
                     .await

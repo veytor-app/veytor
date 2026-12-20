@@ -872,6 +872,7 @@ pub async fn get_pipeline_board(
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden, or an API key.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "too-many-streams, with Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -894,18 +895,18 @@ pub async fn get_pipeline_events(
         .map(BusinessUnitId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
     let job = job_id(&raw_job)?;
-    let (unit_row, job_row) = {
-        let mut tx = ctx.tenant_tx().await?;
-        let unit_row = repo::business_units::get(&mut tx, unit).await?;
-        let job_row = repo::jobs::get(&mut tx, unit, job).await?;
-        tx.commit().await?;
-        (unit_row, job_row)
-    };
+    let mut tx = ctx.tenant_read_snapshot().await?;
+    let unit_row = repo::business_units::get(&mut tx, unit).await?;
     let unit = crate::auth::scope::resolve(ctx.permissions(), unit_row)?;
     ctx.permissions()
         .require_in(unit.id, UnitPermission::ApplicationsRead)?;
-    if job_row.is_none() {
-        return Err(ApiError::NotFound);
+    repo::jobs::get(&mut tx, unit.id, job)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let stages = repo::pipeline::list_stages(&mut tx, unit.id, job, false).await?;
+    tx.commit().await?;
+    if !stages.iter().any(|stage| stage.category == "active") {
+        return Err(ApiError::PipelineNotReady);
     }
     let session_id = ctx.session_id.ok_or(ApiError::Forbidden)?;
     let user = match ctx.principal {
