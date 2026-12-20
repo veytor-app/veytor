@@ -608,6 +608,7 @@ async fn interviewers_cannot_read_or_write_applications_and_unit_keys_cannot_cro
     let payload = json!({"from_stage_id": application["stage_id"], "to_stage_id": target});
     for (method, suffix, body) in [
         ("GET", format!("{job}/pipeline"), None),
+        ("GET", format!("{job}/pipeline/events"), None),
         (
             "GET",
             format!("{job}/applications?stage_id={}", target.as_str().unwrap()),
@@ -719,6 +720,7 @@ async fn erased_candidates_and_uninitialized_pipelines_fail_closed() {
     let before = testing::tenant_digest(&board.app.pool).await;
     for (method, path, body) in [
         ("GET", format!("{job}/pipeline"), None),
+        ("GET", format!("{job}/pipeline/events"), None),
         (
             "POST",
             format!("{job}/applications"),
@@ -1101,6 +1103,81 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
         assert!(
             next_event(&mut body).await.contains("event: ended"),
             "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn live_board_counts_open_bodies_and_returns_retry_after_on_the_sixth() {
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let uri = format!("{}{}/pipeline/events", board.scope, board.job_path());
+    let mut streams = Vec::new();
+    for _ in 0..5 {
+        let request = common::session_request("GET", &uri, Some(&board.session), None);
+        let response = board.app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body();
+        let control = next_event(&mut body).await;
+        assert!(control.contains("event: resync") && control.contains("data: {}"));
+        streams.push(body);
+    }
+    let sixth = board
+        .call(
+            "GET",
+            &format!("{}/pipeline/events", board.job_path()),
+            None,
+        )
+        .await;
+    assert_eq!(sixth.status, 429);
+    assert_eq!(sixth.headers["retry-after"], "10");
+    assert_eq!(sixth.json()["type"], "urn:talvoro:problem:too-many-streams");
+    drop(streams);
+    board.app.background.idle().await;
+}
+
+#[tokio::test]
+async fn live_board_background_marker_only_suppresses_idle_extension_on_get() {
+    use ats_core::auth::SessionSettings;
+    use std::time::Duration;
+    for (method, background, survives) in [
+        ("GET", true, false),
+        ("GET", false, true),
+        ("POST", true, true),
+    ] {
+        let board = Board::new().await;
+        board.app.clock.advance(Duration::from_secs(120));
+        let mut request = if method == "POST" {
+            common::session_request(
+                method,
+                &format!("{}/candidates", board.scope),
+                Some(&board.session),
+                Some(&json!({"full_name":"Activity Example","email":"activity@example.test"})),
+            )
+        } else {
+            common::session_request(
+                method,
+                &format!("{}{}/pipeline", board.scope, board.job_path()),
+                Some(&board.session),
+                None,
+            )
+        };
+        if background {
+            request
+                .headers_mut()
+                .insert("x-talvoro-background", "1".parse().unwrap());
+        }
+        let response = common::send(&board.app.router, request).await;
+        assert!(response.status.is_success(), "{}", response.text);
+        board
+            .app
+            .clock
+            .advance(SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120));
+        let me = common::me(&board.app.router, &board.session).await;
+        assert_eq!(
+            me.status,
+            if survives { 200 } else { 401 },
+            "{method} background={background}"
         );
     }
 }

@@ -524,3 +524,19 @@ async fn embedded_serve_refuses_a_key_mismatch_before_starting_jobs() {
     assert_eq!(queues, 0);
     pool.close().await;
 }
+
+#[test]
+fn live_board_requires_a_cursor_key_before_serving() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ats-api"))
+        .env_clear()
+        .env("DATABASE_URL", "postgres://localhost/unused")
+        .env(
+            "IDENTITY_DIGEST_KEY",
+            ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+        )
+        .arg("serve")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PIPELINE_CURSOR_KEY"));
+}
