@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { type ApiClient, ApiError } from "./api-client";
 import {
+  createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
   eraseMyData,
@@ -156,4 +157,20 @@ describe("portal export", () => {
     const file = await fetchPortalExport("ref", undefined, async () => exportResponse());
     expect(file.fileName).toBe(EXPORT_FALLBACK_FILE_NAME);
   });
+});
+
+it.each(["export", "erasure"] as const)("files %s only as a request for the displayed session", async (kind) => {
+  const calls: unknown[] = [];
+  const client = {
+    POST: async (...args: unknown[]) => {
+      calls.push(args);
+    },
+  } as unknown as ApiClient;
+  await createReviewRequest({ kind, session_reference: "displayed" }, "submission", client);
+  expect(calls).toEqual([
+    [
+      "/v1/portal/requests",
+      { body: { kind, session_reference: "displayed" }, params: { header: { "Idempotency-Key": "submission" } } },
+    ],
+  ]);
 });
