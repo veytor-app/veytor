@@ -62,6 +62,11 @@ export class OwnerApi {
     await this.context.dispose();
   }
 
+  async organizationId(): Promise<string> {
+    const me = await ok<components["schemas"]["Me"]>(await this.context.get("/v1/me"), "read organization", 200);
+    return me.organization.id;
+  }
+
   async readJobAudit(job: string, action: string): Promise<components["schemas"]["AuditLogList"]> {
     return ok(
       await this.context.get("/v1/audit-logs", { params: { subject_kind: "job", subject_id: job, action } }),
