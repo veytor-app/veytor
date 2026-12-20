@@ -6,8 +6,10 @@ import { useTranslation } from "react-i18next";
 import { useRequestLabels } from "@/components/candidates/candidate-labels";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { PortalPrivacyRequest } from "@/lib/portal";
+import type { PortalMe } from "@/lib/portal";
 
+import type { Erased } from "./erasure-receipt";
+import { PortalConfirmation } from "./portal-confirmation";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequestStatus } from "./portal-request-status";
 import { PortalSection } from "./portal-section";
@@ -18,12 +20,15 @@ import { PortalSection } from "./portal-section";
  */
 export function PortalRequests({
   organizationSlug,
-  requests,
+  me,
+  onErased,
 }: {
   organizationSlug: string;
-  requests: PortalPrivacyRequest[];
+  me: PortalMe;
+  onErased: (value: Erased) => void;
 }) {
   const { t } = useTranslation();
+  const { requests } = me;
   const labels = useRequestLabels();
   const formatDate = useFormatDate();
 
@@ -78,6 +83,16 @@ export function PortalRequests({
                     >
                       {labels.kind(request.kind)}
                     </Link>
+                    {request.status === "awaiting_identity_check" &&
+                    (request.kind === "export" || request.kind === "erasure") ? (
+                      <PortalConfirmation
+                        me={me}
+                        organizationSlug={organizationSlug}
+                        id={request.id}
+                        kind={request.kind}
+                        onErased={onErased}
+                      />
+                    ) : null}
                     {request.has_response ? (
                       <span
                         className="text-muted-foreground ml-2 text-xs"

@@ -17,6 +17,7 @@ import {
 } from "@/lib/portal";
 import { isRecordedForAddress } from "@/lib/portal-session";
 
+import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 import { PortalHome } from "./portal-home";
 import { PortalRequestCard } from "./portal-request-card";
 
@@ -56,7 +57,10 @@ export function PortalPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const sessionChanged = notice === "session-changed";
-  const me = usePortalMe(!sessionChanged);
+  const [erased, setErased] = useState<Erased | null>(null);
+  const me = usePortalMe(!sessionChanged && !erased);
+  if (erased)
+    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
 
   if (sessionChanged) {
     return (
@@ -108,7 +112,7 @@ export function PortalPage() {
   const { current } = me;
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
-      <PortalHome organizationSlug={organizationSlug} me={current} />
+      <PortalHome onErased={setErased} organizationSlug={organizationSlug} me={current} />
     ) : (
       <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );

@@ -177,24 +177,70 @@ it.each(["export", "erasure"] as const)("files %s only as a request for the disp
 });
 
 describe("email-link confirmation", () => {
-  const receipt = { request_id: "filed", status: "scheduled" };
-  const data = { format: "talvoro.candidate-export", version: 1 };
+  const id = "c3e14506-00ad-49f9-83eb-8b531730a275";
+  const date = "2026-12-20T18:00:00Z";
+  const receipt = { request_id: id, status: "scheduled", execute_after: date };
+  const data = {
+    format: "talvoro.candidate-export",
+    version: 1,
+    generated_at: date,
+    candidate: {
+      id,
+      business_unit_id: id,
+      full_name: "Example",
+      locale: "en-US",
+      created_at: date,
+      last_activity_at: date,
+      retention_until: date,
+      phone: null,
+    },
+    controller: { business_unit_name: "Unit", country_code: "US", organization_name: "Example" },
+    scorecards: { submissions: [], omitted_stages: [] },
+    ai_evaluations: [],
+    applications: [],
+    consents: [],
+    files: [],
+    requests: [],
+  };
+  it.each(["export", "erasure"] as const)("rejects ambiguous or malformed %s responses", async (kind) => {
+    for (const body of [
+      null,
+      {},
+      { ...data, ...receipt },
+      { ...data, status: "scheduled" },
+      { ...data, requests: [null] },
+      { ...data, candidate: {} },
+      { ...receipt, execute_after: "invalid" },
+      { ...receipt, request_id: "c3e14506-00ad-49f9-83eb-8b531730a276" },
+      { ...receipt, erased_at: date },
+    ]) {
+      await expect(
+        confirmPortalRequest(id, kind, "shown", new AbortController().signal, async () => Response.json(body)),
+      ).rejects.toThrow("Unexpected portal confirmation");
+    }
+  });
+  it("accepts a completed receipt for this request", async () => {
+    const completed = { request_id: id, status: "completed", erased_at: date };
+    await expect(
+      confirmPortalRequest(id, "erasure", "shown", new AbortController().signal, async () => Response.json(completed)),
+    ).resolves.toEqual({ kind: "erasure", receipt: completed });
+  });
   it.each(["export", "erasure"] as const)("confirms %s once with the displayed reference", async (kind) => {
     const sent: unknown[] = [];
-    const result = await confirmPortalRequest("filed", kind, "shown", new AbortController().signal, async (request) => {
+    const result = await confirmPortalRequest(id, kind, "shown", new AbortController().signal, async (request) => {
       sent.push([request.method, new URL(request.url).pathname, await request.json()]);
       return Response.json(kind === "export" ? data : receipt, {
         headers: { "Content-Disposition": 'attachment; filename="mine.json"' },
       });
     });
     expect(sent).toEqual([
-      ["POST", "/v1/portal/requests/filed/confirm", { confirm: true, session_reference: "shown" }],
+      ["POST", `/v1/portal/requests/${id}/confirm`, { confirm: true, session_reference: "shown" }],
     ]);
     expect(result).toEqual(kind === "export" ? { kind, file: { data, fileName: "mine.json" } } : { kind, receipt });
   });
   it.each(["export", "erasure"] as const)("rejects a mismatched %s outcome", async (kind) => {
     await expect(
-      confirmPortalRequest("filed", kind, "shown", new AbortController().signal, async () =>
+      confirmPortalRequest(id, kind, "shown", new AbortController().signal, async () =>
         Response.json(kind === "export" ? receipt : data),
       ),
     ).rejects.toThrow("Unexpected portal confirmation");
@@ -202,7 +248,7 @@ describe("email-link confirmation", () => {
   it("discards a successful export after the displayed session ends", async () => {
     const controller = new AbortController();
     await expect(
-      confirmPortalRequest("filed", "export", "shown", controller.signal, async () => {
+      confirmPortalRequest(id, "export", "shown", controller.signal, async () => {
         controller.abort();
         return Response.json(data);
       }),

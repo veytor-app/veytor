@@ -10,6 +10,8 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
+import { z } from "zod";
+
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
@@ -433,22 +435,58 @@ export function endPortalSession(queryClient: QueryClient): void {
 
 type Confirmation = { kind: "export"; file: PortalExportFile } | { kind: "erasure"; receipt: ErasureReceipt };
 
-// The endpoint returns two JSON shapes. Never start a download for a receipt or vice versa.
+const timestamp = z.iso.datetime({ offset: true });
+const rows = z.array(z.record(z.string(), z.unknown()));
+// Validate the envelope without stripping fields from the downloaded document.
+const exportEnvelope = z.strictObject({
+  format: z.literal("talvoro.candidate-export"),
+  version: z.literal(1),
+  generated_at: timestamp,
+  candidate: z.object({
+    id: z.uuid(),
+    business_unit_id: z.uuid(),
+    full_name: z.string(),
+    locale: z.string(),
+    created_at: timestamp,
+    last_activity_at: timestamp,
+    retention_until: timestamp,
+  }),
+  controller: z.object({ business_unit_name: z.string(), country_code: z.string(), organization_name: z.string() }),
+  scorecards: z.object({ submissions: rows, omitted_stages: rows }),
+  ai_evaluations: rows,
+  applications: rows,
+  consents: rows,
+  files: rows,
+  requests: rows,
+});
+const receiptEnvelope = z.discriminatedUnion("status", [
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("completed"),
+    erased_at: timestamp,
+    execute_after: z.null().optional(),
+  }),
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("scheduled"),
+    execute_after: timestamp,
+    erased_at: z.null().optional(),
+  }),
+]);
+
 function confirmationResult(
+  id: string,
   kind: Confirmation["kind"],
   data: CandidateExport | ErasureReceipt,
   disposition: string | null,
 ): Confirmation {
-  if (kind === "export" && "format" in data && data.format === "talvoro.candidate-export") {
-    return { kind, file: { data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME } };
-  }
-  if (
-    kind === "erasure" &&
-    "request_id" in data &&
-    typeof data.request_id === "string" &&
-    (data.status === "completed" || data.status === "scheduled")
-  ) {
-    return { kind, receipt: data };
+  if (kind === "export") {
+    if (exportEnvelope.safeParse(data).success && "format" in data) {
+      return { kind, file: { data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME } };
+    }
+  } else {
+    const receipt = receiptEnvelope.safeParse(data);
+    if (receipt.success && receipt.data.request_id === id) return { kind, receipt: receipt.data };
   }
   throw new Error("Unexpected portal confirmation response");
 }
@@ -475,5 +513,5 @@ export async function confirmPortalRequest(
     signal,
   });
   signal.throwIfAborted();
-  return confirmationResult(kind, data, disposition);
+  return confirmationResult(id, kind, data, disposition);
 }

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from "@/lib/portal";
 
 import { ConsentCard } from "./consent-card";
+import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
 import { PhoneFiling } from "./phone-filing";
 import { PhoneRequests } from "./phone-requests";
@@ -27,7 +28,15 @@ import { PortalDetail, PortalSection } from "./portal-section";
  * data, their privacy requests, and their rights (S8 AC 1). Signing out ends the
  * portal session and shows the request form again.
  */
-export function PortalHome({ organizationSlug, me }: { organizationSlug: string; me: ApiPortalMe }) {
+export function PortalHome({
+  organizationSlug,
+  me,
+  onErased,
+}: {
+  onErased: (value: Erased) => void;
+  organizationSlug: string;
+  me: ApiPortalMe;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -77,7 +86,7 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
       </div>
 
       {me.signed_in_with === "email_link" ? (
-        <EmailOverview organizationSlug={organizationSlug} overview={me} />
+        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} />
       ) : (
         <div className="grid gap-4" data-testid="portal-phone-overview">
           <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
@@ -97,7 +106,15 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
   );
 }
 
-function EmailOverview({ organizationSlug, overview }: { organizationSlug: string; overview: ApiPortalMe }) {
+function EmailOverview({
+  organizationSlug,
+  overview,
+  onErased,
+}: {
+  onErased: (value: Erased) => void;
+  organizationSlug: string;
+  overview: ApiPortalMe;
+}) {
   const { t } = useTranslation();
   const countryName = useCountryName();
   const formatDate = useFormatDate();
@@ -207,7 +224,7 @@ function EmailOverview({ organizationSlug, overview }: { organizationSlug: strin
       </PortalSection>
 
       <PortalEvaluations evaluations={me.ai_evaluations} />
-      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} requests={me.requests} />
+      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} me={me} onErased={onErased} />
       <PortalExport
         key={me.session_reference}
         organizationSlug={organizationSlug}

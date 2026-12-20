@@ -2193,6 +2193,8 @@
       "model": "Feature, provider, and model"
     },
     "requests": {
+      "confirmExport": "Confirm and download",
+      "confirmErasure": "Confirm erasure",
       "title": "Your requests",
       "description": "Your privacy requests, with their status and the date by which the organization must answer.",
       "empty": "You have not made a privacy request.",

@@ -2193,6 +2193,8 @@
       "model": "Recurso, provedor e modelo"
     },
     "requests": {
+      "confirmExport": "Confirmar e baixar",
+      "confirmErasure": "Confirmar exclusão",
       "title": "Suas solicitações",
       "description": "As suas solicitações de privacidade, com a situação e a data até a qual a organização precisa responder.",
       "empty": "Você não fez nenhuma solicitação de privacidade.",
