@@ -1618,3 +1618,157 @@ async fn live_board_held_horizon_recovers_and_mid_batch_reconnect_replays_both_k
             .contains(application["id"].as_str().unwrap())
     );
 }
+
+#[tokio::test]
+async fn live_board_mid_read_commit_is_after_the_snapshot_cursor() {
+    use ats_core::pipeline::events::{CursorKeys, Position, replay};
+    let board = Board::new().await;
+    let card = board.add(43).await;
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    let mut writer = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE applications IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let uri = format!("{}{}/pipeline", board.scope, board.job_path());
+    let router = board.app.router.clone();
+    let session = board.session.clone();
+    let reader = tokio::spawn(async move { call(&router, "GET", &uri, &session, None).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5),async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND relation = 'applications'::regclass AND NOT granted)").fetch_one(&mut *writer).await.unwrap();
+            if waiting {break;}
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let candidate: Uuid = serde_json::from_value(card["candidate"]["id"].clone()).unwrap();
+    let application: Uuid = serde_json::from_value(card["id"].clone()).unwrap();
+    sqlx::query("UPDATE candidates SET full_name = 'Mid-read Canary' WHERE organization_id = $1 AND business_unit_id = $2 AND id = $3")
+        .bind(board.org.as_uuid()).bind(board.unit.as_uuid()).bind(candidate).execute(&mut *writer).await.unwrap();
+    sqlx::query("INSERT INTO pipeline_events (organization_id,business_unit_id,job_id,kind,application_ids) VALUES ($1,$2,$3,'candidates_changed',ARRAY[$4]::uuid[])")
+        .bind(board.org.as_uuid()).bind(board.unit.as_uuid()).bind(job.as_uuid()).bind(application).execute(&mut *writer).await.unwrap();
+    writer.commit().await.unwrap();
+    let read = reader.await.unwrap().json();
+    assert_eq!(
+        read["stages"][0]["items"][0]["candidate"]["full_name"],
+        "Candidate 43"
+    );
+    let cursor = CursorKeys::for_tests(0x42)
+        .open(board.org, job, read["events_position"].as_str().unwrap())
+        .unwrap();
+    let rows = replay(
+        &board.app.pool,
+        board.org,
+        job,
+        cursor,
+        Position::at_horizon(i64::MAX),
+        1001,
+    )
+    .await
+    .unwrap();
+    let change = rows.events.last().unwrap();
+    assert_eq!(change.kind.as_str(), "candidates_changed");
+    assert_eq!(change.application_ids, [application]);
+}
+
+#[tokio::test]
+async fn live_board_two_authorized_tenants_receive_only_their_own_writes() {
+    use ats_core::pipeline::events::{Poll, Position, replay};
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let card = board.add(19).await;
+    let (org, unit) = testing::create_organization(&board.app.pool, "other-live").await;
+    let owner = testing::insert_user(
+        &board.app.pool,
+        org,
+        "peer-owner@example.test",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let session = common::session_for(&board.app.pool, org, owner).await;
+    let jobs = format!("/v1/business-units/{unit}/jobs");
+    let created = call(
+        &board.app.router,
+        "POST",
+        &jobs,
+        &session,
+        Some(json!({"title":"Other tenant"})),
+    )
+    .await
+    .json();
+    let other_job: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+    let (router, hub) = stream_router(&board, Default::default());
+    let mut bodies = Vec::new();
+    for (path, token) in [
+        (
+            format!("{}{}/pipeline/events", board.scope, board.job_path()),
+            &board.session,
+        ),
+        (format!("{jobs}/{other_job}/pipeline/events"), &session),
+    ] {
+        let request = common::session_request("GET", &path, Some(token), None);
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body();
+        assert!(next_event(&mut body).await.contains("event: resync"));
+        bodies.push(body);
+    }
+    let stages = board
+        .call("GET", &format!("{}/stages", board.job_path()), None)
+        .await
+        .json();
+    let moved = board
+        .call(
+            "POST",
+            &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
+            Some(json!({
+                "from_stage_id":card["stage_id"],"to_stage_id":stages["items"][1]["id"]
+            })),
+        )
+        .await;
+    assert_eq!(moved.status, 200);
+    let changed = call(
+        &board.app.router,
+        "POST",
+        &format!("{jobs}/{other_job}/stages"),
+        &session,
+        Some(json!({"name":"Other Canary","after_stage_id":null})),
+    )
+    .await;
+    assert_eq!(changed.status, 201, "{}", changed.text);
+    let mut events = Vec::new();
+    for (tenant, job) in [(board.org, board.job.parse().unwrap()), (org, other_job)] {
+        let mut rows = replay(
+            &board.app.pool,
+            tenant,
+            JobId::from_uuid(job),
+            Position::at_horizon(0),
+            Position::at_horizon(i64::MAX),
+            1001,
+        )
+        .await
+        .unwrap();
+        events.push(rows.events.pop().unwrap());
+    }
+    let horizon = events.last().unwrap().position.tx_id + 1;
+    hub.record_poll(Poll {
+        events,
+        horizon,
+        ..Default::default()
+    });
+    let first = next_event(&mut bodies[0]).await;
+    let second = next_event(&mut bodies[1]).await;
+    assert!(
+        first.contains("event: applications_moved") && first.contains(card["id"].as_str().unwrap())
+    );
+    assert!(second.contains("event: stages_changed") && second.contains(&other_job.to_string()));
+    assert!(!second.contains(card["id"].as_str().unwrap()));
+    assert!(first.lines().any(|line| line.starts_with("id:")));
+    assert!(second.lines().any(|line| line.starts_with("id:")));
+}
