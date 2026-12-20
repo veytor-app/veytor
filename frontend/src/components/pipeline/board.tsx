@@ -102,7 +102,7 @@ function LiveStatus({ state }: { state: LiveState }) {
     >
       <span
         aria-hidden="true"
-        className={live ? "bg-signal size-1.5 rounded-full" : "bg-warning size-1.5 rounded-full"}
+        className={live ? "bg-muted-foreground size-1.5 rounded-full" : "bg-warning size-1.5 rounded-full"}
       />
       {live ? t("pipeline.live.live") : t("pipeline.live.notLive")}
     </p>
