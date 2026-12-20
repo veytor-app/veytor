@@ -353,7 +353,10 @@ test("a compliant Colorado job goes live only after approval and disappears when
     await test.step("the public list and detail show pay and plain text", async () => {
       await publicPage.goto(careers);
       await expect(publicPage.locator("html")).toHaveAttribute("lang", app.locale);
-      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
+      const listEntry = publicPage
+        .getByRole("listitem")
+        .filter({ has: publicPage.getByRole("link", { name: title, exact: true }) });
+      await expect(listEntry.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
       await captureLayouts(publicPage, "careers-list");
       const detailUrl = new URL(`v1/public/organizations/${account.organizationSlug}${jobPath}`, app.monitor.apiBase);
       const detailResponse = publicPage.waitForResponse(
