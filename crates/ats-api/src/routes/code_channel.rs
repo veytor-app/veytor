@@ -55,6 +55,9 @@ pub struct CodeChannelStatus {
     pub daily_ceiling: i64,
     /// `daily_ceiling` plus today's staff raise.
     pub today_ceiling: i64,
+    /// Unclaimed pending privacy notices still within their delivery window across all units.
+    #[schema(minimum = 0)]
+    pub deferred_privacy_notices: i64,
     pub lanes: CodeChannelLanes,
 }
 
@@ -85,6 +88,7 @@ async fn status(
         day: day_of(now),
         daily_ceiling,
         today_ceiling: daily_ceiling + quota.recovery_raise,
+        deferred_privacy_notices: ats_core::identity::notice::deferred_count(tx, now).await?,
         lanes: CodeChannelLanes {
             public: LaneUsage {
                 sent: quota.public_sent,
