@@ -15,7 +15,7 @@ use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
 use crate::portal::links::{expiries, timestamp};
-use crate::portal::{EXTEND_INTERVAL, PortalPrincipal};
+use crate::portal::{EXTEND_INTERVAL, PortalPrincipal, ProofGrade};
 use crate::repo;
 use crate::repo::micros;
 use crate::repo::portal::binding_holds;
@@ -37,7 +37,7 @@ SELECT s.id, s.evidence_message_id,
        (extract(epoch FROM s.last_seen_at) * 1000000)::bigint AS last_seen_at,
        (extract(epoch FROM s.idle_expires_at) * 1000000)::bigint AS idle_expires_at,
        (extract(epoch FROM s.absolute_expires_at) * 1000000)::bigint AS absolute_expires_at,
-       c.anonymized_at IS NOT NULL AS anonymized, s.proof_kind, s.proof_key_digest, c.email, c.phone
+       c.anonymized_at IS NOT NULL AS anonymized, s.proof_kind, s.proof_key_digest, s.proof_method, s.proof_issue_seq, c.email, c.phone
 FROM portal_sessions s
 JOIN candidates c
   ON c.organization_id = s.organization_id AND c.business_unit_id = s.business_unit_id
@@ -127,6 +127,9 @@ pub async fn authenticate(
             .execute(tx.conn())
             .await?;
     }
+    let method: String = row.try_get("proof_method")?;
+    let proof = ProofGrade::from_row(&method, row.try_get("proof_issue_seq")?)
+        .ok_or_else(|| DbError::Query("a portal session holds an impossible proof".into()))?;
     tx.commit().await?;
     Ok(Some(PortalPrincipal {
         scope: TenantScope::new(organization_id),
@@ -136,6 +139,7 @@ pub async fn authenticate(
         candidate_id,
         created_at,
         evidence_message_id: row.try_get("evidence_message_id")?,
+        proof,
     }))
 }
 

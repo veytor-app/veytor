@@ -192,6 +192,8 @@ pub struct WorkerSettings {
     pub retention_sweep: ZonedSchedule,
     /// Email delivery and recovery for candidate privacy notices.
     pub notice_dispatcher: Option<Dispatcher>,
+    /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
+    pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
 }
 
@@ -215,6 +217,7 @@ impl WorkerSettings {
             storage: None,
             deletions_due: DueClock::Database,
             notice_dispatcher: None,
+            phone_notices: None,
             stage_entry: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
@@ -344,6 +347,7 @@ impl Workers {
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
             dispatcher,
+            settings.phone_notices,
         )
         .await?;
         let recover_key_notices =

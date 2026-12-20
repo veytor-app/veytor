@@ -335,6 +335,7 @@ fn error_class(error: &PrivacyError) -> &'static str {
     match error {
         PrivacyError::NotFound => "not_found",
         PrivacyError::Anonymized => "anonymized",
+        PrivacyError::IdentityCheckPending => "identity_check_pending",
         PrivacyError::Database(_) => "database",
     }
 }

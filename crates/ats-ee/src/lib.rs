@@ -19,6 +19,7 @@ pub fn extensions() -> Result<Extensions, sso::SsoSetupError> {
         pii_masker: Arc::new(pii::ExternalClientMasker),
         compliance_exporter: Arc::new(compliance::EnterpriseExporter::from_env()),
         sso_provider: Some(Arc::new(sso::OidcProvider::from_env()?)),
+        code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
     })
 }
 

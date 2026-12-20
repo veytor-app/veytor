@@ -241,7 +241,12 @@ impl Notice {
                     out.push_str(&values.business_unit_name)
                 }
                 Segment::Placeholder(Placeholder::PrivacyContact) => {
-                    out.push_str(&values.privacy_contact)
+                    // A controller without a privacy contact points to the portal instead.
+                    if values.privacy_contact.is_empty() {
+                        out.push_str(&values.portal_url);
+                    } else {
+                        out.push_str(&values.privacy_contact);
+                    }
                 }
                 Segment::Placeholder(Placeholder::RetentionDays) => {
                     out.push_str(&values.retention_days.to_string())
@@ -250,6 +255,52 @@ impl Notice {
             }
         }
         out
+    }
+}
+
+impl Notice {
+    /// The text a phone session shows (ADR 0010 section 5): every line that states a retention
+    /// period is replaced by a neutral sentence in the notice's locale, with no day count and no
+    /// "only". A phone session knows only the business unit's own profile, which can be shorter
+    /// or longer than the period that applies to the person, so the sentence points to the unit's
+    /// privacy contact, or to the organization when the unit has none (Board decision of
+    /// 2026-12-16), and never gives an empty address. The hash of the notice is the hash of the
+    /// template, as for any other session.
+    pub fn render_neutral(&self, values: &NoticeValues) -> String {
+        let recipient = if values.privacy_contact.is_empty() {
+            &values.organization_name
+        } else {
+            &values.privacy_contact
+        };
+        let sentence = match self.locale {
+            NoticeLocale::EnUs => format!(
+                "we keep your data for as long as the law and our retention policy allow. For the period that applies to you, contact {recipient}."
+            ),
+            NoticeLocale::PtBr => format!(
+                "mantemos os seus dados pelo tempo que a lei e a nossa política de retenção permitirem. Para saber o prazo que se aplica a você, fale com {recipient}."
+            ),
+        };
+        let mut lines = Vec::new();
+        for line in self.template.split('\n') {
+            if segments(line).any(|s| matches!(s, Segment::Placeholder(Placeholder::RetentionDays)))
+            {
+                // Keep the bold label that opens the line (`**How long:**`).
+                let label = line
+                    .strip_prefix("**")
+                    .and_then(|rest| rest.find("**").map(|end| &line[..end + 4]));
+                lines.push(match label {
+                    Some(label) => format!("{label} {sentence}"),
+                    None => sentence.to_owned(),
+                });
+            } else {
+                lines.push(line.to_owned());
+            }
+        }
+        let neutral = Notice {
+            template: lines.join("\n"),
+            ..self.clone()
+        };
+        neutral.render(values)
     }
 }
 

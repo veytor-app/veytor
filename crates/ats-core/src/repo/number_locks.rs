@@ -6,9 +6,16 @@
 //! takes the candidate row locks first and then the number locks in ascending key order, so two
 //! batches that share two numbers across units cannot each hold one and wait for the other.
 
-use crate::candidates::identity::{DigestKeys, ProofKind};
+use crate::candidates::identity::{Digest, DigestKeys, ProofKind};
 use crate::db::DbError;
 use crate::tenancy::TenantTx;
+
+/// The advisory-lock key of a number's keyed digest: its first 8 bytes.
+pub fn key_of(digest: &Digest) -> i64 {
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&digest.as_bytes()[..8]);
+    i64::from_be_bytes(first)
+}
 
 /// The advisory-lock keys of `phones` (normalized E.164 numbers) of the transaction's
 /// organization, ascending and without repeats. The key is the first 8 bytes of the number's keyed
@@ -20,12 +27,7 @@ pub fn lock_keys<'a>(
 ) -> Vec<i64> {
     let mut lock_keys: Vec<i64> = phones
         .into_iter()
-        .map(|phone| {
-            let digest = keys.proof_key_digest(organization, ProofKind::Phone, phone);
-            let mut first = [0u8; 8];
-            first.copy_from_slice(&digest.as_bytes()[..8]);
-            i64::from_be_bytes(first)
-        })
+        .map(|phone| key_of(&keys.proof_key_digest(organization, ProofKind::Phone, phone)))
         .collect();
     lock_keys.sort_unstable();
     lock_keys.dedup();

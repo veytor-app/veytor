@@ -191,6 +191,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     for (unit, id) in [(w.a1, w.in_a2), (w.a1, w.in_b1), (w.b1, w.in_b1)] {
         let changed = repo::candidates::update(
             &mut tx,
+            &ats_core::testing::digest_keys(),
             unit,
             id,
             &candidate("Taken Over", "taken@example.com", None),
@@ -212,6 +213,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     let mut tx = open(w.a).await;
     let updated = repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         w.in_a1,
         &candidate("Renamed", "renamed@example.com", Some("DE")),
@@ -267,6 +269,7 @@ async fn every_candidate_query_filters_on_the_organization_and_the_unit() {
     let mut tx = open(w.a).await;
     let created = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a2,
         CandidateId::new(),
         &candidate("New", "new@example.com", None),
@@ -339,6 +342,7 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     let mut tx = testing::tenant_tx(&pool, w.a).await;
     let err = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         CandidateId::new(),
         &duplicate,
@@ -358,6 +362,7 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     let mut tx = testing::tenant_tx(&pool, w.a).await;
     let other = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         CandidateId::new(),
         &candidate("Other", "other@example.com", None),
@@ -367,9 +372,17 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     )
     .await
     .unwrap();
-    let err = repo::candidates::update(&mut tx, w.a1, other.id, &duplicate, later(), later())
-        .await
-        .unwrap_err();
+    let err = repo::candidates::update(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        w.a1,
+        other.id,
+        &duplicate,
+        later(),
+        later(),
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(err, WriteError::KeyHeld(KeyKind::Email)),
         "{err:?}"
@@ -381,6 +394,7 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     let mut tx = testing::tenant_tx(&pool, w.a).await;
     let reused = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         CandidateId::new(),
         &duplicate,
@@ -392,10 +406,18 @@ async fn an_email_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
     .unwrap();
     // An anonymized candidate is never updated.
     assert!(
-        repo::candidates::update(&mut tx, w.a1, w.in_a1, &duplicate, later(), later())
-            .await
-            .unwrap()
-            .is_none()
+        repo::candidates::update(
+            &mut tx,
+            &ats_core::testing::digest_keys(),
+            w.a1,
+            w.in_a1,
+            &duplicate,
+            later(),
+            later()
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     let anonymized = repo::candidates::get(&mut tx, w.a1, w.in_a1)
         .await
@@ -593,6 +615,7 @@ async fn a_candidate_holds_each_key_alone_and_each_is_unique_per_unit() {
         let mut tx = testing::tenant_tx(&pool, w.a).await;
         let created = repo::candidates::create(
             &mut tx,
+            &ats_core::testing::digest_keys(),
             w.a1,
             CandidateId::new(),
             candidate,
@@ -623,6 +646,7 @@ async fn a_candidate_holds_each_key_alone_and_each_is_unique_per_unit() {
         );
         let err = repo::candidates::create(
             &mut tx,
+            &ats_core::testing::digest_keys(),
             w.a1,
             CandidateId::new(),
             candidate,
@@ -642,6 +666,7 @@ async fn a_candidate_holds_each_key_alone_and_each_is_unique_per_unit() {
         let mut tx = testing::tenant_tx(&pool, w.a).await;
         repo::candidates::create(
             &mut tx,
+            &ats_core::testing::digest_keys(),
             w.a2,
             CandidateId::new(),
             candidate,
@@ -673,6 +698,7 @@ async fn a_write_that_collides_on_two_keys_lists_both_holders() {
         let mut tx = testing::tenant_tx(&pool, w.a).await;
         let created = repo::candidates::create(
             &mut tx,
+            &ats_core::testing::digest_keys(),
             w.a1,
             CandidateId::new(),
             candidate,
@@ -727,6 +753,7 @@ async fn clearing_one_key_keeps_the_candidate_and_an_email_or_phone_change_ends_
     let mut tx = testing::tenant_tx(&pool, w.a).await;
     let created = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         CandidateId::new(),
         &both,
@@ -749,11 +776,18 @@ async fn clearing_one_key_keeps_the_candidate_and_an_email_or_phone_change_ends_
         ..both.clone()
     };
     let mut tx = testing::tenant_tx(&pool, w.a).await;
-    let (updated, change) =
-        repo::candidates::update(&mut tx, w.a1, created.id, &without_phone, later(), later())
-            .await
-            .unwrap()
-            .unwrap();
+    let (updated, change) = repo::candidates::update(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        w.a1,
+        created.id,
+        &without_phone,
+        later(),
+        later(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     tx.commit().await.unwrap();
     assert!(change.phone && !change.email);
     assert_eq!(updated.phone, None);
@@ -766,11 +800,18 @@ async fn clearing_one_key_keeps_the_candidate_and_an_email_or_phone_change_ends_
         ..without_phone
     };
     let mut tx = testing::tenant_tx(&pool, w.a).await;
-    let (_, change) =
-        repo::candidates::update(&mut tx, w.a1, created.id, &corrected, later(), later())
-            .await
-            .unwrap()
-            .unwrap();
+    let (_, change) = repo::candidates::update(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        w.a1,
+        created.id,
+        &corrected,
+        later(),
+        later(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     tx.commit().await.unwrap();
     assert!(change.email && !change.phone);
     assert!(testing::snapshot(&pool, "portal_sessions").await.is_empty());
@@ -806,6 +847,7 @@ async fn lookup_by_key_is_exact_through_each_normalizer_and_follows_per_key_visi
     let mut tx = testing::tenant_tx(&pool, w.a).await;
     let created = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.a1,
         CandidateId::new(),
         &holder,

@@ -405,6 +405,16 @@ impl AppState {
         })
     }
 
+    /// What sends the privacy notice by phone: `None` without a `PUBLIC_ORIGIN`. Whether the
+    /// organization has a messaging account is the channel's own answer, per organization.
+    pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
+        Some(ats_core::identity::notice::NoticeLane {
+            channel: std::sync::Arc::clone(&self.extensions.code_channel),
+            clock: self.clock.clone(),
+            origin: self.auth.public_origin.clone()?,
+        })
+    }
+
     pub fn with_llm_gateway(mut self, gateway: LlmGateway) -> Self {
         self.llm_gateway = Some(gateway);
         self
@@ -762,6 +772,7 @@ impl PreparedApi {
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
+            phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
