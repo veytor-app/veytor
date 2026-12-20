@@ -769,6 +769,18 @@ async fn erased_candidates_and_uninitialized_pipelines_fail_closed() {
     assert_eq!(testing::tenant_digest(&board.app.pool).await, before);
 }
 
+// A check now has to finish inside its window. Use a real database budget
+// for the authorization query, and require revocation inside one window
+// instead of relying on the generic ten-second event timeout.
+const ACCESS_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn assert_stream_ended(body: &mut axum::body::Body) {
+    let event = tokio::time::timeout(ACCESS_WINDOW, next_event(body))
+        .await
+        .expect("revoked stream outlived its authorization window");
+    assert!(event.contains("event: ended"), "{event}");
+}
+
 async fn next_event(body: &mut axum::body::Body) -> String {
     use http_body_util::BodyExt;
     let frame = tokio::time::timeout(std::time::Duration::from_secs(10), body.frame())
@@ -790,7 +802,7 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
     let board = Board::new().await;
     let hub = LiveHub::for_tests(
         LiveSettings {
-            check_interval: std::time::Duration::from_millis(50),
+            check_interval: ACCESS_WINDOW,
             ..Default::default()
         },
         Arc::new(CursorKeys::for_tests(0x42)),
@@ -877,7 +889,7 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
     )
     .await;
     assert!(signed_out.status.is_success());
-    assert!(next_event(&mut body).await.contains("event: ended"));
+    assert_stream_ended(&mut body).await;
 }
 
 #[tokio::test]
@@ -1113,7 +1125,7 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
     let board = Board::new().await;
     let hub = LiveHub::for_tests(
         LiveSettings {
-            check_interval: Duration::from_millis(50),
+            check_interval: ACCESS_WINDOW,
             ..Default::default()
         },
         Arc::new(CursorKeys::for_tests(0x42)),
@@ -1223,10 +1235,7 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             assert_eq!(role, "recruiter");
             tx.commit().await.unwrap();
         }
-        assert!(
-            next_event(&mut body).await.contains("event: ended"),
-            "{case}"
-        );
+        assert_stream_ended(&mut body).await;
     }
     hub.shutdown();
 }
@@ -1261,7 +1270,7 @@ async fn live_board_archival_ends_owner_access_and_hides_the_unit() {
     let (subscriber, _hub) = stream_router(
         &board,
         ats_core::pipeline::events::LiveSettings {
-            check_interval: std::time::Duration::from_millis(50),
+            check_interval: ACCESS_WINDOW,
             ..Default::default()
         },
     );
@@ -1291,20 +1300,19 @@ async fn live_board_archival_ends_owner_access_and_hides_the_unit() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    assert!(next_event(&mut body).await.contains("event: ended"));
+    assert_stream_ended(&mut body).await;
     assert_eq!(subscriber.oneshot(request()).await.unwrap().status(), 404);
 }
 
 #[tokio::test]
 async fn live_board_resyncs_over_the_replay_limit_and_discards_buffered_data_on_revocation() {
     use ats_core::pipeline::events::{LiveSettings, Poll, Position};
-    use std::time::Duration;
     use tower::ServiceExt;
     let board = Board::new().await;
     let (subscriber, hub) = stream_router(
         &board,
         LiveSettings {
-            check_interval: Duration::from_millis(50),
+            check_interval: ACCESS_WINDOW,
             ..Default::default()
         },
     );
@@ -1366,14 +1374,14 @@ async fn live_board_resyncs_over_the_replay_limit_and_discards_buffered_data_on_
     .await;
     assert!(response.status.is_success());
     // No receiver progress until the guard has ended the full replay.
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(ACCESS_WINDOW, async {
         while hub.open_streams() != 0 {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    assert!(next_event(&mut full).await.contains("event: ended"));
+    assert_stream_ended(&mut full).await;
 }
 
 #[tokio::test]
@@ -1973,7 +1981,7 @@ async fn live_board_guard_expires_even_when_the_only_connection_is_held() {
     })
     .await
     .expect("guard must expire before pool acquisition");
-    assert!(next_event(&mut body).await.contains("event: ended"));
+    assert_stream_ended(&mut body).await;
     drop(held);
     pool.close().await;
 }
