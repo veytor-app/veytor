@@ -19,7 +19,7 @@ function connection(): NodeJS.ProcessEnv {
 }
 
 export type CandidateLock = {
-  /** The number of other database sessions that wait for this lock. */
+  /** The number of other database sessions that wait for this lock, directly or behind another waiter. */
   waiters(): number;
   release(): Promise<void>;
 };
@@ -81,7 +81,11 @@ export async function holdCandidateLock(organization: string, candidate: string)
             "-t",
             "-A",
             "-c",
-            `SELECT count(*) FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`,
+            `WITH RECURSIVE queued(pid) AS (
+              SELECT pid FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))
+              UNION
+              SELECT a.pid FROM pg_stat_activity a JOIN queued q ON q.pid = ANY(pg_blocking_pids(a.pid))
+            ) SELECT count(*) FROM queued`,
           ],
           { env: connection(), encoding: "utf8" },
         ).trim(),
