@@ -67,8 +67,7 @@ function apiEnvironment(
     IDENTITY_DIGEST_KEY: process.env.IDENTITY_DIGEST_KEY ?? Buffer.alloc(32, 0x7c).toString("base64"),
     // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by both API
     // servers so a cursor sealed by one opens on the other (ADR 0009 §5).
-    PIPELINE_CURSOR_KEY:
-      process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
+    PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
     // a BYOK key (spec §7.9). It encrypts only the E2E test database's made-up keys.
     SECRETS_ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 0x5a).toString("base64")}`,

@@ -2,6 +2,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { backgroundHeaders } from "@/lib/background-reads";
 
 type Schema = components["schemas"];
 export type Stage = Schema["PipelineStage"];
@@ -29,6 +30,7 @@ export function boardQuery(unit: string, job: string, limit = 50, filters: Board
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", {
         params: { path: jobPath(unit, job), query: { limit_per_stage: limit, ...filters } },
         signal,
+        ...backgroundHeaders(),
       }),
   });
 }
@@ -46,6 +48,7 @@ export function columnQuery(unit: string, job: string, column: Column, filters: 
           query: { stage_id: column.stage.id, cursor: pageParam ?? undefined, ...filters },
         },
         signal,
+        ...backgroundHeaders(),
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
@@ -58,6 +61,7 @@ export function stagesQuery(unit: string, job: string) {
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", {
         params: { path: jobPath(unit, job), query: { include_archived: true } },
         signal,
+        ...backgroundHeaders(),
       }),
   });
 }
@@ -69,6 +73,7 @@ export function applicationQuery(unit: string, app: string) {
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}", {
         params: { path: appPath(unit, app) },
         signal,
+        ...backgroundHeaders(),
       }),
   });
 }
@@ -80,6 +85,7 @@ export function candidateApplicationsQuery(unit: string, candidate: string) {
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },
         signal,
+        ...backgroundHeaders(),
       }),
   });
 }

@@ -267,6 +267,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       const limit = Number(url.searchParams.get("limit_per_stage") ?? 50);
       if (!validLimit(limit)) return problem(422, "validation-failed");
       return Response.json({
+        // The opaque position of the board read; the fixture's stream is never opened.
+        events_position: "fixture-events-position",
         job: { id: ids.job, title: "Example job", status: "open" },
         stages: stages
           .filter((stage) => stage.archived_at === null)

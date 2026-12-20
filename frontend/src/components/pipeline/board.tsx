@@ -42,6 +42,7 @@ import {
   pipelineKey,
 } from "@/lib/pipeline/api";
 import { hasRequestFilters, type PipelineView, requestFilters } from "@/lib/pipeline/filters";
+import { type LiveState, useBoardLive } from "@/lib/pipeline/live";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
@@ -85,6 +86,22 @@ function sameFirstPage(column: Column, page: ColumnSnapshot["pages"][number]) {
       const boardCard = column.items[index];
       return card.id === boardCard?.id && card.stage_entered_at === boardCard.stage_entered_at;
     })
+  );
+}
+
+/** The board's stream state: live, or not live (delayed or reconnecting) while it polls instead. */
+function LiveStatus({ state }: { state: LiveState }) {
+  const { t } = useTranslation();
+  const live = state === "live";
+  return (
+    <p
+      role="status"
+      data-testid="pipeline-live-status"
+      data-live={live ? "true" : "false"}
+      className="text-muted-foreground mb-3 text-xs"
+    >
+      {live ? t("pipeline.live.live") : t("pipeline.live.notLive")}
+    </p>
   );
 }
 
@@ -274,6 +291,13 @@ function UnitBoard({
     },
   });
   const busy = mutation.isPending || refreshing || refreshFailed;
+  // The board's live stream (spec §7.10): events apply after a drag ends, never in the middle of it.
+  const live = useBoardLive({
+    unit,
+    job,
+    position: boardData?.events_position,
+    hold: () => dragCard.current !== null,
+  });
 
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context }) => {
     if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return;
@@ -369,6 +393,7 @@ function UnitBoard({
         )}
       </div>
       <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
+      <LiveStatus state={live.state} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2">
           <span className="text-sm" role="status">
@@ -451,6 +476,7 @@ function UnitBoard({
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
         onDragEnd={({ over, activatorEvent }) => {
           const target = keyboardTarget.current ?? over?.id;
@@ -461,6 +487,7 @@ function UnitBoard({
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
       >
         <div data-testid="pipeline-columns" className="flex gap-3 overflow-x-auto overscroll-x-contain pb-3">
