@@ -1,8 +1,6 @@
 /**
  * Creates the E2E organizations the way an operator does (spec §7.10): the API's `bootstrap`
- * command, with the owner's password on standard input. `--if-absent` makes a re-run against the
- * same test database a no-op. `migrate` runs first, so this does not depend on the API server
- * having started yet.
+ * command, with the owner's password on standard input. Both servers have migrated their own databases.
  */
 
 import type { FullConfig } from "@playwright/test";
@@ -10,52 +8,72 @@ import type { FullConfig } from "@playwright/test";
 import { accountFor, enterpriseAccountFor, llmCredentialsAccountFor, otherAccountFor, ssoAccountFor } from "./accounts";
 import { enterpriseAppOrigin, identityProviderOrigin } from "./editions";
 import { startIdentityProvider } from "./oidc-provider";
+import { databaseFor, type Edition, phoneDirectory, phoneEdition } from "./phone-launch";
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 
 /** Runs the Community Edition API's command line, built from this checkout, as the E2E API server is. */
-function apiCommand(args: readonly string[], input = ""): void {
+function apiCommand(edition: Edition, args: readonly string[], input: string): string {
   const result = spawnSync(
     "cargo",
     ["run", "--locked", "--quiet", "-p", "ats-api", "--no-default-features", "--", ...args],
-    { cwd: REPO_ROOT, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    {
+      cwd: REPO_ROOT,
+      env: { ...process.env, DATABASE_URL: databaseFor(edition) },
+      input,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+    },
   );
   if (result.status !== 0) {
-    throw new Error(`ats-api ${args[0]} failed (exit ${result.status}): ${result.stderr || result.error?.message}`);
+    throw new Error(`ats-api bootstrap failed (exit ${result.status})`);
   }
+  const id = /^organization_id=([a-f0-9-]{36})$/m.exec(result.stdout)?.[1];
+  if (!id) throw new Error("Expected a newly bootstrapped E2E organization");
+  return id;
 }
 
 export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
-  apiCommand(["migrate"]);
-  // The provider settings scenarios change the organization's provider. Give them their own
-  // organization so the Job Architect can use the fake provider while those scenarios run.
-  const accounts = config.projects.flatMap((project) => [
-    accountFor(project.name),
-    otherAccountFor(project.name),
-    enterpriseAccountFor(project.name),
-    llmCredentialsAccountFor(project.name),
-    ssoAccountFor(project.name),
-  ]);
-  for (const account of accounts) {
-    apiCommand(
-      [
-        "bootstrap",
-        "--org-slug",
-        account.organizationSlug,
-        "--org-name",
-        account.organizationName,
-        "--country",
-        "BR",
-        "--owner-email",
-        account.email,
-        "--owner-name",
-        account.displayName,
-        "--if-absent",
-      ],
-      account.password,
-    );
+  // Existing database fixtures seed the Community API.
+  process.env.DATABASE_URL = databaseFor("ce");
+  for (const { name } of config.projects) {
+    const phone = phoneEdition(name);
+    const accounts = phone
+      ? ([
+          [phone, accountFor(name)],
+          [phone, otherAccountFor(name)],
+          [phone, accountFor(`check-${name}`)],
+        ] as const)
+      : ([
+          ["ce", accountFor(name)],
+          ["ce", otherAccountFor(name)],
+          ["ce", llmCredentialsAccountFor(name)],
+          ["ee", enterpriseAccountFor(name)],
+          ["ee", ssoAccountFor(name)],
+        ] as const);
+    for (const [edition, account] of accounts) {
+      const id = apiCommand(
+        edition,
+        [
+          "bootstrap",
+          "--org-slug",
+          account.organizationSlug,
+          "--org-name",
+          account.organizationName,
+          "--country",
+          "BR",
+          "--owner-email",
+          account.email,
+          "--owner-name",
+          account.displayName,
+        ],
+        account.password,
+      );
+      if (phone) writeFileSync(join(phoneDirectory(phone), id), "", { mode: 0o600, flag: "wx" });
+    }
   }
   // The SSO scenarios' identity provider: in this process, on a loopback port, until the run ends.
   const provider = await startIdentityProvider({
