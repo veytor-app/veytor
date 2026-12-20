@@ -3,7 +3,9 @@ import type { Browser, Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
+import { enterpriseAppOrigin } from "./support/editions";
 import { openJob } from "./support/pipeline-job";
+import { endSessionThroughApi } from "./support/session";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -61,6 +63,11 @@ async function watched(page: Page) {
   return page.evaluate(() => (window as unknown as { liveWatch: { events: string[] } }).liveWatch.events);
 }
 
+/** Dispatch a transport control at a known boundary while keeping the real API reads. */
+async function control(page: Page, kind: string) {
+  await page.evaluate((type) => window.dispatchEvent(new CustomEvent("board-control", { detail: type })), kind);
+}
+
 test.describe("Live board", () => {
   test("a move reaches the other open board without a reload", async ({ app, page, browser, account, appTheme }) => {
     test.setTimeout(180_000);
@@ -90,7 +97,8 @@ test.describe("Live board", () => {
     const screening = job.stage("screening");
     await app.open(job.path);
     await liveBoard(page);
-    const second = await secondBoard(browser, origin, appTheme, peer, job.path);
+    // The writer and the subscriber run in separate serving processes.
+    const second = await secondBoard(browser, enterpriseAppOrigin(), appTheme, peer, job.path);
     try {
       await liveBoard(second.page);
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("1");
@@ -209,8 +217,112 @@ test.describe("Live board", () => {
       await expect(
         second.page.getByTestId(`pipeline-column-${screening}`).getByTestId(`pipeline-card-${application.id}`),
       ).toBeVisible({ timeout: 60_000 });
+      // Expire the session in another client while this page remains mounted.
+      await endSessionThroughApi(second.page, origin);
+      await expect(second.page.getByTestId("page-auth-sign-in")).toBeVisible({ timeout: 60_000 });
     } finally {
       await second.context.close();
+    }
+  });
+
+  test("retries missed reads, clears an erased drawer and hides a denied board", async ({
+    app,
+    browser,
+    account,
+    appTheme,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const origin = app.monitor.appOrigin;
+    const owner = await OwnerApi.signIn(origin, account);
+    const unit = await owner.createUnit(`Live ${randomUUID().slice(0, 8)}`);
+    const recruiter = await owner.createUser("live-reader", "member", [{ business_unit_id: unit, role: "recruiter" }]);
+    const approver = await owner.createUser("live-manager", "member", [
+      { business_unit_id: unit, role: "hiring_manager" },
+    ]);
+    const candidate = await owner.createCandidate(unit, {
+      fullName: "Drawer Canary",
+      email: uniqueEmail(account, "drawer"),
+      locale: app.locale,
+    });
+    const job = await openJob(app, unit, recruiter, approver);
+    const created = await page.request.post(`${job.url}/applications`, {
+      headers: { Origin: origin },
+      data: { candidate_id: candidate },
+    });
+    expect(created.status()).toBe(201);
+    const card: Schema["PipelineApplicationCard"] = await created.json();
+    const context = await browser.newContext({ baseURL: origin, colorScheme: appTheme });
+    try {
+      const reader = await context.newPage();
+      await signInAs(reader, origin, recruiter);
+      await reader.addInitScript(() => {
+        // An outage can lose every data frame. Deliver only the controls under test.
+        window.EventSource = class extends EventSource {
+          constructor(url: string | URL, options?: EventSourceInit) {
+            super(url, options);
+            this.addEventListener("open", () => this.close(), { once: true });
+            window.addEventListener("board-control", (event) =>
+              this.dispatchEvent(new MessageEvent((event as CustomEvent<string>).detail)),
+            );
+          }
+        };
+      });
+      await reader.goto(job.path);
+      await liveBoard(reader);
+      const status = reader.getByTestId("pipeline-live-status");
+      const handle = reader.getByTestId(`drag-${card.id}`);
+      await handle.focus();
+      await reader.keyboard.press("Space");
+      await expect(reader.getByTestId("pipeline-drag-overlay")).toBeVisible();
+      const boardUrl = `${new URL(job.url).pathname}/pipeline`;
+      const reads: string[] = [];
+      reader.on("request", (request) => {
+        if (request.headers()["x-talvoro-background"] === "1") reads.push(new URL(request.url()).pathname);
+      });
+      await control(reader, "resync");
+      expect(reads).toEqual([]);
+      const flushed = reader.waitForResponse((response) => new URL(response.url()).pathname === boardUrl);
+      await reader.keyboard.press("Escape");
+      await flushed;
+      expect(reads).toContain(boardUrl);
+      await reader.getByTestId(`application-open-${card.id}`).click();
+      const drawer = reader.getByTestId("pipeline-application-sheet");
+      await expect(drawer).toContainText("Drawer Canary");
+      await signInAs(page, origin, account);
+      const erased = await page.request.post(`/v1/business-units/${unit}/candidates/${candidate}/erasure`, {
+        headers: { Origin: origin },
+        data: { confirm: true },
+      });
+      expect(erased.status()).toBe(200);
+      const pattern = (url: URL) => url.pathname === boardUrl;
+      await reader.route(pattern, (route) =>
+        route.fulfill({ status: 503, json: { status: 503, title: "Unavailable" } }),
+      );
+      await control(reader, "resync");
+      await expect(status).toHaveAttribute("data-live", "false", { timeout: 20000 });
+      await reader.unroute(pattern);
+      await expect(status).toHaveAttribute("data-live", "true", { timeout: 30000 });
+      await expect(drawer).toBeVisible();
+      await expect(drawer).not.toContainText("Drawer Canary");
+      await expect(reader.getByTestId(`pipeline-card-${card.id}`)).not.toContainText("Drawer Canary");
+      const detail = `/v1/business-units/${unit}/applications/${card.id}`;
+      expect(reads).toContain(detail);
+      expect(reads).toContain(`${detail}/scorecards`);
+      await control(reader, "delayed");
+      const poll = reader.waitForRequest(
+        (request) => new URL(request.url()).pathname === boardUrl && request.headers()["x-talvoro-background"] === "1",
+        { timeout: 25000 },
+      );
+      await poll;
+      await reader.route(pattern, (route) => route.fulfill({ status: 403, json: { status: 403, title: "Forbidden" } }));
+      await control(reader, "resync");
+      await expect(reader.getByTestId("forbidden-page")).toBeVisible();
+      await expect(drawer).toHaveCount(0);
+      await expect(reader.getByTestId(`pipeline-card-${card.id}`)).toHaveCount(0);
+    } finally {
+      await context.close();
+      await owner.dispose();
     }
   });
 
