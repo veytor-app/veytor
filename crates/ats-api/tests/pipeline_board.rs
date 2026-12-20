@@ -910,6 +910,17 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
     use ats_core::privacy::{erasure::Erasure, sweep::sweep_organization};
     for path in ["staff", "portal", "retention"] {
         let board = Board::new().await;
+        // Exercise immediate erasure. The default US fixture would correctly
+        // schedule a request under its one-year legal hold instead.
+        let mut tx = board.app.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(board.org.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE business_units SET country_code = 'BR', currency_code = 'BRL', distance_unit = 'km' WHERE id = $1")
+            .bind(board.unit.as_uuid()).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
         let card = board.add(85).await;
         let candidate = CandidateId::from_uuid(
             serde_json::from_value(card["candidate"]["id"].clone()).unwrap(),
