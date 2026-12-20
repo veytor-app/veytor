@@ -158,7 +158,7 @@ test.describe("Live board", () => {
 
     const forbidden = await secondBoard(browser, origin, appTheme, interviewer, job.path);
     try {
-      await expect(forbidden.page.getByTestId("page-forbidden")).toBeVisible();
+      await expect(forbidden.page.getByTestId("forbidden-page")).toBeVisible();
       await watchStream(forbidden.page, url);
       expect(await watched(forbidden.page), "frames without applications.read").toEqual([]);
     } finally {

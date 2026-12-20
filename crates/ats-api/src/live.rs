@@ -50,7 +50,7 @@ impl Frame {
         Self {
             id: None,
             event: Some(event.to_owned()),
-            data: Some(String::new()),
+            data: Some("{}".to_owned()),
         }
     }
 
