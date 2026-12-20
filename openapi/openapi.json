@@ -5507,6 +5507,17 @@
         ],
         "type": "object"
       },
+      "PortalConfirmation": {
+        "description": "Confirmation returns the requested export attachment or the erasure receipt.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CandidateExport"
+          },
+          {
+            "$ref": "#/components/schemas/ErasureBody"
+          }
+        ]
+      },
       "PortalConsentState": {
         "description": "The state of one purpose, as the candidate sees it.",
         "properties": {
@@ -18100,7 +18111,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErasureBody"
+                  "$ref": "#/components/schemas/PortalConfirmation"
                 }
               }
             },

@@ -4239,6 +4239,8 @@ export interface components {
             /** @description The 6 digits that were sent. */
             code: string;
         };
+        /** @description Confirmation returns the requested export attachment or the erasure receipt. */
+        PortalConfirmation: components["schemas"]["CandidateExport"] | components["schemas"]["ErasureBody"];
         /** @description The state of one purpose, as the candidate sees it. */
         PortalConsentState: {
             /** Format: date-time */
@@ -12677,7 +12679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErasureBody"];
+                    "application/json": components["schemas"]["PortalConfirmation"];
                 };
             };
             /** @description A valid portal session is required. */

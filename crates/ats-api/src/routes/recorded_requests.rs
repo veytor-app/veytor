@@ -29,7 +29,7 @@ use crate::auth::scope::BusinessUnitScope;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::candidate_exports::attachment;
+use crate::routes::candidate_exports::{CandidateExport, attachment};
 use crate::routes::erasure::{ErasureBody, RECENT_SIGN_IN, confirmed};
 use crate::routes::portal::ConsentStateBody;
 use crate::routes::privacy_requests::{RequestEntry, no_store, validate_text};
@@ -545,6 +545,14 @@ pub struct ConfirmRequest {
     pub session_reference: Option<String>,
 }
 
+/// Confirmation returns the requested export attachment or the erasure receipt.
+#[derive(ToSchema)]
+#[serde(untagged)]
+pub enum PortalConfirmation {
+    Export(Box<CandidateExport>),
+    Erasure(ErasureBody),
+}
+
 /// Confirm a request that was filed in a phone session.
 ///
 /// Needs a portal session opened by an email link of the same candidate. An export downloads in
@@ -559,7 +567,7 @@ pub struct ConfirmRequest {
     params(("id" = String, Path, format = "uuid", description = "The request ID.")),
     request_body = ConfirmRequest,
     responses(
-        (status = 200, description = "An export: the candidate export JSON as an attachment; an erasure: the receipt (`ErasureBody`).", body = ErasureBody),
+        (status = 200, description = "An export: the candidate export JSON as an attachment; an erasure: the receipt (`ErasureBody`).", body = PortalConfirmation),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Identity Check Required: the session was opened by a phone code. Recent Sign-In Required (erasure). CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The candidate has no such request.", body = ProblemDetails, content_type = "application/problem+json"),
