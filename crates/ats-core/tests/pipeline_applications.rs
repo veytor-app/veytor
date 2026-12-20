@@ -1,6 +1,7 @@
 //! Application lifecycle and lock ordering against PostgreSQL.
 
 use ats_core::auth::OrgRole;
+use ats_core::candidates::identity::ProofKind;
 use ats_core::db;
 use ats_core::ids::{
     ApplicationId, BusinessUnitId, JobId, OrganizationId, PipelineStageId, UserId,
@@ -1352,9 +1353,13 @@ async fn a_candidate_without_an_email_is_skipped() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::query("UPDATE candidates SET email = NULL, phone = '+14155550123' WHERE organization_id = $1 AND id = $2")
+    let phone = "+14155550123";
+    let digest = testing::digest_keys().proof_key_digest(world.org, ProofKind::Phone, phone);
+    sqlx::query("UPDATE candidates SET email = NULL, phone = $3, phone_digest = $4 WHERE organization_id = $1 AND id = $2")
         .bind(world.org.as_uuid())
         .bind(world.fixture.candidate_id.as_uuid())
+        .bind(phone)
+        .bind(digest.as_bytes())
         .execute(&mut *tx)
         .await
         .unwrap();
