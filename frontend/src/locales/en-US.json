@@ -1993,6 +1993,19 @@
     }
   },
   "privacy": {
+    "phone": {
+      "help": "No code?",
+      "requestHelp": "Ask the organization to act on your request.",
+      "recoveryHelp": "Ask the organization for a recovery code to sign in.",
+      "choose": "Choose your business unit",
+      "code": "Six-digit code",
+      "number": "Phone number with country code",
+      "verify": "Sign in",
+      "send": "Text me a code",
+      "error": "We couldn’t sign you in. Check your details and try again.",
+      "description": "Use the phone number you applied with. If it matches our records, you’ll receive a six-digit code.",
+      "unavailable": "Phone sign-in is unavailable."
+    },
     "request": {
       "title": "Your privacy",
       "description": "Enter the email you applied with. We will email you a link to see your privacy notice and manage your consents.",

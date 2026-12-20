@@ -1993,6 +1993,19 @@
     }
   },
   "privacy": {
+    "phone": {
+      "help": "Não recebeu o código?",
+      "requestHelp": "Peça à organização que atenda à sua solicitação.",
+      "recoveryHelp": "Peça à organização um código de recuperação para entrar.",
+      "choose": "Escolha sua unidade de negócio",
+      "code": "Código de seis dígitos",
+      "number": "Telefone com código do país",
+      "verify": "Entrar",
+      "send": "Receber código por SMS",
+      "error": "Não foi possível entrar. Confira os dados e tente novamente.",
+      "description": "Use o telefone informado na candidatura. Se ele estiver cadastrado, você receberá um código de seis dígitos.",
+      "unavailable": "O acesso por telefone está indisponível."
+    },
     "request": {
       "title": "Sua privacidade",
       "description": "Informe o e-mail usado na sua candidatura. Enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos.",
