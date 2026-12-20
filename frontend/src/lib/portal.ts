@@ -477,7 +477,7 @@ const receiptEnvelope = z.discriminatedUnion("status", [
 function confirmationResult(
   id: string,
   kind: Confirmation["kind"],
-  data: CandidateExport | ErasureReceipt,
+  data: components["schemas"]["PortalConfirmation"],
   disposition: string | null,
 ): Confirmation {
   if (kind === "export") {
