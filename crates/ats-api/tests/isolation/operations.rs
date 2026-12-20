@@ -279,6 +279,12 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsRead,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            "GET",
+            format!("/jobs/{job}/pipeline/events"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
             "GET",
             format!("/jobs/{job}/applications?stage_id={stage}"),
@@ -1521,6 +1527,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
+            // The live stream accepts cookie sessions only.
+            | ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events")
             // The owner-only Enterprise configuration cannot be exercised by a key.
             | ("get" | "put" | "delete", "/v1/sso/oidc")
             | ("get", "/v1/countries/{country_code}/privacy-profile")
