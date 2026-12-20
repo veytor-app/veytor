@@ -103,6 +103,10 @@ jobs:
           POSTGRES_USER: veytor
           POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The full Playwright suite opens more than the default 100 connections. This cannot go
+          # in `options`: the runner places those before the image in `docker create`, where `-c`
+          # means --cpu-shares. initdb's own `-c` writes the setting into postgresql.conf instead.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
