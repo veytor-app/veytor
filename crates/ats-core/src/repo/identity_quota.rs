@@ -42,9 +42,10 @@ pub async fn day(tx: &mut TenantTx, day: &str) -> Result<Option<DayQuota>, DbErr
 /// lock first (`day`, after `repo::organizations::lock`).
 pub async fn raise_today(tx: &mut TenantTx, day: &str, raise: i64) -> Result<(), DbError> {
     sqlx::query(&tenant_sql(
-        "INSERT INTO identity_send_quota (/*tenant*/organization_id, day, recovery_raise)
+        "INSERT INTO identity_send_quota (organization_id, day, recovery_raise)
          VALUES ($1, $2::date, $3)
-         ON CONFLICT (organization_id, day) DO UPDATE SET recovery_raise = EXCLUDED.recovery_raise",
+         ON CONFLICT (organization_id, day) DO UPDATE SET recovery_raise = EXCLUDED.recovery_raise
+         WHERE /*tenant*/organization_id = $1",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(day)
