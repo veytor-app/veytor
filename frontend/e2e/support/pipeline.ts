@@ -339,6 +339,18 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       } satisfies Schema["BulkStageMove"]);
     }
 
+    const [, scorecardsOf] = /^\/applications\/([^/]+)\/scorecards$/.exec(path) ?? [];
+    if (scorecardsOf && method === "GET") {
+      const app = applications.get(scorecardsOf);
+      if (!app) return problem(404, "not-found");
+      return Response.json({
+        application_id: app.id,
+        candidate: { id: app.candidate.id, full_name: app.candidate.full_name ?? null },
+        job: { id: app.job_id, title: "Pipeline test role" },
+        stages: [],
+      } satisfies Schema["ApplicationScorecards"]);
+    }
+
     const [, applicationId, action] = /^\/applications\/([^/]+)(?:\/(move-stage))?$/.exec(path) ?? [];
     if (applicationId) {
       const app = applications.get(applicationId);
@@ -371,7 +383,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
-    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage)?|candidates\/[^/]+\/applications)$/;
+    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
   await page.route(
     (url) => matcher.test(url.pathname),
     async (route) => {
