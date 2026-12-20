@@ -1772,3 +1772,249 @@ async fn live_board_two_authorized_tenants_receive_only_their_own_writes() {
     assert!(first.lines().any(|line| line.starts_with("id:")));
     assert!(second.lines().any(|line| line.starts_with("id:")));
 }
+
+#[tokio::test]
+async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move() {
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let card = board.add(79).await;
+    let read = board
+        .call("GET", &format!("{}/pipeline", board.job_path()), None)
+        .await
+        .json();
+    let (router, hub) = stream_router(
+        &board,
+        ats_core::pipeline::events::LiveSettings {
+            delayed_threshold: Duration::from_millis(500),
+            poll_interval: Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    hub.poll_once().await.unwrap();
+    let before = hub.delivered();
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    let cursor = hub.seal(board.org, job, before);
+    let uri = format!(
+        "{}{}/pipeline/events?after={cursor}",
+        board.scope,
+        board.job_path()
+    );
+    let mut body = router
+        .oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&board.session),
+            None,
+        ))
+        .await
+        .unwrap()
+        .into_body();
+    let moved = board
+        .call(
+            "POST",
+            &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
+            Some(json!({
+                "from_stage_id":read["stages"][0]["stage"]["id"],
+                "to_stage_id":read["stages"][1]["stage"]["id"]
+            })),
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let mut blocker = board.app.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE pipeline_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    hub.spawn();
+    assert!(next_event(&mut body).await.contains("event: delayed"));
+    assert_eq!(hub.delivered(), before);
+    // Cancel only the query waiting for our exclusive lock in this test database.
+    let waiting = "SELECT pid, waitstart::text FROM pg_locks
+        WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND relation = 'pipeline_events'::regclass AND NOT granted
+        AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) AND waitstart IS NOT NULL";
+    let first: (i32, String) = sqlx::query_as(waiting)
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
+        .bind(first.0)
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    assert!(cancelled);
+    // Keep the lock until a replacement poll reaches it. Otherwise the first
+    // statement could complete before PostgreSQL processes the cancellation.
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let next: Option<(i32, String)> = sqlx::query_as(waiting)
+                .fetch_optional(&mut *blocker)
+                .await
+                .unwrap();
+            if next.is_some_and(|attempt| attempt != first) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(hub.delivered(), before);
+    blocker.rollback().await.unwrap();
+    let change = next_event(&mut body).await;
+    assert!(change.contains("event: applications_moved"), "{change}");
+    assert!(change.contains(card["id"].as_str().unwrap()));
+    assert!(next_event(&mut body).await.contains("event: live"));
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_without_rows() {
+    use ats_core::pipeline::events;
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let (router, hub) = stream_router(
+        &board,
+        events::LiveSettings {
+            keep_alive: Duration::from_millis(200),
+            ..Default::default()
+        },
+    );
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    hub.poll_once().await.unwrap();
+    let old = hub.delivered();
+    let open = |position| {
+        let cursor = hub.seal(board.org, job, position);
+        let uri = format!(
+            "{}{}/pipeline/events?after={cursor}",
+            board.scope,
+            board.job_path()
+        );
+        router.clone().oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&board.session),
+            None,
+        ))
+    };
+    board.add(80).await;
+    let poll = hub.poll_once().await.unwrap();
+    assert!(poll.horizon > old.tx_id);
+    let current = hub.delivered();
+    let mut quiet = open(current).await.unwrap().into_body();
+    sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '16 minutes', $1)")
+        .bind(poll.horizon)
+        .execute(&board.app.pool)
+        .await
+        .unwrap();
+    assert!(events::sweep(&board.app.pool).await.unwrap() > 0);
+    hub.poll_once().await.unwrap();
+    sqlx::query("UPDATE pipeline_event_horizons SET sampled_at = sampled_at - interval '2 hours'")
+        .execute(&board.app.pool)
+        .await
+        .unwrap();
+    events::sweep(&board.app.pool).await.unwrap();
+    let replay = events::replay(&board.app.pool, board.org, job, old, hub.delivered(), 1001)
+        .await
+        .unwrap();
+    assert!(replay.events.is_empty());
+    assert!(replay.frontier > old.tx_id);
+    let keep = next_event(&mut quiet).await;
+    assert!(keep.contains("id: ") && !keep.contains("resync"), "{keep}");
+    let mut stale = open(old).await.unwrap().into_body();
+    assert!(next_event(&mut stale).await.contains("event: resync"));
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn live_board_guard_expires_even_when_the_only_connection_is_held() {
+    use ats_api::app::{LayerConfig, router};
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(board.app.test_db.connect_options())
+        .await
+        .unwrap();
+    let (_, hub) = stream_router(
+        &board,
+        ats_core::pipeline::events::LiveSettings {
+            check_interval: Duration::from_millis(500),
+            ..Default::default()
+        },
+    );
+    let subscriber = router(
+        common::state(pool.clone())
+            .with_clock(board.app.clock.clone())
+            .with_live(hub.clone()),
+        LayerConfig::default(),
+    );
+    let uri = format!("{}{}/pipeline/events", board.scope, board.job_path());
+    let mut body = subscriber
+        .oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&board.session),
+            None,
+        ))
+        .await
+        .unwrap()
+        .into_body();
+    assert!(next_event(&mut body).await.contains("event: resync"));
+    let held = pool.acquire().await.unwrap();
+    hub.evaluate_delay(Some(60.0), true);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while hub.open_streams() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("guard must expire before pool acquisition");
+    assert!(next_event(&mut body).await.contains("event: ended"));
+    drop(held);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn live_board_automatic_session_drawer_and_column_reads_preserve_idle_expiry() {
+    use ats_core::auth::SessionSettings;
+    use std::time::Duration;
+    let board = Board::new().await;
+    let card = board.add(81).await;
+    let job = format!("{}{}", board.scope, board.job_path());
+    let detail = format!(
+        "{}/applications/{}",
+        board.scope,
+        card["id"].as_str().unwrap()
+    );
+    board.app.clock.advance(Duration::from_secs(120));
+    for path in [
+        "/v1/me".to_owned(),
+        format!("{job}/pipeline"),
+        format!("{job}/stages?include_archived=true"),
+        format!(
+            "{job}/applications?stage_id={}",
+            card["stage_id"].as_str().unwrap()
+        ),
+        format!("{detail}/scorecards"),
+        detail,
+    ] {
+        let mut request = common::session_request("GET", &path, Some(&board.session), None);
+        request
+            .headers_mut()
+            .insert("x-talvoro-background", "1".parse().unwrap());
+        let response = common::send(&board.app.router, request).await;
+        assert_eq!(response.status, 200, "{path}: {}", response.text);
+    }
+    board
+        .app
+        .clock
+        .advance(SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120));
+    assert_eq!(
+        common::me(&board.app.router, &board.session).await.status,
+        401
+    );
+}

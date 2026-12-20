@@ -2,7 +2,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
-import { backgroundHeaders } from "@/lib/background-reads";
+import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
 type Schema = components["schemas"];
 export type Stage = Schema["PipelineStage"];
@@ -25,6 +25,7 @@ const appPath = (unit: string, app: string) => ({ business_unit_id: unit, applic
 
 export function boardQuery(unit: string, job: string, limit = 50, filters: BoardFilters = {}) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "board", job, limit, filters],
     queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", {
@@ -37,6 +38,7 @@ export function boardQuery(unit: string, job: string, limit = 50, filters: Board
 
 export function columnQuery(unit: string, job: string, column: Column, filters: BoardFilters = {}) {
   return infiniteQueryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "column", job, column.stage.id, filters],
     initialPageParam: null as string | null,
     initialData: { pages: [{ items: column.items, next_cursor: column.next_cursor }], pageParams: [null] },
@@ -56,6 +58,7 @@ export function columnQuery(unit: string, job: string, column: Column, filters: 
 
 export function stagesQuery(unit: string, job: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "stages", job],
     queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", {
@@ -68,6 +71,7 @@ export function stagesQuery(unit: string, job: string) {
 
 export function applicationQuery(unit: string, app: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "application", app],
     queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}", {

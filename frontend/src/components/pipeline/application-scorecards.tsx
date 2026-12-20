@@ -13,10 +13,10 @@ import { isApiError } from "@/lib/api-client";
 import { businessUnitMembersQueryOptions } from "@/lib/business-units";
 import { pipelineKey } from "@/lib/pipeline/api";
 import {
+  type ApplicationScorecards,
   type PanelMember,
   type StageScorecards,
   scorecardsKey,
-  scorecardsQuery,
   setPanel,
 } from "@/lib/pipeline/scorecards";
 
@@ -32,26 +32,24 @@ export function ApplicationScorecardsSection({
   unit,
   applicationId,
   canManage,
+  scorecards,
   stageName,
 }: {
   unit: string;
   applicationId: string;
   canManage: boolean;
+  scorecards: ApplicationScorecards | undefined;
   stageName: (stage: string) => string;
 }) {
   const { t } = useTranslation();
-  const scorecards = useQuery({
-    ...scorecardsQuery(unit, applicationId),
-    retry: (count, error) => !(isApiError(error) && [403, 404].includes(error.status)) && count < 2,
-  });
   const [open, setOpen] = useState<string>();
   const [editing, setEditing] = useState<StageScorecards>();
-  if (scorecards.isPending || scorecards.isError || scorecards.data.stages.length === 0) return null;
+  if (!scorecards || scorecards.stages.length === 0) return null;
   return (
     <div data-testid="application-scorecards">
       <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.scorecards.stagesTitle")}</h3>
       <ul className="space-y-3">
-        {scorecards.data.stages.map((entry) => (
+        {scorecards.stages.map((entry) => (
           <li
             key={entry.stage_id}
             className="bg-card space-y-3 rounded-md border p-3"

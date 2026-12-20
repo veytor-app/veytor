@@ -95,20 +95,31 @@ export function useBoardLive({
 
   const [failed, setFailed] = useState(false);
   const [denied, setDenied] = useState<number>();
-  const running = useRef(false);
+  const running = useRef<symbol | null>(null);
   const queued = useRef(false);
   const refresh = useCallback(
     async (event?: LiveEvent) => {
-      // Never cancel an earlier invalidation. A burst needs one trailing full read.
-      if (running.current) {
+      // Coalesce moves, but never wait for an old snapshot when an erasure
+      // or a resync could have invalidated personally identifiable data.
+      if (running.current && event && event.kind !== "candidates_changed") {
         queued.current = true;
         return;
       }
-      running.current = true;
+      const generation = Symbol();
+      running.current = generation;
       const prefix = pipelineKey(unit);
-      const read = (...key: string[]) => refreshActive(client, [...prefix, ...key]);
+      let change = event;
+      const read = async (...key: string[]) => {
+        const detail = key[0] === "application" || key[0] === "scorecards";
+        try {
+          await refreshActive(client, [...prefix, ...key], detail && (!change || change.kind === "candidates_changed"));
+        } catch (error) {
+          // A reviewer may read this board without access to its feedback.
+          if (key[0] !== "board" && isApiError(error) && [403, 404].includes(error.status)) return;
+          throw error;
+        }
+      };
       try {
-        let change = event;
         do {
           queued.current = false;
           const reads = [read("board", job)];
@@ -123,17 +134,19 @@ export function useBoardLive({
           if (!data || change?.kind === "stages_changed") reads.push(read("stages", job));
           reads.push(read("application"), read("scorecards", "application"));
           await Promise.all(reads);
+          if (running.current !== generation) return;
           change = undefined;
         } while (queued.current);
         if (!event) setFailed(false);
       } catch (error) {
+        if (running.current !== generation) return;
         if (isApiError(error) && [401, 403, 404].includes(error.status)) {
           source.current?.close();
           setDenied(error.status);
           setState("ended");
         } else setFailed(true);
       } finally {
-        running.current = false;
+        if (running.current === generation) running.current = null;
       }
     },
     [client, job, unit],

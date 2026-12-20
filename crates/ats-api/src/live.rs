@@ -627,6 +627,9 @@ pub async fn open_stream(
     let pool = state.pool.clone();
     let settings = hub.settings.clone();
     let mut shutdown = hub.shutdown_handle();
+    let window = settings.check_interval;
+    let deadline = Arc::new(Mutex::new(tokio::time::Instant::now() + window));
+    let lease = deadline.clone();
     state.background.spawn(async move {
         // Pause the entire delivery future (including replay and blocked sends)
         // while checking access. Shutdown and lifetime also bound the check.
@@ -687,14 +690,18 @@ pub async fn open_stream(
         };
         let authorized_delivery = async {
             tokio::pin!(deliver);
-            let mut check = tokio::time::interval(settings.check_interval);
-            check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            check.tick().await;
             loop {
+                let expires = *lease.lock().expect("stream deadline");
                 tokio::select! {
                     biased;
-                    _ = check.tick() => {
-                        if !guard.still_authorized().await { return Some(Frame::ended()); }
+                    _ = tokio::time::sleep_until(expires - window / 2) => {
+                        let started = tokio::time::Instant::now();
+                        let allowed = tokio::time::timeout_at(expires, guard.still_authorized()).await;
+                        let mut until = lease.lock().expect("stream deadline");
+                        if !matches!(allowed, Ok(true)) || tokio::time::Instant::now() >= expires {
+                            return Some(Frame::ended());
+                        }
+                        *until = started + window;
                     }
                     _ = &mut deliver => return None,
                 }
@@ -711,6 +718,7 @@ pub async fn open_stream(
         hub.unsubscribe(id);
     });
     Ok(FrameStream {
+        deadline,
         receiver,
         terminal: Some(terminal),
     })
@@ -738,6 +746,7 @@ fn event_frame(
 
 /// The SSE body of one stream: the frames its task sends, in order.
 pub struct FrameStream {
+    deadline: Arc<Mutex<tokio::time::Instant>>,
     receiver: mpsc::Receiver<Arc<Frame>>,
     terminal: Option<tokio::sync::oneshot::Receiver<Option<Frame>>>,
 }
@@ -771,6 +780,13 @@ impl futures_util::Stream for FrameStream {
             self.terminal = None;
             self.receiver.close();
             return Poll::Ready(result.ok().flatten().map(|frame| Ok(sse_event(&frame))));
+        }
+        // The producer can be waiting for a connection while this body still
+        // has frames queued. Never drain them past the last successful check.
+        if tokio::time::Instant::now() >= *self.deadline.lock().expect("stream deadline") {
+            self.terminal = None;
+            self.receiver.close();
+            return Poll::Ready(Some(Ok(sse_event(&Frame::ended()))));
         }
         match self.receiver.poll_recv(cx) {
             std::task::Poll::Ready(Some(frame)) => {
@@ -828,12 +844,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expired_authorization_discards_queued_frames_while_guard_is_pending() {
+        use futures_util::StreamExt;
+        let (sender, receiver) = mpsc::channel(2);
+        for _ in 0..2 {
+            sender.try_send(Arc::new(Frame::live())).unwrap();
+        }
+        let (_pending_guard, terminal) = tokio::sync::oneshot::channel();
+        let mut stream = FrameStream {
+            deadline: Arc::new(Mutex::new(tokio::time::Instant::now())),
+            receiver,
+            terminal: Some(terminal),
+        };
+        assert!(stream.next().await.unwrap().is_ok());
+        assert!(sender.is_closed());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
     async fn terminal_control_supersedes_a_full_output_buffer() {
         use futures_util::StreamExt;
         let (sender, receiver) = mpsc::channel(1);
         sender.try_send(Arc::new(Frame::live())).unwrap();
         let (finish, terminal) = tokio::sync::oneshot::channel();
         let mut stream = FrameStream {
+            deadline: Arc::new(Mutex::new(
+                tokio::time::Instant::now() + Duration::from_secs(30),
+            )),
             receiver,
             terminal: Some(terminal),
         };

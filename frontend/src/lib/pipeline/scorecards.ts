@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
-import { backgroundHeaders } from "@/lib/background-reads";
+import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
 import { pipelineKey } from "./api";
 
@@ -26,6 +26,7 @@ export const scorecardRequestsKey = (unit: string) => [...scope(unit), "requests
 
 export function scorecardsQuery(unit: string, application: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: scorecardsKey(unit, application),
     queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards", {

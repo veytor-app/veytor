@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { hasUnitPermission, useMe } from "@/lib/access";
 import { refreshActive } from "@/lib/background-reads";
 import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
+import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
@@ -73,6 +74,9 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     return () => clearInterval(timer);
   }, [client, unit, id, pending]);
   const valid = application.data?.job_id === job;
+  // Keep the observer mounted through an application reset. Otherwise the
+  // first scorecard read after erasure would restart as a foreground GET.
+  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled: valid });
   const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
   if (application.isPending || (valid && stages.isPending)) {
     return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
@@ -129,6 +133,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       </div>
       <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
       <ApplicationScorecardsSection
+        scorecards={scorecards.isSuccess ? scorecards.data : undefined}
         unit={unit}
         applicationId={id}
         canManage={hasUnitPermission(me, unit, "applications.manage")}

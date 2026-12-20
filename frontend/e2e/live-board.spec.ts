@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
-import { otherAccountFor } from "./support/accounts";
+import { enterpriseAccountFor, otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
 import { enterpriseAppOrigin } from "./support/editions";
 import { openJob } from "./support/pipeline-job";
@@ -488,8 +488,134 @@ test("a composite snapshot catches a move and later Interview feedback updates O
     await expect(inStage(offer)).toHaveCount(0, { timeout: 20000 });
     await reader.goto(`${job.path}?scorecards=complete`);
     await expect(inStage(offer)).toBeVisible();
+    await liveBoard(reader);
+    const openCard = (tab: Page) => tab.getByTestId(`application-open-${card.id}`).click();
+    const openFeedback = (tab: Page) => tab.getByTestId(`scorecard-open-${interview}`).click();
+    await openCard(reader);
+    await openFeedback(reader);
+    await expect(reader.getByTestId("scorecard-notes")).toHaveText("Feedback Canary");
+    await reader.keyboard.press("Escape");
+    await expect(reader.getByTestId("scorecard-sheet")).toHaveCount(0);
+    await reader.keyboard.press("Escape");
+    await expect(reader.getByTestId("pipeline-application-sheet")).toHaveCount(0);
+
+    // A second drawer has received the old notes at the proxy, but its first
+    // response has not yet reached the page when the erasure commits.
+    const pending = await context.newPage();
+    await pending.goto(job.path);
+    await liveBoard(pending);
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let snapshotReady!: (body: string) => void;
+    const oldNotes = new Promise<string>((resolve) => {
+      snapshotReady = resolve;
+    });
+    const feedback = `${application}/scorecards`;
+    let first = true;
+    await pending.route(
+      (url) => url.pathname === feedback,
+      async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        const response = await route.fetch();
+        snapshotReady(await response.text());
+        await paused;
+        await route.fulfill({ response });
+      },
+    );
+    try {
+      await openCard(pending);
+      expect(await oldNotes).toContain("Feedback Canary");
+      await signInAs(page, origin, account);
+      const updated = pending.waitForResponse(
+        (response) => response.url().endsWith(feedback) && response.request().headers()["x-talvoro-background"] === "1",
+      );
+      const erased = await page.request.post(`/v1/business-units/${unit}/candidates/${candidate}/erasure`, {
+        headers,
+        data: { confirm: true },
+      });
+      expect(erased.status()).toBe(200);
+      expect(await (await updated).text()).not.toContain("Feedback Canary");
+      await expect(inStage(offer)).not.toContainText("Snapshot Canary");
+    } finally {
+      resume();
+    }
+    await openCard(reader);
+    for (const tab of [reader, pending]) {
+      await openFeedback(tab);
+      const submission = tab.getByTestId(`scorecard-submission-${interviewer.id}`);
+      await expect(submission).toBeVisible();
+      await expect(submission).not.toContainText("Feedback Canary");
+      await expect(tab.getByTestId("pipeline-application-sheet")).not.toContainText("Snapshot Canary");
+    }
   } finally {
     await context.close();
     await owner.dispose();
   }
+});
+
+test.describe("Live client access", () => {
+  test.use({ baseURL: enterpriseAppOrigin() });
+  test("a client reviewer keeps the open application and later moves despite denied scorecards", async ({
+    app,
+    page,
+    browser,
+    appTheme,
+  }, info) => {
+    test.setTimeout(180_000);
+    const origin = app.monitor.appOrigin;
+    const account = enterpriseAccountFor(info.project.name);
+    const owner = await OwnerApi.signIn(origin, account);
+    const unit = await owner.createUnit(`Client ${randomUUID().slice(0, 8)}`, { externalClient: true });
+    const recruiter = await owner.createUser("live-recruiter", "member", [
+      { business_unit_id: unit, role: "recruiter" },
+    ]);
+    const manager = await owner.createUser("live-manager", "member", [
+      { business_unit_id: unit, role: "hiring_manager" },
+    ]);
+    const peer = await owner.createUser("live-client", "member", [{ business_unit_id: unit, role: "client_reviewer" }]);
+    const candidate = await owner.createCandidate(unit, {
+      fullName: "Client Canary",
+      email: uniqueEmail(account, "live-client"),
+      locale: app.locale,
+    });
+    await owner.dispose();
+    const job = await openJob(app, unit, recruiter, manager);
+    const headers = { Origin: origin };
+    const created = await page.request.post(`${job.url}/applications`, { headers, data: { candidate_id: candidate } });
+    expect(created.status()).toBe(201);
+    const card: Schema["PipelineApplicationCard"] = await created.json();
+    const { page: reader, context } = await secondBoard(browser, origin, appTheme, peer, job.path);
+    try {
+      await liveBoard(reader);
+      const detail = `/v1/business-units/${unit}/applications/${card.id}`;
+      const denial = () =>
+        reader.waitForResponse(
+          (response) => response.url().endsWith(`${detail}/scorecards`) && response.status() === 403,
+        );
+      const initial = denial();
+      await reader.getByTestId(`application-open-${card.id}`).click();
+      await initial;
+      for (const [from, to] of [
+        [job.stage("applied"), job.stage("screening")],
+        [job.stage("screening"), job.stage("interview")],
+      ] as const) {
+        const denied = denial();
+        const moved = await page.request.post(`${detail}/move-stage`, {
+          headers,
+          data: { from_stage_id: from, to_stage_id: to },
+        });
+        expect(moved.status()).toBe(200);
+        expect((await denied).request().headers()["x-talvoro-background"]).toBe("1");
+        await expect(reader.getByTestId(`pipeline-column-${to}`).getByTestId(`pipeline-card-${card.id}`)).toBeVisible();
+        await expect(reader.getByTestId("pipeline-application-sheet")).toBeVisible();
+        await expect(reader.getByTestId("application-scorecards")).toHaveCount(0);
+        await liveBoard(reader);
+      }
+    } finally {
+      await context.close();
+    }
+  });
 });
