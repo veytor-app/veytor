@@ -668,6 +668,50 @@ async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
         )
         .await;
     assert_eq!(early.status, 409, "{}", early.text);
+    // A waiting request of another candidate, even in the same organization, never completes it.
+    let bea = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({ "full_name": "Bea", "phone": "+14155550111" }),
+    )
+    .await;
+    assert_eq!(bea.status, 201, "{}", bea.text);
+    let bea = bea.json()["id"].as_str().unwrap().to_owned();
+    let other = uuid::Uuid::new_v4();
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO privacy_requests
+                 (id, organization_id, business_unit_id, candidate_id, kind, status,
+                  requested_by, created_at, due_at)
+             VALUES ('{other}', '{}', '{}', '{bea}', 'export', 'awaiting_identity_check',
+                     'candidate', now(), now() + interval '30 days')",
+            f.org.id, f.org.unit
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let mismatched = f
+        .staff(
+            "POST",
+            &export,
+            Some(json!({ "privacy_request_id": other })),
+        )
+        .await;
+    // A request of another candidate is not found for this one (the route's documented `404`).
+    assert_eq!(mismatched.status, 404, "{}", mismatched.text);
+    assert_eq!(
+        testing::system_scalar(
+            &f.app.pool,
+            &format!("SELECT status FROM privacy_requests WHERE id = '{other}'")
+        )
+        .await
+        .unwrap(),
+        "awaiting_identity_check",
+        "the other candidate's request is unchanged"
+    );
     let released = f
         .staff(
             "POST",

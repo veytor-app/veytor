@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ats_core::ai::Clock;
 use ats_core::identity::{CodeMessage, RecordingCodeChannel};
+use ats_core::testing;
 use axum::Router;
-use common::portal::{create_candidate, portal_request};
-use common::team::{Org, org};
+use common::portal::{create_candidate, portal_call, portal_request};
+use common::team::{Org, assert_problem, org};
 use common::{AuthApp, TestResponse, send};
 use serde_json::{Value, json};
 
@@ -133,6 +134,64 @@ async fn a_recovery_code_signs_in_one_enrolled_session_and_only_once() {
     let again = f.recover(&handle, &code).await;
     assert_eq!(again.status, 422);
     assert_eq!(again.json()["errors"][0]["code"], "code.invalid");
+}
+
+/// Reads the notice of the overview and decides on it in the session of `cookie`.
+async fn decide(f: &Fixture, cookie: &str, me: &Value, action: &str) -> TestResponse {
+    let notice = &me["notices"]["ai_scoring"];
+    portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        cookie,
+        Some(json!({
+            "action": action,
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await
+}
+
+/// ADR 0010 section 5, **A number that the records of several units hold is a number, not a
+/// person**: a recovery session of a shared number reads only its own candidate and never
+/// grants, and the answer is the enrollment one, not the sharing one.
+#[tokio::test]
+async fn a_shared_number_recovery_session_reads_its_record_and_never_grants() {
+    let f = fixture().await;
+    let berlin = testing::create_business_unit(&f.app.pool, f.org.id, "Berlin").await;
+    let (id, revision) = f.candidate("Ana", "+14155550100").await;
+    let second = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        berlin,
+        json!({ "full_name": "Bruno", "phone": "+14155550100" }),
+    )
+    .await;
+    assert_eq!(second.status, 201, "{}", second.text);
+    f.send_recovery(&id, f.statement(revision)).await;
+    let (code, handle) = f.last_recovery();
+    let opened = f.recover(&handle, &code).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    // Only the selected candidate's unit is exposed.
+    assert_eq!(
+        opened.json()["controller"]["business_unit_name"],
+        "acme Inc."
+    );
+    assert!(!opened.text.contains("Berlin"));
+    let cookie = opened.portal_cookie();
+    let me = opened.json();
+    let refused = decide(&f, &cookie, &me, "grant").await;
+    assert_problem(&refused, 403, "consent.phone_not_enrolled");
+    assert_eq!(
+        testing::system_scalar(&f.app.pool, "SELECT count(*)::text FROM privacy_consents")
+            .await
+            .unwrap(),
+        "0",
+        "no grant for either record"
+    );
+    let withdrawn = decide(&f, &cookie, &me, "withdraw").await;
+    assert_eq!(withdrawn.status, 200, "{}", withdrawn.text);
 }
 
 #[tokio::test]
