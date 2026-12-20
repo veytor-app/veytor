@@ -1,3 +1,4 @@
+import type { ApiPortalMe } from "../src/lib/portal";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
@@ -104,7 +105,7 @@ for (const scenario of ["export", "erasure", "replaced"] as const) {
       (response) => response.url() === url(`me?locale=${app.locale}`) && response.status() === 200,
     );
     await page.getByTestId("portal-code-verify").click();
-    const phone = (await (await overview).json()) as PortalMe;
+    const phone = (await (await overview).json()) as ApiPortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
     expect(phone.can_grant_consent).toBe(false);
     await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
