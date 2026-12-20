@@ -4,8 +4,19 @@ import { phoneDeliveries } from "./support/phone-delivery";
 import { OwnerApi } from "./support/team-api";
 import { randomInt } from "node:crypto";
 
-test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
+test.beforeEach(async ({ page }) => {
   await useOwnClientAddress(page);
+});
+
+test("recovery clears the fragment and masks the code", async ({ app, account, page }) => {
+  await app.open(`/privacy/${account.organizationSlug}/recover#fixture-handle`, { layout: "auth" });
+  await expect(page.getByTestId("page-privacy-recover")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash.length).toBe(0);
+  await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
+  await expect(page.getByTestId("portal-phone")).toHaveCount(0);
+});
+
+test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
   try {
     const organization_id = await owner.organizationId();
@@ -39,7 +50,8 @@ test("an unknown phone receives no message and sees the same code form and help"
     );
     await expect(page.getByTestId("portal-code")).toBeVisible();
     await expect(help).toHaveText(before);
-    await expect(page.getByTestId("portal-recovery-code")).toHaveCount(0);
+    await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
+    await expect(page.getByTestId("page-privacy-recover")).toHaveCount(0);
   } finally {
     await owner.dispose();
   }

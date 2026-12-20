@@ -123,7 +123,7 @@ export function PortalPhone({
             name="value"
             required
             disabled={pending}
-            type={enteringCode ? "text" : "tel"}
+            type={enteringCode ? "password" : "tel"}
             inputMode={enteringCode ? "numeric" : "tel"}
             autoComplete={enteringCode ? "one-time-code" : "tel"}
             data-testid={enteringCode ? "portal-code" : "portal-phone"}

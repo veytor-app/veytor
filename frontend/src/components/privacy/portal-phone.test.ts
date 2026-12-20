@@ -23,6 +23,8 @@ it.each(["en-US", "pt-BR"] as const)(
     );
     expect(recovery).toContain(anonymous);
     expect(recovery).toContain('data-testid="portal-code"');
+    expect(recovery).toContain('type="password"');
+    expect(recovery).toContain('autoComplete="one-time-code"');
     expect(recovery).not.toContain("secret-handle");
     expect(recovery).not.toContain('data-testid="portal-phone"');
     const help = (business_unit_name: string, privacy_contact_email?: string | null) =>
