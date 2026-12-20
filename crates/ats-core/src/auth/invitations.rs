@@ -19,7 +19,7 @@ use crate::ai::Clock;
 
 use crate::auth::link_token::LinkToken;
 use crate::auth::password::PasswordHasher;
-use crate::auth::permissions::BusinessUnitRole;
+use crate::auth::permissions::{BusinessUnitRole, NotGrantable};
 use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, expiries};
 use crate::auth::validate::{self, Invalid};
 use crate::auth::{OrgRole, SessionSettings};
@@ -155,6 +155,9 @@ pub enum AcceptError {
     /// The organization has had a user with this email since the invitation was sent.
     #[error("the email is already in use in this organization")]
     EmailTaken { organization_id: OrganizationId },
+    /// Community cannot accept an invitation containing an Enterprise role (ADR 0003 A4).
+    #[error("the invitation requires an Enterprise feature")]
+    EnterpriseFeature,
     /// The invitation intended a `client_reviewer` membership and no grant is left: its unit is
     /// archived or is no longer an external client (ADR 0003 A4). Nothing is created and
     /// the invitation stays valid. `422 memberships.archived_unit`.
@@ -203,8 +206,12 @@ async fn grantable_memberships(
     let ids: Vec<BusinessUnitId> = intended.keys().copied().collect();
     for unit in repo::business_units::get_many(tx, &ids).await? {
         let role = intended[&unit.id];
-        if !unit.is_archived() && role.grantable_in(edition, unit.is_external_client).is_ok() {
-            granted.insert(unit.id, role);
+        match role.grantable_in(edition, unit.is_external_client) {
+            Err(NotGrantable::EnterpriseOnly) => return Err(AcceptError::EnterpriseFeature),
+            Ok(()) if !unit.is_archived() => {
+                granted.insert(unit.id, role);
+            }
+            Ok(()) | Err(NotGrantable::NotExternalClient) => {}
         }
     }
     // A member left with no membership gets the `member` row, which a reviewer must not hold
@@ -272,6 +279,8 @@ pub async fn accept(
     let invitation = repo::invitations::get(&mut tx, found.id)
         .await?
         .ok_or(AcceptError::InvalidToken)?;
+    let memberships =
+        grantable_memberships(&mut tx, found.org_role, &invitation.memberships, edition).await?;
     let user_id = UserId::new();
     repo::users::insert(
         &mut tx,
@@ -291,8 +300,6 @@ pub async fn accept(
         },
         InsertError::Database(err) => AcceptError::Database(err),
     })?;
-    let memberships =
-        grantable_memberships(&mut tx, found.org_role, &invitation.memberships, edition).await?;
     repo::memberships::replace_for_user(&mut tx, user_id, &memberships, now).await?;
 
     let token = SessionToken::generate();
