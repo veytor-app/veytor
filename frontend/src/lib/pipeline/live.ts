@@ -82,6 +82,7 @@ export function useBoardLive({
   const client = useQueryClient();
   const [state, setState] = useState<LiveState>("connecting");
   const source = useRef<EventSource | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const held = useRef<LiveEvent[]>([]);
   const holdRef = useRef(hold);
   holdRef.current = hold;
@@ -178,7 +179,15 @@ export function useBoardLive({
     const events = new EventSource(eventsUrl(unit, job, firstPosition.current), { withCredentials: true });
     source.current = events;
     events.onopen = () => setState("live");
-    events.onerror = () => setState((previous) => (previous === "ended" ? previous : "closed"));
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    events.onerror = () => {
+      if (source.current !== events) return;
+      setState("closed");
+      // A non-200 response such as 429 permanently closes this EventSource.
+      if (events.readyState === EventSource.CLOSED) {
+        retry = setTimeout(() => setAttempt(attempt + 1), POLL_INTERVAL_MS);
+      }
+    };
     const receive = (message: MessageEvent<string>) => {
       const id = message.lastEventId;
       // EventSource repeats the previous ID on frames without an id field.
@@ -191,10 +200,11 @@ export function useBoardLive({
     };
     for (const kind of EVENT_KINDS) events.addEventListener(kind, receive as EventListener);
     return () => {
+      clearTimeout(retry);
       events.close();
       if (source.current === events) source.current = null;
     };
-  }, [apply, hasPosition, job, unit]);
+  }, [apply, attempt, hasPosition, job, unit]);
 
   useEffect(() => {
     if (state !== "delayed" && state !== "closed") return;

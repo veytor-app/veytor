@@ -70,3 +70,17 @@ scorecard row of the unit's user in the card's stage: `requested` when `i % 20 =
 `scorecards_submitted` of those applications from a recount. After the load, the run recounts the rows
 of every application and fails when any counter differs. Moves never write scorecard rows, so a
 difference means a move changed a counter.
+
+### Live and filtered reads
+
+Before the mixed load, four cookie sessions subscribe to the large job. A single
+writer moves 100 distinct applications, waiting for every subscriber on each
+move. The runner pairs the API's commit acknowledgement timestamp with each
+frame's arrival on the same machine. It requires 400 matching deliveries, with
+a p95 of at most 1,000 ms. A missing or out-of-order move fails the run.
+The runner reloads current stages before starting the mixed load.
+
+Half the reads in the mixed load use the ordinary budgets. The other half
+alternate between accent-insensitive name search and a scorecard status filter.
+The API logs a boolean for this classification and never logs search text.
+The filtered p95 limits are 300 ms for boards and 200 ms for column pages.

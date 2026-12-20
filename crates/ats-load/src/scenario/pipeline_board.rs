@@ -44,7 +44,7 @@ const LARGE_CURSOR_EVERY: i64 = 250;
 const SMALL_CURSOR_EVERY: i64 = 50;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub const OPERATIONS: [OperationSpec; 4] = [
+pub const OPERATIONS: [OperationSpec; 7] = [
     OperationSpec {
         name: "board_load",
         method: "GET",
@@ -54,6 +54,21 @@ pub const OPERATIONS: [OperationSpec; 4] = [
         name: "column_page",
         method: "GET",
         route: "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    },
+    OperationSpec {
+        name: "filtered_board",
+        method: "GET",
+        route: "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline#filtered",
+    },
+    OperationSpec {
+        name: "filtered_column",
+        method: "GET",
+        route: "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications#filtered",
+    },
+    OperationSpec {
+        name: "live_delivery",
+        method: "SSE",
+        route: "applications_moved",
     },
     OperationSpec {
         name: "single_move",
@@ -300,6 +315,7 @@ pub async fn drive(
         let share =
             operations / sessions as u64 + u64::from((index as u64) < operations % sessions as u64);
         let mut session = Session {
+            reads: index,
             rng: SeededRng::for_session(seed, index as u64),
             client: client.clone(),
             base: format!("{base_url}/v1/business-units/{}", dataset.unit),
@@ -327,6 +343,7 @@ pub async fn drive(
 }
 
 struct Session {
+    reads: usize,
     rng: SeededRng,
     client: reqwest::Client,
     base: String,
@@ -461,7 +478,25 @@ impl Session {
     }
 
     async fn get(&mut self, operation: &'static str, url: &str) -> bool {
-        let request = self.client.get(url).bearer_auth(&self.key);
+        // Keep the seeded mix and depth draws unchanged. Half of the reads
+        // remain unfiltered, alternating search and scorecard filters on the rest.
+        self.reads += 1;
+        let mut request = self.client.get(url).bearer_auth(&self.key);
+        let operation = if self.reads % 2 == 0 {
+            let filter = if self.reads % 4 == 0 {
+                ("q", "jose")
+            } else {
+                ("scorecards", "none")
+            };
+            request = request.query(&[filter]);
+            if operation == "board_load" {
+                "filtered_board"
+            } else {
+                "filtered_column"
+            }
+        } else {
+            operation
+        };
         self.send(operation, request).await
     }
 

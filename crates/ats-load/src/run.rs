@@ -138,7 +138,16 @@ async fn measure(
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
 
     let started = Instant::now();
-    let tally: Tally = pipeline_board::drive(
+    let samples = crate::scenario::live::drive(
+        &mut connection,
+        &dataset,
+        &format!("http://{}", options.listen_addr),
+        key.expose(),
+    )
+    .await?;
+    // Reload positions after the live writer's committed moves.
+    let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let mut tally: Tally = pipeline_board::drive(
         &dataset,
         &format!("http://{}", options.listen_addr),
         key.expose(),
@@ -151,7 +160,13 @@ async fn measure(
 
     let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
     let mismatches = pipeline_board::counter_mismatches(&mut connection).await?;
-    let requests = api.stop();
+    let mut requests = api.stop();
+    crate::scenario::live::record(
+        &samples,
+        &api.commits.lock().expect("commit log"),
+        &mut requests,
+        &mut tally,
+    )?;
     let (results, mut failures) = evaluate(&pipeline_board::OPERATIONS, budgets, &requests, &tally);
     if !heap.within_limit {
         failures.push(format!(

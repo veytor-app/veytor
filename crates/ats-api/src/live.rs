@@ -300,6 +300,10 @@ impl LiveHub {
             .or_default()
             .push(id);
         state.counts.add(session, user, organization);
+        let mut queue = VecDeque::new();
+        if state.delayed {
+            queue.push_back(Arc::new(Frame::delayed()));
+        }
         state.subscribers.insert(
             id,
             Subscriber {
@@ -307,8 +311,8 @@ impl LiveHub {
                 job: job.as_uuid(),
                 session,
                 user,
-                queue: VecDeque::new(),
-                bytes: 0,
+                bytes: queue.iter().map(|frame| frame.size()).sum(),
+                queue,
                 last_position: delivered,
                 closed: false,
             },
@@ -427,17 +431,16 @@ impl LiveHub {
             let Some(ids) = state.by_key.get(&(organization, job)).cloned() else {
                 continue;
             };
+            let mut frames = frames;
+            if let Some(last) = frames.last_mut() {
+                last.id = Some(self.seal_ids(organization, job, delivered));
+            }
+            let shared: Vec<_> = frames.into_iter().map(Arc::new).collect();
             for id in ids {
-                let Some(subscriber) = state.subscribers.get_mut(&id) else {
-                    continue;
-                };
-                let last = frames.len() - 1;
-                for (index, frame) in frames.iter().enumerate() {
-                    let mut frame = frame.clone();
-                    if index == last {
-                        frame.id = Some(self.seal_ids(organization, job, delivered));
+                if let Some(subscriber) = state.subscribers.get_mut(&id) {
+                    for frame in &shared {
+                        push(subscriber, Arc::clone(frame), Some(delivered));
                     }
-                    push(subscriber, Arc::new(frame), Some(delivered));
                 }
             }
         }
@@ -451,6 +454,7 @@ impl LiveHub {
     pub fn evaluate_delay(&self, oldest_pending_secs: Option<f64>, poll_succeeded: bool) {
         let mut state = self.state.lock().expect("hub lock");
         if poll_succeeded {
+            tracing::debug!(target: "pipeline_live", horizon_lag_seconds = oldest_pending_secs.unwrap_or_default().max(0.0), open_streams = state.subscribers.len(), "pipeline gauges");
             state.last_poll_ok = Some(Instant::now());
         }
         let stalled = state
@@ -563,6 +567,9 @@ fn push(subscriber: &mut Subscriber, frame: Arc<Frame>, position: Option<Positio
         let resync = Arc::new(Frame::resync());
         subscriber.bytes = resync.size();
         subscriber.queue.push_back(resync);
+        if let Some(position) = position {
+            subscriber.last_position = position;
+        }
         return;
     }
     subscriber.bytes += size;
@@ -627,7 +634,10 @@ pub async fn open_stream(
             }
         }
         for frame in first {
-            if sender.send(frame).await.is_err() {
+            if !matches!(
+                tokio::time::timeout(SEND_TIMEOUT, sender.send(frame)).await,
+                Ok(Ok(()))
+            ) {
                 hub.unsubscribe(id);
                 return;
             }
@@ -739,5 +749,133 @@ impl futures_util::Stream for FrameStream {
             std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
             std::task::Poll::Pending => std::task::Poll::Pending,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ats_core::ai::clock::SystemClock;
+    use ats_core::pipeline::events::PolledEvent;
+
+    fn hub() -> Arc<LiveHub> {
+        LiveHub::for_tests(
+            LiveSettings::default(),
+            Arc::new(CursorKeys::for_tests(7)),
+            Arc::new(SystemClock),
+            sqlx::postgres::PgPoolOptions::new().connect_lazy_with(Default::default()),
+        )
+    }
+
+    #[tokio::test]
+    async fn limits_count_sessions_users_and_organizations_independently() {
+        let hub = hub();
+        let org = OrganizationId::new();
+        let job = JobId::new();
+        let user = UserId::new();
+        for _ in 0..2 {
+            let session = SessionId::new();
+            for _ in 0..5 {
+                hub.subscribe(org, job, session, user).unwrap();
+            }
+            assert!(hub.subscribe(org, job, session, user).is_err());
+        }
+        assert!(hub.subscribe(org, job, SessionId::new(), user).is_err());
+        for _ in 10..500 {
+            hub.subscribe(org, job, SessionId::new(), UserId::new())
+                .unwrap();
+        }
+        assert!(
+            hub.subscribe(org, job, SessionId::new(), UserId::new())
+                .is_err()
+        );
+        assert_eq!(hub.open_streams(), 500);
+        hub.unsubscribe(1);
+        hub.subscribe(org, job, SessionId::new(), UserId::new())
+            .unwrap();
+        assert_eq!(hub.settings.check_interval, Duration::from_secs(30));
+        assert_eq!(hub.settings.retry_after, Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn only_subscribers_of_the_job_share_a_batch_and_its_cursor() {
+        let hub = hub();
+        let org = OrganizationId::new();
+        let job = JobId::new();
+        let subscribe = |org, job| {
+            hub.subscribe(org, job, SessionId::new(), UserId::new())
+                .unwrap()
+                .id
+        };
+        let first = subscribe(org, job);
+        let second = subscribe(org, job);
+        let other = subscribe(OrganizationId::new(), job);
+        let another_job = subscribe(org, JobId::new());
+        let applications = [Uuid::new_v4(), Uuid::new_v4()];
+        let stage = Uuid::new_v4();
+        let events = applications
+            .iter()
+            .enumerate()
+            .map(|(i, application)| PolledEvent {
+                position: Position {
+                    tx_id: 10,
+                    id: i as i64 + 1,
+                },
+                organization_id: org,
+                job_id: job,
+                kind: EventKind::ApplicationsMoved,
+                stage_ids: vec![stage],
+                application_ids: vec![*application],
+                created_at: hub.clock.now(),
+            })
+            .collect();
+        hub.record_poll(Poll {
+            events,
+            horizon: 11,
+            ..Default::default()
+        });
+        assert!(hub.keep_alive(first).is_none());
+        assert!(hub.keep_alive(other).is_some());
+        assert!(hub.keep_alive(another_job).is_some());
+        let frame = hub.next_frame(first).await.unwrap();
+        assert!(Arc::ptr_eq(&frame, &hub.next_frame(second).await.unwrap()));
+        assert_eq!(frame.event.as_deref(), Some("applications_moved"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(frame.data.as_ref().unwrap()).unwrap(),
+            serde_json::json!({"job_id": job.as_uuid(), "application_ids": applications, "stage_ids": [stage]})
+        );
+        for message in [frame.as_ref(), &hub.keep_alive(first).unwrap()] {
+            assert_eq!(
+                hub.open(org, job, message.id.as_ref().unwrap()),
+                Some(Position::at_horizon(11))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn watchdog_cannot_clear_a_held_horizon_and_slow_consumers_resync() {
+        let hub = hub();
+        hub.evaluate_delay(Some(4.0), true);
+        let id = hub
+            .subscribe(
+                OrganizationId::new(),
+                JobId::new(),
+                SessionId::new(),
+                UserId::new(),
+            )
+            .unwrap()
+            .id;
+        hub.evaluate_delay(None, false);
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::delayed());
+        assert!(hub.keep_alive(id).is_some());
+        hub.evaluate_delay(None, true);
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::live());
+        for _ in 0..=QUEUE_FRAMES / 2 {
+            hub.evaluate_delay(Some(4.0), true);
+            hub.evaluate_delay(None, true);
+        }
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::resync());
+        assert_eq!(*hub.next_frame(id).await.unwrap(), Frame::live());
+        assert!(hub.keep_alive(id).is_some());
     }
 }

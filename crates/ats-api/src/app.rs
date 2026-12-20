@@ -540,6 +540,15 @@ async fn log_request(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned())
         .unwrap_or_default();
+    // Classify the read for the volume budgets without logging any query value.
+    let filtered = request.uri().query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            matches!(
+                pair.split_once('=').map(|(key, _)| key),
+                Some("q" | "entered_after" | "entered_before" | "scorecards")
+            )
+        })
+    });
     let started = Instant::now();
     let response = next.run(request).await;
     let route = route.as_deref().unwrap_or("<unmatched>");
@@ -551,7 +560,7 @@ async fn log_request(request: Request, next: Next) -> Response {
     if matches!(route, "/healthz" | "/readyz") {
         tracing::debug!(%method, route, status, latency_ms, latency_us, trace_id, "request");
     } else {
-        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, "request");
+        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, filtered, "request");
     }
     response
 }
