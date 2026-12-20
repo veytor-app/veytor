@@ -11554,17 +11554,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate Limited: too many requests from this address (20 per hour). */
-            429: {
-                headers: {
-                    /** @description Seconds until the limit resets. */
-                    "Retry-After"?: number;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {

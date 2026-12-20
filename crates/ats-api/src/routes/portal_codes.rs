@@ -222,13 +222,6 @@ pub async fn get_portal_capabilities(
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`.", body = ProblemDetails, content_type = "application/problem+json"),
-        (
-            status = 429,
-            description = "Rate Limited: too many requests from this address (20 per hour).",
-            body = ProblemDetails,
-            content_type = "application/problem+json",
-            headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
-        ),
         (status = 503, description = "Service Unavailable: too many portal requests are in progress. Nothing was done; retry later.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -272,36 +265,42 @@ pub async fn request_portal_code(
     };
     let now = state.clock.now();
     let _admission = admit_portal_request(&state)?;
-    if let Err(retry_after) =
-        ats_core::portal::throttle::PortalLinkThrottle::new(state.pool.clone())
-            .take_ip(client_ip, now)
-            .await?
-    {
-        return Err(ApiError::RateLimited { retry_after });
-    }
-    let slug = normalize_slug(&request.organization_slug);
-    let organization = organization_by_slug(&state.pool, &slug).await?;
-    let configured = organization
-        .is_some_and(|organization| state.extensions.code_channel.is_configured(organization));
-    let token = match organization.filter(|_| configured) {
-        Some(organization) => {
-            let digest = state
-                .digest_keys
-                .proof_key_digest(organization, ProofKind::Phone, &phone);
-            issue_sign_in(
-                &state.pool,
-                SignInRequest {
-                    organization,
-                    digest,
-                    locale,
-                    now,
-                },
-            )
-            .await?
-        }
-        None => Issued::Decoy {
+    // Over the per-IP limit the answer is still the same `202` with a token that names no row
+    // (ADR 0010 section 5): a limit never tells the caller apart.
+    let over_limit = ats_core::portal::throttle::PortalLinkThrottle::new(state.pool.clone())
+        .take_ip(client_ip, now)
+        .await?
+        .is_err();
+    let token = if over_limit {
+        Issued::Decoy {
             token: LinkToken::generate(),
-        },
+        }
+    } else {
+        let slug = normalize_slug(&request.organization_slug);
+        let organization = organization_by_slug(&state.pool, &slug).await?;
+        let configured = organization
+            .is_some_and(|organization| state.extensions.code_channel.is_configured(organization));
+        match organization.filter(|_| configured) {
+            Some(organization) => {
+                let digest =
+                    state
+                        .digest_keys
+                        .proof_key_digest(organization, ProofKind::Phone, &phone);
+                issue_sign_in(
+                    &state.pool,
+                    SignInRequest {
+                        organization,
+                        digest,
+                        locale,
+                        now,
+                    },
+                )
+                .await?
+            }
+            None => Issued::Decoy {
+                token: LinkToken::generate(),
+            },
+        }
     };
     if let Issued::Stored { challenge_id, .. } = &token {
         spawn_delivery(&state, *challenge_id, trace);

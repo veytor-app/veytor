@@ -16645,26 +16645,6 @@
             },
             "description": "Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`."
           },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Rate Limited: too many requests from this address (20 per hour).",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds until the limit resets.",
-                "schema": {
-                  "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
-                }
-              }
-            }
-          },
           "500": {
             "content": {
               "application/problem+json": {

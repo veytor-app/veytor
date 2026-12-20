@@ -62,12 +62,21 @@ impl Fixture {
     }
 
     async fn request_code(&self, slug: &str, phone: &str) -> TestResponse {
-        let response = self
-            .post(
+        self.request_code_from(slug, phone, &next_peer()).await
+    }
+
+    async fn request_code_from(&self, slug: &str, phone: &str, peer: &str) -> TestResponse {
+        let response = send(
+            &self.router,
+            portal_request(
+                "POST",
                 "/v1/portal/codes",
-                json!({ "organization_slug": slug, "phone": phone }),
-            )
-            .await;
+                None,
+                Some(&json!({ "organization_slug": slug, "phone": phone })),
+                peer,
+            ),
+        )
+        .await;
         // The sending runs after the response.
         self.app.background.idle().await;
         response
@@ -169,6 +178,54 @@ async fn a_throttled_request_answers_like_the_others_and_stores_nothing() {
         )
         .await;
     assert_eq!(verify.status, 422);
+}
+
+/// ADR 0010 section 5, **No enumeration**: an address over its per-IP limit gets the same `202`
+/// with a token that names no row, for a held and an unheld number alike, and nothing is sent.
+#[tokio::test]
+async fn a_request_over_the_per_ip_limit_answers_like_the_others_and_sends_nothing() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana", "+14155550100").await;
+    let peer = "198.51.100.200";
+    // Spend the address's window on a number nobody holds.
+    for _ in 0..ats_core::portal::throttle::IP_LIMIT {
+        assert_eq!(
+            f.request_code_from("acme", "+14155550199", peer)
+                .await
+                .status,
+            202
+        );
+    }
+    let rows = testing::system_scalar(
+        &f.app.pool,
+        "SELECT count(*)::text FROM identity_challenges",
+    )
+    .await
+    .unwrap();
+    let sent = f.channel.sent().len();
+    let held = f.request_code_from("acme", "+14155550100", peer).await;
+    let unheld = f.request_code_from("acme", "+14155550199", peer).await;
+    for response in [&held, &unheld] {
+        assert_eq!(response.status, 202, "{}", response.text);
+        assert_eq!(token_of(response).len(), 43);
+    }
+    assert_eq!(f.channel.sent().len(), sent, "nothing was sent");
+    assert_eq!(
+        testing::system_scalar(
+            &f.app.pool,
+            "SELECT count(*)::text FROM identity_challenges"
+        )
+        .await
+        .unwrap(),
+        rows,
+        "no challenge was stored"
+    );
+    // Another address is not limited: the held number gets its message.
+    let other = f
+        .request_code_from("acme", "+14155550100", "198.51.100.201")
+        .await;
+    assert_eq!(other.status, 202);
+    assert_eq!(f.channel.sent().len(), sent + 1);
 }
 
 #[tokio::test]
