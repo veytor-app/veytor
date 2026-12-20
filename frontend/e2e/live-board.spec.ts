@@ -383,3 +383,113 @@ test.describe("Live board", () => {
     }
   });
 });
+
+test("a composite snapshot catches a move and later Interview feedback updates Offer", async ({
+  app,
+  browser,
+  account,
+  appTheme,
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const origin = app.monitor.appOrigin;
+  const headers = { Origin: origin };
+  const owner = await OwnerApi.signIn(origin, account);
+  const unit = await owner.createUnit(`Live ${randomUUID().slice(0, 8)}`);
+  const recruiter = await owner.createUser("live-recruiter", "member", [{ business_unit_id: unit, role: "recruiter" }]);
+  const manager = await owner.createUser("live-manager", "member", [
+    { business_unit_id: unit, role: "hiring_manager" },
+  ]);
+  const interviewer = await owner.createUser("live-interviewer", "member", [
+    { business_unit_id: unit, role: "interviewer" },
+  ]);
+  const candidate = await owner.createCandidate(unit, {
+    fullName: "Snapshot Canary",
+    email: uniqueEmail(account, "snapshot"),
+    locale: app.locale,
+  });
+  const job = await openJob(app, unit, recruiter, manager);
+  const created = await page.request.post(`${job.url}/applications`, { headers, data: { candidate_id: candidate } });
+  expect(created.status()).toBe(201);
+  const card: Schema["PipelineApplicationCard"] = await created.json();
+  const application = `/v1/business-units/${unit}/applications/${card.id}`;
+  const interview = job.stage("interview");
+  const offer = job.stage("offer");
+  const attribute = randomUUID();
+  const template = await page.request.put(`${job.url}/stages/${interview}/scorecard-template`, {
+    headers,
+    data: {
+      attributes: [{ id: attribute, name: "Communication", description: "", criterion_id: null }],
+    },
+  });
+  expect(template.status()).toBe(200);
+  const move = async (from: string, to: string) => {
+    const response = await page.request.post(`${application}/move-stage`, {
+      headers,
+      data: { from_stage_id: from, to_stage_id: to },
+    });
+    expect(response.status()).toBe(200);
+  };
+  await move(job.stage("applied"), interview);
+  const context = await browser.newContext({ baseURL: origin, colorScheme: appTheme });
+  try {
+    const reader = await context.newPage();
+    await signInAs(reader, origin, recruiter);
+    let release!: () => void;
+    const moved = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let captured = false;
+    const boardPath = `${new URL(job.url).pathname}/pipeline`;
+    await reader.route(
+      (url) => url.pathname === boardPath,
+      async (route) => {
+        const url = new URL(route.request().url());
+        if (!captured && url.searchParams.has("q")) {
+          captured = true;
+          const snapshot = await route.fetch();
+          try {
+            await move(interview, offer);
+            await route.fulfill({ response: snapshot });
+          } finally {
+            release();
+          }
+        } else {
+          await moved;
+          await route.continue();
+        }
+      },
+    );
+    const stream = reader.waitForRequest((request) => new URL(request.url()).pathname === `${boardPath}/events`);
+    await reader.goto(`${job.path}?q=Snapshot&stage=${interview}`);
+    expect(new URL((await stream).url()).searchParams.has("after")).toBe(false);
+    await liveBoard(reader);
+    const inStage = (stage: string) =>
+      reader.getByTestId(`pipeline-column-${stage}`).getByTestId(`pipeline-card-${card.id}`);
+    await expect(inStage(interview)).toHaveCount(0);
+    await expect(inStage(offer)).toBeVisible();
+    await reader.goto(`${job.path}?scorecards=pending`);
+    await liveBoard(reader);
+    await expect(inStage(offer)).toHaveCount(0);
+    const stagePath = `${application}/stages/${interview}`;
+    const panel = await page.request.put(`${stagePath}/panel`, { headers, data: { user_ids: [interviewer.id] } });
+    expect(panel.status()).toBe(200);
+    await expect(inStage(offer)).toBeVisible({ timeout: 20000 });
+    await signInAs(page, origin, interviewer);
+    const submitted = await page.request.post(`${stagePath}/scorecard`, {
+      headers,
+      data: {
+        ratings: [{ attribute_id: attribute, rating: "yes", note: "Feedback Canary" }],
+        recommendation: "strong_yes",
+        notes: "Feedback Canary",
+      },
+    });
+    expect(submitted.status()).toBe(201);
+    await expect(inStage(offer)).toHaveCount(0, { timeout: 20000 });
+    await reader.goto(`${job.path}?scorecards=complete`);
+    await expect(inStage(offer)).toBeVisible();
+  } finally {
+    await context.close();
+    await owner.dispose();
+  }
+});
