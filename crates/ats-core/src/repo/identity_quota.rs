@@ -45,7 +45,7 @@ pub async fn raise_today(tx: &mut TenantTx, day: &str, raise: i64) -> Result<(),
         "INSERT INTO identity_send_quota (organization_id, day, recovery_raise)
          VALUES ($1, $2::date, $3)
          ON CONFLICT (organization_id, day) DO UPDATE SET recovery_raise = EXCLUDED.recovery_raise
-         WHERE /*tenant*/organization_id = $1",
+         WHERE /*tenant*/identity_send_quota.organization_id = $1",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(day)
