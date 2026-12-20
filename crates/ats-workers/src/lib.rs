@@ -130,6 +130,9 @@ pub enum WorkerError {
     /// A job schedule in this crate does not parse.
     #[error("a job schedule is invalid")]
     Schedule,
+    /// The consent notice minimums of the Country Packs could not be installed.
+    #[error("the consent notice minimums could not be installed")]
+    NoticeMinimums(#[source] ats_core::db::DbError),
 }
 
 /// Protected startup: connects the fixed queue runtime for `installation` on the authenticated
@@ -294,6 +297,12 @@ impl Workers {
     /// [`POOL_CONNECTIONS`], with `pool`'s connection options and acquire timeout; it opens
     /// connections on first use and closes on [`Self::shutdown`].
     pub async fn start_with(pool: PgPool, settings: WorkerSettings) -> Result<Self, WorkerError> {
+        // Before a worker serves: its Country Pack's consent notice minimums (ADR 0012
+        // section 5). The merge only raises a minimum, so the API and the worker may run it in
+        // either order.
+        ats_core::privacy::notice_minimums::install_country_pack_minimums(&pool)
+            .await
+            .map_err(WorkerError::NoticeMinimums)?;
         let pool = PgPoolOptions::new()
             .max_connections(POOL_CONNECTIONS)
             .acquire_timeout(pool.options().get_acquire_timeout())
