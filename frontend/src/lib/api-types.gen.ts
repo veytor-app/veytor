@@ -528,6 +528,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a consent withdrawal that arrived outside the portal.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity. The
+         *     withdrawal writes a `withdrawn` row with `source: staff_recorded` under the candidate's lock,
+         *     so every consent guard refuses the purpose at once; withdrawing a purpose that is not active
+         *     changes nothing and returns its state. There is no staff-recorded grant.
+         */
+        post: operations["recordCandidateConsentWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
         parameters: {
             query?: never;
@@ -1939,6 +1962,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/privacy/code-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The code channel's status and the four lanes of the day.
+         * @description Requires `privacy.read`. The counters are the reservations of the delivery claim; the
+         *     allowances split the daily ceiling (a recovery reserve of 10% at least 10, a quarter each for
+         *     confirmations and notices, the rest for public sign-in) plus today's raise.
+         */
+        get: operations["getCodeChannel"];
+        /**
+         * Change the daily code send ceiling.
+         * @description Requires `privacy.manage`. From 40 to 10,000; it takes effect from the next UTC day (today's
+         *     raise is kept). Writes `code_channel.ceiling_changed` with the user and both values.
+         */
+        put: operations["putCodeChannelCeiling"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/code-channel/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Raise today's code send ceiling.
+         * @description Requires `privacy.manage`. Above today's ceiling and at most 10,000; the difference adds to
+         *     the recovery lane only and never to the public allowance. The next UTC day starts from
+         *     `daily_ceiling` again. Writes `code_channel.ceiling_raised_today` with the user and both
+         *     values.
+         */
+        put: operations["raiseCodeChannelToday"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/organizations/{organization_slug}/jobs": {
         parameters: {
             query?: never;
@@ -2638,6 +2711,35 @@ export interface components {
         };
         /** @enum {string} */
         CheckStatus: "pass" | "fail";
+        /** @description The four lanes of the day. */
+        CodeChannelLanes: {
+            confirm: components["schemas"]["LaneUsage"];
+            notice: components["schemas"]["LaneUsage"];
+            public: components["schemas"]["LaneUsage"];
+            recovery: components["schemas"]["LaneUsage"];
+        };
+        /** @description The code channel as staff see it: configuration, the day, and the four lanes. */
+        CodeChannelStatus: {
+            /** @description The organization has a messaging account for the code channel. */
+            channel_configured: boolean;
+            /** Format: int64 */
+            daily_ceiling: number;
+            /**
+             * Format: date
+             * @description The UTC day the counters and the raise belong to.
+             */
+            day: string;
+            lanes: components["schemas"]["CodeChannelLanes"];
+            /** @description The career form offers the phone as a key (the channel; it reads no counter). */
+            phone_form: boolean;
+            /** @description The portal offers phone sign-in (the channel; it reads no counter). */
+            phone_sign_in: boolean;
+            /**
+             * Format: int64
+             * @description `daily_ceiling` plus today's staff raise.
+             */
+            today_ceiling: number;
+        };
         ComplianceAiAuditEntry: {
             /** Format: uuid */
             business_unit_id: string;
@@ -3572,6 +3674,13 @@ export interface components {
             /** @description 1 to 300 characters after trimming. */
             question: string;
         };
+        /** @description One lane's sends of the day against its allowance. */
+        LaneUsage: {
+            /** Format: int64 */
+            allowance: number;
+            /** Format: int64 */
+            sent: number;
+        };
         /** @enum {string} */
         LiveStatus: "ok";
         /** @description The `/healthz` body. */
@@ -4454,6 +4563,14 @@ export interface components {
             enabled: boolean;
             issuer: string;
         };
+        /** @description A new ceiling for today. */
+        RaiseToday: {
+            /**
+             * Format: int64
+             * @description Above today's ceiling and at most 10,000: the difference adds to the recovery lane only.
+             */
+            today_ceiling: number;
+        };
         /**
          * @description When a salary range is required.
          * @enum {string}
@@ -4510,6 +4627,18 @@ export interface components {
             /**
              * Format: date
              * @description The day the request arrived, from the candidate's creation through today.
+             */
+            received_on: string;
+            /** @description `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+        };
+        /** @description A withdrawal the person asked for outside the portal. */
+        RecordWithdrawal: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /**
+             * Format: date
+             * @description The day the person asked, from the candidate's creation through today.
              */
             received_on: string;
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
@@ -4803,6 +4932,14 @@ export interface components {
              * @example phone_call
              */
             received_via: string;
+        };
+        /** @description A new daily ceiling. */
+        SetDailyCeiling: {
+            /**
+             * Format: int64
+             * @description 40 to 10,000 billable messages per UTC day.
+             */
+            daily_ceiling: number;
         };
         /**
          * @description How serious a finding is: `block` stops submission and approval; `warn` is shown to the
@@ -7127,6 +7264,100 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidateConsentWithdrawal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+                /** @description The consent purpose: `ai_scoring`, `interview_recording`, or `talent_pool`. */
+                purpose: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordWithdrawal"];
+            };
+        };
+        responses: {
+            /** @description The purpose's state after the withdrawal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentStateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit, or no such purpose. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The identity statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12706,6 +12937,200 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCodeChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channel, the day, and the four lanes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: too many requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putCodeChannelCeiling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDailyCeiling"];
+            };
+        };
+        responses: {
+            /** @description The status after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage, or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `daily_ceiling` is outside 40 to 10,000 (`daily_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    raiseCodeChannelToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaiseToday"];
+            };
+        };
+        responses: {
+            /** @description The status after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage, or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `today_ceiling` is not above today's ceiling or above 10,000 (`today_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

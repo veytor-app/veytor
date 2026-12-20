@@ -493,3 +493,46 @@ fn pipeline_contract_exposes_the_typed_live_operations() {
         );
     }
 }
+
+/// Consent spec §7.11: no staff route writes a consent grant. The only staff consent operation
+/// is the withdrawal, and its request cannot name an action; the portal's decision body, which
+/// can grant, is referenced by no staff operation.
+#[test]
+fn no_staff_operation_writes_a_consent_grant() {
+    let doc = document();
+    let mut consent = Vec::new();
+    for (path, method, operation) in operations(&doc) {
+        if !path.starts_with("/v1/business-units/") || !path.contains("/consents") {
+            continue;
+        }
+        consent.push(format!("{method} {path}"));
+        assert!(path.ends_with("/withdrawal"), "{method} {path}");
+        let schema = request_schema(&doc, &operation);
+        let mut fields: Vec<&str> = schema["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            ["identity_checked", "received_on", "received_via"],
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        consent,
+        [
+            "post /v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal"
+        ]
+    );
+    for (path, method, operation) in operations(&doc) {
+        if path.starts_with("/v1/business-units/") {
+            assert!(
+                !operation.to_string().contains("ConsentDecision"),
+                "{method} {path}"
+            );
+        }
+    }
+}

@@ -896,3 +896,77 @@ async fn staff_record_a_request_that_arrived_outside_the_portal() {
         "the recorded request is the one that completes"
     );
 }
+
+/// The Board decision of 2026-12-16: a phone session reads `expires_at` as `null` in every
+/// response, while an email-link session shows the stored date of the same consent.
+#[tokio::test]
+async fn a_phone_session_never_reads_a_consent_expiry_but_a_link_session_does() {
+    let f = fixture().await;
+    // The candidate holds an email too, so a link session can be opened for it.
+    let created = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({ "full_name": "Ana", "email": "ana@example.com", "phone": PHONE }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    f.enroll("Ana").await;
+    let signed_in = f.verify().await;
+    let cookie = signed_in.portal_cookie();
+    let me = signed_in.json();
+    let notice = &me["notices"]["talent_pool"];
+    let granted = portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/talent_pool",
+        &cookie,
+        Some(json!({
+            "action": "grant",
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await;
+    assert_eq!(granted.status, 200, "{}", granted.text);
+    assert!(granted.json()["expires_at"].is_null(), "{}", granted.text);
+    assert!(
+        granted.json()["receipt"]["expires_at"].is_null(),
+        "{}",
+        granted.text
+    );
+    let after = portal_call(&f.router, "GET", "/v1/portal/me", &cookie, None).await;
+    assert_eq!(after.json()["consents"]["talent_pool"]["status"], "active");
+    assert!(
+        after.json()["consents"]["talent_pool"]["expires_at"].is_null(),
+        "{}",
+        after.text
+    );
+
+    // The ledger stores the date: an email-link session of the same candidate shows it.
+    let (raw, _) = f.find("Ana").await;
+    let candidate = ats_core::ids::CandidateId::from_uuid(uuid::Uuid::parse_str(&raw).unwrap());
+    let (_, token) = common::portal::insert_portal_session(
+        &f.app.pool,
+        f.org.id,
+        f.org.unit,
+        candidate,
+        "expiry@ats.veytor.test",
+        f.app.clock.now(),
+    )
+    .await;
+    let link = portal_call(
+        &f.router,
+        "GET",
+        "/v1/portal/me",
+        token.cookie_value(),
+        None,
+    )
+    .await;
+    assert_eq!(link.status, 200, "{}", link.text);
+    assert!(
+        link.json()["consents"]["talent_pool"]["expires_at"].is_string(),
+        "{}",
+        link.text
+    );
+}

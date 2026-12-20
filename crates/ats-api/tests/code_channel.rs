@@ -5,6 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
+use ats_core::ai::Clock;
 use ats_core::identity::RecordingCodeChannel;
 use ats_core::testing;
 use axum::Router;
@@ -161,7 +162,16 @@ async fn raising_today_adds_to_recovery_only_and_the_next_day_starts_from_the_da
     f.app
         .clock
         .advance(std::time::Duration::from_secs(24 * 60 * 60));
-    let next = f.get().await;
+    // The staff session of the first day has expired; a fresh one reads the new day.
+    let fresh = testing::insert_session(&f.app.pool, f.org.id, f.org.owner, f.app.clock.now())
+        .await
+        .cookie_value()
+        .to_owned();
+    let next = f
+        .call("GET", "/v1/privacy/code-channel", None, Some(&fresh))
+        .await;
+    assert_eq!(next.status, 200, "{}", next.text);
+    let next = next.json();
     assert_eq!(next["day"], "2026-12-01");
     assert_eq!(next["today_ceiling"], 200);
     assert_eq!(lanes(&next)["recovery"]["allowance"], 20);
