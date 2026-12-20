@@ -268,6 +268,21 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "/v1/portal/codes/select",
         "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
     ),
+    (
+        "put",
+        "/v1/privacy/code-channel",
+        "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "put",
+        "/v1/privacy/code-channel/today",
+        "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of identity_send_quota.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        "Withdraws a consent for a candidate: the operations pass covers foreign IDs, recorded_withdrawal its write.",
+    ),
 ];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.

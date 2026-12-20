@@ -737,6 +737,30 @@ fn plans(
             "/privacy-notice",
             Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => per_candidate(
+            "POST",
+            "/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": true,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => {
+            vec![Plan::own("GET", "/v1/privacy/code-channel", None)]
+        }
+        ("put", "/v1/privacy/code-channel") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        )],
+        ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        )],
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.
@@ -1758,12 +1782,14 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `llm_credentials.manage`, `privacy.manage`), so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 5] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 7] = [
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
     ("post", "/v1/ai-audit-logs/verify"),
     ("put", "/v1/llm-credentials"),
+    ("put", "/v1/privacy/code-channel"),
+    ("put", "/v1/privacy/code-channel/today"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never
@@ -1771,11 +1797,12 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 5] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 15] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 16] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
+    ("get", "/v1/privacy/code-channel"),
     ("get", "/v1/invitations"),
     ("get", "/v1/roles"),
     ("get", "/v1/users"),
