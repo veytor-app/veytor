@@ -533,6 +533,38 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
         .collect();
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].application_ids.len(), 100);
+    let mut ids: Vec<_> = moves[0]
+        .application_ids
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    ids.sort();
+    expected.sort();
+    assert_eq!(ids, expected);
+    let mut events = vec![("stages_changed", json!([target]), json!([]))];
+    for event in rows.events.iter().skip(1).take(100) {
+        assert_eq!(event.application_ids.len(), 1);
+        assert!(expected.contains(&event.application_ids[0].to_string()));
+        events.push((
+            "application_created",
+            json!([applied]),
+            json!(event.application_ids),
+        ));
+    }
+    events.push((
+        "applications_moved",
+        json!([target, applied]),
+        json!(moves[0].application_ids),
+    ));
+    common::assert_pipeline_events(
+        &board.app,
+        board.org,
+        board.unit,
+        board.job.parse().unwrap(),
+        &board.session,
+        &events,
+    )
+    .await;
     assert_eq!(stale.status, 409, "{}", stale.text);
     assert_eq!(stale.json()["items"].as_array().unwrap().len(), 100);
 
@@ -816,6 +848,28 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
     assert_eq!(data.as_object().unwrap().len(), 3);
     assert_eq!(data["job_id"], board.job);
     assert_eq!(data["application_ids"], json!([application["id"]]));
+    let applied = &read["stages"][0]["stage"]["id"];
+    let target = &read["stages"][1]["stage"]["id"];
+    common::assert_pipeline_events(
+        &board.app,
+        board.org,
+        board.unit,
+        board.job.parse().unwrap(),
+        &board.session,
+        &[
+            (
+                "application_created",
+                json!([applied]),
+                json!([application["id"]]),
+            ),
+            (
+                "applications_moved",
+                json!([target, applied]),
+                json!([application["id"]]),
+            ),
+        ],
+    )
+    .await;
     let signed_out = common::sign_out(
         &board.app.router,
         Some(&board.session),
@@ -921,6 +975,26 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
             serde_json::from_value(card["candidate"]["id"].clone()).unwrap(),
         );
         let job = JobId::from_uuid(board.job.parse().unwrap());
+        let second = board
+            .call("POST", "/jobs", Some(json!({"title":"Second Canary"})))
+            .await
+            .json();
+        let other: Uuid = serde_json::from_value(second["id"].clone()).unwrap();
+        jobs_testing::set_job_status(
+            &board.app.pool,
+            JobId::from_uuid(other),
+            JobStatus::Open,
+            common::start_time(),
+        )
+        .await;
+        let second_card = board
+            .call(
+                "POST",
+                &format!("/jobs/{other}/applications"),
+                Some(json!({"candidate_id":candidate})),
+            )
+            .await
+            .json();
         let uri = format!("/candidates/{candidate}");
         let edited = board
             .call("PATCH", &uri, Some(json!({"full_name":"Updated Canary"})))
@@ -986,6 +1060,26 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
         let erased = &after["stages"][0]["items"][0]["candidate"];
         assert_eq!(erased["anonymized"], true, "{path}: {after}");
         assert!(erased["full_name"].is_null() && erased["email"].is_null());
+        for (job_id, application) in [(job.as_uuid(), &card), (other, &second_card)] {
+            let ids = json!([application["id"]]);
+            common::assert_pipeline_events(
+                &board.app,
+                board.org,
+                board.unit,
+                job_id,
+                &board.session,
+                &[
+                    (
+                        "application_created",
+                        json!([application["stage_id"]]),
+                        ids.clone(),
+                    ),
+                    ("candidates_changed", json!([]), ids.clone()),
+                    ("candidates_changed", json!([]), ids),
+                ],
+            )
+            .await;
+        }
         let rows = replay(
             &board.app.pool,
             board.org,

@@ -189,15 +189,15 @@ async fn stage_changes_preserve_the_default_labels_and_terminal_order() {
         .await;
     assert_eq!(response.status, 200, "{}", response.text);
     assert!(response.json()["archived_at"].is_string());
-    assert_eq!(
-        common::pipeline_event_kinds(
-            &pipeline.app.pool,
-            pipeline.org,
-            pipeline.job.parse().unwrap()
-        )
-        .await,
-        vec!["stages_changed"; 4]
-    );
+    common::assert_pipeline_events(
+        &pipeline.app,
+        pipeline.org,
+        pipeline.unit,
+        pipeline.job.parse().unwrap(),
+        &pipeline.session,
+        &[stage, screening, screening, stage].map(|id| ("stages_changed", json!([id]), json!([]))),
+    )
+    .await;
     for (suffix, expected) in [("", false), ("?include_archived=true", true)] {
         let stages = pipeline.call("GET", suffix, None).await.json();
         assert_eq!(
@@ -308,15 +308,15 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
     assert_eq!(response.status, 200, "{}", response.text);
     let returned = response.json();
     assert!(returned["entry_automations"][0]["id"].is_string());
-    assert_eq!(
-        common::pipeline_event_kinds(
-            &pipeline.app.pool,
-            pipeline.org,
-            pipeline.job.parse().unwrap()
-        )
-        .await,
-        vec!["stages_changed"; 2]
-    );
+    common::assert_pipeline_events(
+        &pipeline.app,
+        pipeline.org,
+        pipeline.unit,
+        pipeline.job.parse().unwrap(),
+        &pipeline.session,
+        &[stage["id"].as_str().unwrap(); 2].map(|id| ("stages_changed", json!([id]), json!([]))),
+    )
+    .await;
     assert!(returned["entry_automations"][1]["id"].is_string());
     assert_ne!(
         returned["entry_automations"][0]["id"],

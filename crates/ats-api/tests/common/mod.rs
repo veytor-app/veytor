@@ -626,11 +626,18 @@ pub async fn session_for(
 
 /// Inspect the entire outbox of a fixture job, including the schema of the
 /// stored rows. Every new column needs an explicit privacy decision.
-pub async fn pipeline_event_kinds(
-    pool: &PgPool,
+pub async fn assert_pipeline_events(
+    app: &AuthApp,
     org: ats_core::ids::OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
     job: uuid::Uuid,
-) -> Vec<String> {
+    session: &str,
+    expected: &[(&str, Value, Value)],
+) {
+    use ats_core::ids::JobId;
+    use ats_core::pipeline::events::{Poll, Position};
+    use serde_json::json;
+    let pool = &app.pool;
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
         .bind(org.to_string())
@@ -640,36 +647,82 @@ pub async fn pipeline_event_kinds(
     let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(e) FROM pipeline_events e WHERE organization_id = $1 AND job_id = $2 ORDER BY tx_id, id")
         .bind(org.as_uuid()).bind(job).fetch_all(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
-    rows.into_iter()
-        .map(|row| {
-            let fields: std::collections::BTreeSet<_> = row
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect();
-            assert_eq!(
-                fields,
-                std::collections::BTreeSet::from([
-                    "id",
-                    "tx_id",
-                    "organization_id",
-                    "business_unit_id",
-                    "job_id",
-                    "kind",
-                    "stage_ids",
-                    "application_ids",
-                    "created_at"
-                ])
-            );
-            for field in ["stage_ids", "application_ids"] {
-                for value in row[field].as_array().unwrap() {
-                    uuid::Uuid::parse_str(value.as_str().unwrap()).unwrap();
-                }
+    assert_eq!(rows.len(), expected.len());
+    let state = state(pool.clone()).with_clock(app.clock.clone());
+    let hub = state.live.clone();
+    let horizon = rows.last().unwrap()["tx_id"].as_i64().unwrap() + 1;
+    hub.record_poll(Poll {
+        horizon,
+        ..Default::default()
+    });
+    let router = ats_api::app::router(state, Default::default());
+    let job_id = JobId::from_uuid(job);
+    let cursor = hub.seal(org, job_id, Position::at_horizon(0));
+    let uri = format!("/v1/business-units/{unit}/jobs/{job}/pipeline/events?after={cursor}");
+    let response = router
+        .oneshot(session_request("GET", &uri, Some(session), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body();
+    for (row, (kind, stages, applications)) in rows.into_iter().zip(expected) {
+        let fields: std::collections::BTreeSet<_> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            fields,
+            std::collections::BTreeSet::from([
+                "id",
+                "tx_id",
+                "organization_id",
+                "business_unit_id",
+                "job_id",
+                "kind",
+                "stage_ids",
+                "application_ids",
+                "created_at"
+            ])
+        );
+        for field in ["stage_ids", "application_ids"] {
+            for value in row[field].as_array().unwrap() {
+                uuid::Uuid::parse_str(value.as_str().unwrap()).unwrap();
             }
-            let kind = row["kind"].as_str().unwrap();
-            assert!(ats_core::pipeline::events::EventKind::parse(kind).is_some());
-            kind.to_owned()
-        })
-        .collect()
+        }
+        assert_eq!(row["kind"], *kind);
+        assert_eq!(row["business_unit_id"], json!(unit));
+        assert_eq!(&row["stage_ids"], stages);
+        assert_eq!(&row["application_ids"], applications);
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        let text = std::str::from_utf8(&frame).unwrap();
+        let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        let field = |prefix: &str| {
+            lines
+                .iter()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+        };
+        assert_eq!(field("event: "), *kind);
+        assert_eq!(
+            hub.open(org, job_id, field("id: ")),
+            Some(Position {
+                tx_id: row["tx_id"].as_i64().unwrap(),
+                id: row["id"].as_i64().unwrap()
+            })
+        );
+        let data: Value = serde_json::from_str(field("data: ")).unwrap();
+        assert_eq!(
+            data,
+            json!({"job_id":job,"stage_ids":stages,"application_ids":applications})
+        );
+    }
 }
