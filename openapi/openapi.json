@@ -12645,6 +12645,16 @@
             },
             "description": "The resource is outside the caller's scope or does not exist."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-not-ready."
+          },
           "429": {
             "content": {
               "application/problem+json": {
