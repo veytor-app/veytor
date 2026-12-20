@@ -222,6 +222,18 @@ export function currentPortalMe(
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/**
+ * The overview of this page's mount even when the latest read failed: data read after the page
+ * opened (`mountedAt`) only. A page that holds a form keeps it, and the idempotency key of its
+ * submission, through a failed refetch; data from before the mount still never shows.
+ */
+export function lastPortalMe(
+  query: { dataUpdatedAt: number; data: PortalMe | undefined },
+  mountedAt: number,
+): PortalMe | undefined {
+  return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
 export function fetchPortalRequest(
   requestId: string,

@@ -448,6 +448,79 @@ test.describe("Privacy portal rights: review and dispute", () => {
     expect(rows).toHaveLength(1);
   });
 
+  test("a locked review survives a failed overview refetch and sends its submission again once", async ({
+    app,
+    page,
+    account,
+  }) => {
+    test.setTimeout(240_000);
+    await useOwnClientAddress(page);
+    const meUrl = apiUrl(app, "v1/portal/me");
+    const requestsUrl = apiUrl(app, "v1/portal/requests");
+    await signInToPortal(app, account);
+    const submitted = watchSubmissions(page, requestsUrl);
+    const message = "Please review how my application was handled.";
+    await page.getByTestId("privacy-review-new").click();
+    const field = page.getByTestId("field-review-message");
+    await field.fill(message);
+
+    // The API creates the review, but its response never reaches the browser.
+    app.monitor.expectFailedRequest(requestsUrl);
+    await page.route(requestsUrl, async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.abort("connectionclosed");
+    });
+    const lost = page.waitForEvent("requestfailed", (request) => request.url() === requestsUrl);
+    await page.getByTestId("privacy-review-submit").click();
+    await lost;
+    await page.unroute(requestsUrl);
+    await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
+
+    // The overview refetches on focus and fails: the form stays mounted with its lock and its key.
+    app.monitor.expectErrorResponse({ url: meUrl, status: 503 });
+    let failures = 0;
+    let failedAll: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      failedAll = resolve;
+    });
+    await page.route(meUrl, async (route) => {
+      failures += 1;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          type: "urn:talvoro:problem:service-unavailable",
+          title: "Service unavailable",
+          status: 503,
+        }),
+      });
+      if (failures === 3) failedAll();
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    // The query retries twice after the first failure.
+    await answered;
+    await page.unroute(meUrl);
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+    await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
+    await expect(page.getByTestId("page-privacy-review-error")).toHaveCount(0);
+    await expect(field).toHaveValue(message);
+
+    // Send again: the same key, so the API answers with the request it stored the first time.
+    const replay = page.waitForResponse((response) => response.url() === requestsUrl);
+    await page.getByTestId("privacy-review-submit").click();
+    expect((await replay).status()).toBe(200);
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1]?.key).toBe(submitted[0]?.key);
+    expect(submitted[1]?.body).toEqual(submitted[0]?.body);
+
+    // One request on the overview.
+    await page.getByTestId("privacy-request-back").click();
+    await expect(page.locator('[data-testid^="privacy-request-"][data-kind="human_review"]')).toHaveCount(1);
+  });
+
   test("a request page does not keep a signed-out candidate's message or answer on a refetch", async ({
     app,
     page,

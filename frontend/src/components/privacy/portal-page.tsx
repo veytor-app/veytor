@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { currentPortalMe, fetchPortalMe, isSignedOutOfPortal, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
+import { currentPortalMe, fetchPortalMe, isSignedOutOfPortal, lastPortalMe, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
 import { isRecordedForAddress } from "@/lib/portal-session";
 
 import { PortalHome } from "./portal-home";
@@ -18,7 +18,8 @@ import { PortalRequestCard } from "./portal-request-card";
  * The overview's query, read again each time a page opens and when the tab regains focus: who may
  * read it can change at any time. It leaves the cache once no page shows it, so a later visit never
  * starts from the data of an earlier session. A `401` is an answer (no session), not a failure to
- * retry. The hook's `current` is the overview a page may show (`currentPortalMe`).
+ * retry. The hook's `current` is the overview a page may show (`currentPortalMe`), and `last` is
+ * what this mount read even when the latest refetch failed, for a page that holds a form.
  */
 export function usePortalMe(enabled = true) {
   const [mountedAt] = useState(() => Date.now());
@@ -31,7 +32,7 @@ export function usePortalMe(enabled = true) {
     retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
     enabled,
   });
-  return { ...query, current: currentPortalMe(query, mountedAt) };
+  return { ...query, current: currentPortalMe(query, mountedAt), last: lastPortalMe(query, mountedAt) };
 }
 
 /**
