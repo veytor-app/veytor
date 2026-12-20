@@ -73,7 +73,7 @@ impl Fixture {
             .await;
         self.app.background.idle().await;
         let code = match &self.channel.sent().last().expect("a code was sent").message {
-            CodeMessage::Code { code } => code.clone(),
+            CodeMessage::Code { code, .. } => code.clone(),
             other => panic!("unexpected message {other:?}"),
         };
         self.post(

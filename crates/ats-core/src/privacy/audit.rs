@@ -102,10 +102,14 @@ pub enum AuditAction {
     JobOpeningReopened,
     /// The last open opening was filled and the job became filled.
     JobFilled,
+    /// A `privacy.manage` user changed the daily code send ceiling (consent spec §7.13).
+    CodeChannelCeilingChanged,
+    /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
+    CodeChannelCeilingRaisedToday,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 52] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -156,6 +160,8 @@ impl AuditAction {
         Self::JobOpeningCancelled,
         Self::JobOpeningReopened,
         Self::JobFilled,
+        Self::CodeChannelCeilingChanged,
+        Self::CodeChannelCeilingRaisedToday,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -211,6 +217,8 @@ impl AuditAction {
             Self::JobOpeningCancelled => "job.opening_cancelled",
             Self::JobOpeningReopened => "job.opening_reopened",
             Self::JobFilled => "job.filled",
+            Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
+            Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
         }
     }
 
@@ -723,6 +731,25 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// A staff-recorded consent withdrawal (consent spec §7.11): the user is the actor, and the
+    /// details carry how the person asked and that the user checked the identity, never a value.
+    ConsentWithdrawnByStaff {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+        received_via: ReceivedVia,
+    },
+    /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
+    CodeChannelCeilingChanged {
+        previous: i64,
+        ceiling: i64,
+    },
+    /// Today's code send ceiling was raised (consent spec §7.13): the old and the new value.
+    /// The difference adds to the recovery lane only.
+    CodeChannelCeilingRaisedToday {
+        previous: i64,
+        today_ceiling: i64,
+    },
 }
 
 impl AuditEvent {
@@ -784,6 +811,11 @@ impl AuditEvent {
             Self::ErasureCompleted { .. } => AuditAction::ErasureCompleted,
             Self::RetentionAnonymized { .. } => AuditAction::RetentionAnonymized,
             Self::BusinessUnitRetentionChanged { .. } => AuditAction::BusinessUnitRetentionChanged,
+            Self::ConsentWithdrawnByStaff { .. } => AuditAction::ConsentWithdrawn,
+            Self::CodeChannelCeilingChanged { .. } => AuditAction::CodeChannelCeilingChanged,
+            Self::CodeChannelCeilingRaisedToday { .. } => {
+                AuditAction::CodeChannelCeilingRaisedToday
+            }
         }
     }
 
@@ -1025,6 +1057,25 @@ impl AuditEvent {
                 request_id,
                 objects,
             } => json!({ "request_id": request_id, "objects": objects }),
+            Self::ConsentWithdrawnByStaff {
+                purpose,
+                consent_id,
+                notice_version,
+                received_via,
+            } => json!({
+                "purpose": purpose.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "received_via": received_via.as_str(),
+                "identity_checked": true,
+            }),
+            Self::CodeChannelCeilingChanged { previous, ceiling } => {
+                json!({ "previous": previous, "ceiling": ceiling })
+            }
+            Self::CodeChannelCeilingRaisedToday {
+                previous,
+                today_ceiling,
+            } => json!({ "previous": previous, "today_ceiling": today_ceiling }),
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,
@@ -1213,6 +1264,9 @@ mod tests {
                 AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
                 AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
+                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
+                AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
+                AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

@@ -6,12 +6,15 @@
 //! public verification never reads `identity_deliveries`, so a delivery in progress delays no
 //! failed verification and is delayed by none.
 
+use std::fmt;
+
 use jiff::{SignedDuration, Timestamp};
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::OrganizationId;
+use crate::email::BoxFuture;
+use crate::ids::{BusinessUnitId, OrganizationId};
 use crate::repo::micros;
 use crate::tenancy::SystemTx;
 
@@ -119,6 +122,39 @@ pub(crate) fn day_of(at: Timestamp) -> String {
     at.to_string().chars().take(10).collect()
 }
 
+/// The unit and submitted number of a confirmation's submission, read from the submission row
+/// (career site spec §5.7) and never from a candidate: a candidate row that staff hold locked in
+/// another unit can neither delay nor expire a confirmation's delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmissionContact {
+    pub business_unit_id: BusinessUnitId,
+    /// The submitted E.164 number: personal data, never logged.
+    pub phone: String,
+}
+
+/// Reads a submission's unit and submitted number when its confirmation code is delivered.
+/// The career-site slice implements it over `application_submissions`; no route in this slice
+/// creates a `submission_confirm` challenge.
+pub trait SubmissionDirectory: Send + Sync + fmt::Debug {
+    fn contact<'a>(
+        &'a self,
+        submission_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<SubmissionContact>, DbError>>;
+}
+
+/// This build has no submissions: a confirmation challenge is never delivered.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoSubmissions;
+
+impl SubmissionDirectory for NoSubmissions {
+    fn contact<'a>(
+        &'a self,
+        _submission_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<SubmissionContact>, DbError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 /// A delivery this worker claimed and may dispatch after [`authorize_dispatch`].
 #[derive(Debug)]
 pub struct Claimed {
@@ -152,9 +188,20 @@ pub async fn claim(
     challenge_id: Uuid,
     now: Timestamp,
 ) -> Result<Result<Claimed, NotClaimed>, DbError> {
+    claim_in_scope(pool, challenge_id, now, &NoSubmissions).await
+}
+
+/// [`claim`], resolving a `submission_confirm` challenge's unit and destination through
+/// `submissions` (ADR 0010 section 5, **Delivery claim**).
+pub async fn claim_in_scope(
+    pool: &sqlx::PgPool,
+    challenge_id: Uuid,
+    now: Timestamp,
+    submissions: &dyn SubmissionDirectory,
+) -> Result<Result<Claimed, NotClaimed>, DbError> {
     let mut tx = SystemTx::begin_read_committed(pool).await?;
     let Some(challenge) = sqlx::query(
-        "SELECT organization_id, purpose, phone_digest, candidate_id, locale,
+        "SELECT organization_id, purpose, phone_digest, candidate_id, submission_id, locale,
                 (used_at IS NULL AND expires_at > to_timestamp($2::float8 / 1000000)) AS open
          FROM identity_challenges WHERE id = $1",
     )
@@ -170,6 +217,7 @@ pub async fn claim(
     let purpose: String = challenge.get("purpose");
     let digest: Vec<u8> = challenge.get("phone_digest");
     let named: Option<Uuid> = challenge.get("candidate_id");
+    let submission_id: Option<Uuid> = challenge.get("submission_id");
     let locale: String = challenge.get("locale");
     let open: bool = challenge.get("open");
     let Some(lane) = QuotaLane::of_purpose(&purpose) else {
@@ -180,22 +228,43 @@ pub async fn claim(
         tx.rollback().await?;
         return Ok(Err(NotClaimed::Gone));
     }
-    // The holders of the number in the scope of the purpose, locked FOR SHARE in ascending ID
-    // order; a phone that changed meanwhile no longer matches once the lock is granted.
+    // The scope of the purpose (ADR 0010 section 5): a sign-in covers the organization, a
+    // recovery one candidate, and a confirmation its submission's unit, whose number is read
+    // from the submission row and never from a candidate.
+    let (scope_unit, submitted) = match purpose.as_str() {
+        "submission_confirm" => {
+            let Some(submission_id) = submission_id else {
+                tx.rollback().await?;
+                return Ok(Err(NotClaimed::Gone));
+            };
+            let Some(contact) = submissions.contact(submission_id).await? else {
+                tx.rollback().await?;
+                return Ok(Err(NotClaimed::NoHolders));
+            };
+            (Some(contact.business_unit_id), Some(contact.phone))
+        }
+        _ => (None, None),
+    };
+    // The holders of the number in that scope, locked FOR SHARE in ascending ID order; a phone
+    // that changed meanwhile no longer matches once the lock is granted.
     let holders = sqlx::query(
         "SELECT id, business_unit_id, phone, phone_revision FROM candidates
          WHERE organization_id = $1 AND phone_digest = $2 AND anonymized_at IS NULL
            AND ($3::uuid IS NULL OR id = $3)
+           AND ($4::uuid IS NULL OR business_unit_id = $4)
          ORDER BY id FOR SHARE",
     )
     .bind(organization)
     .bind(&digest[..])
     .bind(named)
+    .bind(scope_unit.map(BusinessUnitId::as_uuid))
     .fetch_all(tx.conn())
     .await?;
-    let destination = holders
-        .first()
-        .and_then(|row| row.get::<Option<String>, _>("phone"));
+    let destination = submitted.or_else(|| {
+        holders
+            .first()
+            .and_then(|row| row.get::<Option<String>, _>("phone"))
+    });
     let Some(destination) = destination else {
         tx.rollback().await?;
         return Ok(Err(NotClaimed::NoHolders));

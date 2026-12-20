@@ -84,7 +84,7 @@ impl Fixture {
 
     fn last_code(&self) -> String {
         match &self.channel.sent().last().expect("a code was sent").message {
-            CodeMessage::Code { code } => code.clone(),
+            CodeMessage::Code { code, .. } => code.clone(),
             other => panic!("unexpected message {other:?}"),
         }
     }
@@ -127,6 +127,23 @@ async fn capabilities_follow_the_channel_only() {
         community.json(),
         json!({ "phone_sign_in": false, "phone_form": false })
     );
+}
+
+/// The code message names the organization and never a unit (consent spec §7.3).
+#[tokio::test]
+async fn the_code_message_names_the_organization() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana", "+14155550100").await;
+    f.request_code("acme", "+14155550100").await;
+    let sent = f.channel.sent();
+    let last = sent.last().expect("a code was sent");
+    let CodeMessage::Code {
+        organization_name, ..
+    } = &last.message
+    else {
+        panic!("unexpected message {:?}", last.message)
+    };
+    assert_eq!(organization_name, "acme Inc.");
 }
 
 #[tokio::test]

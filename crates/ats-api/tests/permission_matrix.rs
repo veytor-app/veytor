@@ -726,6 +726,36 @@ fn requirement(
                 "identity_checked": false, "phone_checked": true, "phone_revision": 0,
             })),
         ),
+        ("get", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/code-channel",
+            None,
+        ),
+        ("put", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("put", "/v1/privacy/code-channel/today") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
         ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => (
             StaffErasure,
             "POST",

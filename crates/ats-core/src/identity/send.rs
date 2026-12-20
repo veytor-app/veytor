@@ -15,7 +15,8 @@ use crate::country_packs::NoticeLocale;
 use crate::db::DbError;
 use crate::identity::channel::{CodeChannel, CodeMessage, CodeSendError};
 use crate::identity::delivery::{
-    Claimed, Dispatch, MAX_ATTEMPTS, NotClaimed, Outcome, authorize_dispatch, claim, record_outcome,
+    Claimed, Dispatch, MAX_ATTEMPTS, NotClaimed, Outcome, SubmissionDirectory, authorize_dispatch,
+    claim_in_scope, record_outcome,
 };
 use crate::ids::OrganizationId;
 use crate::tenancy::SystemTx;
@@ -39,6 +40,8 @@ pub struct Sender<'a> {
     pub clock: &'a dyn Clock,
     /// The public origin the recovery link is built from.
     pub origin: &'a str,
+    /// The submissions a confirmation challenge's unit and number are read from.
+    pub submissions: &'a dyn SubmissionDirectory,
 }
 
 /// Delivers the code of `challenge_id`. Safe to run twice and to run concurrently: only the worker
@@ -50,11 +53,13 @@ pub async fn deliver(
 ) -> Result<Delivered, DbError> {
     // One more pass than the attempts: a pass that finds a new UTC day claims again.
     for _ in 0..=MAX_ATTEMPTS {
-        let claimed = match claim(pool, challenge_id, sender.clock.now()).await? {
-            Ok(claimed) => claimed,
-            Err(NotClaimed::Gone | NotClaimed::NoHolders | NotClaimed::Taken)
-            | Err(NotClaimed::QuotaExhausted) => return Ok(Delivered::NotSent),
-        };
+        let claimed =
+            match claim_in_scope(pool, challenge_id, sender.clock.now(), sender.submissions).await?
+            {
+                Ok(claimed) => claimed,
+                Err(NotClaimed::Gone | NotClaimed::NoHolders | NotClaimed::Taken)
+                | Err(NotClaimed::QuotaExhausted) => return Ok(Delivered::NotSent),
+            };
         match authorize_dispatch(pool, challenge_id, sender.clock.now()).await? {
             Dispatch::Go => {}
             Dispatch::NewDay => continue,
@@ -97,7 +102,7 @@ async fn message_for(
 ) -> Result<CodeMessage, DbError> {
     let mut tx = SystemTx::begin_read_committed(pool).await?;
     let row = sqlx::query(
-        "SELECT c.code_nonce, o.slug FROM identity_challenges c
+        "SELECT c.code_nonce, o.slug, o.name FROM identity_challenges c
          JOIN organizations o ON o.id = c.organization_id WHERE c.id = $1",
     )
     .bind(claimed.challenge_id)
@@ -106,6 +111,7 @@ async fn message_for(
     tx.rollback().await?;
     let nonce: Vec<u8> = row.get("code_nonce");
     let slug: String = row.get("slug");
+    let organization_name: String = row.get("name");
     let organization: OrganizationId = claimed.organization;
     let code = sender
         .keys
@@ -122,5 +128,8 @@ async fn message_for(
         );
         return Ok(CodeMessage::Recovery { code, link });
     }
-    Ok(CodeMessage::Code { code })
+    Ok(CodeMessage::Code {
+        code,
+        organization_name,
+    })
 }

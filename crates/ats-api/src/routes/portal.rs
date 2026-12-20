@@ -178,12 +178,17 @@ pub struct PortalConsentState {
     pub receipt_id: Option<Uuid>,
 }
 
-impl From<&ConsentState> for PortalConsentState {
-    fn from(state: &ConsentState) -> Self {
+impl PortalConsentState {
+    /// `expires_at` is `null` in a phone session (Board decision of 2026-12-16): the stored
+    /// expiry comes from the effective profile, so a unit-only date could differ from the real
+    /// lapse day. An email-link session keeps the stored date.
+    fn of(state: &ConsentState, phone: bool) -> Self {
         Self {
             status: state.status.into(),
             since: state.since.map(|at| at.to_string()),
-            expires_at: state.expires_at.map(|at| at.to_string()),
+            expires_at: (!phone)
+                .then(|| state.expires_at.map(|at| at.to_string()))
+                .flatten(),
             receipt_id: state.latest.map(ConsentId::as_uuid),
         }
     }
@@ -337,7 +342,8 @@ pub(crate) fn portal_me(overview: PortalOverview, session_reference: String) -> 
             text: notice.text.clone(),
         }
     };
-    let consent = |purpose: Purpose| PortalConsentState::from(&overview.consents[&purpose]);
+    let phone = overview.signed_in_with != "email_link";
+    let consent = |purpose: Purpose| PortalConsentState::of(&overview.consents[&purpose], phone);
     PortalMe {
         session_reference,
         signed_in_with: overview.signed_in_with.to_owned(),
@@ -910,7 +916,9 @@ pub struct ConsentReceipt {
     pub notice: ReceiptNoticeBody,
 }
 
-fn receipt_body(receipt: Receipt) -> ConsentReceipt {
+/// The receipt as the candidate sees it. `expires_at` is `null` in a phone session, like the
+/// consent state's (Board decision of 2026-12-16).
+fn receipt_body(receipt: Receipt, phone: bool) -> ConsentReceipt {
     use ats_core::privacy::consents::ConsentAction;
     let record = receipt.record;
     ConsentReceipt {
@@ -922,7 +930,9 @@ fn receipt_body(receipt: Receipt) -> ConsentReceipt {
             ConsentAction::Expired => ConsentActionBody::Expired,
         },
         occurred_at: record.occurred_at.to_string(),
-        expires_at: record.expires_at.map(|at| at.to_string()),
+        expires_at: (!phone)
+            .then(|| record.expires_at.map(|at| at.to_string()))
+            .flatten(),
         organization_name: receipt.organization_name,
         business_unit_name: receipt.business_unit_name,
         notice: ReceiptNoticeBody {
@@ -1040,8 +1050,10 @@ pub async fn put_portal_consent(
         purpose: purpose.into(),
         status: outcome.state.status.into(),
         since: outcome.state.since.map(|at| at.to_string()),
-        expires_at: outcome.state.expires_at.map(|at| at.to_string()),
-        receipt: receipt.map(receipt_body),
+        expires_at: (!ctx.principal.proof.is_phone())
+            .then(|| outcome.state.expires_at.map(|at| at.to_string()))
+            .flatten(),
+        receipt: receipt.map(|receipt| receipt_body(receipt, ctx.principal.proof.is_phone())),
     }))
 }
 
@@ -1073,7 +1085,10 @@ pub async fn get_portal_consent_receipt(
     let mut tx = ctx.tenant_tx(PortalAccess::Read).await?;
     let receipt = consents::receipt(&mut tx, &ctx.principal, id, public_origin(&state)).await?;
     tx.commit().await?;
-    Ok(Json(receipt_body(receipt.ok_or(ApiError::NotFound)?)))
+    Ok(Json(receipt_body(
+        receipt.ok_or(ApiError::NotFound)?,
+        ctx.principal.proof.is_phone(),
+    )))
 }
 
 #[cfg(test)]

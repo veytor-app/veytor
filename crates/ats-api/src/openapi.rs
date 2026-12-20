@@ -26,7 +26,7 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
+    code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
     llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
@@ -189,6 +189,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::resolve_request))
         .routes(routes!(recorded_requests::identity_check))
         .routes(routes!(recorded_requests::record_request))
+        .routes(routes!(recorded_requests::record_withdrawal))
+        .routes(routes!(code_channel::get_code_channel))
+        .routes(routes!(code_channel::put_code_channel))
+        .routes(routes!(code_channel::put_code_channel_today))
         .routes(routes!(recorded_requests::confirm_portal_request))
         .routes(routes!(candidate_exports::portal_export))
         .routes(routes!(candidate_exports::staff_export))

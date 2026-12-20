@@ -138,11 +138,13 @@ impl World {
     }
 
     async fn send(&self, id: Uuid) -> Delivered {
+        let submissions = ats_core::identity::delivery::NoSubmissions;
         let sender = Sender {
             keys: &self.keys,
             channel: &self.channel,
             clock: &self.clock,
             origin: "https://ats.example.com",
+            submissions: &submissions,
         };
         deliver(&self.pool, &sender, id).await.unwrap()
     }
@@ -156,7 +158,7 @@ impl World {
             .expect("a message was sent")
             .message
         {
-            CodeMessage::Code { code } => code.clone(),
+            CodeMessage::Code { code, .. } => code.clone(),
             other => panic!("unexpected message {other:?}"),
         }
     }

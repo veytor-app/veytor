@@ -715,3 +715,43 @@ fn a_neutral_notice_states_no_retention_period_in_any_pack_or_locale() {
         }
     }
 }
+
+#[test]
+fn a_neutral_notice_points_to_the_privacy_contact_in_every_locale() {
+    let filled = values("Acme");
+    for profile in packs() {
+        for notice in profile.notices.iter() {
+            let neutral = notice.render_neutral(&filled);
+            assert!(
+                neutral.contains("privacy@acme.example"),
+                "{:?} {:?}: {neutral}",
+                notice.pack(),
+                notice.kind()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_neutral_notice_without_a_contact_names_the_organization_only() {
+    let mut filled = values("Acme");
+    filled.privacy_contact = String::new();
+    for profile in packs() {
+        for notice in profile.notices.iter() {
+            let neutral = notice.render_neutral(&filled);
+            assert!(
+                neutral.contains("Acme"),
+                "{:?} {:?}: {neutral}",
+                notice.pack(),
+                notice.kind()
+            );
+            // No empty address: no dangling preposition, no double space or empty punctuation.
+            for marker in ["contact .", "fale com .", "contact  ", "fale com  "] {
+                assert!(!neutral.contains(marker), "{marker:?}: {neutral}");
+            }
+            // The ordinary render still points to the portal.
+            let plain = notice.render(&filled);
+            assert!(plain.contains("https://veytor.example/privacy/acme"));
+        }
+    }
+}

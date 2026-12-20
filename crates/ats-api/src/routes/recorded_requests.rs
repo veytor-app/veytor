@@ -2,6 +2,7 @@
 //! §7.5, §7.11; ADR 0010 section 5 and 7).
 
 use ats_core::auth::permissions::OrgPermission;
+use ats_core::country_packs::Purpose;
 use ats_core::identity::enroll::{self, EnrollError};
 use ats_core::ids::{AiAuditEntryId, CandidateId};
 use ats_core::portal::PortalAccess;
@@ -30,6 +31,7 @@ use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
 use crate::routes::candidate_exports::attachment;
 use crate::routes::erasure::{ErasureBody, RECENT_SIGN_IN, confirmed};
+use crate::routes::portal::ConsentStateBody;
 use crate::routes::privacy_requests::{RequestEntry, no_store, validate_text};
 use crate::routes::team::{database_error, path_id};
 
@@ -426,6 +428,105 @@ pub async fn record_request(
         axum::http::StatusCode::CREATED,
         Json(RequestEntry::new(request, now)),
     ))
+}
+
+/// A withdrawal the person asked for outside the portal.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordWithdrawal {
+    /// `in_person`, `phone_call`, `letter`, or `other`.
+    received_via: String,
+    /// The day the person asked, from the candidate's creation through today.
+    #[schema(format = "date")]
+    received_on: String,
+    /// Must be `true`: the user checked the person's identity.
+    identity_checked: bool,
+}
+
+/// Record a consent withdrawal that arrived outside the portal.
+///
+/// Requires `privacy.manage`. The user states that they checked the person's identity. The
+/// withdrawal writes a `withdrawn` row with `source: staff_recorded` under the candidate's lock,
+/// so every consent guard refuses the purpose at once; withdrawing a purpose that is not active
+/// changes nothing and returns its state. There is no staff-recorded grant.
+#[utoipa::path(
+    post,
+    path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+    tag = "privacy",
+    operation_id = "recordCandidateConsentWithdrawal",
+    params(
+        ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
+        ("candidate_id" = String, Path, format = "uuid", description = "The candidate's ID."),
+        ("purpose" = String, Path, description = "The consent purpose: `ai_scoring`, `interview_recording`, or `talent_pool`."),
+    ),
+    request_body = RecordWithdrawal,
+    responses(
+        (status = 200, description = "The purpose's state after the withdrawal.", body = ConsentStateBody),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The caller lacks privacy.manage or failed the origin check.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such candidate in the business unit, or no such purpose.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 410, description = "The candidate was anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The identity statement is missing, or a date or delivery method is invalid.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn record_withdrawal(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, raw_candidate, raw_purpose)): Path<(String, String, String)>,
+    ApiJson(body): ApiJson<RecordWithdrawal>,
+) -> Result<Json<ConsentStateBody>, ApiError> {
+    let unit = scope.business_unit.id;
+    let candidate_id = CandidateId::from_uuid(path_id(&raw_candidate)?);
+    let purpose = Purpose::parse(&raw_purpose).ok_or(ApiError::NotFound)?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let write_error = |error| database_error(error, state.lock_timeout);
+    repo::candidates::get(&mut tx, unit, candidate_id)
+        .await
+        .map_err(write_error)?
+        .ok_or(ApiError::NotFound)?;
+    scope.ctx.require(OrgPermission::PrivacyManage)?;
+    // `privacy.manage` is users-only, so a key never reaches this line.
+    let user = scope.ctx.user_id().ok_or(ApiError::Forbidden)?;
+    let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate_id)
+        .await
+        .map_err(write_error)?
+        .ok_or(ApiError::NotFound)?;
+    if candidate.is_anonymized() {
+        return Err(ApiError::CandidateAnonymized);
+    }
+    let via = ReceivedVia::parse(&body.received_via).ok_or_else(|| {
+        invalid(
+            "/received_via",
+            "received_via.invalid",
+            "Select how the person asked.",
+        )
+    })?;
+    require_identity_statement(body.identity_checked)?;
+    let now = state.clock.now();
+    received_on(&body.received_on, candidate.created_at, now)?;
+    let state = ats_core::privacy::consents::withdraw_recorded(
+        &mut tx,
+        unit,
+        candidate_id,
+        purpose,
+        user,
+        via,
+        now,
+        TraceId::parse(trace_id(&request_id)),
+    )
+    .await
+    .map_err(write_error)?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    tracing::info!(
+        event = "privacy.consent.withdrawn_by_staff",
+        purpose = purpose.as_str(),
+        user_id = %user,
+        trace_id = trace_id(&request_id),
+        "consent recorded"
+    );
+    Ok(Json((&state).into()))
 }
 
 /// The candidate confirms a request that waits for an identity check, after signing in with an

@@ -326,11 +326,13 @@ fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
     let clock = Arc::clone(&state.clock);
     let origin = public_origin(state).to_owned();
     state.background.spawn(async move {
+        let submissions = ats_core::identity::delivery::NoSubmissions;
         let sender = Sender {
             keys: &keys,
             channel: channel.as_ref(),
             clock: clock.as_ref(),
             origin: &origin,
+            submissions: &submissions,
         };
         let outcome = deliver(&pool, &sender, challenge_id).await;
         match outcome {

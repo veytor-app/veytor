@@ -80,11 +80,7 @@ impl PortalContext {
         NoticeValues {
             organization_name: self.organization.name.clone(),
             business_unit_name: self.unit.name.clone(),
-            privacy_contact: self
-                .unit
-                .privacy_contact_email
-                .clone()
-                .unwrap_or_else(|| portal_url.clone()),
+            privacy_contact: self.unit.privacy_contact_email.clone().unwrap_or_default(),
             retention_days: candidates::retention_days(&self.profile, self.unit.retention_days),
             portal_url,
         }

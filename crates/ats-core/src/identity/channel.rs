@@ -13,8 +13,11 @@ use crate::ids::OrganizationId;
 /// It prints its variant only: neither a log line nor a job payload can carry a code or a handle.
 #[derive(Clone, PartialEq, Eq)]
 pub enum CodeMessage {
-    /// A sign-in or confirmation code.
-    Code { code: String },
+    /// A sign-in or confirmation code, with the name of the organization it is for (never a unit).
+    Code {
+        code: String,
+        organization_name: String,
+    },
     /// A recovery code and the link of the recovery page, with the handle in its fragment.
     Recovery { code: String, link: String },
     /// A privacy notice: the link to the unit's public privacy page.
@@ -188,6 +191,7 @@ mod tests {
     fn a_message_prints_its_kind_and_nothing_else() {
         let code = CodeMessage::Code {
             code: "123456".into(),
+            organization_name: "Acme".into(),
         };
         let recovery = CodeMessage::Recovery {
             code: "654321".into(),
@@ -208,7 +212,10 @@ mod tests {
                 org,
                 "+5511999990000",
                 NoticeLocale::EnUs,
-                &CodeMessage::Code { code: "1".into() },
+                &CodeMessage::Code {
+                    code: "1".into(),
+                    organization_name: "Acme".into(),
+                },
                 Uuid::new_v4(),
             )
             .await;
@@ -221,6 +228,7 @@ mod tests {
         let org = OrganizationId::new();
         let message = CodeMessage::Code {
             code: "123456".into(),
+            organization_name: "Acme".into(),
         };
         channel.fail_next(CodeSendError::NotSent);
         let first = channel
