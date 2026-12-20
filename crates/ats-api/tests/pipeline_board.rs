@@ -2141,6 +2141,7 @@ async fn live_board_quiet_cursor_survives_retention_but_outage_gap_resyncs_witho
         ))
     };
     board.add(80).await;
+    wait_for_readable_event(&board.app.pool, old, events::EventKind::ApplicationCreated).await;
     let poll = hub.poll_once().await.unwrap();
     assert!(poll.horizon > old.tx_id);
     let current = hub.delivered();
