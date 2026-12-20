@@ -1130,8 +1130,14 @@ pub async fn move_pipeline_application(
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
+    // A poller may see the committed move before the COMMIT response arrives.
+    // Include the commit round trip conservatively, logging only successful writes.
+    let commit_started_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    tracing::debug!(target: "pipeline_commit", committed_us = %std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros(), "move committed");
+    tracing::debug!(target: "pipeline_commit", %commit_started_us, "move committed");
     state.live.notify_poll();
     Ok(Json(body))
 }

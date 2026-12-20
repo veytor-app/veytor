@@ -1,4 +1,4 @@
-//! Commit acknowledgement to SSE delivery on the same host. The live phase
+//! Commit start to SSE delivery on the same host. The live phase
 //! precedes the mixed workload, so its single writer orders the commit samples.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -141,7 +141,7 @@ pub fn record(
     tally: &mut Tally,
 ) -> Result<(), String> {
     if samples.len() != MOVES
-        || commits.len() < MOVES
+        || commits.len() != MOVES
         || samples.iter().any(|row| row.len() != SUBSCRIBERS)
     {
         return Err("incomplete live delivery measurements".into());
@@ -162,7 +162,7 @@ pub fn record(
     tally
         .requests
         .insert("live_delivery", (MOVES * SUBSCRIBERS) as u64);
-    *tally.requests.entry("single_move").or_default() += MOVES as u64;
+
     Ok(())
 }
 
@@ -177,7 +177,9 @@ mod tests {
         let commits = vec![100; MOVES];
         assert!(record(&rows, &[], &mut requests, &mut tally).is_err());
         record(&rows, &commits, &mut requests, &mut tally).unwrap();
+        assert!(!tally.requests.contains_key("single_move"));
         assert_eq!(requests.len(), MOVES * SUBSCRIBERS);
+        assert!(record(&rows, &vec![100; MOVES + 1], &mut requests, &mut tally).is_err());
         assert!(requests.iter().all(|r| r.latency_us == 25));
         rows[0].pop();
         assert!(record(&rows, &commits, &mut requests, &mut tally).is_err());

@@ -1134,19 +1134,45 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
             "{case}"
         );
     }
-    let owner = common::session_for(
-        &board.app.pool,
-        board.org,
-        testing::insert_user(
-            &board.app.pool,
-            board.org,
-            "archive@example.test",
-            OrgRole::Owner,
-            None,
-        )
-        .await,
+    hub.shutdown();
+}
+
+fn stream_router(
+    board: &Board,
+    settings: ats_core::pipeline::events::LiveSettings,
+) -> (axum::Router, std::sync::Arc<ats_api::live::LiveHub>) {
+    use ats_api::app::{LayerConfig, router};
+    use ats_core::pipeline::events::CursorKeys;
+    let hub = ats_api::live::LiveHub::for_tests(
+        settings,
+        std::sync::Arc::new(CursorKeys::for_tests(0x42)),
+        board.app.clock.clone(),
+        board.app.pool.clone(),
+    );
+    (
+        router(
+            common::state(board.app.pool.clone())
+                .with_clock(board.app.clock.clone())
+                .with_live(hub.clone()),
+            LayerConfig::default(),
+        ),
+        hub,
     )
-    .await;
+}
+
+#[tokio::test]
+async fn live_board_archival_ends_owner_access_and_hides_the_unit() {
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let (subscriber, _hub) = stream_router(
+        &board,
+        ats_core::pipeline::events::LiveSettings {
+            check_interval: std::time::Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    let board_url = format!("{}{}/pipeline", board.scope, board.job_path());
+    let owner = board.session.clone();
     let uri = format!("{board_url}/events");
     let request = || common::session_request("GET", &uri, Some(&owner), None);
     let mut body = subscriber
@@ -1173,6 +1199,121 @@ async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
     tx.commit().await.unwrap();
     assert!(next_event(&mut body).await.contains("event: ended"));
     assert_eq!(subscriber.oneshot(request()).await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn live_board_resyncs_over_the_replay_limit_and_discards_buffered_data_on_revocation() {
+    use ats_core::pipeline::events::{LiveSettings, Poll, Position};
+    use std::time::Duration;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let (subscriber, hub) = stream_router(
+        &board,
+        LiveSettings {
+            check_interval: Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    let job = JobId::from_uuid(board.job.parse().unwrap());
+    let mut tx = board.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(board.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "INSERT INTO pipeline_events (organization_id,business_unit_id,job_id,kind)
+      SELECT $1,$2,$3,'stages_changed' FROM generate_series(1,1001) RETURNING tx_id,id",
+    )
+    .bind(board.org.as_uuid())
+    .bind(board.unit.as_uuid())
+    .bind(job.as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (tx_id, id) = *rows.iter().min().unwrap();
+    hub.record_poll(Poll {
+        horizon: tx_id + 1,
+        ..Default::default()
+    });
+    let request = |position| {
+        let cursor = hub.seal(board.org, job, position);
+        let uri = format!(
+            "{}{}/pipeline/events?after={cursor}",
+            board.scope,
+            board.job_path()
+        );
+        common::session_request("GET", &uri, Some(&board.session), None)
+    };
+    let mut excess = subscriber
+        .clone()
+        .oneshot(request(Position::at_horizon(tx_id)))
+        .await
+        .unwrap()
+        .into_body();
+    assert!(next_event(&mut excess).await.contains("event: resync"));
+    drop(excess);
+    let mut full = subscriber
+        .oneshot(request(Position { tx_id, id }))
+        .await
+        .unwrap()
+        .into_body();
+    assert!(
+        next_event(&mut full)
+            .await
+            .contains("event: stages_changed")
+    );
+    let response = common::sign_out(
+        &board.app.router,
+        Some(&board.session),
+        Some(common::ORIGIN),
+    )
+    .await;
+    assert!(response.status.is_success());
+    // No receiver progress until the guard has ended the full replay.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hub.open_streams() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(next_event(&mut full).await.contains("event: ended"));
+}
+
+#[tokio::test]
+async fn live_board_http_limits_count_distinct_sessions_and_users() {
+    use ats_core::pipeline::events::LiveSettings;
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let (router, _hub) = stream_router(
+        &board,
+        LiveSettings {
+            max_per_user: 1,
+            max_per_organization: 2,
+            ..Default::default()
+        },
+    );
+    let uri = format!("{}{}/pipeline/events", board.scope, board.job_path());
+    let mut streams = Vec::new();
+    for (index, expected) in [(1, 200), (2, 200), (3, 429)] {
+        let user = testing::insert_user(
+            &board.app.pool,
+            board.org,
+            &format!("owner-{index}@example.test"),
+            OrgRole::Owner,
+            None,
+        )
+        .await;
+        for status in [expected, 429] {
+            let token = common::session_for(&board.app.pool, board.org, user).await;
+            let request = common::session_request("GET", &uri, Some(&token), None);
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+            streams.push(response);
+        }
+    }
 }
 
 #[tokio::test]

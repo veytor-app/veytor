@@ -98,17 +98,15 @@ pub async fn run(options: Options) -> Result<Report, String> {
         bytes.extend_from_slice(Uuid::new_v4().as_bytes());
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
-    let mut api = ApiProcess::start(
-        &ApiSettings {
-            binary: &options.api_binary,
-            database_url: &options.database_url,
-            listen_addr: &options.listen_addr,
-            db_connections: options.db_connections,
-            identity_digest_key: &digest_key,
-        },
-        Duration::from_secs(300),
-    )?;
-    let outcome = measure(&options, &budgets, &mut api).await;
+    let settings = ApiSettings {
+        binary: &options.api_binary,
+        database_url: &options.database_url,
+        listen_addr: &options.listen_addr,
+        db_connections: options.db_connections,
+        identity_digest_key: &digest_key,
+    };
+    let mut api = ApiProcess::start(&settings, Duration::from_secs(300))?;
+    let outcome = measure(&options, &budgets, &mut api, &settings).await;
     api.stop();
     let report = outcome?;
     if let Some(path) = &options.report_path {
@@ -126,6 +124,7 @@ async fn measure(
     options: &Options,
     budgets: &Budgets,
     api: &mut ApiProcess,
+    settings: &ApiSettings<'_>,
 ) -> Result<Report, String> {
     let connect_options = PgConnectOptions::from_str(&options.database_url)
         .map_err(|_| "DATABASE_URL is not a PostgreSQL URL".to_owned())?;
@@ -137,7 +136,6 @@ async fn measure(
     pipeline_board::issue_key(&mut connection, &key).await?;
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
 
-    let started = Instant::now();
     let samples = crate::scenario::live::drive(
         &mut connection,
         &dataset,
@@ -145,8 +143,13 @@ async fn measure(
         key.expose(),
     )
     .await?;
+    // Join the live process log reader before starting the mixed workload.
+    // Its serial moves must never contribute to single_move latency or counts.
+    api.stop();
+    let mut mixed = ApiProcess::start(settings, Duration::from_secs(300))?;
     // Reload positions after the live writer's committed moves.
     let dataset = pipeline_board::Dataset::load(&mut connection).await?;
+    let started = Instant::now();
     let mut tally: Tally = pipeline_board::drive(
         &dataset,
         &format!("http://{}", options.listen_addr),
@@ -160,7 +163,7 @@ async fn measure(
 
     let heap = pipeline_board::heap_fetches(&mut connection, &dataset, budgets).await?;
     let mismatches = pipeline_board::counter_mismatches(&mut connection).await?;
-    let mut requests = api.stop();
+    let mut requests = mixed.stop();
     crate::scenario::live::record(
         &samples,
         &api.commits.lock().expect("commit log"),

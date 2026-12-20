@@ -94,7 +94,7 @@ impl ApiProcess {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(us) = line
                     .split_whitespace()
-                    .find_map(|s| s.strip_prefix("committed_us=")?.parse::<u64>().ok())
+                    .find_map(|s| s.strip_prefix("commit_started_us=")?.parse::<u64>().ok())
                 {
                     timestamps.lock().expect("commit log").push(us);
                 }
