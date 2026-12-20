@@ -343,7 +343,7 @@ function UnitBoard({
       />
     );
   }
-  if (board.isError && !boardData) {
+  if (board.isError && (!boardData || live.state === "ended")) {
     if (isApiError(board.error) && board.error.status === 404) return <NotFoundContent />;
     if (isApiError(board.error) && board.error.status === 403) return <ForbiddenContent />;
     return (

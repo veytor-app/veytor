@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { backgroundHeaders } from "@/lib/background-reads";
 
 import { pipelineKey } from "./api";
 
@@ -29,6 +30,7 @@ export function scorecardsQuery(unit: string, application: string) {
     queryFn: ({ signal }) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards", {
         params: { path: { business_unit_id: unit, application_id: application } },
+        ...backgroundHeaders(),
         signal,
       }),
   });

@@ -6,6 +6,7 @@ import { buildUrl } from "@/lib/api-client";
 import { backgroundReads } from "@/lib/background-reads";
 
 import { pipelineKey } from "./api";
+import { scorecardsKey } from "./scorecards";
 
 /**
  * The IDs-only data of one pipeline event (spec §7.10): the job, the stages, and the applications
@@ -134,6 +135,7 @@ export function useBoardLive({
         case "ended":
           // The session or its permission is gone: no retry. The board re-checks it through the
           // normal API, so an expired session shows the sign-in page.
+          held.current = [];
           source.current?.close();
           source.current = null;
           setState("ended");
@@ -152,6 +154,13 @@ export function useBoardLive({
             // A candidate's change can take their card out of a filtered column: every loaded page.
             if (event.kind === "candidates_changed") reads.push(refetchColumns());
             for (const application of data.application_ids) {
+              if (
+                event.kind === "panel_changed" ||
+                event.kind === "scorecards_changed" ||
+                event.kind === "candidates_changed"
+              ) {
+                reads.push(client.refetchQueries({ queryKey: scorecardsKey(unit, application), type: "active" }));
+              }
               reads.push(
                 client.refetchQueries({
                   queryKey: [...pipelineKey(unit), "application", application],
@@ -195,7 +204,7 @@ export function useBoardLive({
       const kind = message.type;
       const data = DATA_EVENTS[kind] ? (JSON.parse(message.data) as LiveEventData) : null;
       const event = { kind, id, data };
-      if (holdRef.current()) held.current.push(event);
+      if ((data || kind === "resync") && holdRef.current()) held.current.push(event);
       else apply(event);
     };
     for (const kind of EVENT_KINDS) events.addEventListener(kind, receive as EventListener);
@@ -209,6 +218,10 @@ export function useBoardLive({
   useEffect(() => {
     if (state !== "delayed" && state !== "closed") return;
     const timer = setInterval(() => {
+      if (holdRef.current()) {
+        held.current.push({ kind: "resync", id: "", data: null });
+        return;
+      }
       background(() => Promise.all([refetchBoard(), refetchColumns()]));
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);

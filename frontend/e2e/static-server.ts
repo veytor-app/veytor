@@ -72,6 +72,8 @@ function proxyToApi(api: URL, request: IncomingMessage, response: ServerResponse
     }
     response.end("Bad Gateway\n");
   });
+  // Release the server-side subscription as soon as the browser leaves the board.
+  response.once("close", () => upstream.destroy());
   request.pipe(upstream);
 }
 
