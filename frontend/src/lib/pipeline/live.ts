@@ -197,6 +197,12 @@ export function useBoardLive({
     for (const event of events) apply(event);
   }, [apply]);
 
+  // A failed subscription retry can coincide with the fallback timer or a
+  // focus read. Leave that snapshot in flight, including optimistic moves.
+  const fallback = useCallback(() => {
+    if (!client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) void refresh();
+  }, [client, job, refresh, unit]);
+
   useEffect(() => {
     if (!hasPosition || denied || checking) return;
     const events = new EventSource(eventsUrl(unit, job, firstPosition.current), { withCredentials: true });
@@ -208,11 +214,7 @@ export function useBoardLive({
     events.onerror = () => {
       if (source.current !== events) return;
       setState("closed");
-      // A failed subscription retry can coincide with the fallback timer or a
-      // focus read. Leave that snapshot in flight, including optimistic moves.
-      if (!holdRef.current() && !client.isFetching({ queryKey: [...pipelineKey(unit), "board", job] })) {
-        void refresh();
-      }
+      if (!holdRef.current()) fallback();
       // A non-200 response such as 429 permanently closes this EventSource.
       if (events.readyState === EventSource.CLOSED) {
         retry = setTimeout(() => setAttempt(attempt + 1), POLL_INTERVAL_MS);
@@ -235,7 +237,7 @@ export function useBoardLive({
       events.close();
       if (source.current === events) source.current = null;
     };
-  }, [apply, attempt, checking, client, denied, hasPosition, job, unit, refresh]);
+  }, [apply, attempt, checking, denied, fallback, hasPosition, job, unit]);
 
   // An expired guard stops delivery immediately, including late callbacks.
   // A fresh authorized snapshot is required before starting another stream.
@@ -281,10 +283,10 @@ export function useBoardLive({
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      void refresh();
+      fallback();
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [checking, failed, refresh, state]);
+  }, [checking, failed, fallback, state]);
 
   return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }
