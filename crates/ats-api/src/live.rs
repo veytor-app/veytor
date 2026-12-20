@@ -711,7 +711,9 @@ pub async fn open_stream(
                             return Some(Frame::ended());
                         }
                         *until = started + window;
-                        if let Some(checks)=&hub.guard_checks { checks.send_replace(()); }
+                        if let Some(checks) = &hub.guard_checks {
+                            checks.send_replace(());
+                        }
                     }
                     _ = &mut deliver => return None,
                 }

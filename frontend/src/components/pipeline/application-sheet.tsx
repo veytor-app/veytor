@@ -98,7 +98,7 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
     .find((entry) => entry.stage_id === open)
     ?.panel.some((member) => member.user.id === me?.user?.id && member.status === "requested");
   useEffect(() => {
-    if (denied || erased || (application.isSuccess && !valid)) setOpen(undefined);
+    if (denied || (application.isSuccess && !valid)) setOpen(undefined);
     if (!open || denied || erased || (scorecards.isSuccess && !requested)) {
       setDrafts({});
       setRecommendation(undefined);
