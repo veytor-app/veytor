@@ -1000,3 +1000,107 @@ async fn live_board_candidate_edits_and_all_three_erasure_paths_invalidate_the_c
         }
     }
 }
+
+#[tokio::test]
+async fn live_board_rechecks_role_membership_revocation_and_idle_expiry() {
+    use ats_api::app::{LayerConfig, router};
+    use ats_api::live::LiveHub;
+    use ats_core::pipeline::events::{CursorKeys, LiveSettings};
+    use std::{sync::Arc, time::Duration};
+    use tower::ServiceExt;
+    let board = Board::new().await;
+    let hub = LiveHub::for_tests(
+        LiveSettings {
+            check_interval: Duration::from_millis(50),
+            ..Default::default()
+        },
+        Arc::new(CursorKeys::for_tests(0x42)),
+        board.app.clock.clone(),
+        board.app.pool.clone(),
+    );
+    let subscriber = router(
+        common::state(board.app.pool.clone())
+            .with_clock(board.app.clock.clone())
+            .with_live(hub.clone()),
+        LayerConfig::default(),
+    );
+    let board_url = format!("{}{}/pipeline", board.scope, board.job_path());
+    for (case, statement) in [
+        (
+            "role",
+            "UPDATE business_unit_memberships SET role = 'interviewer' WHERE user_id = $1",
+        ),
+        (
+            "remove",
+            "DELETE FROM business_unit_memberships WHERE user_id = $1",
+        ),
+        (
+            "revoke",
+            "UPDATE sessions SET revoked_at = now() WHERE user_id = $1",
+        ),
+        ("idle", ""),
+    ] {
+        let user = testing::insert_user(
+            &board.app.pool,
+            board.org,
+            &format!("{case}@example.test"),
+            OrgRole::Member,
+            None,
+        )
+        .await;
+        testing::insert_membership(
+            &board.app.pool,
+            board.org,
+            user,
+            board.unit,
+            BusinessUnitRole::Recruiter,
+        )
+        .await;
+        let token = common::session_for(&board.app.pool, board.org, user).await;
+        if case == "idle" {
+            board.app.clock.advance(Duration::from_secs(120));
+        }
+        let request =
+            common::session_request("GET", &format!("{board_url}/events"), Some(&token), None);
+        let response = subscriber.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body();
+        assert!(next_event(&mut body).await.contains("event: resync"));
+        if case == "idle" {
+            hub.poll_once().await.unwrap();
+            board.add(90).await;
+            hub.poll_once().await.unwrap();
+            assert!(
+                next_event(&mut body)
+                    .await
+                    .contains("event: application_created")
+            );
+            let mut request = common::session_request("GET", &board_url, Some(&token), None);
+            request
+                .headers_mut()
+                .insert("x-talvoro-background", "1".parse().unwrap());
+            assert_eq!(common::send(&board.app.router, request).await.status, 200);
+            board.app.clock.advance(
+                ats_core::auth::SessionSettings::DEFAULT_IDLE_TIMEOUT - Duration::from_secs(120),
+            );
+        } else {
+            let mut tx = board.app.pool.begin().await.unwrap();
+            sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+                .bind(board.org.to_string())
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let changed = sqlx::query(statement)
+                .bind(user.as_uuid())
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(changed.rows_affected(), 1);
+            tx.commit().await.unwrap();
+        }
+        assert!(
+            next_event(&mut body).await.contains("event: ended"),
+            "{case}"
+        );
+    }
+}

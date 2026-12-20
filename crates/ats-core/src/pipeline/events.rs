@@ -397,6 +397,10 @@ pub async fn poll_after(pool: &PgPool, after: Position) -> Result<Poll, DbError>
         .fetch_all(tx.conn())
         .await?;
     tx.commit().await?;
+    decode_rows(rows)
+}
+
+fn decode_rows(rows: Vec<PollRow>) -> Result<Poll, DbError> {
     let mut poll = Poll::default();
     for row in rows {
         poll.horizon = row.horizon;
@@ -432,26 +436,22 @@ pub struct Replay {
     pub frontier: i64,
 }
 
+// A quiet job may have lost every row to the sweep. Keep the singleton
+// frontier on the left so this snapshot still returns it in that case.
 const REPLAY: &str = "
 SELECT e.tx_id, e.id, e.organization_id, e.job_id, e.kind, e.stage_ids, e.application_ids,
-       (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at
-FROM pipeline_events e
-WHERE e.organization_id = $1 AND e.job_id = $2
-  AND (e.tx_id, e.id) > ($3, $4) AND (e.tx_id, e.id) <= ($5, $6)
-ORDER BY e.tx_id, e.id
-LIMIT $7";
-
-#[derive(sqlx::FromRow)]
-struct ReplayRow {
-    tx_id: i64,
-    id: i64,
-    organization_id: Uuid,
-    job_id: Uuid,
-    kind: String,
-    stage_ids: Vec<Uuid>,
-    application_ids: Vec<Uuid>,
-    created_at: i64,
-}
+       (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at,
+       f.frontier, $5::bigint AS horizon, NULL::float8 AS oldest_pending_secs
+FROM pipeline_event_frontier f
+LEFT JOIN LATERAL (
+    SELECT tx_id, id, organization_id, job_id, kind, stage_ids, application_ids, created_at
+    FROM pipeline_events
+    WHERE organization_id = $1 AND job_id = $2
+      AND (tx_id, id) > ($3, $4) AND (tx_id, id) <= ($5, $6)
+    ORDER BY tx_id, id
+    LIMIT $7
+) e ON true
+ORDER BY e.tx_id, e.id";
 
 /// Replays one job's events after `after` up to `through` (the delivered
 /// position), at most `limit` rows, with the sweep frontier of the same
@@ -464,12 +464,8 @@ pub async fn replay(
     through: Position,
     limit: usize,
 ) -> Result<Replay, DbError> {
-    let mut tx = SystemTx::begin_read_snapshot(pool).await?;
-    // A quiet job may have lost every row to the sweep.
-    let frontier = sqlx::query_scalar("SELECT frontier FROM pipeline_event_frontier")
-        .fetch_one(tx.conn())
-        .await?;
-    let rows: Vec<ReplayRow> = sqlx::query_as(REPLAY)
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    let rows = sqlx::query_as(REPLAY)
         .bind(organization.as_uuid())
         .bind(job.as_uuid())
         .bind(after.tx_id)
@@ -480,29 +476,11 @@ pub async fn replay(
         .fetch_all(tx.conn())
         .await?;
     tx.commit().await?;
-    let mut replay = Replay {
-        frontier,
-        events: Vec::new(),
-    };
-    for row in rows {
-        let Some(kind) = EventKind::parse(&row.kind) else {
-            return Err(DbError::Query("unknown pipeline event kind".into()));
-        };
-        replay.events.push(PolledEvent {
-            position: Position {
-                tx_id: row.tx_id,
-                id: row.id,
-            },
-            organization_id: OrganizationId::from_uuid(row.organization_id),
-            job_id: JobId::from_uuid(row.job_id),
-            kind,
-            stage_ids: row.stage_ids,
-            application_ids: row.application_ids,
-            created_at: Timestamp::from_microsecond(row.created_at)
-                .map_err(|_| DbError::Query("pipeline event time out of range".into()))?,
-        });
-    }
-    Ok(replay)
+    let poll = decode_rows(rows)?;
+    Ok(Replay {
+        frontier: poll.frontier,
+        events: poll.events,
+    })
 }
 
 /// The horizon, read as the first statement of the board read (ADR 0009 §2), so

@@ -101,8 +101,6 @@ struct Subscriber {
     user: Uuid,
     queue: VecDeque<Arc<Frame>>,
     bytes: usize,
-    /// The position of the last frame queued to this subscriber.
-    last_position: Position,
     closed: bool,
 }
 
@@ -313,7 +311,6 @@ impl LiveHub {
                 user,
                 bytes: queue.iter().map(|frame| frame.size()).sum(),
                 queue,
-                last_position: delivered,
                 closed: false,
             },
         );
@@ -360,6 +357,9 @@ impl LiveHub {
         if !state.started {
             state.delivered = Position::at_horizon(poll.horizon);
             state.started = true;
+            if state.subscribers.is_empty() {
+                return;
+            }
         }
         // A poller whose position is below the sweep frontier was stalled
         // (suspended instance, long backlog): it restarts at the horizon and
@@ -367,8 +367,11 @@ impl LiveHub {
         if state.delivered.tx_id < poll.frontier {
             state.delivered = Position::at_horizon(poll.horizon);
             for subscriber in state.subscribers.values_mut() {
-                push(subscriber, Arc::new(Frame::resync()), None);
+                push(subscriber, Arc::new(Frame::resync()));
             }
+            drop(state);
+            self.notify();
+            return;
         }
         let delivered = if poll.events.len() >= events::POLL_LIMIT {
             poll.events.last().map(|event| event.position)
@@ -439,7 +442,7 @@ impl LiveHub {
             for id in ids {
                 if let Some(subscriber) = state.subscribers.get_mut(&id) {
                     for frame in &shared {
-                        push(subscriber, Arc::clone(frame), Some(delivered));
+                        push(subscriber, Arc::clone(frame));
                     }
                 }
             }
@@ -474,7 +477,7 @@ impl LiveHub {
             Frame::live()
         });
         for subscriber in state.subscribers.values_mut() {
-            push(subscriber, frame.clone(), None);
+            push(subscriber, frame.clone());
         }
         drop(state);
         self.notify();
@@ -491,7 +494,7 @@ impl LiveHub {
         Some(Frame::keep_alive(self.seal_ids(
             subscriber.organization,
             subscriber.job,
-            subscriber.last_position,
+            state.delivered,
         )))
     }
 
@@ -536,9 +539,14 @@ impl LiveHub {
                     _ = tokio::time::sleep(hub.settings.poll_interval) => {}
                     _ = hub.poll_wake.notified() => {}
                 }
-                match tokio::time::timeout(POLL_TIMEOUT, hub.poll_once()).await {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(_)) | Err(_) => hub.evaluate_delay(None, false),
+                // Isolate each poll so a failed task cannot take the supervisor
+                // or its delivered position with it.
+                let worker = Arc::clone(&hub);
+                let task = tokio::spawn(async move {
+                    tokio::time::timeout(POLL_TIMEOUT, worker.poll_once()).await
+                });
+                if !matches!(task.await, Ok(Ok(Ok(_)))) {
+                    hub.evaluate_delay(None, false);
                 }
             }
         });
@@ -556,7 +564,7 @@ impl LiveHub {
     }
 }
 
-fn push(subscriber: &mut Subscriber, frame: Arc<Frame>, position: Option<Position>) {
+fn push(subscriber: &mut Subscriber, frame: Arc<Frame>) {
     if subscriber.closed {
         return;
     }
@@ -567,16 +575,10 @@ fn push(subscriber: &mut Subscriber, frame: Arc<Frame>, position: Option<Positio
         let resync = Arc::new(Frame::resync());
         subscriber.bytes = resync.size();
         subscriber.queue.push_back(resync);
-        if let Some(position) = position {
-            subscriber.last_position = position;
-        }
         return;
     }
     subscriber.bytes += size;
     subscriber.queue.push_back(frame);
-    if let Some(position) = position {
-        subscriber.last_position = position;
-    }
 }
 
 /// Starts a stream: registers it, replays what it missed, then forwards live

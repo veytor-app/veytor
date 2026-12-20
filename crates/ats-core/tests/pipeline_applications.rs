@@ -1957,3 +1957,72 @@ async fn erasure_with_the_candidate_lock_beats_a_waiting_delivery() {
         Some("candidate_erased")
     );
 }
+
+#[tokio::test]
+async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_frontier() {
+    use ats_core::pipeline::events::{self, EventKind, NewEvent, Position};
+    let world = World::new().await;
+    let start = Position::at_horizon(0);
+    let mut first = testing::tenant_tx(&world.pool, world.org).await;
+    let mut second = testing::tenant_tx(&world.pool, world.org).await;
+    let ids = [Uuid::new_v4(), Uuid::new_v4()];
+    for (tx, id) in [(&mut first, ids[0]), (&mut second, ids[1])] {
+        events::record(
+            tx,
+            world.unit,
+            world.job(),
+            NewEvent::new(EventKind::ApplicationsMoved).applications([id]),
+        )
+        .await
+        .unwrap();
+    }
+    second.commit().await.unwrap();
+    let held = events::poll_after(&world.pool, start).await.unwrap();
+    assert!(held.events.is_empty());
+    assert!(held.oldest_pending_secs.is_some());
+    first.commit().await.unwrap();
+    let poll = events::poll_after(&world.pool, start).await.unwrap();
+    assert_eq!(
+        poll.events
+            .iter()
+            .flat_map(|event| event.application_ids.iter().copied())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    let through = Position::at_horizon(poll.horizon);
+    let replay = events::replay(
+        &world.pool,
+        world.org,
+        world.job(),
+        poll.events[0].position,
+        through,
+        1001,
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.events, poll.events[1..]);
+    // An older sample below the first writer protects both rows even if
+    // created_at predates the retention interval.
+    sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '20 minutes', $1)")
+        .bind(held.horizon)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(events::sweep(&world.pool).await.unwrap(), 0);
+    sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '16 minutes', $1)")
+        .bind(poll.horizon)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(events::sweep(&world.pool).await.unwrap(), 2);
+    sqlx::query("UPDATE pipeline_event_horizons SET sampled_at = sampled_at - interval '2 hours'")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    events::sweep(&world.pool).await.unwrap();
+    let empty = events::replay(&world.pool, world.org, world.job(), start, through, 1001)
+        .await
+        .unwrap();
+    assert!(empty.events.is_empty());
+    assert_eq!(empty.frontier, poll.horizon);
+}
