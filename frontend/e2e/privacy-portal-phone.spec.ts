@@ -1,8 +1,8 @@
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
-import { emailedPortalLink } from "./support/mailpit";
+import { emailedPortalLink, messageCount } from "./support/mailpit";
 import { phoneDeliveries } from "./support/phone-delivery";
-import { answerTo, apiUrl, type PortalMe } from "./support/portal";
+import { answerTo, apiUrl, type PortalMe, replacePortalSession } from "./support/portal";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -60,8 +60,13 @@ test("an unknown phone receives no message and sees the same code form and help"
   }
 });
 
-for (const kind of ["export", "erasure"] as const) {
-  test(`file ${kind} by phone and confirm from the emailed link`, async ({ app, account, page }) => {
+for (const scenario of ["export", "erasure", "replaced"] as const) {
+  const kind = scenario === "replaced" ? "export" : scenario;
+  const title =
+    scenario === "replaced"
+      ? "a delayed phone request export cannot download after the email session changes"
+      : `file ${kind} by phone and confirm from the emailed link`;
+  test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
     const email = uniqueEmail(account, "candidate");
@@ -115,6 +120,31 @@ for (const kind of ["export", "erasure"] as const) {
     await page.goto(link.toString());
     const session = (await (await opened).json()) as PortalMe;
     expect(session.session_reference).not.toBe(phone.session_reference);
+    if (scenario === "replaced") {
+      const downloads: string[] = [];
+      page.on("download", (file) => downloads.push(file.suggestedFilename()));
+      const endpoint = url(`requests/${request.id}/confirm`);
+      await page.route(
+        endpoint,
+        async (route) => {
+          const answer = await route.fetch();
+          expect(answer.status()).toBe(200);
+          expect(route.request().postDataJSON()).toEqual({
+            confirm: true,
+            session_reference: session.session_reference,
+          });
+          const replacement = await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+          expect(replacement.session_reference).not.toBe(session.session_reference);
+          await route.fulfill({ response: answer });
+        },
+        { times: 1 },
+      );
+      await confirm.click();
+      await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+      await expect(confirm).toHaveCount(0);
+      expect(downloads).toEqual([]);
+      return;
+    }
     const confirmed = post(`requests/${request.id}/confirm`);
     const download = kind === "export" ? page.waitForEvent("download") : null;
     await confirm.click();
