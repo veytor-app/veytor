@@ -482,8 +482,8 @@ impl Session {
         // remain unfiltered, alternating search and scorecard filters on the rest.
         self.reads += 1;
         let mut request = self.client.get(url).bearer_auth(&self.key);
-        let operation = if self.reads % 2 == 0 {
-            let filter = if self.reads % 4 == 0 {
+        let operation = if self.reads.is_multiple_of(2) {
+            let filter = if self.reads.is_multiple_of(4) {
                 ("q", "jose")
             } else {
                 ("scorecards", "none")
