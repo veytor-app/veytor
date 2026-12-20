@@ -1,8 +1,11 @@
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
+import { emailedPortalLink } from "./support/mailpit";
 import { phoneDeliveries } from "./support/phone-delivery";
-import { OwnerApi } from "./support/team-api";
+import { answerTo, apiUrl, type PortalMe } from "./support/portal";
+import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomInt } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 test.beforeEach(async ({ page }) => {
   await useOwnClientAddress(page);
@@ -56,3 +59,74 @@ test("an unknown phone receives no message and sees the same code form and help"
     await owner.dispose();
   }
 });
+
+for (const kind of ["export", "erasure"] as const) {
+  test(`file ${kind} by phone and confirm from the emailed link`, async ({ app, account, page }) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const destination = `+55119${randomInt(10000000, 100000000)}`;
+    const email = uniqueEmail(account, "candidate");
+    const slug = account.organizationSlug;
+    const url = (path: string) => apiUrl(app, `v1/portal/${path}`);
+    const post = (path: string) =>
+      page.waitForResponse((response) => response.url() === url(path) && response.request().method() === "POST");
+    let organization_id: string;
+    try {
+      organization_id = await owner.organizationId();
+      const unit = await owner.createUnit(`Workforce Rights ${destination.slice(-8)}`);
+      await owner.createCandidate(unit, { fullName: "Ada Candidate", email, phone: destination, locale: app.locale });
+    } finally {
+      await owner.dispose();
+    }
+    const link = await emailedPortalLink(email, slug);
+    app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+    await app.open(`/privacy/${slug}`, { layout: "auth" });
+    await page.getByTestId("portal-phone-option").click();
+    await page.getByTestId("portal-phone").fill(destination);
+    const delivery = await phoneDeliveries(
+      { organization_id, destination, kind: "code" },
+      async () => {
+        expect(await answerTo(page, "POST", url("codes"), () => page.getByTestId("portal-code-request").click())).toBe(
+          202,
+        );
+      },
+      1,
+    );
+    if (!delivery) throw new Error("Missing phone delivery");
+    const input = page.getByTestId("portal-code");
+    await expect(input).toHaveAttribute("type", "password");
+    await input.fill(delivery.code);
+    const verified = post("codes/verify");
+    await page.getByTestId("portal-code-verify").click();
+    const phone = (await (await verified).json()) as PortalMe;
+    await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    const filed = post("requests");
+    await page.getByTestId(`phone-file-${kind}`).click();
+    const response = await filed;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).toEqual({ kind, session_reference: phone.session_reference });
+    const request = (await response.json()) as { id: string };
+    expect(request).toMatchObject({ kind, status: "awaiting_identity_check" });
+    await expect(page.getByTestId(`privacy-request-${request.id}`)).toBeVisible();
+    const confirm = page.getByTestId(`privacy-confirm-${request.id}`);
+    await expect(confirm).toHaveCount(0);
+    await page.getByTestId("privacy-sign-out").click();
+    await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+    const opened = post("sessions");
+    await page.goto(link.toString());
+    const session = (await (await opened).json()) as PortalMe;
+    expect(session.session_reference).not.toBe(phone.session_reference);
+    const confirmed = post(`requests/${request.id}/confirm`);
+    const download = kind === "export" ? page.waitForEvent("download") : null;
+    await confirm.click();
+    if (kind === "erasure") await page.getByTestId("privacy-confirm-erase").click();
+    const result = await confirmed;
+    expect(result.status()).toBe(200);
+    expect(result.request().postDataJSON()).toEqual({ confirm: true, session_reference: session.session_reference });
+    if (download) {
+      const file = await download;
+      expect(JSON.parse(await readFile(await file.path(), "utf8")).candidate.email).toBe(email);
+    } else {
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveText(request.id);
+    }
+  });
+}
