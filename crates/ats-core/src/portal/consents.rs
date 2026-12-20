@@ -15,7 +15,7 @@
 
 use jiff::Timestamp;
 
-use crate::country_packs::{CountryPackRegistry, NoticeKind, NoticeLocale, Purpose};
+use crate::country_packs::{CountryCode, CountryPackRegistry, NoticeKind, NoticeLocale, Purpose};
 use crate::db::DbError;
 use crate::ids::ConsentId;
 use crate::portal::overview::PortalContext;
@@ -156,15 +156,38 @@ pub async fn decide(
     };
     let (action, notice) = match request.decision {
         Decision::Grant => {
-            let current = context
-                .profile
-                .notices
-                .get(NoticeKind::Purpose(purpose), context.candidate.locale);
-            if request.notice_version != current.version()
-                || request.notice_sha256 != current.sha256_hex()
-            {
-                return Err(ConsentError::NoticeChanged);
-            }
+            // A phone session is shown the unit's own profile in the locale it chose (ADR 0010
+            // section 5, revision 12): its grant names the current notice by hash, in any
+            // shipped locale, and the receipt records the locale that matched. A link session
+            // names the candidate's locale.
+            let current = if principal.proof.is_phone() {
+                let unit_country =
+                    CountryCode::parse(&context.unit.country_code).ok_or_else(|| {
+                        ConsentError::Database(DbError::Query(
+                            "a business unit holds an unknown country code".into(),
+                        ))
+                    })?;
+                let profile = CountryPackRegistry::privacy_profile(unit_country);
+                NoticeLocale::ALL
+                    .into_iter()
+                    .map(|locale| profile.notices.get(NoticeKind::Purpose(purpose), locale))
+                    .find(|notice| {
+                        notice.version() == request.notice_version
+                            && notice.sha256_hex() == request.notice_sha256
+                    })
+                    .ok_or(ConsentError::NoticeChanged)?
+            } else {
+                let current = context
+                    .profile
+                    .notices
+                    .get(NoticeKind::Purpose(purpose), context.candidate.locale);
+                if request.notice_version != current.version()
+                    || request.notice_sha256 != current.sha256_hex()
+                {
+                    return Err(ConsentError::NoticeChanged);
+                }
+                current
+            };
             let notice = NoticeIdentity {
                 pack: current.pack().as_str().to_owned(),
                 version: current.version(),

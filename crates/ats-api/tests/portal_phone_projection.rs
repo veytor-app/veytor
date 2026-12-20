@@ -16,10 +16,10 @@ use ats_core::testing;
 use ats_core::testing::ai_feature::append_consent;
 use axum::Router;
 use axum::http::HeaderValue;
-use common::portal::{create_candidate, insert_portal_session, portal_request};
-use common::team::{Org, org};
+use common::portal::{create_candidate, insert_portal_session, portal_call, portal_request};
+use common::team::{Org, assert_problem, org};
 use common::{AuthApp, TestResponse, send};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn next_peer() -> String {
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -226,6 +226,46 @@ impl Fixture {
         response.json()["id"].as_str().unwrap().to_owned()
     }
 
+    /// Every phone-tier read of `cookie`, normalized so that two runs compare: the two `/me`
+    /// locales, the request detail, and every `/v1/portal/*` GET of the document.
+    async fn phone_reads(
+        &self,
+        tier: &str,
+        cookie: &str,
+        request: &str,
+        consent: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        for locale in ["", "?locale=pt-BR"] {
+            let me = self.get(&format!("/v1/portal/me{locale}"), cookie).await;
+            assert_eq!(me.status, 200, "{tier}: {}", me.text);
+            assert!(
+                me.json()["consents"]["talent_pool"]["expires_at"].is_null(),
+                "{tier}: {}",
+                me.text
+            );
+            out.push(format!("me{locale}: {}", me.text));
+        }
+        let detail = self
+            .get(&format!("/v1/portal/requests/{request}"), cookie)
+            .await;
+        out.push(format!("detail: {}", detail.text));
+        for (uri, body) in self.reads(cookie, request, consent).await {
+            // An error body carries a per-request trace ID; nothing else may differ.
+            let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let normalized = match &value {
+                Value::Object(map) if map.contains_key("trace_id") => {
+                    let mut map = map.clone();
+                    map.remove("trace_id");
+                    Value::Object(map).to_string()
+                }
+                _ => body,
+            };
+            out.push(format!("{uri}: {normalized}"));
+        }
+        out
+    }
+
     /// Every `GET /v1/portal/*` operation of the document, with its path parameters filled from
     /// `request` and `consent`.
     async fn reads(&self, cookie: &str, request: &str, consent: &str) -> Vec<(String, String)> {
@@ -302,6 +342,24 @@ async fn a_residence_change_changes_no_phone_response() {
     let f = fixture().await;
     let link = f.link().await;
     let id = f.file(&link, "human_review", Some("Please review.")).await;
+    // An active consent with a stored expiry: a phone session reads its expiry as `null`, before
+    // and after a residence change that the effective profile would move.
+    let me = f.get("/v1/portal/me", &link).await.json();
+    let notice = &me["notices"]["talent_pool"];
+    let granted = portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/talent_pool",
+        &link,
+        Some(json!({
+            "action": "grant",
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await;
+    assert_eq!(granted.status, 200, "{}", granted.text);
+    assert!(granted.json()["expires_at"].is_string(), "a stored expiry");
     let before_link = f.get("/v1/portal/me", &link).await.json();
     let before_due = f
         .get(&format!("/v1/portal/requests/{id}"), &link)
@@ -315,23 +373,23 @@ async fn a_residence_change_changes_no_phone_response() {
     )
     .await
     .unwrap();
+    let consent: String = testing::system_scalar(
+        &f.app.pool,
+        &format!(
+            "SELECT id::text FROM privacy_consents WHERE candidate_id = '{}' ORDER BY occurred_at DESC LIMIT 1",
+            f.candidate
+        ),
+    )
+    .await
+    .unwrap();
 
     let tiers = f.tiers().await;
     let mut before = Vec::new();
     for (tier, cookie) in &tiers {
-        for locale in ["", "?locale=pt-BR"] {
-            let me = f.get(&format!("/v1/portal/me{locale}"), cookie).await;
-            assert_eq!(me.status, 200, "{tier}: {}", me.text);
-            before.push(me.text);
-        }
-        before.push(
-            f.get(&format!("/v1/portal/requests/{id}"), cookie)
-                .await
-                .text,
-        );
+        before.extend(f.phone_reads(tier, cookie, &id, &consent).await);
     }
 
-    // The residence moves to a pack with other deadlines and another hold.
+    // The residence moves to a pack with other deadlines, retention, and hold.
     let changed = common::call(
         &f.router,
         "PATCH",
@@ -347,16 +405,7 @@ async fn a_residence_change_changes_no_phone_response() {
 
     let mut after = Vec::new();
     for (tier, cookie) in &tiers {
-        for locale in ["", "?locale=pt-BR"] {
-            let me = f.get(&format!("/v1/portal/me{locale}"), cookie).await;
-            assert_eq!(me.status, 200, "{tier}: {}", me.text);
-            after.push(me.text);
-        }
-        after.push(
-            f.get(&format!("/v1/portal/requests/{id}"), cookie)
-                .await
-                .text,
-        );
+        after.extend(f.phone_reads(tier, cookie, &id, &consent).await);
     }
     assert_eq!(before, after, "a phone response changed with the residence");
 
@@ -508,4 +557,96 @@ async fn the_request_list_is_ordered_by_creation_without_an_overdue_flag() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_staff_locale_change_changes_no_phone_notice_or_grant_answer() {
+    let f = fixture().await;
+    f.enroll().await;
+    let cookie = f.sign_in().await;
+    let en = f.get("/v1/portal/me", &cookie).await.json();
+    let pt = f.get("/v1/portal/me?locale=pt-BR", &cookie).await.json();
+    assert_ne!(
+        en["notices"]["privacy"]["text"],
+        pt["notices"]["privacy"]["text"]
+    );
+    assert_ne!(
+        en["notices"]["ai_scoring"]["sha256"], pt["notices"]["ai_scoring"]["sha256"],
+        "{en} / {pt}"
+    );
+
+    // A grant in the chosen locale succeeds, and its receipt names that locale.
+    let notice = &pt["notices"]["ai_scoring"];
+    let granted = portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &cookie,
+        Some(json!({
+            "action": "grant",
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+        })),
+    )
+    .await;
+    assert_eq!(granted.status, 200, "{}", granted.text);
+    assert_eq!(granted.json()["receipt"]["notice"]["locale"], "pt-BR");
+
+    // A grant naming the other locale's hash is stale whatever the candidate's locale.
+    let stale = |me: &Value| {
+        json!({
+            "action": "grant",
+            "notice_version": me["notices"]["ai_scoring"]["version"],
+            "notice_sha256": "0".repeat(64),
+        })
+    };
+    let refused = portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &cookie,
+        Some(stale(&en)),
+    )
+    .await;
+    assert_problem(&refused, 409, "notice-changed");
+
+    // A staff-only locale change leaves every phone notice text and hash as they were.
+    let changed = common::call(
+        &f.router,
+        "PATCH",
+        &format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        Some(json!({ "locale": "pt-BR" })),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    for locale in ["", "?locale=pt-BR"] {
+        let after = f
+            .get(&format!("/v1/portal/me{locale}"), &cookie)
+            .await
+            .json();
+        let before = if locale.is_empty() { &en } else { &pt };
+        assert_eq!(after["notices"], before["notices"], "{locale}");
+    }
+    let refused_after = portal_call(
+        &f.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &cookie,
+        Some(stale(&en)),
+    )
+    .await;
+    assert_problem(&refused_after, 409, "notice-changed");
+
+    // An email-link session renders the notices in the candidate's (now pt-BR) locale.
+    let link = f.link().await;
+    let link_me = f.get("/v1/portal/me", &link).await.json();
+    assert_eq!(link_me["candidate"]["locale"], "pt-BR");
+    assert_eq!(
+        link_me["notices"]["privacy"]["sha256"],
+        pt["notices"]["privacy"]["sha256"]
+    );
 }
