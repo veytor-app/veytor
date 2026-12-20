@@ -809,6 +809,7 @@
       },
       "statuses": {
         "open": "Open",
+        "awaiting_identity_check": "Waiting for identity check",
         "scheduled": "Scheduled",
         "completed": "Completed",
         "rejected": "Rejected"
@@ -1995,6 +1996,14 @@
   "privacy": {
     "phone": {
       "help": "No code?",
+      "policy": "General response policy for this unit (days) — data access {{exportDays}}, erasure {{erasureDays}}, review or dispute {{reviewDays}}.",
+      "answerHelp": "Sign in with an email link to see the deadline for your request and read the answer, or ask the organization.",
+      "channel": "Received via",
+      "portal": "Portal",
+      "call": "Phone call",
+      "inPerson": "In person",
+      "letter": "Letter",
+      "other": "Other",
       "limits": "When you sign in by phone, you cannot export or erase your data or view AI evaluations.",
       "requestHelp": "Ask the organization to act on your request.",
       "recoveryTitle": "Sign in with a recovery code",

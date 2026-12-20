@@ -809,6 +809,7 @@
       },
       "statuses": {
         "open": "Aberta",
+        "awaiting_identity_check": "Aguardando verificação de identidade",
         "scheduled": "Agendada",
         "completed": "Concluída",
         "rejected": "Recusada"
@@ -1995,6 +1996,14 @@
   "privacy": {
     "phone": {
       "help": "Não recebeu o código?",
+      "policy": "Política geral de resposta desta unidade (em dias) — acesso aos dados {{exportDays}}, exclusão {{erasureDays}}, revisão ou contestação {{reviewDays}}.",
+      "answerHelp": "Entre com um link por e-mail para ver o prazo da sua solicitação e ler a resposta ou consulte a organização.",
+      "channel": "Canal de recebimento",
+      "portal": "Portal",
+      "call": "Ligação telefônica",
+      "inPerson": "Presencialmente",
+      "letter": "Carta",
+      "other": "Outro",
       "limits": "Ao entrar pelo telefone, você não pode exportar nem apagar seus dados ou consultar avaliações de IA.",
       "requestHelp": "Peça à organização que atenda à sua solicitação.",
       "recoveryTitle": "Entrar com código de recuperação",

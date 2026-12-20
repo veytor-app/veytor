@@ -11,6 +11,7 @@ import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from
 
 import { ConsentCard } from "./consent-card";
 import { NoticeText } from "./notice-text";
+import { PhoneRequests } from "./phone-requests";
 import { PortalEvaluations } from "./portal-evaluations";
 import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
@@ -82,6 +83,7 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
             {me.controller.business_unit_name}
           </h2>
           <p className="text-sm">{t("privacy.phone.limits")}</p>
+          <PhoneRequests requests={me.requests} days={me.profile.response_days} />
           <CodeHelp controller={signOut.isPending ? undefined : me.controller} />
         </div>
       )}
