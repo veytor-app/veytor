@@ -1821,6 +1821,31 @@ async fn live_board_two_authorized_tenants_receive_only_their_own_writes() {
     assert!(second.lines().any(|line| line.starts_with("id:")));
 }
 
+// PostgreSQL's snapshot horizon is cluster-wide. A concurrent transaction
+// in another database can hold back an already committed fixture. Observe
+// readability through the writer pool without advancing the supervisor.
+async fn wait_for_readable_event(
+    pool: &sqlx::PgPool,
+    after: ats_core::pipeline::events::Position,
+    kind: ats_core::pipeline::events::EventKind,
+) {
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut tick = tokio::time::interval(Duration::from_millis(25));
+        loop {
+            tick.tick().await;
+            let poll = ats_core::pipeline::events::poll_after(pool, after)
+                .await
+                .unwrap();
+            if poll.events.iter().any(|event| event.kind == kind) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("committed event below the snapshot horizon");
+}
+
 #[tokio::test]
 async fn live_board_supervisor_recovers_from_a_blocked_connection() {
     supervisor_recovery(false).await;
@@ -1835,7 +1860,14 @@ async fn supervisor_recovery(crash: bool) {
     use std::time::Duration;
     use tower::ServiceExt;
     let board = Board::new().await;
+    use ats_core::pipeline::events::{EventKind, Position};
     let card = board.add(79).await;
+    wait_for_readable_event(
+        &board.app.pool,
+        Position::at_horizon(0),
+        EventKind::ApplicationCreated,
+    )
+    .await;
     let read = board
         .call("GET", &format!("{}/pipeline", board.job_path()), None)
         .await
@@ -1953,6 +1985,7 @@ async fn supervisor_recovery(crash: bool) {
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.text);
+    wait_for_readable_event(&board.app.pool, before, EventKind::ApplicationsMoved).await;
     assert_eq!(hub.delivered(), before);
     armed.store(false, Ordering::SeqCst);
     gate.add_permits(1);
@@ -1978,7 +2011,14 @@ async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move()
     use std::time::Duration;
     use tower::ServiceExt;
     let board = Board::new().await;
+    use ats_core::pipeline::events::{EventKind, Position};
     let card = board.add(79).await;
+    wait_for_readable_event(
+        &board.app.pool,
+        Position::at_horizon(0),
+        EventKind::ApplicationCreated,
+    )
+    .await;
     let read = board
         .call("GET", &format!("{}/pipeline", board.job_path()), None)
         .await
@@ -2021,6 +2061,7 @@ async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move()
         )
         .await;
     assert_eq!(moved.status, 200, "{}", moved.text);
+    wait_for_readable_event(&board.app.pool, before, EventKind::ApplicationsMoved).await;
     let mut blocker = board.app.pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE pipeline_events IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *blocker)
