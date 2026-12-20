@@ -59,7 +59,22 @@ export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
 export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
 export type ErasureReceipt = components["schemas"]["ErasureBody"];
-export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+type ApiPortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+type ApiRequestEntry = components["schemas"]["RequestEntry"];
+/**
+ * A request as an email-link session reads it: the full entry with its deadline, its message and
+ * the staff answer. A phone session reads its status only; its pages come with the phone sign-in
+ * screens, so this portal shows only link sessions (`linkRequest`).
+ */
+export type PortalRequestDetail = ApiRequestEntry & { response?: string | null };
+
+/** Narrows a request detail to an email-link session, the only kind these pages show. */
+export function linkRequest(detail: ApiPortalRequestDetail): PortalRequestDetail {
+  if (!("business_unit_id" in detail)) {
+    throw new Error("This page needs a session opened by an email link.");
+  }
+  return detail;
+}
 export type PortalRequestEntry = components["schemas"]["RequestEntry"];
 export type ReviewKind = components["schemas"]["ReviewKind"];
 export type CreateReviewRequest = components["schemas"]["CreateReviewRequest"];
@@ -268,15 +283,16 @@ export function lastPortalMe(
 }
 
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
-export function fetchPortalRequest(
+export async function fetchPortalRequest(
   requestId: string,
   signal?: AbortSignal,
   client: ApiClient = portalClient,
 ): Promise<PortalRequestDetail> {
-  return client.GET("/v1/portal/requests/{id}", {
+  const detail = await client.GET("/v1/portal/requests/{id}", {
     params: { path: { id: requestId } },
     ...(signal ? { signal } : {}),
   });
+  return linkRequest(detail);
 }
 
 /**
