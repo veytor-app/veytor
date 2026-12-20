@@ -1995,6 +1995,7 @@
   "privacy": {
     "phone": {
       "help": "No code?",
+      "limits": "When you sign in by phone, you cannot export or erase your data or view AI evaluations.",
       "requestHelp": "Ask the organization to act on your request.",
       "recoveryHelp": "Ask the organization for a recovery code to sign in.",
       "choose": "Choose your business unit",

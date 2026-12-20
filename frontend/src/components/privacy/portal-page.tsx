@@ -8,7 +8,13 @@ import { useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { currentPortalMe, fetchPortalMe, isSignedOutOfPortal, lastPortalMe, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
+import {
+  currentPortalMe,
+  fetchPortalOverview,
+  isSignedOutOfPortal,
+  lastPortalMe,
+  PORTAL_ME_QUERY_KEY,
+} from "@/lib/portal";
 import { isRecordedForAddress } from "@/lib/portal-session";
 
 import { PortalHome } from "./portal-home";
@@ -25,14 +31,18 @@ export function usePortalMe(enabled = true) {
   const [mountedAt] = useState(() => Date.now());
   const query = useQuery({
     queryKey: PORTAL_ME_QUERY_KEY,
-    queryFn: ({ signal }) => fetchPortalMe(signal),
+    queryFn: ({ signal }) => fetchPortalOverview(signal),
     refetchOnWindowFocus: "always",
     staleTime: 0,
     gcTime: 0,
     retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
     enabled,
   });
-  return { ...query, current: currentPortalMe(query, mountedAt), last: lastPortalMe(query, mountedAt) };
+  return {
+    ...query,
+    current: query.isFetchedAfterMount ? currentPortalMe(query, mountedAt) : undefined,
+    last: lastPortalMe(query, mountedAt),
+  };
 }
 
 /**

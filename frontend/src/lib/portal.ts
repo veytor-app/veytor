@@ -15,14 +15,14 @@ import type { components } from "./api-types.gen";
 import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
 import { bindToIdentity } from "./session";
 
-type ApiPortalMe = components["schemas"]["PortalMe"];
+export type ApiPortalMe = components["schemas"]["PortalMe"];
 type ApiPortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
 /** A privacy request as an email-link session reads it: it always carries its deadline. */
 export type PortalPrivacyRequest = Omit<ApiPortalPrivacyRequest, "due_at"> & { due_at: string };
 /**
  * The overview of an email-link session. A phone session reads less (no candidate on an
- * unenrolled phone, no AI evaluations, no retention date, no deadlines); its pages come with the
- * phone sign-in screens, so this portal shows only link sessions (`linkSession`).
+ * unenrolled phone, no AI evaluations, no retention date, no deadlines); the email-only
+ * pages require the narrower shape returned by `linkSession`.
  */
 export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profile" | "requests"> & {
   candidate: NonNullable<ApiPortalMe["candidate"]>;
@@ -31,7 +31,7 @@ export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profi
   requests: PortalPrivacyRequest[];
 };
 
-/** Narrows an overview to an email-link session, the only kind these pages show. */
+/** Narrows an overview to an email-link session, for email-only pages. */
 export function linkSession(me: ApiPortalMe): PortalMe {
   const { candidate, ai_evaluations: evaluations, profile } = me;
   if (me.signed_in_with !== "email_link" || !candidate || !evaluations || !profile.retention_until) {
@@ -68,7 +68,7 @@ type ApiRequestEntry = components["schemas"]["RequestEntry"];
  */
 export type PortalRequestDetail = ApiRequestEntry & { response?: string | null };
 
-/** Narrows a request detail to an email-link session, the only kind these pages show. */
+/** Narrows a request detail to an email-link session, for email-only pages. */
 export function linkRequest(detail: ApiPortalRequestDetail): PortalRequestDetail {
   if (!("business_unit_id" in detail)) {
     throw new Error("This page needs a session opened by an email link.");
@@ -248,8 +248,16 @@ export async function openPortalSession(
 
 /** `GET /v1/portal/me`. A `401` means there is no portal session, and its record goes with it. */
 export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
+  return linkSession(await fetchPortalOverview(signal, client));
+}
+
+export async function fetchPortalOverview(
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+): Promise<ApiPortalMe> {
   try {
-    return linkSession(await client.GET("/v1/portal/me", signal ? { signal } : {}));
+    const me = await client.GET("/v1/portal/me", signal ? { signal } : {});
+    return me.signed_in_with === "email_link" ? linkSession(me) : me;
   } catch (error) {
     if (isSignedOutOfPortal(error)) {
       clearPortalSessionRecord();
@@ -264,9 +272,9 @@ export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = po
  * and a failed read hides it: the error is checked before the data.
  */
 export function currentPortalMe(
-  query: { isError: boolean; dataUpdatedAt: number; data: PortalMe | undefined },
+  query: { isError: boolean; dataUpdatedAt: number; data: ApiPortalMe | undefined },
   mountedAt: number,
-): PortalMe | undefined {
+): ApiPortalMe | undefined {
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
@@ -276,9 +284,9 @@ export function currentPortalMe(
  * submission, through a failed refetch; data from before the mount still never shows.
  */
 export function lastPortalMe(
-  query: { dataUpdatedAt: number; data: PortalMe | undefined },
+  query: { dataUpdatedAt: number; data: ApiPortalMe | undefined },
   mountedAt: number,
-): PortalMe | undefined {
+): ApiPortalMe | undefined {
   return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 

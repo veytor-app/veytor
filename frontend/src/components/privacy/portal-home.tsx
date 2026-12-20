@@ -7,13 +7,14 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { Button } from "@/components/ui/button";
-import { CONSENT_PURPOSES, type PortalMe, signOutOfPortal } from "@/lib/portal";
+import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from "@/lib/portal";
 
 import { ConsentCard } from "./consent-card";
 import { NoticeText } from "./notice-text";
 import { PortalEvaluations } from "./portal-evaluations";
 import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
+import { CodeHelp } from "./portal-phone";
 import { PortalRequests } from "./portal-requests";
 import { PortalRights } from "./portal-rights";
 import { PortalDetail, PortalSection } from "./portal-section";
@@ -24,13 +25,11 @@ import { PortalDetail, PortalSection } from "./portal-section";
  * data, their privacy requests, and their rights (S8 AC 1). Signing out ends the
  * portal session and shows the request form again.
  */
-export function PortalHome({ organizationSlug, me }: { organizationSlug: string; me: PortalMe }) {
+export function PortalHome({ organizationSlug, me }: { organizationSlug: string; me: ApiPortalMe }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const countryName = useCountryName();
-  const formatDate = useFormatDate();
-  const { candidate, controller, notices, consents, profile } = me;
+
   const signOut = useMutation({
     mutationFn: () => signOutOfPortal(queryClient),
     onSuccess: () => {
@@ -75,6 +74,29 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
         ) : null}
       </div>
 
+      {me.signed_in_with === "email_link" ? (
+        <EmailOverview organizationSlug={organizationSlug} overview={me} />
+      ) : (
+        <div className="grid gap-4" data-testid="portal-phone-overview">
+          <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
+            {me.controller.business_unit_name}
+          </h2>
+          <p className="text-sm">{t("privacy.phone.limits")}</p>
+          <CodeHelp controller={signOut.isPending ? undefined : me.controller} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EmailOverview({ organizationSlug, overview }: { organizationSlug: string; overview: ApiPortalMe }) {
+  const { t } = useTranslation();
+  const countryName = useCountryName();
+  const formatDate = useFormatDate();
+  const me = linkSession(overview);
+  const { candidate, controller, notices, consents, profile } = me;
+  return (
+    <>
       <div className="grid gap-4 sm:grid-cols-2">
         <section
           aria-labelledby="privacy-candidate-title"
@@ -184,6 +206,6 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
         sessionReference={me.session_reference}
       />
       <PortalRights organizationSlug={organizationSlug} />
-    </section>
+    </>
   );
 }

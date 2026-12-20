@@ -1995,6 +1995,7 @@
   "privacy": {
     "phone": {
       "help": "Não recebeu o código?",
+      "limits": "Ao entrar pelo telefone, você não pode exportar nem apagar seus dados ou consultar avaliações de IA.",
       "requestHelp": "Peça à organização que atenda à sua solicitação.",
       "recoveryHelp": "Peça à organização um código de recuperação para entrar.",
       "choose": "Escolha sua unidade de negócio",

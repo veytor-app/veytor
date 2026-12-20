@@ -7,18 +7,29 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { components } from "@/lib/api-types.gen";
 import { portalCodes } from "@/lib/portal-code";
+import { recordPortalSession } from "@/lib/portal-session";
 
 const api = portalCodes();
 
-export function CodeHelp() {
+export function CodeHelp({ controller }: { controller?: components["schemas"]["PortalController"] }) {
+  const contact = controller?.privacy_contact_email?.trim();
   const { t } = useTranslation();
   return (
     <section className="space-y-2 border-t pt-4 text-sm" data-testid="portal-code-help">
-      <h2 className="font-heading font-semibold">{t("privacy.phone.help")}</h2>
+      <h2 className="font-display font-semibold">{t("privacy.phone.help")}</h2>
       <ul className="text-muted-foreground list-disc space-y-1 pl-5">
         <li>{t("privacy.phone.requestHelp")}</li>
         <li>{t("privacy.phone.recoveryHelp")}</li>
       </ul>
+      {contact && (
+        <a
+          data-testid="privacy-controller-contact"
+          className="break-all underline underline-offset-4"
+          href={`mailto:${contact}`}
+        >
+          {contact}
+        </a>
+      )}
     </section>
   );
 }
@@ -34,8 +45,9 @@ export function PortalPhone({ organizationSlug, onBack }: { organizationSlug: st
     setPending(true);
     setFailed(false);
     try {
+      let me: components["schemas"]["PortalMe"];
       if (units.length) {
-        await api.select(value);
+        me = await api.select(value);
       } else if (challenge) {
         const result = await api.verify(challenge, value);
         if ("units" in result) {
@@ -43,12 +55,18 @@ export function PortalPhone({ organizationSlug, onBack }: { organizationSlug: st
           setPending(false);
           return;
         }
+        me = result;
       } else {
         const result = await api.request(organizationSlug, value.trim(), i18n.resolvedLanguage ?? i18n.language);
         setChallenge(result.challenge_token);
         setPending(false);
         return;
       }
+      recordPortalSession({
+        organizationSlug,
+        organizationName: me.controller.organization_name,
+        businessUnitName: me.controller.business_unit_name,
+      });
       window.location.replace(`/privacy/${encodeURIComponent(organizationSlug)}`);
     } catch {
       setFailed(true);
