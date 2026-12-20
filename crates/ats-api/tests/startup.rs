@@ -12,6 +12,7 @@ use common::get;
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -27,6 +28,10 @@ fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
     command.env(
         "IDENTITY_DIGEST_KEY",
         ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+    );
+    command.env(
+        "PIPELINE_CURSOR_KEY",
+        ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
     );
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
@@ -261,6 +266,7 @@ fn an_unknown_llm_provider_fails_at_startup() {
 fn llm_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -293,6 +299,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
 fn email_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -367,6 +374,7 @@ fn invalid_email_settings_fail_at_startup() {
 fn storage_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };

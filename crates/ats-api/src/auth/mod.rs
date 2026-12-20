@@ -141,6 +141,19 @@ impl<S: Send + Sync> FromRequestParts<S> for NoBearer {
     }
 }
 
+/// The header a client sets on a request it makes on its own, so that the
+/// request reads the session without extending its idle expiry (spec §7.10).
+pub const BACKGROUND_HEADER: &str = "x-talvoro-background";
+
+/// Whether this request carries the background marker, honoured on a `GET` only.
+pub fn background_read(parts: &Parts) -> bool {
+    parts.method == axum::http::Method::GET
+        && parts
+            .headers
+            .get(BACKGROUND_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"1")
+}
+
 /// The session token in the request's cookies, if one is present and well-formed.
 pub fn session_token(headers: &HeaderMap) -> Option<SessionToken> {
     headers
@@ -556,8 +569,12 @@ impl FromRequestParts<AppState> for AuthContext {
             .await?
             .ok_or(ApiError::Unauthenticated)?;
         let ctx = Self::for_session(session, staff, state.pool.clone()).await?;
-        if let Some(session) = ctx.session() {
-            extend_accepted_session(state, session).await;
+        // A GET the client made on its own (a live-board refetch) carries the background
+        // marker: it reads the session without moving its idle expiry (spec §7.10).
+        if !background_read(parts) {
+            if let Some(session) = ctx.session() {
+                extend_accepted_session(state, session).await;
+            }
         }
         Ok(ctx)
     }
@@ -651,6 +668,68 @@ pub async fn optional_session(
             AuthContext::for_session(session, staff, state.pool.clone()).await?,
         )),
         None => Ok(None),
+    }
+}
+
+/// What a live board stream re-checks every check interval (spec §7.10): the
+/// session, without touching it, and the permission on the board's unit.
+#[derive(Clone)]
+pub struct StreamGuard {
+    pool: PgPool,
+    token: SessionToken,
+    unit: BusinessUnitId,
+    job: ats_core::ids::JobId,
+    clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+}
+
+impl StreamGuard {
+    pub fn new(
+        pool: PgPool,
+        token: SessionToken,
+        unit: BusinessUnitId,
+        job: ats_core::ids::JobId,
+        clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+    ) -> Self {
+        Self {
+            pool,
+            token,
+            unit,
+            job,
+            clock,
+        }
+    }
+
+    /// Whether the stream may continue: the session still exists and is within
+    /// its absolute and idle expiry, the user and membership are active, the
+    /// unit is readable, and the role still grants `applications.read`. Reads
+    /// only; it never extends the session.
+    pub async fn still_authorized(&self) -> bool {
+        let Ok(Some((session, staff))) =
+            sessions::resolve(&self.pool, &self.token, self.clock.now()).await
+        else {
+            return false;
+        };
+        let Ok(ctx) = AuthContext::for_session(session, staff, self.pool.clone()).await else {
+            return false;
+        };
+        let Ok(mut tx) = ctx.tenant_tx().await else {
+            return false;
+        };
+        let unit = repo::business_units::get(&mut tx, self.unit).await;
+        let job = repo::jobs::get(&mut tx, self.unit, self.job).await;
+        let _ = tx.commit().await;
+        let (Ok(unit), Ok(job)) = (unit, job) else {
+            return false;
+        };
+        if job.is_none() {
+            return false;
+        }
+        let Ok(unit) = scope::resolve(ctx.permissions(), unit) else {
+            return false;
+        };
+        ctx.permissions()
+            .require_in(unit.id, UnitPermission::ApplicationsRead)
+            .is_ok()
     }
 }
 

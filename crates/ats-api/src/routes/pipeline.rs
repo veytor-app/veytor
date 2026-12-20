@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use ats_core::auth::permissions::UnitPermission;
+use ats_core::auth::sessions;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
@@ -13,6 +14,8 @@ use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Su
 use ats_core::repo;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::header::{AUTHORIZATION, HeaderMap};
+use axum::response::sse::Sse;
 use axum::{Extension, Json};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -21,12 +24,13 @@ use uuid::Uuid;
 use ats_core::tenancy::TenantTx;
 
 use crate::app::AppState;
-use crate::auth::BusinessUnitScope;
+use crate::auth::{AuthContext, BusinessUnitScope, Principal, StreamGuard, session_token};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::live::{self, FrameStream};
 use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
-    CreatePipelineStage, GetPipelineBoard, ListPipelineApplications, ListPipelineStages,
-    MovePipelineApplication, MovePipelineApplications, PipelineApplication,
+    CreatePipelineStage, GetPipelineBoard, GetPipelineEvents, ListPipelineApplications,
+    ListPipelineStages, MovePipelineApplication, MovePipelineApplications, PipelineApplication,
     PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
     PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
     PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
@@ -351,6 +355,7 @@ pub async fn create_pipeline_stage(
     }
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok((
         if created {
             StatusCode::CREATED
@@ -441,6 +446,7 @@ pub async fn update_pipeline_stage(
         .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -480,6 +486,7 @@ pub async fn archive_pipeline_stage(
         .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -648,6 +655,7 @@ pub async fn create_pipeline_application(
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok((StatusCode::CREATED, Json(body)))
 }
 
@@ -793,6 +801,14 @@ pub async fn get_pipeline_board(
     let limit = page_limit(query.limit_per_stage.as_deref(), "/limit_per_stage")?;
     let filters = search_filters(&state, &scope, query.filters)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    // The live position first (spec §7.10): every later statement of this read
+    // then shows every event below it.
+    let horizon = ats_core::pipeline::events::read_horizon(&mut tx).await?;
+    let events_position = state.live.seal(
+        scope.ctx.organization_id,
+        job,
+        ats_core::pipeline::events::Position::at_horizon(horizon),
+    );
     let filtered = !filters.is_empty();
     let rows = if filtered {
         match repo::applications::board_filtered(&mut tx, unit, job, limit + 1, &filters).await? {
@@ -835,7 +851,94 @@ pub async fn get_pipeline_board(
             })
         })
         .collect::<Result<_, ApiError>>()?;
-    Ok(Json(PipelineBoard { job, stages }))
+    Ok(Json(PipelineBoard {
+        job,
+        stages,
+        events_position,
+    }))
+}
+
+/// The board's live stream of `text/event-stream` frames (spec §7.10,
+/// ADR 0009). It is authorized like the board read, accepts cookie sessions
+/// only, and re-checks its authorization every check interval without touching
+/// the session.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events", tag = "pipeline",
+    operation_id = "getPipelineEvents",
+    description = "Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), GetPipelineEvents),
+    responses(
+        (status = 200, description = "The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect.", content_type = "text/event-stream", body = String),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden, or an API key.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "too-many-streams, with Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_pipeline_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((raw_unit, raw_job)): Path<(String, String)>,
+    Query(query): Query<GetPipelineEvents>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    // The stream is for cookie sessions; a key reads the board by polling it.
+    if headers.contains_key(AUTHORIZATION) {
+        return Err(ApiError::Forbidden);
+    }
+    let token = session_token(&headers).ok_or(ApiError::Unauthenticated)?;
+    let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
+        .await?
+        .ok_or(ApiError::Unauthenticated)?;
+    let ctx = AuthContext::for_session(session, staff, state.pool.clone()).await?;
+    let unit = Uuid::parse_str(&raw_unit)
+        .map(BusinessUnitId::from_uuid)
+        .map_err(|_| ApiError::NotFound)?;
+    let job = job_id(&raw_job)?;
+    let (unit_row, job_row) = {
+        let mut tx = ctx.tenant_tx().await?;
+        let unit_row = repo::business_units::get(&mut tx, unit).await?;
+        let job_row = repo::jobs::get(&mut tx, unit, job).await?;
+        tx.commit().await?;
+        (unit_row, job_row)
+    };
+    let unit = crate::auth::scope::resolve(ctx.permissions(), unit_row)?;
+    ctx.permissions()
+        .require_in(unit.id, UnitPermission::ApplicationsRead)?;
+    if job_row.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let session_id = ctx.session_id.ok_or(ApiError::Forbidden)?;
+    let user = match ctx.principal {
+        Principal::User { user_id, .. } => user_id,
+        Principal::ApiKey { .. } => return Err(ApiError::Forbidden),
+    };
+    // `Last-Event-ID` wins over `after`; a value that does not open starts the
+    // stream with a resync, and the answer does not say why.
+    let cursor = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .or(query.after);
+    let after = cursor.and_then(|cursor| state.live.open(ctx.organization_id, job, &cursor));
+    let guard = StreamGuard::new(state.pool.clone(), token, unit.id, job, state.clock.clone());
+    let receiver = live::open_stream(
+        &state,
+        &state.live,
+        guard,
+        ctx.organization_id,
+        job,
+        session_id,
+        user,
+        after,
+    )
+    .await?;
+    Ok((
+        [(
+            axum::http::HeaderName::from_static("x-accel-buffering"),
+            axum::http::HeaderValue::from_static("no"),
+        )],
+        Sse::new(FrameStream::new(receiver)),
+    ))
 }
 
 #[utoipa::path(
@@ -1029,6 +1132,7 @@ pub async fn move_pipeline_application(
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -1091,6 +1195,7 @@ pub async fn move_pipeline_applications(
         .bulk_move
         .ok_or_else(|| ApiError::internal("bulk move has no ID"))?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(BulkStageMove {
         bulk_move_id,
         items,

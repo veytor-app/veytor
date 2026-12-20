@@ -327,6 +327,13 @@ impl CandidateDataProvider for Applications {
                     occurred_at: reference.at,
                 }).await?;
             }
+            // Every open board of the candidate's jobs refetches the erased cards (spec §7.10).
+            crate::pipeline::events::record_candidates_changed(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+            )
+            .await?;
             Ok(Vec::new())
         })
     }
