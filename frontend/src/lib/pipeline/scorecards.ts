@@ -27,11 +27,11 @@ export const scorecardRequestsKey = (unit: string) => [...scope(unit), "requests
 export function scorecardsQuery(unit: string, application: string) {
   return queryOptions({
     queryKey: scorecardsKey(unit, application),
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards", {
         params: { path: { business_unit_id: unit, application_id: application } },
-        ...backgroundHeaders(),
-        signal,
+        ...backgroundHeaders(context),
+        signal: context.signal,
       }),
   });
 }

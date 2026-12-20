@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -7,7 +9,8 @@ import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { applicationQuery, stagesQuery } from "@/lib/pipeline/api";
+import { refreshActive } from "@/lib/background-reads";
+import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
 
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
@@ -58,12 +61,17 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
   const me = useMe();
-  const application = useQuery({
-    ...applicationQuery(unit, id),
-    // A run that is still queued ends on its own; follow it until it does.
-    refetchInterval: ({ state }) =>
-      state.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending") ? 2000 : false,
-  });
+  const client = useQueryClient();
+  const application = useQuery(applicationQuery(unit, id));
+  const pending = application.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending");
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => {
+      const key = [...pipelineKey(unit), "application", id];
+      if (!client.isFetching({ queryKey: key })) void refreshActive(client, key).catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, unit, id, pending]);
   const valid = application.data?.job_id === job;
   const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
   if (application.isPending || (valid && stages.isPending)) {

@@ -1,28 +1,19 @@
-/**
- * Reads the client makes on its own carry `X-Talvoro-Background: 1` (spec §7.10): the API then
- * reads the session without extending its idle timeout. Only a request a person starts extends it,
- * so a board that nobody touches still ends with its session at the idle timeout.
- */
-const BACKGROUND_HEADER = { "X-Talvoro-Background": "1" } as const;
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-let depth = 0;
+// TanStack stores this object by identity for one fetch, including its retries
+// and every page of an infinite refetch. A user fetch gets its own metadata.
+const automatic = Object.freeze({});
 
-/** Whether the read in progress was started by the client itself (a live event, a resync, the poll). */
-export function isBackgroundRead(): boolean {
-  return depth > 0;
+export function backgroundHeaders({ client, queryKey }: { client: QueryClient; queryKey: QueryKey }) {
+  return client.getQueryState(queryKey)?.fetchMeta === automatic ? { headers: { "X-Talvoro-Background": "1" } } : {};
 }
 
-/** The header a query adds to its read: the background marker, or nothing for a person's own read. */
-export function backgroundHeaders(): { headers?: typeof BACKGROUND_HEADER } {
-  return isBackgroundRead() ? { headers: BACKGROUND_HEADER } : {};
-}
-
-/** Runs `work` with every API read inside it marked as a background read. */
-export async function backgroundReads<T>(work: () => Promise<T>): Promise<T> {
-  depth += 1;
-  try {
-    return await work();
-  } finally {
-    depth -= 1;
-  }
+export function refreshActive(client: QueryClient, queryKey: QueryKey) {
+  return Promise.all(
+    client
+      .getQueryCache()
+      .findAll({ type: "active", queryKey })
+      .filter((query) => !query.isDisabled() && !query.isStatic())
+      .map((query) => query.fetch(undefined, { meta: automatic, cancelRefetch: true })),
+  );
 }

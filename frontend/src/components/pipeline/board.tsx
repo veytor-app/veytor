@@ -145,6 +145,8 @@ function UnitBoard({
     scoped && scopedColumn && plainBoard.data
       ? {
           ...plainBoard.data,
+          // Neither opaque cursor covers both snapshots. Request an initial resync.
+          events_position: "",
           stages: plainBoard.data.stages.map((column) => (column.stage.id === view.stage ? scopedColumn : column)),
         }
       : scoped
@@ -343,7 +345,12 @@ function UnitBoard({
       />
     );
   }
-  if (board.isError && (!boardData || live.state === "ended")) {
+  if (live.denied === 404) return <NotFoundContent />;
+  if (live.denied === 403) return <ForbiddenContent />;
+  if (
+    board.isError &&
+    (!boardData || live.state === "ended" || (isApiError(board.error) && [401, 403, 404].includes(board.error.status)))
+  ) {
     if (isApiError(board.error) && board.error.status === 404) return <NotFoundContent />;
     if (isApiError(board.error) && board.error.status === 403) return <ForbiddenContent />;
     return (

@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 
-import { buildUrl } from "@/lib/api-client";
-import { backgroundReads } from "@/lib/background-reads";
+import { buildUrl, isApiError } from "@/lib/api-client";
+import { refreshActive } from "@/lib/background-reads";
 
 import { pipelineKey } from "./api";
-import { scorecardsKey } from "./scorecards";
 
 /**
  * The IDs-only data of one pipeline event (spec §7.10): the job, the stages, and the applications
@@ -94,86 +93,77 @@ export function useBoardLive({
   if (firstPosition.current === undefined && position !== undefined) firstPosition.current = position;
   const hasPosition = position !== undefined;
 
-  const refetchBoard = useCallback(
-    () => client.refetchQueries({ queryKey: [...pipelineKey(unit), "board", job], type: "active" }),
-    [client, unit, job],
+  const [failed, setFailed] = useState(false);
+  const [denied, setDenied] = useState<number>();
+  const running = useRef(false);
+  const queued = useRef(false);
+  const refresh = useCallback(
+    async (event?: LiveEvent) => {
+      // Never cancel an earlier invalidation. A burst needs one trailing full read.
+      if (running.current) {
+        queued.current = true;
+        return;
+      }
+      running.current = true;
+      const prefix = pipelineKey(unit);
+      const read = (...key: string[]) => refreshActive(client, [...prefix, ...key]);
+      try {
+        let change = event;
+        do {
+          queued.current = false;
+          const reads = [read("board", job)];
+          const data = change?.data;
+          // Panel and submission events can name an earlier stage. A filtered card
+          // may enter a column where the client has never seen it.
+          if (!data?.stage_ids.length || change?.kind !== "applications_moved") {
+            reads.push(read("column", job));
+          } else {
+            for (const stage of data.stage_ids) reads.push(read("column", job, stage));
+          }
+          if (!data || change?.kind === "stages_changed") reads.push(read("stages", job));
+          reads.push(read("application"), read("scorecards", "application"));
+          await Promise.all(reads);
+          change = undefined;
+        } while (queued.current);
+        if (!event) setFailed(false);
+      } catch (error) {
+        if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+          source.current?.close();
+          setDenied(error.status);
+          setState("ended");
+        } else setFailed(true);
+      } finally {
+        running.current = false;
+      }
+    },
+    [client, job, unit],
   );
-  const refetchColumns = useCallback(
-    (stages?: string[]) =>
-      stages
-        ? Promise.all(
-            stages.map((stage) =>
-              client.refetchQueries({ queryKey: [...pipelineKey(unit), "column", job, stage], type: "active" }),
-            ),
-          )
-        : client.refetchQueries({ queryKey: [...pipelineKey(unit), "column", job], type: "active" }),
-    [client, unit, job],
-  );
-  const refetchStages = useCallback(
-    () => client.refetchQueries({ queryKey: [...pipelineKey(unit), "stages", job], type: "active" }),
-    [client, unit, job],
-  );
-
-  /** Every read the client starts on its own is a background read: it never extends the session. */
-  const background = useCallback((work: () => Promise<unknown>) => {
-    void backgroundReads(work);
-  }, []);
 
   const apply = useCallback(
     (event: LiveEvent) => {
       switch (event.kind) {
-        case "resync":
-          // The client may have missed events: the whole board and every loaded column page again.
-          background(() => Promise.all([refetchBoard(), refetchColumns(), refetchStages()]));
-          return;
         case "delayed":
-          setState("delayed");
-          return;
         case "live":
-          setState("live");
+          setState(event.kind);
           return;
         case "ended":
-          // The session or its permission is gone: no retry. The board re-checks it through the
-          // normal API, so an expired session shows the sign-in page.
           held.current = [];
           source.current?.close();
           source.current = null;
           setState("ended");
-          background(() => refetchBoard());
+          void refresh();
           return;
         case "reconnect":
-          // The server is shutting down; the browser reconnects to the next instance by itself.
+          setState("closed");
           return;
-        default: {
-          const { data } = event;
-          if (!data) return;
-          background(async () => {
-            const reads: Promise<unknown>[] = [refetchBoard()];
-            if (event.kind === "stages_changed") reads.push(refetchStages());
-            if (data.stage_ids.length) reads.push(refetchColumns(data.stage_ids));
-            // A candidate's change can take their card out of a filtered column: every loaded page.
-            if (event.kind === "candidates_changed") reads.push(refetchColumns());
-            for (const application of data.application_ids) {
-              if (
-                event.kind === "panel_changed" ||
-                event.kind === "scorecards_changed" ||
-                event.kind === "candidates_changed"
-              ) {
-                reads.push(client.refetchQueries({ queryKey: scorecardsKey(unit, application), type: "active" }));
-              }
-              reads.push(
-                client.refetchQueries({
-                  queryKey: [...pipelineKey(unit), "application", application],
-                  type: "active",
-                }),
-              );
-            }
-            await Promise.all(reads);
-          });
-        }
+        case "resync":
+          void refresh();
+          return;
+        default:
+          if (event.data) void refresh(event);
       }
     },
-    [background, client, refetchBoard, refetchColumns, refetchStages, unit],
+    [refresh],
   );
 
   /** Applies the events a drag held back; the board calls it when the drop is done. */
@@ -192,6 +182,7 @@ export function useBoardLive({
     events.onerror = () => {
       if (source.current !== events) return;
       setState("closed");
+      if (!holdRef.current()) void refresh();
       // A non-200 response such as 429 permanently closes this EventSource.
       if (events.readyState === EventSource.CLOSED) {
         retry = setTimeout(() => setAttempt(attempt + 1), POLL_INTERVAL_MS);
@@ -213,19 +204,19 @@ export function useBoardLive({
       events.close();
       if (source.current === events) source.current = null;
     };
-  }, [apply, attempt, hasPosition, job, unit]);
+  }, [apply, attempt, hasPosition, job, unit, refresh]);
 
   useEffect(() => {
-    if (state !== "delayed" && state !== "closed") return;
+    if (state === "ended" || (!failed && state !== "delayed" && state !== "closed")) return;
     const timer = setInterval(() => {
       if (holdRef.current()) {
         held.current.push({ kind: "resync", id: "", data: null });
         return;
       }
-      background(() => Promise.all([refetchBoard(), refetchColumns()]));
+      void refresh();
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [background, refetchBoard, refetchColumns, state]);
+  }, [failed, refresh, state]);
 
-  return { state, flush };
+  return { state: failed && state === "live" ? ("delayed" as const) : state, flush, denied };
 }
