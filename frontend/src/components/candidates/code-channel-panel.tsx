@@ -30,13 +30,16 @@ export function CodeChannelPanel() {
   const pending = query.data.deferred_privacy_notices;
   const warning = publicWarning(lanes.public);
   return (
-    <section className="bg-card mt-6 grid gap-4 rounded-md border p-4 text-sm" data-testid="code-channel">
+    <section
+      className="bg-card @container mt-6 grid min-w-0 grid-cols-1 gap-4 rounded-md border p-4 text-sm"
+      data-testid="code-channel"
+    >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-display text-lg font-semibold tracking-tight">{t("channel.title")}</h2>
         <span className="font-mono tabular-nums">{t("channel.day", { day })}</span>
       </header>
       {!channel_configured && <p>{t("channel.off")}</p>}
-      <dl className="grid grid-cols-2 gap-3 border-y py-3 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3 border-y py-3 @2xl:grid-cols-4">
         {(["public", "confirm", "notice", "recovery"] as const).map((key) => (
           <div key={key}>
             <dt className="text-muted-foreground">{t(`channel.${key}`)}</dt>
@@ -85,7 +88,7 @@ function Ceilings({ daily, today }: { daily: number; today: number }) {
   return (
     <div className="grid gap-3">
       <p>{t("channel.help")}</p>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
         {(["daily", "today"] as const).map((mode) => {
           const raise = mode === "today";
           const current = raise ? today : daily;
@@ -128,7 +131,7 @@ function CeilingForm({
   const id = `channel-${mode}`;
   if (min > 10000) return <p>{t("channel.maximum")}</p>;
   return (
-    <form className="grid gap-2" onSubmit={handleSubmit(({ value }) => submit(value))}>
+    <form className="grid min-w-0 grid-cols-1 gap-2" onSubmit={handleSubmit(({ value }) => submit(value))}>
       <Label htmlFor={id}>{t(`channel.${mode}`)}</Label>
       <div className="flex flex-wrap gap-2">
         <Input
@@ -145,7 +148,12 @@ function CeilingForm({
             validate: (value) => z.number().int().min(min).max(10000).safeParse(value).success,
           })}
         />
-        <Button type="submit" data-testid={`${id}-save`} disabled={pending}>
+        <Button
+          className="h-auto min-h-9 max-w-full whitespace-normal"
+          type="submit"
+          data-testid={`${id}-save`}
+          disabled={pending}
+        >
           {t(raise ? "channel.raise" : "channel.save")}
         </Button>
       </div>
