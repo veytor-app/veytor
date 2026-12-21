@@ -36,9 +36,9 @@ it.each(["en-US", "pt-BR"] as const)("separates queued notices from daily sends 
   }
   for (const total of [17, 0]) {
     const html = render({ deferred_privacy_notices: total });
-    expect(html).toContain(i18n.t("channel.deferred"));
-    expect(html).toContain(i18n.t("channel.usage", { sent: 3, allowance: 10 }));
-    expect(html).toContain(`>${i18n.t("channel.pendingTotal", { total })}</span></dd>`);
+    expect(html).toContain(i18n.t("privacy.channel.deferred"));
+    expect(html).toContain(i18n.t("privacy.channel.usage", { sent: 3, allowance: 10 }));
+    expect(html).toContain(`>${i18n.t("privacy.channel.pendingTotal", { total })}</span></dd>`);
   }
   for (const fields of [
     {},
@@ -47,6 +47,6 @@ it.each(["en-US", "pt-BR"] as const)("separates queued notices from daily sends 
     { deferred_privacy_notices: 0.5 },
     { deferred_privacy_notices: "0" },
   ]) {
-    expect(render(fields)).toContain(i18n.t("channel.unavailable"));
+    expect(render(fields)).toContain(i18n.t("privacy.channel.unavailable"));
   }
 });

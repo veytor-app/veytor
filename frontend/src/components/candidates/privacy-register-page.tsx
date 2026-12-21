@@ -180,7 +180,7 @@ export function RequestOrigin({ request }: { request: Pick<PrivacyRequest, "requ
   const known = via === "phone_call" || via === "in_person" || via === "letter" || via === "other";
   return (
     <span className="text-muted-foreground text-xs whitespace-normal" data-testid="privacy-register-origin">
-      {t("staffRecord.byStaff")}
+      {t("privacy.staffRecord.byStaff")}
       {known ? <> · {t(`candidates.notice.methods.${via}`)}</> : null}
     </span>
   );

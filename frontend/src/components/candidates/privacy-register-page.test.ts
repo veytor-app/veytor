@@ -16,10 +16,10 @@ it.each(["en-US", "pt-BR"] as const)("distinguishes staff intake from a later st
   }
   for (const method of ["phone_call", "in_person", "letter", "other"] as const) {
     const html = render("staff", method);
-    expect(html).toContain(i18n.t("staffRecord.byStaff"));
+    expect(html).toContain(i18n.t("privacy.staffRecord.byStaff"));
     expect(html).toContain(i18n.t(`candidates.notice.methods.${method}`));
     expect(render("candidate", method)).toBe("");
   }
-  expect(render("staff", null)).toContain(i18n.t("staffRecord.byStaff"));
+  expect(render("staff", null)).toContain(i18n.t("privacy.staffRecord.byStaff"));
   expect(render("staff", "unrecognized")).not.toContain("unrecognized");
 });

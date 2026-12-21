@@ -15,13 +15,13 @@ export function CodeChannelPanel() {
   const { t } = useTranslation();
   const manage = hasOrgPermission(useMe(), "privacy.manage");
   const query = useQuery(codeChannel);
-  if (query.isPending) return <QueryLoading testId="channel-loading" label={t("channel.loading")} />;
+  if (query.isPending) return <QueryLoading testId="channel-loading" label={t("privacy.channel.loading")} />;
   if (query.isError)
     return (
       <QueryError
         error={query.error}
         testId="channel-error"
-        message={t("channel.failed")}
+        message={t("privacy.channel.failed")}
         retryLabel={t("settings.privacy.retry")}
         onRetry={() => void query.refetch()}
       />
@@ -35,40 +35,40 @@ export function CodeChannelPanel() {
       data-testid="code-channel"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-display text-lg font-semibold tracking-tight">{t("channel.title")}</h2>
-        <span className="font-mono tabular-nums">{t("channel.day", { day })}</span>
+        <h2 className="font-display text-lg font-semibold tracking-tight">{t("privacy.channel.title")}</h2>
+        <span className="font-mono tabular-nums">{t("privacy.channel.day", { day })}</span>
       </header>
-      {!channel_configured && <p>{t("channel.off")}</p>}
+      {!channel_configured && <p>{t("privacy.channel.off")}</p>}
       <dl className="grid grid-cols-2 gap-3 border-y py-3 @2xl:grid-cols-4">
         {(["public", "confirm", "notice", "recovery"] as const).map((key) => (
           <div key={key}>
-            <dt className="text-muted-foreground">{t(`channel.${key}`)}</dt>
+            <dt className="text-muted-foreground">{t(`privacy.channel.${key}`)}</dt>
             <dd data-testid={`channel-${key}`} className="font-mono tabular-nums">
-              {t("channel.usage", lanes[key])}
+              {t("privacy.channel.usage", lanes[key])}
             </dd>
           </div>
         ))}
       </dl>
       <dl className="flex flex-wrap items-baseline justify-between gap-2">
-        <dt>{t("channel.deferred")}</dt>
+        <dt>{t("privacy.channel.deferred")}</dt>
         <dd data-testid="channel-deferred" aria-live="polite">
           {typeof pending === "number" && Number.isSafeInteger(pending) && pending >= 0 ? (
-            <span className="font-mono tabular-nums">{t("channel.pendingTotal", { total: pending })}</span>
+            <span className="font-mono tabular-nums">{t("privacy.channel.pendingTotal", { total: pending })}</span>
           ) : (
-            t("channel.unavailable")
+            t("privacy.channel.unavailable")
           )}
         </dd>
       </dl>
       {warning && (manage || warning === "spent") && (
         <p role="status" data-testid="channel-warning" className="rounded-md border p-3">
-          {t(`channel.${warning}`)}
+          {t(`privacy.channel.${warning}`)}
         </p>
       )}
       <p className="font-mono tabular-nums" data-testid="channel-limits">
-        {t("channel.limits", { daily: daily_ceiling, today: today_ceiling })}
+        {t("privacy.channel.limits", { daily: daily_ceiling, today: today_ceiling })}
       </p>
       {manage && <Ceilings key={day} daily={daily_ceiling} today={today_ceiling} />}
-      <p className="text-muted-foreground">{t("channel.billing")}</p>
+      <p className="text-muted-foreground">{t("privacy.channel.billing")}</p>
     </section>
   );
 }
@@ -79,7 +79,7 @@ function Ceilings({ daily, today }: { daily: number; today: number }) {
   const save = useMutation(ceilingMutation(client));
   return (
     <div className="grid gap-3">
-      <p>{t("channel.help")}</p>
+      <p>{t("privacy.channel.help")}</p>
       <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
         {(["daily", "today"] as const).map((mode) => {
           const raise = mode === "today";
@@ -95,10 +95,10 @@ function Ceilings({ daily, today }: { daily: number; today: number }) {
           );
         })}
       </div>
-      {save.isError && <p role="alert">{t("channel.saveFailed")}</p>}
+      {save.isError && <p role="alert">{t("privacy.channel.saveFailed")}</p>}
       {save.isSuccess && (
         <p role="status" data-testid="channel-saved">
-          {t("channel.saved")}
+          {t("privacy.channel.saved")}
         </p>
       )}
     </div>
@@ -121,10 +121,10 @@ function CeilingForm({
   const min = raise ? current + 1 : 40;
   const { register, handleSubmit } = useForm<{ value: number }>();
   const id = `channel-${mode}`;
-  if (min > 10000) return <p>{t("channel.maximum")}</p>;
+  if (min > 10000) return <p>{t("privacy.channel.maximum")}</p>;
   return (
     <form className="grid min-w-0 grid-cols-1 gap-2" onSubmit={handleSubmit(({ value }) => submit(value))}>
-      <Label htmlFor={id}>{t(`channel.${mode}`)}</Label>
+      <Label htmlFor={id}>{t(`privacy.channel.${mode}`)}</Label>
       <div className="flex flex-wrap gap-2">
         <Input
           className="w-28 font-mono tabular-nums"
@@ -146,7 +146,7 @@ function CeilingForm({
           data-testid={`${id}-save`}
           disabled={pending}
         >
-          {t(raise ? "channel.raise" : "channel.save")}
+          {t(raise ? "privacy.channel.raise" : "privacy.channel.save")}
         </Button>
       </div>
     </form>

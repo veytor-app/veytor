@@ -93,6 +93,21 @@ export function PortalHome({
             {me.controller.business_unit_name}
           </h2>
           <p className="text-sm">{t("privacy.phone.limits")}</p>
+          {me.candidate ? (
+            <PortalSection id="privacy-candidate" title={t("privacy.home.youTitle")}>
+              <dl className="grid gap-3">
+                <CandidateContacts candidate={me.candidate} />
+              </dl>
+            </PortalSection>
+          ) : null}
+          <PortalSection id="privacy-notice" title={t("privacy.home.noticeTitle")}>
+            <NoticeText
+              text={me.notices.privacy.text}
+              lang={i18n.resolvedLanguage ?? i18n.language}
+              testId="privacy-notice-text"
+              label={t("privacy.home.noticeTitle")}
+            />
+          </PortalSection>
           <PhoneFiling
             key={me.session_reference}
             organizationSlug={organizationSlug}
@@ -155,16 +170,7 @@ function EmailOverview({
             {t("privacy.home.youTitle")}
           </h2>
           <dl className="grid gap-3">
-            <PortalDetail label={t("privacy.home.name")} testId="privacy-candidate-name">
-              <span className="font-medium" {...USER_CONTENT}>
-                {candidate.full_name}
-              </span>
-            </PortalDetail>
-            <PortalDetail label={t("auth.fields.email")} testId="privacy-candidate-email">
-              <span className="break-all" {...USER_CONTENT}>
-                {candidate.email}
-              </span>
-            </PortalDetail>
+            <CandidateContacts candidate={candidate} />
             <PortalDetail label={t("privacy.home.retentionUntil")} testId="privacy-retention-until">
               <span className={MONO_CLASSES} {...USER_CONTENT}>
                 {formatDate(profile.retention_until)}
@@ -247,13 +253,45 @@ function EmailOverview({
       </PortalSection>
 
       <PortalEvaluations evaluations={me.ai_evaluations} />
-      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} me={me} onErased={onErased} />
+      <PortalRequests
+        key={`requests-${me.session_reference}`}
+        organizationSlug={organizationSlug}
+        me={me}
+        onErased={onErased}
+      />
       <PortalExport
         key={me.session_reference}
         organizationSlug={organizationSlug}
         sessionReference={me.session_reference}
       />
       <PortalRights organizationSlug={organizationSlug} />
+    </>
+  );
+}
+
+function CandidateContacts({ candidate }: { candidate: NonNullable<ApiPortalMe["candidate"]> }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <PortalDetail label={t("privacy.home.name")} testId="privacy-candidate-name">
+        <span className="font-medium" {...USER_CONTENT}>
+          {candidate.full_name}
+        </span>
+      </PortalDetail>
+      {candidate.email ? (
+        <PortalDetail label={t("auth.fields.email")} testId="privacy-candidate-email">
+          <span className="break-all" {...USER_CONTENT}>
+            {candidate.email}
+          </span>
+        </PortalDetail>
+      ) : null}
+      {candidate.phone ? (
+        <PortalDetail label={t("candidates.create.fields.phone")} testId="privacy-candidate-phone">
+          <bdi className={MONO_CLASSES} {...USER_CONTENT}>
+            {candidate.phone}
+          </bdi>
+        </PortalDetail>
+      ) : null}
     </>
   );
 }

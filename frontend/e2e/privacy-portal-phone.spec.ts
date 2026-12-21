@@ -4,6 +4,7 @@ import type { ApiPortalMe } from "../src/lib/portal";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { CandidatePortalApi } from "./support/candidates";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
+import { translate } from "./support/locale-bundles";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
@@ -86,7 +87,12 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
     organization_id = await owner.organizationId();
     for (const name of names) {
       const unit = await owner.createUnit(name);
-      await owner.createCandidate(unit, { fullName: "Ada Candidate", phone: destination, locale: app.locale });
+      const id = await owner.createCandidate(unit, {
+        fullName: "Ada Candidate",
+        phone: destination,
+        locale: app.locale,
+      });
+      if (name === names[1]) await owner.enrollCandidatePhone(unit, id);
     }
   } finally {
     await owner.dispose();
@@ -121,7 +127,10 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   const phone = (await (await overview).json()) as ApiPortalMe;
   expect(phone.controller.business_unit_name).toBe(names[1]);
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
-  await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
+  expect(phone.grant_blocked_reason).toBe("shared_number");
+  await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.sharedNumber"));
+  await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
+  await expect(page.getByTestId("privacy-candidate-email")).toHaveCount(0);
   await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
   await expect(page.getByTestId("privacy-evaluations")).toHaveCount(0);
   await expect(page.getByTestId("privacy-export-download")).toHaveCount(0);
@@ -173,7 +182,7 @@ for (const scenario of [
       : scenario === "staff"
         ? "staff check identity and complete a waiting phone export"
         : scenario === "consent"
-          ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
+          ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
           : scenario === "replaced"
             ? "a delayed phone request export cannot download after the email session changes"
             : `file ${kind} by phone and confirm from the emailed link`;
@@ -206,7 +215,7 @@ for (const scenario of [
           phone: otherPhone,
           locale: app.locale,
         });
-      if (scenario === "consent") await owner.enrollCandidatePhone(unit, id);
+      if (scenario === "consent") await owner.setPrivacyContact(unit, "rights@example.org");
     } finally {
       await owner.dispose();
     }
@@ -278,18 +287,106 @@ for (const scenario of [
       await expect(page.getByTestId("privacy-request-detail-response")).toHaveText(answer);
       return;
     }
+    expect(phone.candidate).toBeNull();
+    await expect(page.getByTestId("privacy-candidate")).toHaveCount(0);
+    const privacy = page.getByTestId("privacy-notice-text");
+    await expect(privacy).toHaveAttribute("lang", app.locale);
+    const recipient = scenario === "consent" ? "rights@example.org" : phone.controller.organization_name;
+    const retention = phone.notices.privacy.text.split("\n").find((line) => line.endsWith(`${recipient}.`));
+    expect(retention).toBeTruthy();
+    await expect(privacy).toContainText((retention ?? "").replaceAll("**", ""));
+    await expect(privacy).not.toContainText("mailto:");
     if (scenario === "consent") {
-      expect(phone.can_grant_consent).toBe(true);
+      expect(phone.can_grant_consent).toBe(false);
+      await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+      const filing = post("requests");
+      await page.getByTestId("phone-file-export").click();
+      const entry = await (await filing).json();
+      expect(entry).toMatchObject({ kind: "export", status: "awaiting_identity_check" });
+      await expect(page.getByTestId(`privacy-request-${entry.id}`)).toBeVisible();
+      await openCandidate(page, app, unit, name, id);
+      await page.getByTestId("request-identity").click();
+      await page.getByTestId("request-via").selectOption("in_person");
+      await page.getByTestId("request-identity-checked").click();
+      await page.getByTestId("request-phone-checked").click();
+      const checked = page.waitForResponse(
+        apiUrl(app, `v1/business-units/${unit}/privacy-requests/${entry.id}/identity-check`),
+      );
+      await page.getByTestId("request-check-submit").click();
+      const check = await checked;
+      expect(check.ok()).toBe(true);
+      expect(check.request().postDataJSON()).toMatchObject({ phone_checked: true, phone_revision: expect.any(Number) });
+      const old = page.waitForResponse(url(`me?locale=${app.locale}`));
+      await page.goto(`/privacy/${slug}`);
+      expect(await (await old).json()).toMatchObject({
+        session_reference: phone.session_reference,
+        can_grant_consent: false,
+        grant_blocked_reason: "sign_in_again",
+      });
+      await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.newCode"));
+      await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+      await page.getByTestId("privacy-sign-out").click();
+      await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+      await page.getByTestId("portal-phone-option").click();
+      await page.getByTestId("portal-phone").fill(destination);
+      const freshCode = await phoneDeliveries(
+        { organization_id, destination, kind: "code" },
+        async () => {
+          expect(
+            await answerTo(page, "POST", url("codes"), () => page.getByTestId("portal-code-request").click()),
+          ).toBe(202);
+        },
+        1,
+      );
+      if (!freshCode) throw new Error("Missing fresh sign-in code");
+      await input.fill(freshCode.code);
+      const freshRead = page.waitForResponse(url(`me?locale=${app.locale}`));
+      await page.getByTestId("portal-code-verify").click();
+      const fresh: ApiPortalMe = await (await freshRead).json();
+      expect(fresh.session_reference).not.toBe(phone.session_reference);
+      expect(fresh.can_grant_consent).toBe(true);
+      await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
+      await expect(page.getByTestId("privacy-candidate-email")).toHaveText(email);
       await expect(page.getByTestId("phone-grant-blocked")).toHaveCount(0);
+      const locale = app.locale === "en-US" ? "pt-BR" : "en-US";
+      const switched = page.waitForResponse(url(`me?locale=${locale}`));
+      await app.switchLocale(locale);
+      const localized: ApiPortalMe = await (await switched).json();
+      expect(localized.notices.ai_scoring.sha256).not.toBe(fresh.notices.ai_scoring.sha256);
+      for (const purpose of ["privacy", "ai_scoring"] as const) {
+        const region = purpose === "privacy" ? privacy : page.getByTestId("consent-notice-ai_scoring");
+        await expect(region).toHaveAttribute("lang", locale);
+        const heading = localized.notices[purpose].text.split("\n")[0]?.replace(/^#+\s*/, "");
+        if (!heading) throw new Error("Missing notice heading");
+        await expect(region.getByRole("heading").first()).toHaveText(heading);
+      }
       const endpoint = url("consents/ai_scoring");
       for (const action of ["grant", "withdraw"] as const) {
+        const result = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
         const request = page.waitForRequest((r) => r.url() === endpoint && r.method() === "PUT");
         expect(
           await answerTo(page, "PUT", endpoint, () => page.getByTestId(`consent-${action}-ai_scoring`).click()),
         ).toBe(200);
-        expect((await request).postDataJSON()).toMatchObject({ action, session_reference: phone.session_reference });
+        expect((await request).postDataJSON()).toMatchObject({
+          action,
+          session_reference: fresh.session_reference,
+          notice_sha256: localized.notices.ai_scoring.sha256,
+        });
+        const receipt = (await (await result).json()).receipt;
+        if (action === "grant") {
+          expect(receipt.notice.locale).toBe(locale);
+          const proof = page.getByTestId("phone-receipt-ai_scoring");
+          await expect(proof.getByTestId("consent-receipt-id")).toHaveText(receipt.consent_id);
+          await expect(proof.getByTestId("consent-receipt-notice-hash")).toHaveText(
+            localized.notices.ai_scoring.sha256,
+          );
+          await expect(proof.getByTestId("consent-receipt-expires-at")).toHaveCount(0);
+        }
         await expect(page.getByTestId("consent-status-ai_scoring")).toHaveText(
-          app.t(action === "grant" ? "privacy.consents.status.active" : "privacy.consents.status.withdrawn"),
+          translate(
+            locale,
+            action === "grant" ? "privacy.consents.status.active" : "privacy.consents.status.withdrawn",
+          ),
         );
         await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
         await expect(page.getByTestId(/^consent-receipt-link-/)).toHaveCount(0);
@@ -394,6 +491,15 @@ for (const scenario of [
       const downloads: string[] = [];
       page.on("download", (file) => downloads.push(file.suggestedFilename()));
       const endpoint = url(`requests/${request.id}/confirm`);
+      const cancelled = page.waitForEvent("requestfailed", (r) => r.url() === endpoint);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let finished!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        finished = resolve;
+      });
       await page.route(
         endpoint,
         async (route) => {
@@ -405,13 +511,28 @@ for (const scenario of [
           });
           const replacement = await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
           expect(replacement.session_reference).not.toBe(session.session_reference);
-          await route.fulfill({ response: answer });
+          const read = page.waitForResponse(url("me"));
+          await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+          expect((await (await read).json()).session_reference).toBe(replacement.session_reference);
+          await held;
+          try {
+            await route.fulfill({ response: answer });
+          } finally {
+            finished();
+          }
         },
         { times: 1 },
       );
       await confirm.click();
-      await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
-      await expect(confirm).toHaveCount(0);
+      try {
+        await expect(confirm).toHaveCount(0);
+        expect((await cancelled).failure()?.errorText).toContain("ABORTED");
+      } finally {
+        release();
+      }
+      await settled;
+      await expect(page.getByTestId("privacy-export-done")).toHaveCount(0);
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
       expect(downloads).toEqual([]);
       return;
     }

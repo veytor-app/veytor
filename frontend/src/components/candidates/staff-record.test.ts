@@ -33,9 +33,9 @@ it.each(["en-US", "pt-BR"] as const)(
         ),
       );
     }
-    expect(render(false)).toContain(i18n.t("staffRecord.request"));
+    expect(render(false)).toContain(i18n.t("privacy.staffRecord.request"));
     expect(render(false)).not.toContain("staff-record-withdrawal");
-    expect(render(true)).toContain(i18n.t("staffRecord.withdrawal"));
+    expect(render(true)).toContain(i18n.t("privacy.staffRecord.withdrawal"));
     expect(render(true, true).match(/disabled=/g)).toHaveLength(2);
   },
 );

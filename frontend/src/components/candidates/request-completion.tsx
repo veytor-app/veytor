@@ -70,7 +70,7 @@ export function RequestCompletion({
     },
   });
   const erase = kind === "erasure";
-  const action = t(erase ? "staffRecord.erase" : "staffRecord.download");
+  const action = t(erase ? "privacy.staffRecord.erase" : "privacy.staffRecord.download");
   return (
     <>
       <Button
@@ -93,7 +93,9 @@ export function RequestCompletion({
       >
         <DialogContent>
           <DialogTitle>{action}</DialogTitle>
-          <DialogDescription>{t(erase ? "staffRecord.eraseWarning" : "staffRecord.downloadWarning")}</DialogDescription>
+          <DialogDescription>
+            {t(erase ? "privacy.staffRecord.eraseWarning" : "privacy.staffRecord.downloadWarning")}
+          </DialogDescription>
           <p className="font-mono text-sm break-all">{id}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button
@@ -102,7 +104,7 @@ export function RequestCompletion({
               onClick={() => setOpen(false)}
               data-testid="request-complete-cancel"
             >
-              {t("staffRecord.cancel")}
+              {t("privacy.staffRecord.cancel")}
             </Button>
             <Button
               variant={erase ? "destructive" : "default"}

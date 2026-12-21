@@ -99,14 +99,14 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                 setSnapshot({ action, seen: candidate });
               }}
             >
-              {t(`staffRecord.${action}`)}
+              {t(`privacy.staffRecord.${action}`)}
             </Button>
           ),
         )}
       </div>
       {result && (
         <p role="status" data-testid="staff-record-result">
-          {result === "changed" ? t("staffPhone.changed") : t(`staffRecord.${result}`)}
+          {result === "changed" ? t("privacy.staffPhone.changed") : t(`privacy.staffRecord.${result}`)}
         </p>
       )}
       <Dialog
@@ -124,9 +124,9 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                 if (!disabled) mutation.mutate({ ...snapshot, data: new FormData(event.currentTarget) });
               }}
             >
-              <DialogTitle>{t(`staffRecord.${snapshot.action}`)}</DialogTitle>
+              <DialogTitle>{t(`privacy.staffRecord.${snapshot.action}`)}</DialogTitle>
               <DialogDescription className="font-mono text-xs break-all">{snapshot.seen.id}</DialogDescription>
-              <Label htmlFor="record-choice">{t(`staffRecord.${field}`)}</Label>
+              <Label htmlFor="record-choice">{t(`privacy.staffRecord.${field}`)}</Label>
               <select
                 className={selectStyle}
                 id="record-choice"
@@ -136,7 +136,7 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                 defaultValue=""
               >
                 <option value="" disabled>
-                  {t("staffRecord.select")}
+                  {t("privacy.staffRecord.select")}
                 </option>
                 {request
                   ? (["export", "erasure", "human_review", "dispute"] as const).map((kind) => (
@@ -150,7 +150,7 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                       </option>
                     ))}
               </select>
-              <Label htmlFor="record-via">{t("staffRecord.via")}</Label>
+              <Label htmlFor="record-via">{t("privacy.staffRecord.via")}</Label>
               <select
                 className={selectStyle}
                 id="record-via"
@@ -168,7 +168,7 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
                   </option>
                 ))}
               </select>
-              <Label htmlFor="record-date">{t("staffRecord.date")}</Label>
+              <Label htmlFor="record-date">{t("privacy.staffRecord.date")}</Label>
               <Input
                 className="font-mono tabular-nums"
                 type="date"
@@ -182,27 +182,27 @@ export function StaffRecord({ candidate, writing }: { candidate: Candidate; writ
               />
               {request && (
                 <>
-                  <Label htmlFor="record-summary">{t("staffRecord.summary")}</Label>
+                  <Label htmlFor="record-summary">{t("privacy.staffRecord.summary")}</Label>
                   <Input id="record-summary" name="message" maxLength={2000} data-testid="staff-record-summary" />
                 </>
               )}
               <Label className="items-start leading-5">
                 <Checkbox required name="identity_checked" data-testid="staff-record-identity" />
-                {t("staffPhone.identity")}
+                {t("privacy.staffPhone.identity")}
               </Label>
               {request && snapshot.seen.phone && (
                 <Label className="items-start leading-5">
                   <Checkbox name="phone_checked" data-testid="staff-record-phone" />
                   <span>
-                    {t("staffPhone.phone")} <bdi className="font-mono">{snapshot.seen.phone}</bdi>
+                    {t("privacy.staffPhone.phone")} <bdi className="font-mono">{snapshot.seen.phone}</bdi>
                   </span>
                 </Label>
               )}
               {mutation.isError && (
-                <p role="alert">{t(unknown ? "candidates.writeOutcomeUnknown" : "staffRecord.failed")}</p>
+                <p role="alert">{t(unknown ? "candidates.writeOutcomeUnknown" : "privacy.staffRecord.failed")}</p>
               )}
               <Button type="submit" disabled={disabled} data-testid="staff-record-submit">
-                {t(`staffRecord.${snapshot.action}`)}
+                {t(`privacy.staffRecord.${snapshot.action}`)}
               </Button>
             </form>
           </DialogContent>

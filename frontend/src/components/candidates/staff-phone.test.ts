@@ -29,14 +29,14 @@ it.each(["en-US", "pt-BR"] as const)("keeps confirmation independent of recovery
       ),
     );
   }
-  expect(render(2)).toContain(i18n.t("staffPhone.left", { left: 3 }));
+  expect(render(2)).toContain(i18n.t("privacy.staffPhone.left", { left: 3 }));
   expect(render(2)).not.toContain("disabled=");
   for (const sent of [5, 6]) {
     const html = render(sent);
-    expect(html).toContain(i18n.t("staffPhone.spent"));
+    expect(html).toContain(i18n.t("privacy.staffPhone.spent"));
     expect(html).toMatch(/<button[^>]*data-testid="staff-phone-recover"[^>]*disabled/);
     expect(html.match(/disabled=/g)).toHaveLength(1);
   }
-  expect(render(1, false)).toContain(i18n.t("staffPhone.off"));
+  expect(render(1, false)).toContain(i18n.t("privacy.staffPhone.off"));
   expect(render(1, true, null)).toBe("");
 });

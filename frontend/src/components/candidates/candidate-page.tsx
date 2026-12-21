@@ -394,7 +394,7 @@ function RequestsTable({
           className="p-3 text-sm"
           data-testid="request-completion-result"
         >
-          {t(`staffRecord.${result}`)}
+          {t(`privacy.staffRecord.${result}`)}
         </p>
       )}
       <Table data-testid="candidate-requests-table">

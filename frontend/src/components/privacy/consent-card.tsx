@@ -23,6 +23,7 @@ import {
   portalReceiptQueryKey,
 } from "@/lib/portal";
 
+import { ReceiptDetails } from "./consent-receipt-page";
 import { ConsentStatusBadge } from "./consent-status-badge";
 import { NoticeText } from "./notice-text";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
@@ -54,17 +55,18 @@ export function ConsentCard({
   const formatDate = useFormatDate();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const overviewKey = phone ? [...PORTAL_ME_QUERY_KEY, noticeLocale] : PORTAL_ME_QUERY_KEY;
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
     onSuccess: (result) => {
-      if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
+      if (queryClient.getQueryData<ApiPortalMe>(overviewKey)?.session_reference !== sessionReference) {
         return;
       }
       const receipt = phone ? null : (result.receipt ?? null);
       if (receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
-      queryClient.setQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
+      queryClient.setQueryData<ApiPortalMe>(overviewKey, (me) =>
         me
           ? {
               ...me,
@@ -101,6 +103,7 @@ export function ConsentCard({
     },
   });
 
+  const phoneReceipt = phone && mutation.isSuccess ? mutation.data.receipt : null;
   const active = state.status === "active";
   const action: ConsentDecisionAction = active ? "withdraw" : "grant";
   const title = t(`privacy.purposes.${purpose}.title`);
@@ -171,6 +174,12 @@ export function ConsentCard({
           </AuthNotice>
         ) : null}
       </div>
+      {phoneReceipt && active && phoneReceipt.action === "granted" ? (
+        <section aria-live="polite" className="grid min-w-0 gap-2" data-testid={`phone-receipt-${purpose}`}>
+          <h4 className="font-display font-semibold">{t("privacy.receipt.title")}</h4>
+          <ReceiptDetails receipt={{ ...phoneReceipt, expires_at: null }} />
+        </section>
+      ) : null}
       <footer className="flex flex-wrap items-center justify-between gap-3">
         {!phone && state.receipt_id ? (
           <Link

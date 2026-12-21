@@ -31,14 +31,11 @@ import { PortalRequestCard, type PortalRequestReason } from "./portal-request-ca
 export function usePortalMe(enabled = true) {
   const { i18n } = useTranslation();
   const [mountedAt] = useState(() => Date.now());
+  const locale = readPortalSessionRecord()?.phoneSession ? (i18n.resolvedLanguage ?? i18n.language) : undefined;
   const query = useQuery({
-    queryKey: PORTAL_ME_QUERY_KEY,
+    queryKey: locale ? [...PORTAL_ME_QUERY_KEY, locale] : PORTAL_ME_QUERY_KEY,
     queryFn: ({ signal }) =>
-      fetchPortalOverview(
-        signal,
-        undefined,
-        readPortalSessionRecord()?.phoneSession ? (i18n.resolvedLanguage ?? i18n.language) : undefined,
-      ),
+      fetchPortalOverview(signal, undefined, readPortalSessionRecord()?.phoneSession ? locale : undefined),
     refetchOnWindowFocus: "always",
     staleTime: 0,
     gcTime: 0,

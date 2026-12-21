@@ -65,7 +65,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
           setSeen(candidate);
         }}
       >
-        {t("staffRecord.check")}
+        {t("privacy.staffRecord.check")}
       </Button>
       <Dialog
         open={!!seen}
@@ -75,7 +75,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
       >
         {seen && (
           <DialogContent>
-            <DialogTitle>{t("staffRecord.check")}</DialogTitle>
+            <DialogTitle>{t("privacy.staffRecord.check")}</DialogTitle>
             <DialogDescription className="font-mono break-all">{request.id}</DialogDescription>
             <form
               className="grid gap-4"
@@ -105,19 +105,25 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
               </select>
               <Label>
                 <Checkbox name="identity_checked" required data-testid="request-identity-checked" />
-                {t("staffPhone.identity")}
+                {t("privacy.staffPhone.identity")}
               </Label>
               {seen.phone && (
                 <Label>
                   <Checkbox name="phone_checked" data-testid="request-phone-checked" />
                   <span>
-                    {t("staffPhone.phone")} <bdi className="font-mono">{seen.phone}</bdi>
+                    {t("privacy.staffPhone.phone")} <bdi className="font-mono">{seen.phone}</bdi>
                   </span>
                 </Label>
               )}
               {mutation.isError && (
                 <p role="alert" data-testid="request-check-error">
-                  {t(changed ? "staffPhone.changed" : unknown ? "candidates.writeOutcomeUnknown" : "staffPhone.failed")}
+                  {t(
+                    changed
+                      ? "privacy.staffPhone.changed"
+                      : unknown
+                        ? "candidates.writeOutcomeUnknown"
+                        : "privacy.staffPhone.failed",
+                  )}
                 </p>
               )}
               <Button
@@ -125,7 +131,7 @@ export function RequestIdentity({ candidate, request }: { candidate: Candidate; 
                 disabled={writing || mutation.isPending || changed || unknown}
                 data-testid="request-check-submit"
               >
-                {t("staffRecord.check")}
+                {t("privacy.staffRecord.check")}
               </Button>
             </form>
           </DialogContent>

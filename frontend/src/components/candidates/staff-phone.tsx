@@ -86,7 +86,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
   if (!candidate.phone && !snapshot)
     return message === "changed" ? (
       <p role="status" data-testid="staff-phone-result">
-        {t("staffPhone.changed")}
+        {t("privacy.staffPhone.changed")}
       </p>
     ) : null;
   return (
@@ -106,20 +106,20 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
               setSnapshot({ action, candidate });
             }}
           >
-            {t(`staffPhone.${action}`)}
+            {t(`privacy.staffPhone.${action}`)}
           </Button>
         ))}
       </div>
       <p className="text-muted-foreground" data-testid="staff-phone-left">
         {available
-          ? t("staffPhone.left", { left })
+          ? t("privacy.staffPhone.left", { left })
           : channel.isPending
-            ? t("channel.loading")
-            : t(left === 0 ? "staffPhone.spent" : "staffPhone.off")}
+            ? t("privacy.channel.loading")
+            : t(left === 0 ? "privacy.staffPhone.spent" : "privacy.staffPhone.off")}
       </p>
       {message && (
         <p role="status" data-testid="staff-phone-result">
-          {t(`staffPhone.${message}`)}
+          {t(`privacy.staffPhone.${message}`)}
         </p>
       )}
       <Dialog
@@ -152,7 +152,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
                 });
               }}
             >
-              <DialogTitle>{t(`staffPhone.${snapshot.action}`)}</DialogTitle>
+              <DialogTitle>{t(`privacy.staffPhone.${snapshot.action}`)}</DialogTitle>
               <DialogDescription className="font-mono tabular-nums" dir="ltr">
                 {snapshot.candidate.phone}
               </DialogDescription>
@@ -174,7 +174,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
                   </option>
                 ))}
               </select>
-              <Label htmlFor="staff-phone-date">{t("staffPhone.date")}</Label>
+              <Label htmlFor="staff-phone-date">{t("privacy.staffPhone.date")}</Label>
               <Input
                 id="staff-phone-date"
                 type="date"
@@ -189,12 +189,18 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
               {(["identity", "phone"] as const).map((field) => (
                 <Label key={field} className="items-start leading-5">
                   <Checkbox required name={field} data-testid={`staff-phone-${field}`} />
-                  {t(`staffPhone.${field}`)}
+                  {t(`privacy.staffPhone.${field}`)}
                 </Label>
               ))}
               {mutation.isError && (
                 <p role="alert" data-testid="staff-phone-error">
-                  {t(unknown ? "candidates.writeOutcomeUnknown" : spent ? "staffPhone.spent" : "staffPhone.failed")}
+                  {t(
+                    unknown
+                      ? "candidates.writeOutcomeUnknown"
+                      : spent
+                        ? "privacy.staffPhone.spent"
+                        : "privacy.staffPhone.failed",
+                  )}
                 </p>
               )}
               <Button
@@ -204,7 +210,7 @@ export function StaffPhone({ candidate, writing }: { candidate: Candidate; writi
                   writing || mutation.isPending || unknown || spent || (snapshot.action === "recover" && !available)
                 }
               >
-                {t(`staffPhone.${snapshot.action}`)}
+                {t(`privacy.staffPhone.${snapshot.action}`)}
               </Button>
             </form>
           </DialogContent>

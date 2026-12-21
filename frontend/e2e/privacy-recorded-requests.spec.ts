@@ -1,6 +1,6 @@
 import type { components } from "../src/lib/api-types.gen";
 import { accountFor, otherAccountFor } from "./support/accounts";
-import { expect, test } from "./support/app-test";
+import { type AppDriver, expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
@@ -21,12 +21,12 @@ test.describe("daily ceiling", () => {
     await app.open("/settings/privacy");
     const before: components["schemas"]["CodeChannelStatus"] = await (await initial).json();
     await expect(page.getByTestId("channel-deferred")).toHaveText(
-      app.t("channel.pendingTotal", { total: String(before.deferred_privacy_notices) }),
+      app.t("privacy.channel.pendingTotal", { total: String(before.deferred_privacy_notices) }),
     );
     const lanes = ["public", "confirm", "notice", "recovery"] as const;
     for (const lane of lanes) {
       await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
-        app.t("channel.usage", {
+        app.t("privacy.channel.usage", {
           sent: String(before.lanes[lane].sent),
           allowance: String(before.lanes[lane].allowance),
         }),
@@ -39,11 +39,11 @@ test.describe("daily ceiling", () => {
     const response = await raised;
     expect(response.status()).toBe(200);
     expect(response.request().postDataJSON()).toEqual({ today_ceiling: today });
-    await expect(page.getByTestId("channel-saved")).toHaveText(app.t("channel.saved"));
+    await expect(page.getByTestId("channel-saved")).toHaveText(app.t("privacy.channel.saved"));
     for (const lane of lanes) {
       const { sent, allowance } = before.lanes[lane];
       await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
-        app.t("channel.usage", {
+        app.t("privacy.channel.usage", {
           sent: String(sent),
           allowance: String(lane === "recovery" ? allowance + 1 : allowance),
         }),
@@ -54,6 +54,68 @@ test.describe("daily ceiling", () => {
     });
   });
 });
+
+async function recoverPhone(
+  app: AppDriver,
+  owner: OwnerApi,
+  slug: string,
+  organization_id: string,
+  unit: string,
+  id: string,
+  destination: string,
+  checkStale: boolean,
+) {
+  const { page } = app;
+  const field = (key: string) => page.getByTestId(`staff-phone-${key}`);
+  const attest = async (action: "confirm" | "recover", stale = false) => {
+    await field(action).click();
+    await field("via").selectOption("in_person");
+    for (const key of ["identity", "phone"]) {
+      await expect(field(key)).not.toBeChecked();
+      await field(key).click();
+    }
+    const path = action === "confirm" ? "phone-enrollment" : "recovery-code";
+    const url = apiUrl(app, `v1/business-units/${unit}/candidates/${id}/${path}`);
+    if (stale) {
+      // The same digits can represent a new revision. The original checks must expire.
+      await owner.changeCandidatePhone(unit, id, null);
+      await owner.changeCandidatePhone(unit, id, destination);
+      app.monitor.expectErrorResponse({ url, status: 409 });
+      expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(409);
+      await expect(field("result")).toHaveText(app.t("privacy.staffPhone.changed"));
+      return;
+    }
+    expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(action === "confirm" ? 200 : 202);
+    await expect(field("result")).toHaveText(
+      app.t(action === "confirm" ? "privacy.staffPhone.confirmed" : "privacy.staffPhone.queued"),
+    );
+  };
+  if (checkStale) {
+    await attest("confirm");
+    await phoneDeliveries({ organization_id, destination, kind: "recovery" }, () => attest("recover", true), 0);
+  }
+  const delivery = await phoneDeliveries(
+    { organization_id, destination, kind: "recovery" },
+    () => attest("recover"),
+    1,
+  );
+  if (!delivery?.link) throw new Error("Missing recovery link");
+  const link = new URL(delivery.link);
+  expect(link.origin).toBe(app.monitor.appOrigin);
+  expect(link.pathname).toBe(`/privacy/${slug}/recover`);
+  expect(link.hash.length).toBeGreaterThan(1);
+  await page.evaluate((href) => location.assign(href), link.href);
+  const code = page.getByTestId("portal-code");
+  await expect(code).toHaveAttribute("type", "password");
+  await expect.poll(() => new URL(page.url()).hash.length).toBe(0);
+  await code.fill(delivery.code);
+  expect(
+    await answerTo(page, "POST", apiUrl(app, "v1/portal/codes/recover"), () =>
+      page.getByTestId("portal-code-verify").click(),
+    ),
+  ).toBe(200);
+  await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+}
 
 test("staff repeat both checks before recovery and the delivered code opens a phone session", async ({
   page,
@@ -74,53 +136,7 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
       locale: app.locale,
     });
     await openCandidate(page, app, unit, name, id);
-    const field = (key: string) => page.getByTestId(`staff-phone-${key}`);
-    const attest = async (action: "confirm" | "recover", stale = false) => {
-      await field(action).click();
-      await field("via").selectOption("in_person");
-      for (const key of ["identity", "phone"]) {
-        await expect(field(key)).not.toBeChecked();
-        await field(key).click();
-      }
-      const path = action === "confirm" ? "phone-enrollment" : "recovery-code";
-      const url = apiUrl(app, `v1/business-units/${unit}/candidates/${id}/${path}`);
-      if (stale) {
-        // The same digits can represent a new revision. The original checks must expire.
-        await owner.changeCandidatePhone(unit, id, null);
-        await owner.changeCandidatePhone(unit, id, destination);
-        app.monitor.expectErrorResponse({ url, status: 409 });
-        expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(409);
-        await expect(field("result")).toHaveText(app.t("staffPhone.changed"));
-        return;
-      }
-      expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(action === "confirm" ? 200 : 202);
-      await expect(field("result")).toHaveText(
-        app.t(action === "confirm" ? "staffPhone.confirmed" : "staffPhone.queued"),
-      );
-    };
-    await attest("confirm");
-    await phoneDeliveries({ organization_id, destination, kind: "recovery" }, () => attest("recover", true), 0);
-    const delivery = await phoneDeliveries(
-      { organization_id, destination, kind: "recovery" },
-      () => attest("recover"),
-      1,
-    );
-    if (!delivery?.link) throw new Error("Missing recovery link");
-    const link = new URL(delivery.link);
-    expect(link.origin).toBe(app.monitor.appOrigin);
-    expect(link.pathname).toBe(`/privacy/${account.organizationSlug}/recover`);
-    expect(link.hash.length).toBeGreaterThan(1);
-    await page.evaluate((href) => location.assign(href), link.href);
-    const code = page.getByTestId("portal-code");
-    await expect(code).toHaveAttribute("type", "password");
-    await expect.poll(() => new URL(page.url()).hash.length).toBe(0);
-    await code.fill(delivery.code);
-    expect(
-      await answerTo(page, "POST", apiUrl(app, "v1/portal/codes/recover"), () =>
-        page.getByTestId("portal-code-verify").click(),
-      ),
-    ).toBe(200);
-    await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    await recoverPhone(app, owner, account.organizationSlug, organization_id, unit, id, destination, true);
   } finally {
     await owner.dispose();
   }
@@ -182,12 +198,12 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
       requested_by: "staff",
       received_via: "phone_call",
     });
-    await expect(field("result")).toHaveText(app.t("staffRecord.saved"));
+    await expect(field("result")).toHaveText(app.t("privacy.staffRecord.saved"));
     await app.open("/settings/privacy");
     const row = page.getByTestId(`privacy-register-row-${entry.id}`);
     await expect(row).toHaveAttribute("data-status", "open");
     await expect(row.getByTestId("privacy-register-origin")).toHaveText(
-      `${app.t("staffRecord.byStaff")} · ${app.t("candidates.notice.methods.phone_call")}`,
+      `${app.t("privacy.staffRecord.byStaff")} · ${app.t("candidates.notice.methods.phone_call")}`,
     );
     await expect(row.getByTestId("privacy-register-due")).toHaveText(
       new Intl.DateTimeFormat(app.locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(entry.due_at)),
@@ -232,7 +248,7 @@ test.describe("public allowance", () => {
       const prefix = `+55119${randomInt(100000, 1000000)}`;
       for (let index = 0; index <= 10; index++) {
         const destination = prefix + String(index).padStart(2, "0");
-        await owner.createCandidate(unit, {
+        const id = await owner.createCandidate(unit, {
           fullName: "Allowance Candidate",
           phone: destination,
           locale: app.locale,
@@ -261,6 +277,26 @@ test.describe("public allowance", () => {
           );
           await expect(page.getByTestId("portal-code")).toBeVisible();
           await expect(help).toHaveText(before);
+          await openCandidate(page, app, unit, "Allowance", id);
+          await recoverPhone(app, owner, account.organizationSlug, organization_id, unit, id, destination, false);
+          const channel = apiUrl(app, "v1/privacy/code-channel");
+          const read = page.waitForResponse(channel);
+          await app.open("/settings/privacy");
+          const status: components["schemas"]["CodeChannelStatus"] = await (await read).json();
+          expect(status.lanes.public).toEqual({ sent: 10, allowance: 10 });
+          expect(status.lanes.recovery.sent).toBe(1);
+          await page.getByTestId("channel-today").fill(String(status.today_ceiling + 1));
+          const raised = page.waitForResponse(`${channel}/today`);
+          await page.getByTestId("channel-today-save").click();
+          const response = await raised;
+          expect(response.status()).toBe(200);
+          const updated = await response.json();
+          expect(updated.lanes.public).toEqual(status.lanes.public);
+          expect(updated.lanes.recovery.allowance).toBe(status.lanes.recovery.allowance + 1);
+          await expect(page.getByTestId("channel-saved")).toBeVisible();
+          await expect(page.getByTestId("channel-public")).toHaveText(
+            app.t("privacy.channel.usage", { sent: "10", allowance: "10" }),
+          );
           return;
         }
         await phoneDeliveries(
@@ -279,13 +315,15 @@ test.describe("public allowance", () => {
         if (sent === 4) await app.open("/settings/privacy");
         else await page.reload();
         await expect(page.getByTestId("channel-public")).toHaveText(
-          app.t("channel.usage", { sent: String(sent), allowance: "10" }),
+          app.t("privacy.channel.usage", { sent: String(sent), allowance: "10" }),
         );
         const warning = page.getByTestId("channel-warning");
         if (sent === 4) await expect(warning).toHaveCount(0);
         else
           await expect(warning).toHaveText(
-            app.t(sent === 5 ? "channel.half" : sent === 8 ? "channel.critical" : "channel.spent"),
+            app.t(
+              sent === 5 ? "privacy.channel.half" : sent === 8 ? "privacy.channel.critical" : "privacy.channel.spent",
+            ),
           );
       }
     } finally {

@@ -92,6 +92,14 @@ export class OwnerApi {
     return unit.id;
   }
 
+  async setPrivacyContact(id: string, email: string): Promise<void> {
+    await ok(
+      await this.context.patch(`/v1/business-units/${id}`, { data: { privacy_contact_email: email } }),
+      "set the privacy contact",
+      200,
+    );
+  }
+
   async archiveUnit(id: string): Promise<void> {
     await ok(await this.context.post(`/v1/business-units/${id}/archive`), "archive a business unit", 200);
   }
