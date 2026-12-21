@@ -592,9 +592,7 @@ pub fn build_llm_gateway(
         gateway = gateway.with_provider(adapter_for(kind, &http));
     }
     if config.llm.provider() == Some(ProviderKind::Fake) {
-        let fake = Arc::new(FakeProvider::new());
-        architect::register_fixtures(&fake);
-        gateway = gateway.with_provider(fake);
+        gateway = gateway.with_provider(Arc::new(served_fake()));
     }
     Ok(gateway)
 }
@@ -833,4 +831,45 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
     let report = report?;
     tracing::info!(applied = report.applied.len(), "migrations are up to date");
     Ok(())
+}
+
+fn served_fake() -> FakeProvider {
+    let fake = FakeProvider::non_recording();
+    architect::register_fixtures(&fake);
+    fake
+}
+
+#[tokio::test]
+async fn served_fake_discards_prompts_and_embeddings() {
+    use ats_core::ai::provider::{LlmProvider, ProviderEmbedRequest, ProviderRequest};
+    let fake = served_fake();
+    let config = ats_core::ai::ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
+        provider: ProviderKind::Fake,
+        base_url: None,
+        model: "fake-model".into(),
+        api_key: Default::default(),
+        embedding_model: None,
+    };
+    let request = ProviderRequest {
+        purpose: architect::PURPOSE,
+        model: config.model.clone(),
+        instructions: "fixture".into(),
+        content: "brief-canary".into(),
+        schema: serde_json::json!({"type":"object"}),
+        max_output_tokens: 500,
+    };
+    fake.complete(&config, &request).await.unwrap();
+    fake.embed(
+        &config,
+        &ProviderEmbedRequest {
+            purpose: architect::PURPOSE,
+            model: config.model.clone(),
+            inputs: vec!["embedding-canary".into()],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(fake.requests().is_empty());
+    assert!(fake.embed_requests().is_empty());
 }

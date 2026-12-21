@@ -713,3 +713,33 @@ async fn the_audit_row_records_the_configured_model_not_the_reported_one() {
             .contains("provider-reported-model-2026")
     );
 }
+
+#[tokio::test]
+async fn default_gateway_denies_a_stored_loopback_endpoint_before_connecting() {
+    let org = org_from_env(&[]).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let saved = org
+        .call(
+            &org.owner,
+            "PUT",
+            "/v1/llm-credentials",
+            Some(json!({
+                "provider": "ollama",
+                "model": "fixture",
+                "base_url": format!("http://{}", listener.local_addr().unwrap()),
+            })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    let job = org.create_job(json!({"title":"Platform Engineer"})).await;
+    tokio::select! {
+        biased;
+        result = listener.accept() => panic!("unexpected connection: {result:?}"),
+        response = org.architect(&job, "synthetic brief") => assert_problem(&response, 502, "upstream-failed"),
+    }
+    let listener = listener.into_std().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
