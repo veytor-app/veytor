@@ -1,5 +1,14 @@
 {
   "staffRecord": {
+    "erase": "Erase candidate data",
+    "download": "Download export",
+    "eraseWarning": "Erasure is permanent. If a legal hold applies, erasure will run when it ends.",
+    "downloadWarning": "This completes the request. Save the file securely and share it only with the verified recipient.",
+    "cancel": "Cancel",
+    "completed": "Candidate data erased.",
+    "scheduled": "Erasure scheduled for the end of the legal hold.",
+    "downloaded": "Export completed. Download started.",
+    "uncertain": "Could not confirm the outcome. Check the register before trying again.",
     "check": "Record identity check",
     "byStaff": "Recorded by staff",
     "via": "How did the request arrive?",

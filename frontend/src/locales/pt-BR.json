@@ -1,5 +1,14 @@
 {
   "staffRecord": {
+    "erase": "Apagar dados da pessoa candidata",
+    "download": "Baixar exportação",
+    "eraseWarning": "A exclusão é permanente. Se houver retenção legal, os dados serão apagados quando ela terminar.",
+    "downloadWarning": "Esta ação conclui a solicitação. Guarde o arquivo em local seguro e compartilhe-o somente com o destinatário verificado.",
+    "cancel": "Cancelar",
+    "completed": "Dados da pessoa candidata apagados.",
+    "scheduled": "Exclusão agendada para o fim da retenção legal.",
+    "downloaded": "Exportação concluída. Download iniciado.",
+    "uncertain": "Não foi possível confirmar o resultado. Consulte o registro antes de tentar novamente.",
     "check": "Registrar verificação de identidade",
     "byStaff": "Registrado pela equipe",
     "via": "Como a solicitação foi recebida?",

@@ -35,6 +35,7 @@ import { CandidateNotice } from "./candidate-notice";
 import { ConsentSummary } from "./consent-summary";
 import { CandidateDialog } from "./create-candidate-dialog";
 import { PrivacyRequestStatus } from "./privacy-request-status";
+import { type Completion, RequestCompletion } from "./request-completion";
 import { RequestIdentity } from "./request-identity";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
 import { StaffPhone } from "./staff-phone";
@@ -382,10 +383,20 @@ function RequestsTable({
 }) {
   const { t } = useTranslation();
   const labels = useRequestLabels();
+  const [result, setResult] = useState<Completion | null>(null);
   const formatDate = useFormatDate();
 
   return (
     <div className="bg-card overflow-x-auto rounded-md border">
+      {result && (
+        <p
+          role={result === "uncertain" ? "alert" : "status"}
+          className="p-3 text-sm"
+          data-testid="request-completion-result"
+        >
+          {t(`staffRecord.${result}`)}
+        </p>
+      )}
       <Table data-testid="candidate-requests-table">
         <TableHeader>
           <TableRow>
@@ -440,6 +451,11 @@ function RequestsTable({
                   request.status === "awaiting_identity_check" &&
                   (request.kind === "export" || request.kind === "erasure") && (
                     <RequestIdentity candidate={checkCandidate} request={request} />
+                  )}
+                {checkCandidate &&
+                  request.status === "open" &&
+                  (request.kind === "export" || request.kind === "erasure") && (
+                    <RequestCompletion request={request} onResult={setResult} />
                   )}
                 {isResolvable(request) ? (
                   <Button

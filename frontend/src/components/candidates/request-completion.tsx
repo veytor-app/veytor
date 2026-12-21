@@ -1,0 +1,120 @@
+import { useState } from "react";
+
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { useTranslation } from "react-i18next";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { apiClient } from "@/lib/api-client";
+import {
+  CANDIDATES_QUERY_KEY,
+  candidateWriteMutationKey,
+  PRIVACY_REQUESTS_QUERY_KEY,
+  type PrivacyRequest,
+} from "@/lib/candidates";
+import { saveJsonFile } from "@/lib/download";
+import { erasureOutcome, matchesStaffExport } from "@/lib/recorded-request";
+import { bindToIdentity } from "@/lib/session";
+
+export type Completion = "completed" | "scheduled" | "downloaded" | "uncertain";
+
+export function RequestCompletion({
+  request,
+  onResult,
+}: {
+  request: PrivacyRequest;
+  onResult: (result: Completion | null) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const { business_unit_id, candidate_id, id, kind } = request;
+  const mutationKey = candidateWriteMutationKey(business_unit_id, candidate_id);
+  const writing = useIsMutating({ mutationKey }) > 0;
+  const mutation = useMutation({
+    mutationKey,
+    retry: false,
+    mutationFn: async () => {
+      const same = bindToIdentity();
+      const params = { path: { business_unit_id, candidate_id } };
+      try {
+        if (kind === "export") {
+          const file = await apiClient.POST("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export", {
+            params,
+            body: { privacy_request_id: id },
+          });
+          if (!matchesStaffExport(file, params.path)) throw new Error("Unexpected export");
+          same(() => {
+            saveJsonFile(file, `candidate-${id}.json`);
+            onResult("downloaded");
+          });
+        } else if (kind === "erasure") {
+          const receipt = await apiClient.POST(
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure",
+            { params, body: { confirm: true } },
+          );
+          same(() => onResult(erasureOutcome(receipt, id)));
+        }
+      } catch {
+        same(() => onResult("uncertain"));
+      } finally {
+        setOpen(false);
+        await same(() =>
+          Promise.all([
+            client.invalidateQueries({ queryKey: PRIVACY_REQUESTS_QUERY_KEY }),
+            client.invalidateQueries({ queryKey: [...CANDIDATES_QUERY_KEY, business_unit_id] }),
+          ]),
+        );
+      }
+    },
+  });
+  const erase = kind === "erasure";
+  const action = t(erase ? "staffRecord.erase" : "staffRecord.download");
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={writing}
+        data-testid="request-complete"
+        onClick={() => {
+          onResult(null);
+          setOpen(true);
+        }}
+      >
+        {action}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(value) => {
+          if (!mutation.isPending) setOpen(value);
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>{action}</DialogTitle>
+          <DialogDescription>{t(erase ? "staffRecord.eraseWarning" : "staffRecord.downloadWarning")}</DialogDescription>
+          <p className="font-mono text-sm break-all">{id}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={() => setOpen(false)}
+              data-testid="request-complete-cancel"
+            >
+              {t("staffRecord.cancel")}
+            </Button>
+            <Button
+              variant={erase ? "destructive" : "default"}
+              disabled={writing}
+              onClick={() => mutation.mutate()}
+              data-testid="request-complete-confirm"
+            >
+              {action}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

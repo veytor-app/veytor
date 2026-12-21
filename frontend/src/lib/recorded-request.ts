@@ -47,3 +47,23 @@ export function identityCheckBody(
     ...(checked && { phone_checked: true, phone_revision: seen.phone_revision }),
   };
 }
+
+export function matchesStaffExport(
+  file: { format: string; candidate: { id: string; business_unit_id: string } },
+  target: { candidate_id: string; business_unit_id: string },
+) {
+  return (
+    file.format === "talvoro.candidate-export" &&
+    file.candidate.id === target.candidate_id &&
+    file.candidate.business_unit_id === target.business_unit_id
+  );
+}
+
+export function erasureOutcome(
+  receipt: Pick<components["schemas"]["ErasureBody"], "request_id" | "status">,
+  id: string,
+) {
+  return receipt.request_id === id && (receipt.status === "completed" || receipt.status === "scheduled")
+    ? receipt.status
+    : "uncertain";
+}

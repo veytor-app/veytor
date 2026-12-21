@@ -198,6 +198,18 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await expect(row.getByTestId("privacy-register-due")).toHaveText(
       new Intl.DateTimeFormat(app.locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(entry.due_at)),
     );
+    await app.open(`/candidates/${id}`);
+    await page.getByTestId("request-complete").click();
+    await expect(page.getByRole("dialog")).toContainText(entry.id);
+    await page.getByTestId("request-complete-cancel").click();
+    await page.getByTestId("request-complete").click();
+    const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
+    await page.getByTestId("request-complete-confirm").click();
+    const receipt = await erased;
+    expect(receipt.status()).toBe(200);
+    expect(await receipt.json()).toMatchObject({ request_id: entry.id, status: "completed" });
+    await app.open("/settings/privacy");
+    await expect(row).toHaveAttribute("data-status", "completed");
   } finally {
     await owner.dispose();
   }

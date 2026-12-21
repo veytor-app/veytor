@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 
-import { identityCheckBody, recordedRequestBody, withdrawalBody } from "./recorded-request";
+import {
+  erasureOutcome,
+  identityCheckBody,
+  matchesStaffExport,
+  recordedRequestBody,
+  withdrawalBody,
+} from "./recorded-request";
 
 const seen = { phone: "+12025550111", phone_revision: 7 };
 const receipt = { received_on: "2026-01-20", received_via: "phone_call", identity_checked: true };
@@ -64,4 +70,21 @@ test("a waiting request needs a fresh identity statement and a separate phone ch
   expect(identityCheckBody(form, seen)).toEqual({ identity_checked: true, received_via: "in_person" });
   form.delete("received_via");
   expect(identityCheckBody(form, seen)).toBeNull();
+});
+
+test("staff downloads require a matching document, unit and candidate", () => {
+  const file = { format: "talvoro.candidate-export", candidate: { id: "person", business_unit_id: "unit" } };
+  const target = { candidate_id: "person", business_unit_id: "unit" };
+  expect(matchesStaffExport(file, target)).toBe(true);
+  expect(matchesStaffExport({ ...file, format: "other" }, target)).toBe(false);
+  expect(matchesStaffExport(file, { ...target, candidate_id: "other" })).toBe(false);
+  expect(matchesStaffExport(file, { ...target, business_unit_id: "other" })).toBe(false);
+});
+
+test("only the selected erasure receipt can confirm completion or a legal hold", () => {
+  for (const status of ["completed", "scheduled"] as const) {
+    const result = { request_id: "record", status };
+    expect(erasureOutcome(result, "record")).toBe(status);
+    expect(erasureOutcome(result, "other")).toBe("uncertain");
+  }
 });
