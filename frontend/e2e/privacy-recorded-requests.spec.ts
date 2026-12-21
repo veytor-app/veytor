@@ -1,4 +1,5 @@
 import type { components } from "../src/lib/api-types.gen";
+import { otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { openCandidate } from "./support/open-candidate";
@@ -199,4 +200,87 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
   } finally {
     await owner.dispose();
   }
+});
+
+test.describe("public allowance", () => {
+  test.use({ account: async ({ browserName: _browserName }, use, info) => use(otherAccountFor(info.project.name)) });
+
+  test("staff see public warnings while exhausted requests still show the code form", async ({
+    app,
+    account,
+    page,
+  }) => {
+    await useOwnClientAddress(page);
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    try {
+      const organization_id = await owner.organizationId();
+      const unit = await owner.createUnit("Allowance");
+      const headers = { Origin: app.monitor.appOrigin };
+      await app.signIn();
+      const ceiling = await page.request.put("/v1/privacy/code-channel", { headers, data: { daily_ceiling: 40 } });
+      expect(ceiling.status()).toBe(200);
+      expect((await ceiling.json()).lanes.public).toEqual({ sent: 0, allowance: 10 });
+      const prefix = `+55119${randomInt(100000, 1000000)}`;
+      for (let index = 0; index <= 10; index++) {
+        const destination = prefix + String(index).padStart(2, "0");
+        await owner.createCandidate(unit, {
+          fullName: "Allowance Candidate",
+          phone: destination,
+          locale: app.locale,
+          email: uniqueEmail(account, "allowance"),
+        });
+        const target = { organization_id, destination, kind: "code" } as const;
+        if (index === 10) {
+          app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+          await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+          await page.getByTestId("portal-phone-option").click();
+          await page.getByTestId("portal-phone").fill(destination);
+          const help = page.getByTestId("portal-code-help");
+          await expect(help).toBeVisible();
+          const before = (await help.textContent()) ?? "";
+          expect(before.trim()).not.toBe("");
+          await phoneDeliveries(
+            target,
+            async () => {
+              expect(
+                await answerTo(page, "POST", apiUrl(app, "v1/portal/codes"), () =>
+                  page.getByTestId("portal-code-request").click(),
+                ),
+              ).toBe(202);
+            },
+            0,
+          );
+          await expect(page.getByTestId("portal-code")).toBeVisible();
+          await expect(help).toHaveText(before);
+          return;
+        }
+        await phoneDeliveries(
+          target,
+          async () => {
+            const response = await page.request.post("/v1/portal/codes", {
+              headers,
+              data: { organization_slug: account.organizationSlug, phone: destination, locale: app.locale },
+            });
+            expect(response.status()).toBe(202);
+          },
+          1,
+        );
+        const sent = index + 1;
+        if (![4, 5, 8, 10].includes(sent)) continue;
+        if (sent === 4) await app.open("/settings/privacy");
+        else await page.reload();
+        await expect(page.getByTestId("channel-public")).toHaveText(
+          app.t("channel.usage", { sent: String(sent), allowance: "10" }),
+        );
+        const warning = page.getByTestId("channel-warning");
+        if (sent === 4) await expect(warning).toHaveCount(0);
+        else
+          await expect(warning).toHaveText(
+            app.t(sent === 5 ? "channel.half" : sent === 8 ? "channel.critical" : "channel.spent"),
+          );
+      }
+    } finally {
+      await owner.dispose();
+    }
+  });
 });
