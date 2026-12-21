@@ -72,7 +72,7 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
     }
     await app.open(`/candidates/${id}`);
     const field = (key: string) => page.getByTestId(`staff-phone-${key}`);
-    const attest = async (action: "confirm" | "recover") => {
+    const attest = async (action: "confirm" | "recover", stale = false) => {
       await field(action).click();
       await field("via").selectOption("in_person");
       for (const key of ["identity", "phone"]) {
@@ -81,12 +81,21 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
       }
       const path = action === "confirm" ? "phone-enrollment" : "recovery-code";
       const url = apiUrl(app, `v1/business-units/${unit}/candidates/${id}/${path}`);
+      if (stale) {
+        // The same digits can represent a new revision. The original checks must expire.
+        await owner.changeCandidatePhone(unit, id, null);
+        await owner.changeCandidatePhone(unit, id, destination);
+        expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(409);
+        await expect(field("result")).toHaveText(app.t("staffPhone.changed"));
+        return;
+      }
       expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(action === "confirm" ? 200 : 202);
       await expect(field("result")).toHaveText(
         app.t(action === "confirm" ? "staffPhone.confirmed" : "staffPhone.queued"),
       );
     };
     await attest("confirm");
+    await phoneDeliveries({ organization_id, destination, kind: "recovery" }, () => attest("recover", true), 0);
     const delivery = await phoneDeliveries(
       { organization_id, destination, kind: "recovery" },
       () => attest("recover"),

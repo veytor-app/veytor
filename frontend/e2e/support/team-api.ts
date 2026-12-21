@@ -108,6 +108,15 @@ export class OwnerApi {
     return unit?.id ?? "";
   }
 
+  async changeCandidatePhone(unit: string, id: string, phone: string | null): Promise<void> {
+    const data: components["schemas"]["UpdateCandidate"] = { phone };
+    await ok(
+      await this.context.patch(`/v1/business-units/${unit}/candidates/${id}`, { data }),
+      "change the candidate phone",
+      200,
+    );
+  }
+
   async enrollCandidatePhone(unit: string, id: string): Promise<void> {
     const path = `/v1/business-units/${unit}/candidates/${id}`;
     const candidate = await ok<components["schemas"]["CandidateBody"]>(
