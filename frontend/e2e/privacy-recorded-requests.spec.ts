@@ -1,5 +1,5 @@
 import type { components } from "../src/lib/api-types.gen";
-import { otherAccountFor } from "./support/accounts";
+import { accountFor, otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { openCandidate } from "./support/open-candidate";
@@ -8,43 +8,50 @@ import { answerTo, apiUrl } from "./support/portal";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomInt } from "node:crypto";
 
-test("raising today's limit only increases the recovery allowance", async ({ page, app }) => {
-  await useOwnClientAddress(page);
-  const url = new URL("v1/privacy/code-channel", app.monitor.apiBase).href;
-  const initial = page.waitForResponse(url);
-  await app.open("/settings/privacy");
-  const before: components["schemas"]["CodeChannelStatus"] = await (await initial).json();
-  await expect(page.getByTestId("channel-deferred")).toHaveText(
-    app.t("channel.pendingTotal", { total: String(before.deferred_privacy_notices) }),
-  );
-  const lanes = ["public", "confirm", "notice", "recovery"] as const;
-  for (const lane of lanes) {
-    await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
-      app.t("channel.usage", {
-        sent: String(before.lanes[lane].sent),
-        allowance: String(before.lanes[lane].allowance),
-      }),
+test.describe("daily ceiling", () => {
+  // Other parallel journeys send codes between the two snapshots of the lane counters.
+  test.use({
+    account: async ({ browserName: _browserName }, use, info) => use(accountFor(`ceiling-${info.project.name}`)),
+  });
+
+  test("raising today's limit only increases the recovery allowance", async ({ page, app }) => {
+    await useOwnClientAddress(page);
+    const url = new URL("v1/privacy/code-channel", app.monitor.apiBase).href;
+    const initial = page.waitForResponse(url);
+    await app.open("/settings/privacy");
+    const before: components["schemas"]["CodeChannelStatus"] = await (await initial).json();
+    await expect(page.getByTestId("channel-deferred")).toHaveText(
+      app.t("channel.pendingTotal", { total: String(before.deferred_privacy_notices) }),
     );
-  }
-  const today = before.today_ceiling + 1;
-  await page.getByTestId("channel-today").fill(String(today));
-  const raised = page.waitForResponse(`${url}/today`);
-  await page.getByTestId("channel-today-save").click();
-  const response = await raised;
-  expect(response.status()).toBe(200);
-  expect(response.request().postDataJSON()).toEqual({ today_ceiling: today });
-  await expect(page.getByTestId("channel-saved")).toHaveText(app.t("channel.saved"));
-  for (const lane of lanes) {
-    const { sent, allowance } = before.lanes[lane];
-    await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
-      app.t("channel.usage", {
-        sent: String(sent),
-        allowance: String(lane === "recovery" ? allowance + 1 : allowance),
-      }),
-    );
-  }
-  await app.expectGlobalCriteria("nav.settingsPrivacy", {
-    apiRequests: [url, `${url}/today`, new URL("v1/privacy-requests", app.monitor.apiBase).href],
+    const lanes = ["public", "confirm", "notice", "recovery"] as const;
+    for (const lane of lanes) {
+      await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
+        app.t("channel.usage", {
+          sent: String(before.lanes[lane].sent),
+          allowance: String(before.lanes[lane].allowance),
+        }),
+      );
+    }
+    const today = before.today_ceiling + 1;
+    await page.getByTestId("channel-today").fill(String(today));
+    const raised = page.waitForResponse(`${url}/today`);
+    await page.getByTestId("channel-today-save").click();
+    const response = await raised;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual({ today_ceiling: today });
+    await expect(page.getByTestId("channel-saved")).toHaveText(app.t("channel.saved"));
+    for (const lane of lanes) {
+      const { sent, allowance } = before.lanes[lane];
+      await expect(page.getByTestId(`channel-${lane}`)).toHaveText(
+        app.t("channel.usage", {
+          sent: String(sent),
+          allowance: String(lane === "recovery" ? allowance + 1 : allowance),
+        }),
+      );
+    }
+    await app.expectGlobalCriteria("nav.settingsPrivacy", {
+      apiRequests: [url, `${url}/today`, new URL("v1/privacy-requests", app.monitor.apiBase).href],
+    });
   });
 });
 

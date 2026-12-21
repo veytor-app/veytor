@@ -53,6 +53,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           [phone, accountFor(name)],
           [phone, otherAccountFor(name)],
           [phone, accountFor(`check-${name}`)],
+          [phone, accountFor(`ceiling-${name}`)],
         ] as const)
       : ([
           ["ce", accountFor(name)],
