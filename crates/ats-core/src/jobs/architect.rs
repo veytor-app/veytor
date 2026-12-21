@@ -457,13 +457,41 @@ pub async fn draft(
     content: &JobContent,
     brief: &str,
 ) -> Result<ProposalDraft, DraftError> {
-    let request = StructuredRequest {
+    let (result, tracked) = gateway
+        .complete_tracked(ctx, draft_request(content, brief))
+        .await;
+    finish_draft(content, result, tracked)
+}
+
+/// Meter against an already committed reservation. The caller finalizes the
+/// returned record and its generation audit together, including on failure.
+pub async fn draft_reserved(
+    gateway: &LlmGateway,
+    ctx: &AiCallContext,
+    content: &JobContent,
+    brief: &str,
+    id: Uuid,
+) -> (Result<ProposalDraft, DraftError>, crate::ai::UsageRecord) {
+    let (result, tracked, record) = gateway
+        .meter_completion(ctx, draft_request(content, brief), id)
+        .await;
+    (finish_draft(content, result, tracked), record)
+}
+
+fn draft_request(content: &JobContent, brief: &str) -> StructuredRequest {
+    StructuredRequest {
         instructions: instructions(content),
         untrusted: untrusted_inputs(content, brief),
         schema: output_schema(),
         max_output_tokens: 4096,
-    };
-    let (result, tracked) = gateway.complete_tracked::<RawProposal>(ctx, request).await;
+    }
+}
+
+fn finish_draft(
+    content: &JobContent,
+    result: Result<crate::ai::StructuredResponse<RawProposal>, LlmError>,
+    tracked: TrackedCall,
+) -> Result<ProposalDraft, DraftError> {
     let response = result.map_err(|error| DraftError::Gateway {
         error,
         tracked: tracked.clone(),

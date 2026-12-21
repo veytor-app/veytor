@@ -9,6 +9,9 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { RemoveConfigurationDialog } from "@/components/settings/remove-configuration-dialog";
+import { useErrorText, useFormatDateTime } from "@/components/settings/settings-fields";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -19,10 +22,10 @@ import { Switch } from "@/components/ui/switch";
 import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { FORBIDDEN_TYPE } from "@/lib/business-units";
-import { isTranslationKey } from "@/lib/i18n";
+import { ENCRYPTION_NOT_CONFIGURED_TYPE } from "@/lib/llm-credentials";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
+import { settingsSave, submission } from "@/lib/settings-save";
 import {
-  ENCRYPTION_NOT_CONFIGURED_TYPE,
   formValuesOf,
   isValidDomain,
   MAX_ALLOWED_DOMAINS,
@@ -39,11 +42,7 @@ import {
   ssoConfigurationQueryOptions,
 } from "@/lib/sso";
 
-import { RemoveSsoDialog } from "./remove-sso-dialog";
 import { ssoSettingsSchema } from "./sso-settings-schema";
-
-/** A value the API formats (a date) or the owner typed: not app copy, so the E2E string audit skips it. */
-const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
 
 const SECRET_REQUIRED_KEY = "errors.fields.client_secret.required" satisfies ParseKeys;
 
@@ -112,12 +111,6 @@ function SsoConfigurationPanel() {
       ) : null}
     </>
   );
-}
-
-function useFormatDateTime(): (iso: string) => string {
-  const { i18n } = useTranslation();
-  const format = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
-  return (iso) => format.format(new Date(iso));
 }
 
 /** Whether a provider and a secret are stored, whether sign-in is on, and when it was saved. Never the secret. */
@@ -191,17 +184,6 @@ function StatusCard({ stored, outcome }: { stored: SsoConfiguration | null; outc
       )}
     </section>
   );
-}
-
-/** The translated text of a field error: a key from the schema, the page, or a server error code. */
-function useErrorText(): (message: string | undefined) => string | undefined {
-  const { t, i18n } = useTranslation();
-  return (message) => {
-    if (message === undefined) {
-      return undefined;
-    }
-    return t(isTranslationKey(i18n, message) ? message : FALLBACK_FIELD_ERROR_KEY);
-  };
 }
 
 /** The `/allowed_email_domains/<index>` items of a validation answer: which entries the API refused. */
@@ -292,14 +274,15 @@ function SsoSettingsForm({
   }, [secretRequired, form]);
 
   const mutation = useMutation({
-    mutationFn: (values: SsoFormValues) => saveSsoConfiguration(queryClient, putBody(values)),
+    ...settingsSave((values: SsoFormValues) => saveSsoConfiguration(queryClient, putBody(values))),
+    onMutate: () => [...form.getValues("allowed_email_domains")],
     onSuccess: (saved) => {
       // The typed secret is dropped at once; the field never shows a stored secret.
       form.reset(formValuesOf(saved));
       setRefusedDomains([]);
       onOutcome("saved");
     },
-    onError: (error, values) => {
+    onError: (error, _input, domains) => {
       if (!isApiError(error)) {
         return;
       }
@@ -307,7 +290,7 @@ function SsoSettingsForm({
       for (const { field, code } of fieldErrors) {
         form.setError(field, { type: "server", message: fieldErrorKey(i18n, code) });
       }
-      setRefusedDomains(refusedDomainIndexes(error).flatMap((index) => values.allowed_email_domains[index] ?? []));
+      setRefusedDomains(refusedDomainIndexes(error).flatMap((index) => domains?.[index] ?? []));
       const [first] = fieldErrors;
       if (first && first.field !== "allowed_email_domains") {
         form.setFocus(first.field);
@@ -377,7 +360,7 @@ function SsoSettingsForm({
       form.setFocus("client_secret");
       return;
     }
-    mutation.mutate(values);
+    mutation.mutate(submission(values));
   });
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -535,15 +518,16 @@ function SsoSettingsForm({
                         {...USER_CONTENT}
                       >
                         {domain}
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
                           type="button"
-                          className="hover:bg-secondary focus-visible:ring-ring rounded-sm p-0 outline-hidden focus-visible:ring-2"
                           aria-label={t("settings.sso.form.domainRemove", { domain })}
                           data-testid={`sso-domain-remove-${domain}`}
                           onClick={() => setDomains(domains.filter((entry) => entry !== domain))}
                         >
                           <X size={16} strokeWidth={1.75} aria-hidden="true" />
-                        </button>
+                        </Button>
                       </Badge>
                     </li>
                   ))}
@@ -604,7 +588,12 @@ function SsoSettingsForm({
           </Button>
         </div>
       </form>
-      <RemoveSsoDialog open={removing} onClose={() => setRemoving(false)} onRemoved={onRemoved} />
+      <RemoveConfigurationDialog
+        section="sso"
+        open={removing}
+        onClose={() => setRemoving(false)}
+        onRemoved={onRemoved}
+      />
     </section>
   );
 }

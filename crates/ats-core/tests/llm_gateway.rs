@@ -704,3 +704,32 @@ fn both_credential_resolvers_implement_the_trait() {
     resolver(&StaticCredentialResolver::none());
     resolver(&EnvCredentialResolver::from_lookup(|_| None).unwrap());
 }
+
+proptest::proptest! {
+    #[test]
+    fn architect_admission_is_bounded_per_principal_and_tenant(
+        limit in 11u32..40,
+        traffic in proptest::collection::vec((0usize..2, 0usize..3), 50..200),
+    ) {
+        use ats_core::{ids::UserId, privacy::audit::Actor};
+        let h = harness(GatewaySettings { rate_per_minute: limit, ..Default::default() });
+        let tenants = [Uuid::new_v4(), Uuid::new_v4()];
+        let actors = [Actor::User(UserId::new()), Actor::User(UserId::new()), Actor::ApiKey(ats_core::ids::ApiKeyId::new())];
+        let mut remaining = [[10u32; 3]; 2];
+        for (tenant, principal) in traffic {
+            let spent = 30 - remaining[tenant].iter().sum::<u32>();
+            let permitted = spent < limit && remaining[tenant][principal] > 0;
+            let result = h.gateway.clone().admit_architect(tenants[tenant], actors[principal]);
+            proptest::prop_assert_eq!(result.is_ok(), permitted);
+            if permitted {
+                remaining[tenant][principal] -= 1;
+            }
+        }
+        h.clock.advance(Duration::from_secs(60));
+        for tenant in tenants {
+            for actor in actors {
+                proptest::prop_assert!(h.gateway.admit_architect(tenant, actor).is_ok());
+            }
+        }
+    }
+}

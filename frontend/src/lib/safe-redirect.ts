@@ -28,3 +28,9 @@ export function safeRedirectPath(value: unknown): string | undefined {
   const path = `${url.pathname}${url.search}${url.hash}`;
   return SAME_ORIGIN_PATH.test(path) ? path : undefined;
 }
+
+/** SSO start rejects literal backslashes and encoded separators in the query and fragment (§9.2.3). */
+export function ssoRedirectPath(value: unknown): string | undefined {
+  const path = safeRedirectPath(value);
+  return path && path.length <= 2048 && !path.includes("\\") && !/%(?:2f|5c)/i.test(path) ? path : undefined;
+}
