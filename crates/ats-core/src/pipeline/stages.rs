@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId, PipelineStageId};
 use crate::jobs::JobStatus;
+use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::pipeline::position::{self, PositionError};
 use crate::repo::pipeline::{self, Stage};
 use crate::tenancy::TenantTx;
@@ -188,10 +189,15 @@ pub async fn create_idempotent(
         ));
     }
     let key = allocate_position(tx, unit, job, &mut stages, after, now).await?;
-    Ok((
-        pipeline::insert_stage(tx, unit, job, id, name, &key, now).await?,
-        true,
-    ))
+    let stage = pipeline::insert_stage(tx, unit, job, id, name, &key, now).await?;
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::StagesChanged).stages([stage.id]),
+    )
+    .await?;
+    Ok((stage, true))
 }
 
 pub async fn update(
@@ -236,7 +242,15 @@ pub async fn update(
     if let Some(automations) = patch.entry_automations {
         stage.entry_automations_json = sqlx::types::Json(automations);
     }
-    Ok(pipeline::update_stage(tx, unit, job, &stage, now).await?)
+    let stage = pipeline::update_stage(tx, unit, job, &stage, now).await?;
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::StagesChanged).stages([stage.id]),
+    )
+    .await?;
+    Ok(stage)
 }
 
 pub async fn archive(
@@ -261,5 +275,13 @@ pub async fn archive(
     if pipeline::stage_has_applications(tx, unit, job, id.as_uuid()).await? {
         return Err(StageError::Conflict("The stage still has applications."));
     }
-    Ok(pipeline::archive_stage(tx, unit, job, id.as_uuid(), now).await?)
+    let stage = pipeline::archive_stage(tx, unit, job, id.as_uuid(), now).await?;
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::StagesChanged).stages([stage.id]),
+    )
+    .await?;
+    Ok(stage)
 }

@@ -10,7 +10,7 @@
 -- the large job whose row index `i` has `i % 50 = s`. The runner reads the index back as the
 -- position in `created_at` order, so it needs no column of its own.
 
--- One organization, one business unit, one user the API key is issued by.
+-- The measured organization, its unit and the user issuing the API key.
 INSERT INTO organizations (id, slug, name, created_at)
 VALUES (md5('ats-load:org')::uuid, 'ats-load-volume', 'Volume Run Organization', timestamptz '2026-01-01 00:00:00+00');
 
@@ -86,6 +86,42 @@ SELECT md5('ats-load:candidate:' || j || ':' || i)::uuid, md5('ats-load:org')::u
        timestamptz '2026-01-01 00:00:00+00', timestamptz '2028-01-01 00:00:00+00',
        timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
 FROM ats_load_rows;
+
+-- ADR 0008 §6. The same folded names compete for trigram postings across tenants.
+CREATE TEMPORARY TABLE ats_load_peers AS
+SELECT n, md5('peer-org:' || n)::uuid AS org, md5('peer-unit:' || n)::uuid AS unit,
+       md5('peer-user:' || n)::uuid AS owner_id, timestamptz '2026-01-01 00:00:00+00' AS seeded_at
+FROM generate_series(1, 20) AS n;
+
+INSERT INTO organizations (id, slug, name, created_at)
+SELECT org, 'ats-load-peer-' || n, 'Search peer ' || n, seeded_at FROM ats_load_peers;
+INSERT INTO business_units (id, organization_id, name, country_code, currency_code, distance_unit, created_at)
+SELECT unit, org, 'Peer unit', 'US', 'USD', 'mi', seeded_at FROM ats_load_peers;
+INSERT INTO users (id, organization_id, email, display_name, org_role, status, created_at)
+SELECT owner_id, org, 'peer-' || n || '@volume.example.test', 'Peer owner', 'owner', 'active', seeded_at
+FROM ats_load_peers;
+
+INSERT INTO candidates (id, organization_id, business_unit_id, full_name, email, created_by,
+                        last_activity_at, retention_until, created_at)
+SELECT md5('peer-candidate:' || p.n || ':' || i)::uuid, p.org, p.unit, c.full_name,
+       'peer-' || p.n || '-' || i || '@volume.example.test',
+       jsonb_build_object('kind', 'user', 'id', p.owner_id), p.seeded_at,
+       timestamptz '2028-01-01 00:00:00+00', p.seeded_at
+FROM generate_series(0, 4999) AS i
+JOIN candidates c ON c.id = md5('ats-load:candidate:0:' || i)::uuid
+    AND c.organization_id = md5('ats-load:org')::uuid
+CROSS JOIN ats_load_peers p;
+
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM (
+        SELECT p.org FROM ats_load_peers p
+        JOIN candidates c ON c.organization_id = p.org AND c.business_unit_id = p.unit
+        GROUP BY p.org HAVING count(*) = 5000 AND bool_or(talvoro_search_fold(c.full_name) LIKE '%jose%')
+    ) AS populated) <> 20 THEN
+        RAISE EXCEPTION 'missing competing search tenants';
+    END IF;
+END $$;
 
 INSERT INTO applications (id, organization_id, business_unit_id, job_id, candidate_id, current_stage_id,
                           stage_entered_at, source, created_by, created_at, updated_at)

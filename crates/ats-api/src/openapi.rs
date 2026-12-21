@@ -124,6 +124,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(pipeline::update_pipeline_stage))
         .routes(routes!(pipeline::archive_pipeline_stage))
         .routes(routes!(pipeline::get_pipeline_board))
+        .routes(routes!(pipeline::get_pipeline_events))
         .routes(routes!(
             pipeline::list_pipeline_applications,
             pipeline::create_pipeline_application

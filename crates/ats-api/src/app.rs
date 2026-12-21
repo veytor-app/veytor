@@ -21,6 +21,7 @@ use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::pipeline::automations::StageEntryDispatch;
+use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
@@ -41,6 +42,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::background::BackgroundTasks;
 use crate::error::{self, ApiError};
 use crate::health::ReadinessConfig;
+use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
@@ -99,6 +101,14 @@ pub struct ApiConfig {
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
     pub identity_digest_key: Secret<String>,
+    /// `PIPELINE_CURSOR_KEY`: 32 bytes, base64url, shared by every API instance (ADR 0009 §5).
+    /// Required: the API refuses to start without it.
+    pub pipeline_cursor_key: Secret<String>,
+    /// `PIPELINE_CURSOR_PREVIOUS_KEY`: the key of the hour after a rotation. It opens cursors
+    /// but never seals one.
+    pub pipeline_cursor_previous_key: Option<Secret<String>>,
+    /// The live board's intervals and limits (ADR 0009 §2, §4, §6).
+    pub live: LiveSettings,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -247,6 +257,24 @@ impl ApiConfig {
             privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
                 .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
+            pipeline_cursor_key: {
+                let raw = ats_core::config::require_var(
+                    &lookup,
+                    ats_core::pipeline::events::CURSOR_KEY_VARIABLE,
+                )?;
+                let previous = lookup_var(
+                    &lookup,
+                    ats_core::pipeline::events::PREVIOUS_CURSOR_KEY_VARIABLE,
+                );
+                CursorKeys::parse(&raw, previous.as_deref())?;
+                Secret::new(raw)
+            },
+            pipeline_cursor_previous_key: lookup_var(
+                &lookup,
+                ats_core::pipeline::events::PREVIOUS_CURSOR_KEY_VARIABLE,
+            )
+            .map(Secret::new),
+            live: LiveSettings::from_lookup(&lookup)?,
         })
     }
 }
@@ -313,6 +341,8 @@ pub struct AppState {
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
     /// a route that needs it then answers as unconfigured.
     pub llm_gateway: Option<LlmGateway>,
+    /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
+    pub live: Arc<LiveHub>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -325,6 +355,7 @@ impl std::fmt::Debug for AppState {
             .field("email", &self.email.is_some())
             .field("secrets", &self.secrets)
             .field("llm_gateway", &self.llm_gateway.is_some())
+            .field("live_streams", &self.live.open_streams())
             .field("lock_timeout", &self.lock_timeout)
             .field("email_send_deadline", &self.email_send_deadline)
             .finish_non_exhaustive()
@@ -335,6 +366,12 @@ impl AppState {
     /// Community state with the system clock, Argon2id passwords, and the default
     /// [`AuthConfig`] (no `PUBLIC_ORIGIN`), without object storage.
     pub fn new(pool: PgPool, digest_keys: DigestKeys) -> Self {
+        let live = LiveHub::for_tests(
+            LiveSettings::default(),
+            Arc::new(CursorKeys::for_tests(0x42)),
+            Arc::new(SystemClock),
+            pool.clone(),
+        );
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
@@ -363,7 +400,14 @@ impl AppState {
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
+            live,
         }
+    }
+
+    /// Uses the configured live board hub instead of the test default.
+    pub fn with_live(mut self, live: Arc<LiveHub>) -> Self {
+        self.live = live;
+        self
     }
 
     fn stage_entry_settings(&self) -> StageEntrySettings {
@@ -506,6 +550,15 @@ async fn log_request(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned())
         .unwrap_or_default();
+    // Classify the read for the volume budgets without logging any query value.
+    let filtered = request.uri().query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            matches!(
+                pair.split_once('=').map(|(key, _)| key),
+                Some("q" | "entered_after" | "entered_before" | "scorecards")
+            )
+        })
+    });
     let started = Instant::now();
     let response = next.run(request).await;
     let route = route.as_deref().unwrap_or("<unmatched>");
@@ -517,7 +570,7 @@ async fn log_request(request: Request, next: Next) -> Response {
     if matches!(route, "/healthz" | "/readyz") {
         tracing::debug!(%method, route, status, latency_ms, latency_us, trace_id, "request");
     } else {
-        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, "request");
+        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, filtered, "request");
     }
     response
 }
@@ -555,6 +608,9 @@ pub enum StartupError {
     /// usable TLS root certificate).
     #[error(transparent)]
     LlmHttp(#[from] ats_core::ai::HttpClientError),
+    /// A setting is missing or invalid at startup.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
 }
 
 /// Builds the one LLM gateway the API keeps in its state (ADR 0005 §5): the environment's
@@ -733,6 +789,33 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        // The live board: its cursor key, its limits, and a one-connection pool for the
+        // poller so streams and refetches cannot starve it (ADR 0009 §2).
+        let cursor_keys = Arc::new(CursorKeys::parse(
+            config.pipeline_cursor_key.expose(),
+            config
+                .pipeline_cursor_previous_key
+                .as_ref()
+                .map(|key| key.expose().as_str()),
+        )?);
+        let poll_pool = {
+            let mut settings = config.database.clone();
+            settings.max_connections = 1;
+            match db::connect(&settings).await {
+                Ok(pool) => pool,
+                Err(err) => {
+                    state.pool.close().await;
+                    return Err(err.into());
+                }
+            }
+        };
+        let clock = state.clock.clone();
+        state = state.with_live(LiveHub::new(
+            config.live.clone(),
+            cursor_keys,
+            clock,
+            poll_pool,
+        ));
         match build_llm_gateway(config, &state.pool, state.clock.clone()) {
             Ok(gateway) => state.llm_gateway = Some(gateway),
             Err(err) => {
@@ -797,6 +880,12 @@ impl PreparedApi {
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");
         }
+        self.state.live.spawn();
+        let live = Arc::clone(&self.state.live);
+        let shutdown = async move {
+            shutdown.await;
+            live.shutdown();
+        };
         let app = app.into_make_service_with_connect_info::<SocketAddr>();
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(shutdown)

@@ -1344,6 +1344,7 @@ pub async fn update_candidate(
         let summaries =
             consent_summaries(&mut tx, &scope, std::slice::from_ref(&current), now).await?;
         tx.commit().await?;
+        state.live.notify_poll();
         let consents = summary_of(&summaries, current.id);
         return Ok(Json(body(&scope, &state, current, consents)));
     }
@@ -1391,6 +1392,13 @@ pub async fn update_candidate(
         }
         Err(WriteError::Database(error)) => return Err(write_error(error)),
     };
+    // A change of the name or email reaches every open board of the candidate's
+    // jobs as one IDs-only event (spec §7.10). The candidate row is locked.
+    if stored.full_name != valid.full_name || stored.email != valid.email {
+        ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, id)
+            .await
+            .map_err(write_error)?;
+    }
     audit(
         &mut tx,
         &scope,

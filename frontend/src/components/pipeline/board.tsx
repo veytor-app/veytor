@@ -42,6 +42,7 @@ import {
   pipelineKey,
 } from "@/lib/pipeline/api";
 import { hasRequestFilters, type PipelineView, requestFilters } from "@/lib/pipeline/filters";
+import { type LiveState, useBoardLive } from "@/lib/pipeline/live";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
@@ -88,6 +89,26 @@ function sameFirstPage(column: Column, page: ColumnSnapshot["pages"][number]) {
   );
 }
 
+/** The board's stream state: live, or not live (delayed or reconnecting) while it polls instead. */
+function LiveStatus({ state }: { state: LiveState }) {
+  const { t } = useTranslation();
+  const live = state === "live";
+  return (
+    <p
+      role="status"
+      data-testid="pipeline-live-status"
+      data-live={live ? "true" : "false"}
+      className="text-muted-foreground inline-flex items-center gap-1.5 text-xs"
+    >
+      <span
+        aria-hidden="true"
+        className={live ? "bg-muted-foreground size-1.5 rounded-full" : "bg-warning size-1.5 rounded-full"}
+      />
+      {live ? t("pipeline.live.live") : t("pipeline.live.notLive")}
+    </p>
+  );
+}
+
 export function PipelineBoardPage(props: BoardProps) {
   const { unit } = useActiveBusinessUnit();
   return unit ? <UnitBoard key={`${unit.id}:${props.job}`} unit={unit} {...props} /> : null;
@@ -124,6 +145,8 @@ function UnitBoard({
     scoped && scopedColumn && plainBoard.data
       ? {
           ...plainBoard.data,
+          // Neither opaque cursor covers both snapshots. Request an initial resync.
+          events_position: "",
           stages: plainBoard.data.stages.map((column) => (column.stage.id === view.stage ? scopedColumn : column)),
         }
       : scoped
@@ -274,6 +297,13 @@ function UnitBoard({
     },
   });
   const busy = mutation.isPending || refreshing || refreshFailed;
+  // The board's live stream (spec §7.10): events apply after a drag ends, never in the middle of it.
+  const live = useBoardLive({
+    unit,
+    job,
+    position: boardData?.events_position,
+    hold: () => dragCard.current !== null,
+  });
 
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context }) => {
     if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return;
@@ -315,7 +345,12 @@ function UnitBoard({
       />
     );
   }
-  if (board.isError && !boardData) {
+  if (live.denied === 404) return <NotFoundContent />;
+  if (live.denied === 403) return <ForbiddenContent />;
+  if (
+    board.isError &&
+    (!boardData || live.state === "ended" || (isApiError(board.error) && [401, 403, 404].includes(board.error.status)))
+  ) {
     if (isApiError(board.error) && board.error.status === 404) return <NotFoundContent />;
     if (isApiError(board.error) && board.error.status === 403) return <ForbiddenContent />;
     return (
@@ -350,6 +385,7 @@ function UnitBoard({
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
+        <LiveStatus state={live.state} />
         <Button asChild variant="outline" size="sm">
           <Link to="/pipeline" data-testid="pipeline-index-link">
             {t("pipeline.allJobs")}
@@ -451,6 +487,7 @@ function UnitBoard({
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
         onDragEnd={({ over, activatorEvent }) => {
           const target = keyboardTarget.current ?? over?.id;
@@ -461,6 +498,7 @@ function UnitBoard({
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
       >
         <div data-testid="pipeline-columns" className="flex gap-3 overflow-x-auto overscroll-x-contain pb-3">

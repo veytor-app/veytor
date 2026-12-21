@@ -4972,6 +4972,10 @@
       },
       "PipelineBoard": {
         "properties": {
+          "events_position": {
+            "description": "The live-event position this read covers (spec §7.10): pass it as `after` when\nopening the board's stream. Opaque; compare it for equality only.",
+            "type": "string"
+          },
           "job": {
             "$ref": "#/components/schemas/PipelineBoardJob"
           },
@@ -4984,7 +4988,8 @@
         },
         "required": [
           "job",
-          "stages"
+          "stages",
+          "events_position"
         ],
         "type": "object"
       },
@@ -13775,6 +13780,117 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events": {
+      "get": {
+        "description": "Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.",
+        "operationId": "getPipelineEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque cursor from the board read's `events_position` (or a frame's `id`). A\n`Last-Event-ID` header wins over it.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or an API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-not-ready."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "too-many-streams, with Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The board's live stream of `text/event-stream` frames (spec §7.10,\nADR 0009). It is authorized like the board read, accepts cookie sessions\nonly, and re-checks its authorization every check interval without touching\nthe session.",
         "tags": [
           "pipeline"
         ]

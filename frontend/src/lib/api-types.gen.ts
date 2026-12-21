@@ -964,6 +964,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The board's live stream of `text/event-stream` frames (spec §7.10,
+         *     ADR 0009). It is authorized like the board read, accepts cookie sessions
+         *     only, and re-checks its authorization every check interval without touching
+         *     the session.
+         * @description Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.
+         */
+        get: operations["getPipelineEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
         parameters: {
             query?: never;
@@ -4075,6 +4098,11 @@ export interface components {
         /** @enum {string} */
         PipelineAutomationType: "send_candidate_email" | "notify_users";
         PipelineBoard: {
+            /**
+             * @description The live-event position this read covers (spec §7.10): pass it as `after` when
+             *     opening the board's stream. Opaque; compare it for equality only.
+             */
+            events_position: string;
             job: components["schemas"]["PipelineBoardJob"];
             stages: components["schemas"]["PipelineBoardColumn"][];
         };
@@ -9264,6 +9292,89 @@ export interface operations {
             };
             /** @description Invalid limit or filters, search.too_short, or search.unavailable. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPipelineEvents: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Opaque cursor from the board read's `events_position` (or a frame's `id`). A
+                 *     `Last-Event-ID` header wins over it.
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description too-many-streams, with Retry-After. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
