@@ -45,11 +45,16 @@ async fn site(pool: &PgPool, name: &str) -> Site {
 }
 
 async fn set_slug(pool: &PgPool, site: &Site, slug: &str) {
-    let mut tx = testing::tenant_tx(pool, site.organization).await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(site.organization.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("UPDATE business_units SET career_site_slug = $1 WHERE id = $2")
         .bind(slug)
         .bind(site.unit.as_uuid())
-        .execute(tx.conn())
+        .execute(&mut *tx)
         .await
         .unwrap();
     tx.commit().await.unwrap();

@@ -252,12 +252,17 @@ async fn every_business_unit_query_filters_on_the_organization_and_the_unit() {
     tx.commit().await.unwrap();
 
     // career_site_slug: another organization's slug stays unread.
-    for (unit, slug) in [(a1, "site-a"), (b1, "site-b")] {
-        let mut tx = open(if unit == a1 { a } else { b }).await;
+    for (organization, unit, slug) in [(a, a1, "site-a"), (b, b1, "site-b")] {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(organization.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         sqlx::query("UPDATE business_units SET career_site_slug = $1 WHERE id = $2")
             .bind(slug)
             .bind(unit.as_uuid())
-            .execute(tx.conn())
+            .execute(&mut *tx)
             .await
             .unwrap();
         tx.commit().await.unwrap();
