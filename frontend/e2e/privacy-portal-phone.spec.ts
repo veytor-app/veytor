@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { ApiPortalMe } from "../src/lib/portal";
 import { type AppDriver, expect, test } from "./support/app-test";
-import { useOwnClientAddress } from "./support/client-address";
+import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
@@ -122,10 +122,21 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
 });
 
-for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as const) {
-  const kind = scenario === "replaced" || scenario === "staff" ? "export" : scenario;
-  const title =
-    scenario === "staff"
+for (const scenario of [
+  "export",
+  "erasure",
+  "replaced",
+  "consent",
+  "staff",
+  "stale-export",
+  "stale-erasure",
+] as const) {
+  const staleFiling = scenario === "stale-export" || scenario === "stale-erasure";
+  const kind =
+    scenario === "consent" ? "consent" : scenario === "erasure" || scenario === "stale-erasure" ? "erasure" : "export";
+  const title = staleFiling
+    ? `refresh a stale phone session before filing ${kind}`
+    : scenario === "staff"
       ? "staff check identity and complete a waiting phone export"
       : scenario === "consent"
         ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
@@ -135,6 +146,7 @@ for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as 
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
+    const otherPhone = `+55219${randomInt(10000000, 100000000)}`;
     const email = uniqueEmail(account, "candidate");
     const slug = account.organizationSlug;
     const url = (path: string) => apiUrl(app, `v1/portal/${path}`);
@@ -153,6 +165,12 @@ for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as 
         phone: destination,
         locale: app.locale,
       });
+      if (staleFiling)
+        await owner.createCandidate(unit, {
+          fullName: "Second Candidate",
+          phone: otherPhone,
+          locale: app.locale,
+        });
       if (scenario === "consent") await owner.enrollCandidatePhone(unit, id);
     } finally {
       await owner.dispose();
@@ -204,6 +222,55 @@ for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as 
     await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
     await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
     await expect(page.getByTestId("consent-notice-ai_scoring")).toHaveAttribute("lang", app.locale);
+    if (staleFiling) {
+      const headers = { Origin: app.monitor.appOrigin, "x-forwarded-for": testClientAddress() };
+      let challenge_token = "";
+      const second = await phoneDeliveries(
+        { organization_id, destination: otherPhone, kind: "code" },
+        async () => {
+          const asked = await page.request.post(url("codes"), {
+            headers,
+            data: { organization_slug: slug, phone: otherPhone, locale: app.locale },
+          });
+          expect(asked.status()).toBe(202);
+          challenge_token = (await asked.json()).challenge_token;
+        },
+        1,
+      );
+      if (!second) throw new Error("Missing replacement delivery");
+      const verified = await page.request.post(url("codes/verify"), {
+        headers,
+        data: { challenge_token, code: second.code },
+      });
+      expect(verified.status()).toBe(200);
+      const fresh = (await verified.json()) as ApiPortalMe;
+      expect(fresh.session_reference).not.toBe(phone.session_reference);
+      const submissions: unknown[] = [];
+      const downloads: string[] = [];
+      page.on("request", (r) => {
+        if (r.url() === url("requests") && r.method() === "POST") submissions.push(r.postDataJSON());
+      });
+      page.on("download", (file) => downloads.push(file.suggestedFilename()));
+      const file = () => page.getByTestId(`phone-file-${kind}`).click();
+      app.monitor.expectErrorResponse({ url: url("requests"), status: 409 });
+      expect(await answerTo(page, "POST", url("requests"), file)).toBe(409);
+      await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+      await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
+      await page.getByTestId("privacy-refresh-overview").click();
+      await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+      await expect(page.getByTestId("privacy-requests-empty")).toBeVisible();
+      const previous = { kind, session_reference: phone.session_reference };
+      expect(submissions).toEqual([previous]);
+      const created = post("requests");
+      await file();
+      const result = await created;
+      expect(result.status()).toBe(201);
+      await expect(page.getByTestId(`privacy-request-${(await result.json()).id}`)).toBeVisible();
+      expect(submissions).toEqual([previous, { kind, session_reference: fresh.session_reference }]);
+      expect(downloads).toEqual([]);
+      return;
+    }
     const filed = post("requests");
     await page.getByTestId(`phone-file-${kind}`).click();
     const response = await filed;
