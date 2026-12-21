@@ -490,6 +490,18 @@ mod tests {
     }
 
     #[test]
+    fn public_dns_answers_exclude_private_and_mapped_private_addresses() {
+        let public = "8.8.8.8:443".parse().unwrap();
+        let private = "10.1.2.3:443".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:443".parse().unwrap();
+        let loopback = "[::ffff:127.0.0.1]:443".parse().unwrap();
+        assert_eq!(
+            AddressPolicy::Public.filter_answers([private, public, loopback, mapped]),
+            [public, mapped]
+        );
+    }
+
+    #[test]
     fn plaintext_dns_answers_never_include_a_public_fallback() {
         let public = "8.8.8.8:80".parse().unwrap();
         let private = "10.1.2.3:80".parse().unwrap();

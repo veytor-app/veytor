@@ -733,6 +733,15 @@ async fn the_audit_row_records_the_configured_model_not_the_reported_one() {
 
 #[tokio::test]
 async fn default_gateway_denies_a_stored_loopback_endpoint_before_connecting() {
+    assert_loopback_denied("http").await;
+}
+
+#[tokio::test]
+async fn default_gateway_denies_stored_https_loopback_before_connecting() {
+    assert_loopback_denied("https").await;
+}
+
+async fn assert_loopback_denied(scheme: &str) {
     let org = org_from_env(&[]).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let saved = org
@@ -743,7 +752,7 @@ async fn default_gateway_denies_a_stored_loopback_endpoint_before_connecting() {
             Some(json!({
                 "provider": "ollama",
                 "model": "fixture",
-                "base_url": format!("http://{}", listener.local_addr().unwrap()),
+                "base_url": format!("{scheme}://{}", listener.local_addr().unwrap()),
             })),
         )
         .await;
@@ -873,4 +882,88 @@ async fn failed_audit_rolls_back_usage_and_retries_only_persistence() {
     assert_problem(&response, 503, "service-unavailable");
     assert_generation(&org, &job, "success").await;
     assert_eq!(fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn lost_reservation_ack_confirms_the_original_id_before_dispatch() {
+    check_commit_fault("INSERT INTO llm_usage_records", false, 200).await;
+}
+
+#[tokio::test]
+async fn lost_reservation_commit_without_a_visible_row_fails_closed() {
+    check_commit_fault("INSERT INTO llm_usage_records", true, 503).await;
+}
+
+#[tokio::test]
+async fn lost_finalization_ack_replays_only_persistence() {
+    check_commit_fault("UPDATE llm_usage_records", false, 503).await;
+}
+
+async fn check_commit_fault(statement: &'static str, disconnect_before_commit: bool, status: u16) {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let mut org = Org::new().await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    // A statement trigger also fires on the replay's zero-row UPDATE. Its insert
+    // survives only if the already-finalized branch returns successfully.
+    sqlx::raw_sql(
+        "CREATE TABLE updates_seen (attempt serial, pending_id uuid);
+        CREATE FUNCTION note_update() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO updates_seen (pending_id)
+            VALUES ((SELECT id FROM prior WHERE outcome='pending'));
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER note_update AFTER UPDATE ON llm_usage_records
+        REFERENCING OLD TABLE AS prior FOR EACH STATEMENT EXECUTE FUNCTION note_update();",
+    )
+    .execute(&org.app.pool)
+    .await
+    .unwrap();
+    let gateway = fake_gateway(&fake, fake_resolver(), GatewaySettings::default());
+    let fault = common::team::CommitFault::targeted(
+        &org.app,
+        statement,
+        disconnect_before_commit,
+        Some(gateway),
+    )
+    .await;
+    org.app.router = fault.router.clone();
+    fault.arm();
+    let response = org.architect(&job, "Canary brief").await;
+    assert!(fault.spent());
+    assert_eq!(response.status, status, "{}", response.text);
+    if status == 503 {
+        assert_problem(&response, 503, "service-unavailable");
+    }
+    let ids: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM llm_usage_records WHERE organization_id=$1")
+            .bind(org.id.as_uuid())
+            .fetch_all(&org.app.pool)
+            .await
+            .unwrap();
+    if disconnect_before_commit {
+        assert!(ids.is_empty());
+        assert!(fake.requests().is_empty());
+        assert!(org.architect_audit(&job).await.is_empty());
+        return;
+    }
+    assert_generation(&org, &job, "success").await;
+    assert_eq!(fake.requests().len(), 1);
+    if status == 200 {
+        assert_eq!(
+            response.json()["generation"]["usage_record_id"],
+            json!(ids[0])
+        );
+    }
+    let updates: Vec<Option<uuid::Uuid>> =
+        sqlx::query_scalar("SELECT pending_id FROM updates_seen ORDER BY attempt")
+            .fetch_all(&org.app.pool)
+            .await
+            .unwrap();
+    if status == 200 {
+        assert_eq!(updates, [Some(ids[0])]);
+    } else {
+        assert_eq!(updates, [Some(ids[0]), None]);
+    }
 }
