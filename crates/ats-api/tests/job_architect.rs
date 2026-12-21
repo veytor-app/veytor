@@ -460,6 +460,10 @@ async fn the_rate_limit_and_the_budget_are_429_with_retry_after() {
     let limited = org.architect(&job, "brief").await;
     assert_problem(&limited, 429, "rate-limited");
     assert!(limited.headers.get("retry-after").is_some());
+    for _ in 0..5 {
+        assert_problem(&org.architect(&job, "brief").await, 429, "rate-limited");
+    }
+    assert_eq!(org.architect_audit(&job).await.len(), 1);
 
     // Budget: one token a month cannot cover any call.
     let fake = Arc::new(FakeProvider::new());

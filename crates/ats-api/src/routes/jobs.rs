@@ -1524,6 +1524,7 @@ pub async fn architect_job(
         purpose: ats_core::jobs::architect::PURPOSE,
         request_id: trace_id(&request_id).to_owned(),
     };
+    gateway.admit_architect(ctx.organization_id, actor(&scope.ctx))?;
     match draft(gateway, &ctx, &content, &request.brief).await {
         Ok(drafted) => {
             let mut finding_rule_ids: Vec<String> = Vec::new();

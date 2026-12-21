@@ -146,9 +146,57 @@ impl GatewaySettings {
     }
 }
 
+/// Local pre-admission bounds writes even when the shared gateway refuses every call.
+/// The database still enforces the shared provider rate and budget across replicas.
+#[derive(Default)]
+struct ArchitectAdmission {
+    window: Option<Timestamp>,
+    organizations: std::collections::HashMap<Uuid, ArchitectCounts>,
+}
+
+#[derive(Default)]
+struct ArchitectCounts {
+    total: u32,
+    principals: std::collections::HashMap<(&'static str, Option<Uuid>), u32>,
+}
+
+impl LlmGateway {
+    /// Admit only after job authorization, before creating any usage or audit record.
+    pub fn admit_architect(
+        &self,
+        organization: Uuid,
+        actor: crate::privacy::audit::Actor,
+    ) -> Result<(), LlmError> {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.clock.now();
+        let (start, next) = usage::rate_window(now);
+        if admission.window != Some(start) {
+            admission.organizations.clear();
+            admission.window = Some(start);
+        }
+        let counts = admission.organizations.entry(organization).or_default();
+        let limit = self.settings.rate_per_minute;
+        let key = (actor.kind(), actor.id());
+        if counts.total >= limit
+            || counts.principals.get(&key).copied().unwrap_or_default() >= limit.min(10)
+        {
+            return Err(LlmError::RateLimited {
+                retry_after: clock::until(now, next),
+            });
+        }
+        counts.total += 1;
+        *counts.principals.entry(key).or_default() += 1;
+        Ok(())
+    }
+}
+
 /// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
+    admission: Arc<std::sync::Mutex<ArchitectAdmission>>,
     settings: GatewaySettings,
     credentials: Arc<dyn CredentialResolver>,
     store: Arc<dyn UsageStore>,
@@ -338,6 +386,7 @@ impl LlmGateway {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            admission: Default::default(),
             settings,
             credentials,
             store,
