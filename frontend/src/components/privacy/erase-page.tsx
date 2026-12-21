@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 
 import { CircleAlert, Mail, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
-import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { QueryError } from "@/components/shell/query-status";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,6 +19,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   type ErasureReceipt,
   endPortalSession,
@@ -38,6 +39,7 @@ import { clearPortalSessionRecord } from "@/lib/portal-session";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader, PortalRow, PortalSection } from "./portal-section";
+import { useLeavePortal } from "./use-leave-portal";
 
 /** What erasure removes and what it keeps (spec §5.8), in the order the page lists them. */
 const REMOVED = ["record", "messages", "evaluations", "files", "sessions"] as const;
@@ -99,7 +101,7 @@ function EraseView({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const leavePortal = useLeavePortal(organizationSlug);
   const formatDate = useFormatDate();
   // The confirmation shows the overview it opened with: its rows and its reference are the
   // action's, whatever a later refresh of the live overview answers (spec §7.6, S8b).
@@ -127,13 +129,7 @@ function EraseView({
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
         // Another session is current, or none: discard this overview and its action. The home
         // page shows the translated state and needs a fresh overview and a new action.
-        endPortalSession(queryClient);
-        void navigate({
-          to: "/privacy/$organizationSlug",
-          params: { organizationSlug },
-          search: { notice: isPortalSessionChanged(error) ? "session-changed" : "session-ended" },
-          replace: true,
-        });
+        leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
       if (isRecentSignInRequired(error)) {
@@ -148,14 +144,8 @@ function EraseView({
     }
     // Another session is current: the action that was started is dropped, never sent with the new reference.
     setPinned(null);
-    endPortalSession(queryClient);
-    void navigate({
-      to: "/privacy/$organizationSlug",
-      params: { organizationSlug },
-      search: { notice: "session-changed" },
-      replace: true,
-    });
-  }, [sessionChanged, setPinned, queryClient, navigate, organizationSlug]);
+    leavePortal("session-changed");
+  }, [sessionChanged, setPinned, leavePortal]);
   const newLink = useMutation({
     mutationFn: (email: string) => requestPortalLink({ organization_slug: organizationSlug, email }),
   });
@@ -450,7 +440,10 @@ function ErasureScheduledView({
               onRetry={() => void request.refetch()}
             />
           ) : known === null && request.isPending ? (
-            <QueryLoading testId="privacy-erasure-scheduled-date-loading" label={t("privacy.home.loading")} />
+            <div role="status" data-testid="privacy-erasure-scheduled-date-loading">
+              <span className="sr-only">{t("privacy.home.loading")}</span>
+              <Skeleton className="h-5 w-28" />
+            </div>
           ) : executeAfter ? (
             <span className={MONO_CLASSES} {...USER_CONTENT}>
               {formatDate(executeAfter)}

@@ -133,7 +133,7 @@ describe("portal export", () => {
     expect(exportFileName("attachment; filename=export_1.json")).toBe("export_1.json");
   });
 
-  it("refuses a path, a traversal, or no name", () => {
+  it("reduces a path to its last segment, refuses traversal or no name", () => {
     expect(exportFileName('attachment; filename="../../etc/passwd"')).toBe("passwd");
     expect(exportFileName('attachment; filename=".."')).toBeNull();
     expect(exportFileName('attachment; filename=" x.json"')).toBeNull();

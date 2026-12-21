@@ -12,7 +12,6 @@ import { CONSENT_PURPOSES, type PortalMe, signOutOfPortal } from "@/lib/portal";
 import { ConsentCard } from "./consent-card";
 import { NoticeText } from "./notice-text";
 import { PortalEvaluations } from "./portal-evaluations";
-import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequests } from "./portal-requests";
 import { PortalRights } from "./portal-rights";
@@ -178,12 +177,7 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
 
       <PortalEvaluations evaluations={me.ai_evaluations} />
       <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} requests={me.requests} />
-      <PortalExport
-        key={me.session_reference}
-        organizationSlug={organizationSlug}
-        sessionReference={me.session_reference}
-      />
-      <PortalRights organizationSlug={organizationSlug} />
+      <PortalRights organizationSlug={organizationSlug} sessionReference={me.session_reference} />
     </section>
   );
 }
