@@ -753,6 +753,11 @@ impl PreparedApi {
         self
     }
 
+    /// The same task tracker used by the request handlers and graceful shutdown.
+    pub fn background(&self) -> BackgroundTasks {
+        self.state.background.clone()
+    }
+
     pub fn router(&self) -> Router {
         router(self.state.clone(), self.layers)
     }

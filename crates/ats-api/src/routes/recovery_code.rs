@@ -175,7 +175,7 @@ fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
     let channel = Arc::clone(&state.extensions.code_channel);
     let clock = Arc::clone(&state.clock);
     let origin = public_origin(state).to_owned();
-    state.background.spawn(async move {
+    state.background.spawn_delivery(async move {
         let submissions = ats_core::identity::delivery::NoSubmissions;
         let sender = Sender {
             keys: &keys,
@@ -184,7 +184,8 @@ fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
             origin: &origin,
             submissions: &submissions,
         };
-        match deliver(&pool, &sender, challenge_id).await {
+        let outcome = deliver(&pool, &sender, challenge_id).await;
+        match &outcome {
             Ok(delivered) => tracing::info!(
                 event = "portal.recovery_code.delivery",
                 outcome = ?delivered,
@@ -199,5 +200,10 @@ fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
                 "security event"
             ),
         }
+        matches!(
+            outcome,
+            Ok(ats_core::identity::send::Delivered::Sent
+                | ats_core::identity::send::Delivered::NotSent)
+        )
     });
 }

@@ -378,9 +378,12 @@ jobs:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The same build the Playwright config's `cargo run` uses, so the API starts without compiling.
-      - name: Build the API
+      - name: Build the bootstrap command and both Playwright servers
         if: steps.frontend.outputs.present == 'true'
-        run: cargo build --locked -p ats-api --no-default-features
+        run: |
+          cargo build --locked -p ats-api --no-default-features --bin ats-api --example phone_ce
+          cargo build --locked -p ats-ee --features enterprise --bin veytor-ee --example phone_ee
+          node --test frontend/scripts/phone-drain.test.mjs
       - name: Build the web app
         if: steps.frontend.outputs.present == 'true'
         run: pnpm --dir frontend build
@@ -401,9 +404,12 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-      # Every scenario in the four projects (en-US/pt-BR x Light/Dark), headless, video on, no retries
+      - name: Verify phone launcher lifecycle and production exclusion
+        if: steps.frontend.outputs.present == 'true'
+        run: node frontend/scripts/phone-lifecycle.mjs
+      # Every scenario in the four combinations (en-US/pt-BR x Light/Dark), headless, video on, no retries
       # (frontend/playwright.config.ts). Playwright starts the API and the static server and waits on
-      # their readiness URLs (`/healthz`, the app's origin); global setup migrates and bootstraps.
+      # their readiness URLs (`/healthz`, the app's origin); each API migrates its own database before bootstrap.
       - name: Playwright E2E
         id: playwright
         if: steps.frontend.outputs.present == 'true'
