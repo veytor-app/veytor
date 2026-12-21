@@ -1502,7 +1502,7 @@ pub async fn architect_job(
     tokio::spawn(async move {
         let actor = actor(&scope.ctx);
         let usage_record_id = ats_core::ai::PgUsageStore::new(state.pool.clone())
-            .reserve_architect(&ctx, unit, id, actor)
+            .reserve_architect(&ctx, unit, id, actor, gateway.settings())
             .await
             .map_err(ApiError::service_unavailable)?;
         let (result, record) =
@@ -1526,7 +1526,7 @@ pub async fn architect_job(
             event: AuditEvent::JobAiDraftGenerated {
                 provider: record.provider.map(|p| p.as_str()),
                 model: record.model.clone(),
-                prompt_version: ats_core::jobs::architect::PROMPT_VERSION,
+                prompt_version: ats_core::jobs::architect::PROMPT_VERSION.to_owned(),
                 usage_record_id,
                 outcome,
                 finding_rule_ids,

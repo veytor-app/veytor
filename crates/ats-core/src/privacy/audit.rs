@@ -525,7 +525,7 @@ pub enum AuditEvent {
     JobAiDraftGenerated {
         provider: Option<&'static str>,
         model: Option<String>,
-        prompt_version: &'static str,
+        prompt_version: String,
         usage_record_id: Uuid,
         outcome: &'static str,
         finding_rule_ids: Vec<String>,

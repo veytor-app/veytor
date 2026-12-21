@@ -357,10 +357,16 @@ async fn periodic_maintenance_interrupts_abandoned_architect_calls() {
         request_id: "restart".into(),
     };
     let id = PgUsageStore::new(pool.clone())
-        .reserve_architect(&ctx, unit, JobId::new(), Actor::User(UserId::new()))
+        .reserve_architect(
+            &ctx,
+            unit,
+            JobId::new(),
+            Actor::User(UserId::new()),
+            &Default::default(),
+        )
         .await
         .unwrap();
-    sqlx::query("UPDATE llm_usage_records SET occurred_at = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
+    sqlx::query("UPDATE llm_usage_records SET pending_until = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
         .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
     purge_expired(&pool, &ManualClock::new(Timestamp::now()))
         .await

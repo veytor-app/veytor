@@ -108,6 +108,16 @@ enum AddressPolicy {
 }
 
 impl AddressPolicy {
+    fn filter_answers(
+        self,
+        answers: impl IntoIterator<Item = std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        answers
+            .into_iter()
+            .filter(|addr| self.permits(addr.ip()))
+            .collect()
+    }
+
     fn permits(self, ip: std::net::IpAddr) -> bool {
         if matches!(self, Self::Public) {
             return !is_non_public_ip(ip);
@@ -131,8 +141,7 @@ impl reqwest::dns::Resolve for AddressPolicy {
         let policy = *self;
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let kept: Vec<std::net::SocketAddr> =
-                found.filter(|addr| policy.permits(addr.ip())).collect();
+            let kept = policy.filter_answers(found);
             if kept.is_empty() {
                 return Err("no permitted address".into());
             }
@@ -462,6 +471,32 @@ mod tests {
                 assert!(client.client_for(url, false).is_ok());
             }
         }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn stored_plaintext_rejects_public_literals_even_with_private_opt_in(
+            suffix in proptest::prelude::any::<[u8; 3]>(),
+            port in 1u16..=u16::MAX,
+        ) {
+            let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock)).unwrap();
+            let [a,b,c] = suffix;
+            let ip = format!("8.{a}.{b}.{c}");
+            for host in [ip.clone(), format!("[::ffff:{ip}]")] {
+                let url = format!("http://{host}:{port}/v1");
+                proptest::prop_assert!(matches!(http.client_for(&url, true), Err(LlmError::ProviderUnavailable)));
+            }
+        }
+    }
+
+    #[test]
+    fn plaintext_dns_answers_never_include_a_public_fallback() {
+        let public = "8.8.8.8:80".parse().unwrap();
+        let private = "10.1.2.3:80".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:80".parse().unwrap();
+        let policy = AddressPolicy::Private;
+        assert!(policy.filter_answers([public, mapped]).is_empty());
+        assert_eq!(policy.filter_answers([public, private, mapped]), [private]);
     }
 
     fn at(text: &str) -> Timestamp {

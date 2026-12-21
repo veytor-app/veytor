@@ -471,7 +471,9 @@ async fn usage_records_are_stored_with_ids_names_and_counts_only() {
             "pending_job_id",
             "pending_unit_id",
             "pending_actor_kind",
-            "pending_actor_id"
+            "pending_actor_id",
+            "pending_until",
+            "pending_prompt_version"
         ]
     );
 
@@ -649,7 +651,7 @@ async fn architect_reservation_is_committed_with_only_recovery_metadata() {
     let (unit, job, user) = (BusinessUnitId::new(), JobId::new(), UserId::new());
     let store = PgUsageStore::new(pool.clone());
     let id = store
-        .reserve_architect(&ctx, unit, job, Actor::User(user))
+        .reserve_architect(&ctx, unit, job, Actor::User(user), &Default::default())
         .await
         .unwrap();
     let reader = db::connect(&test_db.settings()).await.unwrap();
@@ -669,7 +671,7 @@ async fn architect_reservation_is_committed_with_only_recovery_metadata() {
     );
     assert!(
         store
-            .reserve_architect(&ctx, unit, job, Actor::System)
+            .reserve_architect(&ctx, unit, job, Actor::System, &Default::default())
             .await
             .is_err()
     );
@@ -697,7 +699,7 @@ async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_on
     };
     let store = PgUsageStore::new(pool.clone());
     let id = store
-        .reserve_architect(&ctx, unit, job, Actor::User(user))
+        .reserve_architect(&ctx, unit, job, Actor::User(user), &Default::default())
         .await
         .unwrap();
     let recover = || async {
@@ -708,6 +710,13 @@ async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_on
     };
     assert_eq!(recover().await, 0);
     sqlx::query("UPDATE llm_usage_records SET occurred_at = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
+        .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
+    assert_eq!(
+        recover().await,
+        0,
+        "the reservation deadline is still in the future"
+    );
+    sqlx::query("UPDATE llm_usage_records SET pending_until = now() - interval '1 second', pending_prompt_version = 'previous-version' WHERE organization_id = $1 AND id = $2")
         .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
     let other = testing::any_organization(&pool).await;
     let mut foreign = testing::tenant_tx(&pool, other).await;
@@ -741,5 +750,6 @@ async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_on
     assert_eq!(rows[0].0["id"], user.as_uuid().to_string());
     assert_eq!(rows[0].1["id"], job.as_uuid().to_string());
     assert_eq!(rows[0].2["outcome"], "interrupted");
+    assert_eq!(rows[0].2["prompt_version"], "previous-version");
     pool.close().await;
 }

@@ -235,16 +235,30 @@ impl PgUsageStore {
         unit: crate::ids::BusinessUnitId,
         job: crate::ids::JobId,
         actor: crate::privacy::audit::Actor,
+        settings: &crate::ai::GatewaySettings,
     ) -> Result<Uuid, DbError> {
+        use crate::ai::GatewaySettings;
+        // Initial generation and one schema repair can each exhaust all retries.
+        // Allow an extra hour for scheduling, credential lookup and persistence.
+        let retries = GatewaySettings::MAX_TRANSIENT_RETRIES;
+        let pause = settings
+            .backoff_base
+            .saturating_mul(1 << retries)
+            .max(GatewaySettings::MAX_RETRY_AFTER);
+        let lifetime = settings
+            .request_timeout
+            .saturating_mul(2 * (1 + retries))
+            .saturating_add(pause.saturating_mul(2 * retries))
+            .saturating_add(std::time::Duration::from_secs(3600));
         let id = Uuid::new_v4();
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO llm_usage_records
              (id, organization_id, purpose, operation, input_tokens, output_tokens,
               attempts, truncated_inputs, duration_ms, outcome, request_id, occurred_at,
-              pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id)
+              pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, pending_until, pending_prompt_version)
              VALUES ($1, $2, $3, 'structured', 0, 0, 0, 0, 0, 'pending', $4,
-                     clock_timestamp(), $5, $6, $7, $8)",
+                     clock_timestamp(), $5, $6, $7, $8, clock_timestamp() + make_interval(secs => $9), $10)",
         )
         .bind(id)
         .bind(ctx.organization_id)
@@ -254,6 +268,8 @@ impl PgUsageStore {
         .bind(job.as_uuid())
         .bind(actor.kind())
         .bind(actor.id())
+        .bind(lifetime.as_secs_f64())
+        .bind(crate::jobs::architect::PROMPT_VERSION)
         .execute(&mut *tx)
         .await?;
         if let Err(error) = tx.commit().await {
@@ -283,15 +299,15 @@ impl PgUsageStore {
         let org = tx.organization_id().as_uuid();
         let rows = sqlx::query(
             "WITH abandoned AS (
-                 SELECT id, pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, request_id
+                 SELECT id, pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, pending_prompt_version, request_id
                  FROM llm_usage_records
                  WHERE organization_id = $1 AND outcome = 'pending'
-                   AND occurred_at < now() - interval '1 hour'
-                 ORDER BY occurred_at, id LIMIT 32 FOR UPDATE SKIP LOCKED
+                   AND pending_until < now()
+                 ORDER BY pending_until, id LIMIT 32 FOR UPDATE SKIP LOCKED
              )
              UPDATE llm_usage_records AS u
              SET outcome = 'interrupted', pending_unit_id = NULL, pending_job_id = NULL,
-                 pending_actor_kind = NULL, pending_actor_id = NULL
+                 pending_actor_kind = NULL, pending_actor_id = NULL, pending_until = NULL, pending_prompt_version = NULL
              FROM abandoned AS a
              WHERE u.organization_id = $1 AND u.id = a.id AND u.outcome = 'pending'
              RETURNING a.*",
@@ -318,7 +334,7 @@ impl PgUsageStore {
                     event: AuditEvent::JobAiDraftGenerated {
                         provider: None,
                         model: None,
-                        prompt_version: crate::jobs::architect::PROMPT_VERSION,
+                        prompt_version: row.try_get("pending_prompt_version")?,
                         usage_record_id: row.try_get("id")?,
                         outcome: "interrupted",
                         finding_rule_ids: Vec::new(),
@@ -348,7 +364,7 @@ impl PgUsageStore {
         let updated = sqlx::query(
             "UPDATE llm_usage_records SET provider=$3, model=$4, input_tokens=$5, output_tokens=$6,
              attempts=$7, truncated_inputs=$8, duration_ms=$9, outcome=$10,
-             pending_unit_id=NULL, pending_job_id=NULL, pending_actor_kind=NULL, pending_actor_id=NULL
+             pending_unit_id=NULL, pending_job_id=NULL, pending_actor_kind=NULL, pending_actor_id=NULL, pending_until=NULL, pending_prompt_version=NULL
              WHERE organization_id=$1 AND id=$2 AND outcome='pending'",
         ).bind(org).bind(record.id).bind(record.provider.map(|p| p.as_str())).bind(&record.model)
         .bind(to_db(record.input_tokens)).bind(to_db(record.output_tokens))
@@ -375,7 +391,7 @@ impl PgUsageStore {
         let organizations: Vec<Uuid> = sqlx::query_scalar(
             "SELECT o.id FROM organizations o WHERE EXISTS (
                 SELECT 1 FROM llm_usage_records u WHERE u.organization_id=o.id
-                AND outcome='pending' AND occurred_at < now() - interval '1 hour'
+                AND outcome='pending' AND pending_until < now()
             ) ORDER BY o.id",
         )
         .fetch_all(system.conn())
