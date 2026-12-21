@@ -676,3 +676,63 @@ async fn architect_reservation_is_committed_with_only_recovery_metadata() {
     reader.close().await;
     pool.close().await;
 }
+
+#[tokio::test]
+async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_once() {
+    use ats_core::{
+        ids::{JobId, UserId},
+        privacy::audit::Actor,
+        testing,
+    };
+    let db = TestDatabase::create().await;
+    let pool = migrated(&db).await;
+    let org = testing::any_organization(&pool).await;
+    let unit = testing::create_business_unit(&pool, org, "Architect").await;
+    let job = JobId::new();
+    let user = UserId::new();
+    let ctx = AiCallContext {
+        organization_id: org.as_uuid(),
+        purpose: ats_core::jobs::architect::PURPOSE,
+        request_id: "recovery".into(),
+    };
+    let store = PgUsageStore::new(pool.clone());
+    let id = store
+        .reserve_architect(&ctx, unit, job, Actor::User(user))
+        .await
+        .unwrap();
+    let recover = || async {
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let count = PgUsageStore::recover_architect(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        count
+    };
+    assert_eq!(recover().await, 0);
+    sqlx::query("UPDATE llm_usage_records SET occurred_at = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
+        .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
+    let other = testing::any_organization(&pool).await;
+    let mut foreign = testing::tenant_tx(&pool, other).await;
+    assert_eq!(
+        PgUsageStore::recover_architect(&mut foreign).await.unwrap(),
+        0
+    );
+    foreign.commit().await.unwrap();
+    let (a, b) = tokio::join!(recover(), recover());
+    assert_eq!(a + b, 1);
+    assert_eq!(recover().await, 0);
+    let rows: Vec<(Value, Value, Value)> = sqlx::query_as(
+        "SELECT a.actor,a.subject,a.details FROM audit_logs a JOIN llm_usage_records u
+         ON a.organization_id=u.organization_id AND a.details->>'usage_record_id'=u.id::text
+         WHERE u.organization_id=$1 AND u.id=$2 AND u.outcome='interrupted'
+         AND u.attempts=0 AND u.provider IS NULL AND a.action='job.ai_draft_generated'",
+    )
+    .bind(org.as_uuid())
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0["id"], user.as_uuid().to_string());
+    assert_eq!(rows[0].1["id"], job.as_uuid().to_string());
+    assert_eq!(rows[0].2["outcome"], "interrupted");
+    pool.close().await;
+}
