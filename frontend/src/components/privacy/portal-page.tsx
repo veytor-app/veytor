@@ -19,7 +19,7 @@ import { isRecordedForAddress, readPortalSessionRecord } from "@/lib/portal-sess
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 import { PortalHome } from "./portal-home";
-import { PortalRequestCard } from "./portal-request-card";
+import { PortalRequestCard, type PortalRequestReason } from "./portal-request-card";
 
 /**
  * The overview's query, read again each time a page opens and when the tab regains focus: who may
@@ -63,11 +63,6 @@ export function PortalPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const sessionChanged = notice === "session-changed";
-  const [erased, setErased] = useState<Erased | null>(null);
-  const me = usePortalMe(!sessionChanged && !erased);
-  if (erased)
-    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
-
   if (sessionChanged) {
     return (
       <AuthCard
@@ -97,6 +92,19 @@ export function PortalPage() {
       </AuthCard>
     );
   }
+
+  // A query reset clears its fetch count. Mount a fresh observer after the warning
+  // so the replacement overview must pass its own post-mount freshness check.
+  return <PortalOverview notice={notice} />;
+}
+
+function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
+  const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/" });
+  const { t } = useTranslation();
+  const [erased, setErased] = useState<Erased | null>(null);
+  const me = usePortalMe(!erased);
+  if (erased)
+    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
 
   // The error comes first: a failed read hides the data of the read before it.
   if (me.isError && isSignedOutOfPortal(me.error)) {
