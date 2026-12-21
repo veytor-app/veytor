@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hasOrgPermission, useMe } from "@/lib/access";
-import { codeChannel, publicWarning, saveCeiling } from "@/lib/code-channel";
+import { ceilingMutation, codeChannel, publicWarning } from "@/lib/code-channel";
 
 export function CodeChannelPanel() {
   const { t } = useTranslation();
@@ -76,15 +76,7 @@ export function CodeChannelPanel() {
 function Ceilings({ daily, today }: { daily: number; today: number }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const save = useMutation({
-    mutationFn: saveCeiling,
-    retry: false,
-    onSuccess: async (data) => {
-      await client.cancelQueries({ queryKey: codeChannel.queryKey });
-      client.setQueryData(codeChannel.queryKey, data);
-    },
-    onError: () => client.invalidateQueries({ queryKey: codeChannel.queryKey }),
-  });
+  const save = useMutation(ceilingMutation(client));
   return (
     <div className="grid gap-3">
       <p>{t("channel.help")}</p>

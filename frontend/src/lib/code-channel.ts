@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
@@ -19,4 +19,13 @@ export function saveCeiling({ today, value }: { today: boolean; value: number })
   return today
     ? apiClient.PUT("/v1/privacy/code-channel/today", { body: { today_ceiling: value } })
     : apiClient.PUT("/v1/privacy/code-channel", { body: { daily_ceiling: value } });
+}
+
+export function ceilingMutation(client: QueryClient) {
+  return mutationOptions({
+    mutationFn: saveCeiling,
+    retry: false,
+    // The staff session may have changed while the PUT was in flight.
+    onSettled: () => client.invalidateQueries({ queryKey: codeChannel.queryKey }),
+  });
 }
