@@ -1,8 +1,7 @@
-import type { Page } from "@playwright/test";
-
 import type { components } from "../src/lib/api-types.gen";
-import { type AppDriver, expect, test } from "./support/app-test";
+import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
+import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl } from "./support/portal";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
@@ -118,19 +117,6 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
     await owner.dispose();
   }
 });
-
-async function openCandidate(page: Page, app: AppDriver, unit: string, name: string, id: string) {
-  await app.open("/candidates");
-  const current = page.getByTestId("business-unit-current-name");
-  await expect(current).toBeVisible();
-  const currentText = await current.textContent();
-  if (currentText !== name) {
-    await page.getByTestId("business-unit-switcher-trigger").click();
-    await page.getByTestId(`business-unit-option-${unit}`).click();
-    await expect(current).toHaveText(name);
-  }
-  await app.open(`/candidates/${id}`);
-}
 
 test("staff record a phone erasure for a LinkedIn-only candidate and see its deadline", async ({
   page,

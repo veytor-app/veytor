@@ -2,6 +2,7 @@ import type { ApiPortalMe } from "../src/lib/portal";
 import { expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
+import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl, type PortalMe, replacePortalSession } from "./support/portal";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
@@ -61,14 +62,16 @@ test("an unknown phone receives no message and sees the same code form and help"
   }
 });
 
-for (const scenario of ["export", "erasure", "replaced", "consent"] as const) {
-  const kind = scenario === "replaced" ? "export" : scenario;
+for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as const) {
+  const kind = scenario === "replaced" || scenario === "staff" ? "export" : scenario;
   const title =
-    scenario === "consent"
-      ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
-      : scenario === "replaced"
-        ? "a delayed phone request export cannot download after the email session changes"
-        : `file ${kind} by phone and confirm from the emailed link`;
+    scenario === "staff"
+      ? "staff check identity and complete a waiting phone export"
+      : scenario === "consent"
+        ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
+        : scenario === "replaced"
+          ? "a delayed phone request export cannot download after the email session changes"
+          : `file ${kind} by phone and confirm from the emailed link`;
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
@@ -77,11 +80,14 @@ for (const scenario of ["export", "erasure", "replaced", "consent"] as const) {
     const url = (path: string) => apiUrl(app, `v1/portal/${path}`);
     const post = (path: string) =>
       page.waitForResponse((response) => response.url() === url(path) && response.request().method() === "POST");
+    const name = `Workforce Rights ${destination.slice(-8)}`;
+    let unit: string;
+    let id: string;
     let organization_id: string;
     try {
       organization_id = await owner.organizationId();
-      const unit = await owner.createUnit(`Workforce Rights ${destination.slice(-8)}`);
-      const id = await owner.createCandidate(unit, {
+      unit = await owner.createUnit(name);
+      id = await owner.createCandidate(unit, {
         fullName: "Ada Candidate",
         email,
         phone: destination,
@@ -150,6 +156,30 @@ for (const scenario of ["export", "erasure", "replaced", "consent"] as const) {
     await expect(confirm).toHaveCount(0);
     await page.getByTestId("privacy-sign-out").click();
     await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+    if (scenario === "staff") {
+      await openCandidate(page, app, unit, name, id);
+      const complete = page.getByTestId("request-complete");
+      await expect(page.getByTestId("request-identity")).toBeVisible();
+      await expect(complete).toHaveCount(0);
+      await page.getByTestId("request-identity").click();
+      await expect(page.getByRole("dialog")).toContainText(request.id);
+      await page.getByTestId("request-via").selectOption("in_person");
+      await expect(page.getByTestId("request-identity-checked")).not.toBeChecked();
+      await page.getByTestId("request-identity-checked").click();
+      const checked = page.waitForResponse(
+        apiUrl(app, `v1/business-units/${unit}/privacy-requests/${request.id}/identity-check`),
+      );
+      await page.getByTestId("request-check-submit").click();
+      expect((await checked).ok()).toBe(true);
+      await complete.click();
+      await expect(page.getByRole("dialog")).toContainText(request.id);
+      const downloaded = page.waitForEvent("download");
+      await page.getByTestId("request-complete-confirm").click();
+      expect(JSON.parse(await readFile(await (await downloaded).path(), "utf8")).candidate.email).toBe(email);
+      await app.open("/settings/privacy");
+      await expect(page.getByTestId(`privacy-register-row-${request.id}`)).toHaveAttribute("data-status", "completed");
+      return;
+    }
     const opened = post("sessions");
     await page.goto(link.toString());
     const session = (await (await opened).json()) as PortalMe;
