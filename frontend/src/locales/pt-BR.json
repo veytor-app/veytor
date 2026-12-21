@@ -1,5 +1,6 @@
 {
   "staffRecord": {
+    "byStaff": "Registrado pela equipe",
     "via": "Como a solicitação foi recebida?",
     "request": "Registrar solicitação",
     "withdrawal": "Registrar retirada de consentimento",
@@ -919,7 +920,7 @@
     "notice": {
       "title": "Aviso de privacidade",
       "statuses": {
-        "pending": "Aviso de privacidade pendente",
+        "pending": "Aviso de privacidade adiado",
         "sent": "Aviso de privacidade enviado",
         "ambiguous": "O aviso de privacidade pode não ter sido entregue. Entregue-o por outro meio.",
         "undelivered": "Aviso de privacidade não entregue",
