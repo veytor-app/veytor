@@ -91,12 +91,12 @@ FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2"
 );
 
-// Retention updates hold this lock while waiting for candidates. Key-share locks for
-// references to the unit (such as portal audit rows) must be able to proceed.
 const CAREER_SITE_SLUG: &str = "\
 SELECT career_site_slug FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2";
 
+// Retention updates hold this lock while waiting for candidates. Key-share locks for
+// references to the unit (such as portal audit rows) must be able to proceed.
 const GET_FOR_NO_KEY_UPDATE: &str = concat!(
     "SELECT ",
     columns!(),

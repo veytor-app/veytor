@@ -251,6 +251,29 @@ async fn every_business_unit_query_filters_on_the_organization_and_the_unit() {
     }
     tx.commit().await.unwrap();
 
+    // career_site_slug: another organization's slug stays unread.
+    for (unit, slug) in [(a1, "site-a"), (b1, "site-b")] {
+        let mut tx = open(if unit == a1 { a } else { b }).await;
+        sqlx::query("UPDATE business_units SET career_site_slug = $1 WHERE id = $2")
+            .bind(slug)
+            .bind(unit.as_uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let mut tx = open(a).await;
+    for (unit, expected) in [(b1, None), (a1, Some("site-a".to_owned()))] {
+        assert_eq!(
+            repo::business_units::career_site_slug(&mut tx, unit)
+                .await
+                .unwrap(),
+            expected,
+            "{unit}"
+        );
+    }
+    tx.commit().await.unwrap();
+
     // list: the organization, and with `Only`, the named units.
     let mut tx = open(a).await;
     let only = BusinessUnitFilter::Only(BTreeSet::from([a1, b1]));
