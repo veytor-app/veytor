@@ -63,3 +63,11 @@ it("fails closed without exposing malformed content", async () => {
     /^Cannot read private phone delivery$/,
   );
 });
+
+it("accepts loopback recovery links and rejects non-web protocols", async () => {
+  const recovery = { ...target, kind: "recovery" } as const;
+  const link = "http://127.0.0.1:3168/privacy/example/recover#test";
+  const send = (url: string) => phoneDeliveries(recovery, () => publish({ ...recovery, link: url }), 1);
+  expect((await send(link))?.link).toBe(link);
+  await expect(send("file:///recover#test")).rejects.toThrow("Cannot read private phone delivery");
+});

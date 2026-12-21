@@ -29,6 +29,7 @@
   },
   "channel": {
     "deferred": "Avisos de privacidade por telefone pendentes de envio em toda a organização (todos os dias)",
+    "pendingTotal": "Pendentes: {{total}}",
     "unavailable": "Indisponível",
     "title": "Mensagens por telefone",
     "loading": "Carregando uso de mensagens por telefone",

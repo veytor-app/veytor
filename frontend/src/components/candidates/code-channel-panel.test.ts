@@ -38,7 +38,7 @@ it.each(["en-US", "pt-BR"] as const)("separates queued notices from daily sends 
     const html = render({ deferred_privacy_notices: total });
     expect(html).toContain(i18n.t("channel.deferred"));
     expect(html).toContain(i18n.t("channel.usage", { sent: 3, allowance: 10 }));
-    expect(html).toContain(`>${total}</span></dd>`);
+    expect(html).toContain(`>${i18n.t("channel.pendingTotal", { total })}</span></dd>`);
   }
   for (const fields of [
     {},

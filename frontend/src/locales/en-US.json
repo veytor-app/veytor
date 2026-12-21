@@ -29,6 +29,7 @@
   },
   "channel": {
     "deferred": "Phone privacy notices awaiting delivery across the organization (all days)",
+    "pendingTotal": "Pending: {{total}}",
     "unavailable": "Unavailable",
     "title": "Phone messages",
     "loading": "Loading phone message usage",

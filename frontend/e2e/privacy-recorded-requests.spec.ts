@@ -12,6 +12,9 @@ test("raising today's limit only increases the recovery allowance", async ({ pag
   const initial = page.waitForResponse(url);
   await app.open("/settings/privacy");
   const before: components["schemas"]["CodeChannelStatus"] = await (await initial).json();
+  await expect(page.getByTestId("channel-deferred")).toHaveText(
+    app.t("channel.pendingTotal", { total: String(before.deferred_privacy_notices) }),
+  );
   const lanes = ["public", "confirm", "notice", "recovery"] as const;
   for (const lane of lanes) {
     await expect(page.getByTestId(`channel-${lane}`)).toHaveText(

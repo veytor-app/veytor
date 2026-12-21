@@ -50,7 +50,7 @@ export function CodeChannelPanel() {
         <dt>{t("channel.deferred")}</dt>
         <dd data-testid="channel-deferred" aria-live="polite">
           {typeof pending === "number" && Number.isSafeInteger(pending) && pending >= 0 ? (
-            <span className="font-mono tabular-nums">{pending}</span>
+            <span className="font-mono tabular-nums">{t("channel.pendingTotal", { total: pending })}</span>
           ) : (
             t("channel.unavailable")
           )}

@@ -15,7 +15,7 @@ const delivery = z
   .and(
     z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("code"), link: z.null() }),
-      z.object({ kind: z.literal("recovery"), link: z.httpUrl() }),
+      z.object({ kind: z.literal("recovery"), link: z.url({ protocol: /^https?$/ }) }),
     ]),
   );
 type Delivery = z.infer<typeof delivery>;
