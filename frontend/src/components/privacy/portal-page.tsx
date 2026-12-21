@@ -18,6 +18,7 @@ import {
 import { isRecordedForAddress, readPortalSessionRecord } from "@/lib/portal-session";
 
 import { type Erased, ErasureReceiptView } from "./erasure-receipt";
+import { PhoneReceipts, usePhoneReceipts } from "./phone-receipts";
 import { PortalHome } from "./portal-home";
 import { PortalRequestCard, type PortalRequestReason } from "./portal-request-card";
 
@@ -101,11 +102,15 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
   const { t } = useTranslation();
   const [erased, setErased] = useState<Erased | null>(null);
   const me = usePortalMe(!erased);
+  const signedOut = me.isError && isSignedOutOfPortal(me.error);
+  const phoneReceipts = usePhoneReceipts(
+    erased || signedOut || me.current?.signed_in_with === "email_link" ? null : me.current?.session_reference,
+  );
   if (erased)
     return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
 
   // The error comes first: a failed read hides the data of the read before it.
-  if (me.isError && isSignedOutOfPortal(me.error)) {
+  if (signedOut) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason={notice ?? "visit"} />;
   }
   if (me.isError) {
@@ -127,7 +132,7 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
     me.current ?? (me.isPlaceholderData && me.data?.signed_in_with !== "email_link" ? me.data : undefined);
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
-      <>
+      <PhoneReceipts value={phoneReceipts}>
         <div className={me.isPlaceholderData ? "hidden" : "contents"}>
           <PortalHome
             key={current.session_reference}
@@ -137,7 +142,7 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
           />
         </div>
         {me.isPlaceholderData && <QueryLoading testId="privacy-portal-loading" label={t("privacy.home.loading")} />}
-      </>
+      </PhoneReceipts>
     ) : (
       <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );

@@ -167,25 +167,32 @@ for (const scenario of [
   "erasure",
   "replaced",
   "consent",
+  "receipt-retry",
   "staff",
   "review",
   "stale-export",
   "stale-erasure",
 ] as const) {
+  const consentScenario = scenario === "consent" || scenario === "receipt-retry";
   const staleFiling = scenario === "stale-export" || scenario === "stale-erasure";
-  const kind =
-    scenario === "consent" ? "consent" : scenario === "erasure" || scenario === "stale-erasure" ? "erasure" : "export";
+  const kind = consentScenario
+    ? "consent"
+    : scenario === "erasure" || scenario === "stale-erasure"
+      ? "erasure"
+      : "export";
   const title = staleFiling
     ? `refresh a stale phone session before filing ${kind}`
     : scenario === "review"
       ? "a completed human review reveals its answer only after email sign-in"
       : scenario === "staff"
         ? "staff check identity and complete a waiting phone export"
-        : scenario === "consent"
-          ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
-          : scenario === "replaced"
-            ? "a delayed phone request export cannot download after the email session changes"
-            : `file ${kind} by phone and confirm from the emailed link`;
+        : scenario === "receipt-retry"
+          ? "a phone grant receipt survives a failed overview only in its original session"
+          : consentScenario
+            ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
+            : scenario === "replaced"
+              ? "a delayed phone request export cannot download after the email session changes"
+              : `file ${kind} by phone and confirm from the emailed link`;
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
@@ -243,7 +250,7 @@ for (const scenario of [
           phone: otherPhone,
           locale: app.locale,
         });
-      if (scenario === "consent") await owner.setPrivacyContact(unit, "rights@example.org");
+      if (consentScenario) await owner.setPrivacyContact(unit, "rights@example.org");
     } finally {
       await owner.dispose();
     }
@@ -319,12 +326,12 @@ for (const scenario of [
     await expect(page.getByTestId("privacy-candidate")).toHaveCount(0);
     const privacy = page.getByTestId("privacy-notice-text");
     await expect(privacy).toHaveAttribute("lang", app.locale);
-    const recipient = scenario === "consent" ? "rights@example.org" : phone.controller.organization_name;
+    const recipient = consentScenario ? "rights@example.org" : phone.controller.organization_name;
     const retention = phone.notices.privacy.text.split("\n").find((line) => line.endsWith(`${recipient}.`));
     expect(retention).toBeTruthy();
     await expect(privacy).toContainText((retention ?? "").replaceAll("**", ""));
     await expect(privacy).not.toContainText("mailto:");
-    if (scenario === "consent") {
+    if (consentScenario) {
       expect(phone.can_grant_consent).toBe(false);
       await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
       const filing = post("requests");
@@ -389,6 +396,43 @@ for (const scenario of [
         await expect(region.getByRole("heading").first()).toHaveText(heading);
       }
       const endpoint = url("consents/ai_scoring");
+      if (scenario === "receipt-retry") {
+        const overview = url(`me?locale=${locale}`);
+        app.monitor.expectErrorResponse({ url: overview, status: 503 });
+        let failures = 0;
+        await page.route(
+          overview,
+          (route) => {
+            failures++;
+            return route.fulfill({ status: 503, json: { status: 503, title: "Service Unavailable" } });
+          },
+          { times: 3 },
+        );
+        const grant = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
+        await page.getByTestId("consent-grant-ai_scoring").click();
+        expect((await grant).status()).toBe(200);
+        const { receipt } = await (await grant).json();
+        const proof = page.getByTestId("phone-receipt-ai_scoring");
+        await expect(page.getByTestId("privacy-portal-error")).toBeVisible({ timeout: 15000 });
+        expect(failures).toBe(3);
+        await expect(proof).toHaveCount(0);
+        await page.getByTestId("privacy-portal-error-retry").click();
+        await expect(proof.getByTestId("consent-receipt-id")).toHaveText(receipt.consent_id);
+        await expect(proof.getByTestId("consent-receipt-expires-at")).toHaveCount(0);
+
+        // Change just the session, leaving the same candidate and active ledger row.
+        await page.route(url(`me?locale=${app.locale}`), async (route) => {
+          const response = await route.fetch();
+          const data: ApiPortalMe = await response.json();
+          expect(data.consents.ai_scoring.receipt_id).toBe(receipt.consent_id);
+          await route.fulfill({ response, json: { ...data, session_reference: phone.session_reference } });
+        });
+        await app.switchLocale(app.locale);
+        await expect(page.getByTestId("privacy-notice-text")).toHaveAttribute("lang", app.locale);
+        await expect(page.getByTestId("consent-withdraw-ai_scoring")).toBeVisible();
+        await expect(proof).toHaveCount(0);
+        return;
+      }
       for (const action of ["grant", "withdraw"] as const) {
         const result = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
         const request = page.waitForRequest((r) => r.url() === endpoint && r.method() === "PUT");
@@ -416,6 +460,7 @@ for (const scenario of [
           );
           await expect(proof.getByTestId("consent-receipt-expires-at")).toHaveCount(0);
         }
+        if (action === "withdraw") await expect(page.getByTestId("phone-receipt-ai_scoring")).toHaveCount(0);
         await expect(page.getByTestId("consent-status-ai_scoring")).toHaveText(
           translate(
             app.locale,

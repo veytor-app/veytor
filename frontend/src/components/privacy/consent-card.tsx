@@ -1,3 +1,5 @@
+import { useContext } from "react";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 
@@ -27,6 +29,7 @@ import {
 import { ReceiptDetails } from "./consent-receipt-page";
 import { ConsentStatusBadge } from "./consent-status-badge";
 import { NoticeText } from "./notice-text";
+import { PhoneReceipts } from "./phone-receipts";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 
 /**
@@ -56,10 +59,21 @@ export function ConsentCard({
   const formatDate = useFormatDate();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const grants = useContext(PhoneReceipts);
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
-    onSuccess: async (result) => {
-      if (phone) return refreshPhoneOverview(queryClient);
+    onSuccess: async (result, action) => {
+      if (phone) {
+        const receipt = result.receipt;
+        grants?.record(
+          sessionReference,
+          purpose,
+          action === "grant" && receipt?.action === "granted" && receipt.purpose === purpose
+            ? { ...receipt, expires_at: null }
+            : null,
+        );
+        return refreshPhoneOverview(queryClient);
+      }
       if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
         return;
       }
@@ -104,7 +118,7 @@ export function ConsentCard({
     },
   });
 
-  const phoneReceipt = phone && mutation.isSuccess ? mutation.data.receipt : null;
+  const phoneReceipt = phone ? grants?.receipts[purpose] : null;
   const active = state.status === "active";
   const action: ConsentDecisionAction = active ? "withdraw" : "grant";
   const title = t(`privacy.purposes.${purpose}.title`);
@@ -175,10 +189,10 @@ export function ConsentCard({
           </AuthNotice>
         ) : null}
       </div>
-      {phoneReceipt && active && phoneReceipt.action === "granted" ? (
+      {phoneReceipt && active && phoneReceipt.consent_id === state.receipt_id ? (
         <section aria-live="polite" className="grid min-w-0 gap-2" data-testid={`phone-receipt-${purpose}`}>
           <h4 className="font-display font-semibold">{t("privacy.receipt.title")}</h4>
-          <ReceiptDetails receipt={{ ...phoneReceipt, expires_at: null }} />
+          <ReceiptDetails receipt={phoneReceipt} />
         </section>
       ) : null}
       <footer className="flex flex-wrap items-center justify-between gap-3">
