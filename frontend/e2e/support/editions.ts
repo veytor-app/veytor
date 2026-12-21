@@ -25,6 +25,8 @@ export function e2ePorts(env: NodeJS.ProcessEnv = process.env) {
     apiPort,
     enterpriseWebPort: webPort + ENTERPRISE_PORT_OFFSET,
     enterpriseApiPort: apiPort + ENTERPRISE_PORT_OFFSET,
+    // A separate CE writer, outside both edition and identity provider slot ranges.
+    boardWriterPort: apiPort + 300,
     identityProviderPort: webPort + IDENTITY_PROVIDER_PORT_OFFSET,
   };
 }
@@ -37,4 +39,9 @@ export function identityProviderOrigin(env: NodeJS.ProcessEnv = process.env): st
 /** The origin of the app served with the Enterprise Edition API. */
 export function enterpriseAppOrigin(env: NodeJS.ProcessEnv = process.env): string {
   return `http://127.0.0.1:${e2ePorts(env).enterpriseWebPort}`;
+}
+
+/** The API-only Community process that writes to the primary Community database. */
+export function boardWriterOrigin(): string {
+  return `http://127.0.0.1:${e2ePorts().boardWriterPort}`;
 }

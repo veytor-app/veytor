@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { safeRedirectPath } from "./safe-redirect";
+import { safeRedirectPath, ssoRedirectPath } from "./safe-redirect";
 
 describe("safeRedirectPath", () => {
   it("keeps a same-origin path with its query and fragment", () => {
@@ -46,4 +46,19 @@ describe("safeRedirectPath", () => {
       expect(safeRedirectPath(value)).toBeUndefined();
     }
   });
+});
+
+it("only forwards redirects accepted by SSO start", () => {
+  expect(ssoRedirectPath("/jobs?view=open#new")).toBe("/jobs?view=open#new");
+  for (const path of [
+    "/jobs?q=a\\b",
+    "/jobs#part\\two",
+    "/%2fhost",
+    "/a%5Cb",
+    "/?q=%2F",
+    "//host",
+    `/${"a".repeat(2048)}`,
+  ]) {
+    expect(ssoRedirectPath(path)).toBeUndefined();
+  }
 });
