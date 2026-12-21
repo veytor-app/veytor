@@ -42,11 +42,12 @@ export function PortalExport({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reference only scopes the cleanup to its session.
   useEffect(() => () => pending.current?.abort(), [sessionReference]);
 
-  const download = useMutation<ExportOutcome>({
-    mutationFn: async () => {
-      const controller = new AbortController();
-      pending.current = controller;
+  const download = useMutation<ExportOutcome, Error, AbortController>({
+    mutationFn: async (controller) => {
       try {
+        if (controller.signal.aborted) {
+          return { kind: "cancelled" };
+        }
         const file = await fetchPortalExport(sessionReference, controller.signal);
         const current = await fetchPortalMe(controller.signal);
         if (controller.signal.aborted) {
@@ -96,7 +97,12 @@ export function PortalExport({
           variant="outline"
           data-testid="privacy-export-download"
           disabled={download.isPending}
-          onClick={() => download.mutate()}
+          onClick={() => {
+            // An offline mutation can stay paused until after this page unmounts.
+            const controller = new AbortController();
+            pending.current = controller;
+            download.mutate(controller);
+          }}
         >
           <Download size={16} strokeWidth={1.75} aria-hidden="true" />
           {download.isPending ? t("privacy.export.downloading") : t("privacy.export.download")}

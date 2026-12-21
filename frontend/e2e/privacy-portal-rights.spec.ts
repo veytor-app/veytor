@@ -139,6 +139,31 @@ test.describe("Privacy portal export", () => {
     await screenshot(page, "privacy-export-downloaded");
   });
 
+  test("an offline export cannot start after leaving the overview and reconnecting", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    const watched = watchExports(page, apiUrl(app, "v1/portal/export"));
+    const review = page.getByTestId("privacy-review-new");
+    // Load the route chunk before disconnecting so navigation stays inside this document.
+    await review.click();
+    await expect(page.getByTestId("privacy-review-form")).toBeVisible();
+    await page.getByTestId("privacy-review-back").click();
+    const download = page.getByTestId("privacy-export-download");
+    await expect(download).toBeEnabled();
+
+    await page.context().setOffline(true);
+    await download.click();
+    await expect(download).toBeDisabled();
+    await review.click();
+    await expect(download).toHaveCount(0);
+    const overview = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    expect((await overview).status()).toBe(200);
+    await expect(page.getByTestId("privacy-review-form")).toBeVisible();
+    expect(watched.references).toEqual([]);
+    expect(watched.downloads).toEqual([]);
+  });
+
   test("an export on its way when the page unmounts and another tab signs out saves nothing, with storage refused", async ({
     app,
     page,
