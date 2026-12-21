@@ -2,10 +2,13 @@
 //! REL-01 filters of the revision queries.
 
 use ats_core::auth::OrgRole;
+use ats_core::career_site::public::list_sites;
 use ats_core::career_site::publish::{Publish, PublishOutcome, publish};
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CareerSiteRevisionId, OrganizationId, UserId};
+use ats_core::jobs::public::PublicError;
 use ats_core::privacy::audit::Actor;
+use ats_core::repo::career_site_public;
 use ats_core::repo::career_site_revisions::{self as revisions, NewRevision};
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
@@ -202,6 +205,41 @@ async fn revision_queries_filter_on_the_organization_and_the_unit() {
 
     let ran = testing::recorded_queries();
     for query in revisions::UNIT_QUERIES {
+        assert!(ran.contains(query), "not exercised by this test:\n{query}");
+    }
+}
+
+#[tokio::test]
+async fn the_public_list_holds_only_the_organizations_published_sites() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let a = site(&pool, "org-a").await;
+    let b = site(&pool, "org-b").await;
+    set_slug(&pool, &a, "site-a").await;
+    set_slug(&pool, &b, "site-b").await;
+    let id = draft(&pool, &a).await;
+    draft(&pool, &b).await;
+
+    // A draft is not a site.
+    assert!(matches!(
+        list_sites(&pool, "org-a").await,
+        Err(PublicError::NotFound)
+    ));
+    publish_in(&pool, &a, id, None).await;
+
+    let sites = list_sites(&pool, "org-a").await.unwrap();
+    assert_eq!(sites.len(), 1);
+    assert_eq!(sites[0].career_site_slug, "site-a");
+    assert_eq!(sites[0].display_name, "org-a");
+    for slug in ["org-b", "org-unknown"] {
+        assert!(matches!(
+            list_sites(&pool, slug).await,
+            Err(PublicError::NotFound)
+        ));
+    }
+
+    let ran = testing::recorded_queries();
+    for query in career_site_public::QUERIES {
         assert!(ran.contains(query), "not exercised by this test:\n{query}");
     }
 }
