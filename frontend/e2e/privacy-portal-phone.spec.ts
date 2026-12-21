@@ -2,11 +2,12 @@ import type { Page } from "@playwright/test";
 
 import type { ApiPortalMe } from "../src/lib/portal";
 import { type AppDriver, expect, test } from "./support/app-test";
+import { CandidatePortalApi } from "./support/candidates";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
 import { openCandidate } from "./support/open-candidate";
 import { phoneDeliveries } from "./support/phone-delivery";
-import { answerTo, apiUrl, type PortalMe, replacePortalSession } from "./support/portal";
+import { answerTo, apiUrl, type PortalMe, replacePortalSession, requestPortalLinkOnPage } from "./support/portal";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -158,6 +159,7 @@ for (const scenario of [
   "replaced",
   "consent",
   "staff",
+  "review",
   "stale-export",
   "stale-erasure",
 ] as const) {
@@ -166,13 +168,15 @@ for (const scenario of [
     scenario === "consent" ? "consent" : scenario === "erasure" || scenario === "stale-erasure" ? "erasure" : "export";
   const title = staleFiling
     ? `refresh a stale phone session before filing ${kind}`
-    : scenario === "staff"
-      ? "staff check identity and complete a waiting phone export"
-      : scenario === "consent"
-        ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
-        : scenario === "replaced"
-          ? "a delayed phone request export cannot download after the email session changes"
-          : `file ${kind} by phone and confirm from the emailed link`;
+    : scenario === "review"
+      ? "a completed human review reveals its answer only after email sign-in"
+      : scenario === "staff"
+        ? "staff check identity and complete a waiting phone export"
+        : scenario === "consent"
+          ? "an enrolled phone can grant and withdraw AI scoring consent without exposing receipt details"
+          : scenario === "replaced"
+            ? "a delayed phone request export cannot download after the email session changes"
+            : `file ${kind} by phone and confirm from the emailed link`;
   test(title, async ({ app, account, page }) => {
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     const destination = `+55119${randomInt(10000000, 100000000)}`;
@@ -206,6 +210,22 @@ for (const scenario of [
       await owner.dispose();
     }
     const link = await emailedPortalLink(email, slug);
+    const answer = "We reviewed your application by hand.";
+    let reviewId = "";
+    if (scenario === "review") {
+      const candidate = await CandidatePortalApi.signIn(app.monitor.appOrigin, link);
+      try {
+        reviewId = await candidate.requestReview("human_review", "Please review my application.");
+      } finally {
+        await candidate.dispose();
+      }
+      const reviewer = await OwnerApi.signIn(app.monitor.appOrigin, account);
+      try {
+        await reviewer.resolveReview(unit, reviewId, { resolution: "confirmed", response: answer });
+      } finally {
+        await reviewer.dispose();
+      }
+    }
     app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
     await app.open(`/privacy/${slug}`, { layout: "auth" });
     await page.getByTestId("portal-phone-option").click();
@@ -229,6 +249,24 @@ for (const scenario of [
     await page.getByTestId("portal-code-verify").click();
     const phone = (await (await overview).json()) as ApiPortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    if (scenario === "review") {
+      await expect(page.getByTestId(`privacy-request-status-${reviewId}`)).toHaveText(
+        app.t("candidates.requests.statuses.completed"),
+      );
+      expect(JSON.stringify(phone)).not.toContain(answer);
+      await expect(page.locator("body")).not.toContainText(answer);
+      const detail = page.getByTestId(`privacy-request-link-${reviewId}`);
+      await expect(detail).toHaveCount(0);
+      await page.getByTestId("privacy-sign-out").click();
+      await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+      const next = (await messageCount(email)) + 1;
+      await requestPortalLinkOnPage(app, email);
+      const fresh = await emailedPortalLink(email, slug, next);
+      await page.goto(fresh.toString());
+      await detail.click();
+      await expect(page.getByTestId("privacy-request-detail-response")).toHaveText(answer);
+      return;
+    }
     if (scenario === "consent") {
       expect(phone.can_grant_consent).toBe(true);
       await expect(page.getByTestId("phone-grant-blocked")).toHaveCount(0);
