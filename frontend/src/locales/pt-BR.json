@@ -966,6 +966,10 @@
     "boardDescription": "Mova as candidaturas pelas etapas desta vaga.",
     "allJobs": "Todos os funis",
     "loading": "Carregando funil…",
+    "live": {
+      "live": "Ao vivo",
+      "notLive": "Sem conexão ao vivo: reconectando"
+    },
     "loadingCount": "Carregando…",
     "unavailable": "Indisponível",
     "retry": "Tentar novamente",

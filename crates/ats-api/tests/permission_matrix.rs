@@ -35,6 +35,8 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// Archived or unreadable units are hidden even from stream subscribers.
+    LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
     /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
@@ -397,6 +399,12 @@ fn requirement(
             Unit(UnitPermission::ApplicationsRead),
             "GET",
             "/v1/business-units/{u}/jobs/{pj}/pipeline",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            LiveBoard,
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline/events",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
@@ -1023,7 +1031,41 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
-        let response = common::call(&app.router, verb, &uri, &token, body).await;
+        // An authorized stream never finishes. Inspect its handshake and first frame.
+        let response = if matches!(needs, Requirement::LiveBoard) {
+            use http_body_util::BodyExt;
+            use tower::ServiceExt;
+            let request = common::session_request(verb, &uri, Some(&token), None);
+            let mut stream = app.router.clone().oneshot(request).await.unwrap();
+            let bytes = if stream.status().is_success() {
+                assert_eq!(stream.headers()["content-type"], "text/event-stream");
+                let frame = tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    stream.body_mut().frame(),
+                )
+                .await
+                .expect("initial event")
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+                assert!(
+                    std::str::from_utf8(&frame)
+                        .unwrap()
+                        .contains("event: resync")
+                );
+                frame
+            } else {
+                stream.body_mut().collect().await.unwrap().to_bytes()
+            };
+            common::TestResponse {
+                status: stream.status(),
+                headers: stream.headers().clone(),
+                text: String::from_utf8(bytes.to_vec()).unwrap(),
+            }
+        } else {
+            common::call(&app.router, verb, &uri, &token, body).await
+        };
         let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
             "[creation response redacted]"
         } else {
@@ -1051,6 +1093,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::LiveBoard => {
+                let allowed =
+                    |permission| spec_matrix::user_holds_in(user.role, membership, permission);
+                let expected = if archived || !allowed(UnitPermission::BusinessUnitRead) {
+                    404
+                } else if !allowed(UnitPermission::ApplicationsRead) {
+                    403
+                } else {
+                    200
+                };
+                assert_eq!(response.status, expected, "{what}");
             }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {

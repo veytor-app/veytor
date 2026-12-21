@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use crate::auth::permissions::UnitPermission;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId, UserId};
+use crate::pipeline::events::{self as pipeline_events, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{self, candidates::CreatedBy, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -113,6 +114,17 @@ pub async fn set(
             .await?;
     }
     statuses::recount(tx, unit, change.application).await?;
+    if !added.is_empty() || !removed.is_empty() {
+        pipeline_events::record(
+            tx,
+            unit,
+            job,
+            NewEvent::new(EventKind::PanelChanged)
+                .stages([change.stage.as_uuid()])
+                .applications([change.application.as_uuid()]),
+        )
+        .await?;
+    }
     let actor = match change.requested_by {
         CreatedBy::User(user) => Actor::User(user),
         CreatedBy::ApiKey(key) => Actor::ApiKey(key),

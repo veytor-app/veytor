@@ -34,6 +34,9 @@ use crate::candidates::identity::DigestKeys;
 /// test uses it, so the stored digests and the checks agree.
 pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
 
+/// The base64url cursor key of the test suites (ADR 0009 §5): 32 bytes of `0x11`.
+pub const TEST_PIPELINE_CURSOR_KEY: &str = "ERERERERERERERERERERERERERERERERERERERERERE";
+
 /// The digest keys of the test suites, without the check against a database: a unit test of a
 /// digest has none. A test that starts a process uses [`DigestKeys::load_with`].
 pub fn digest_keys() -> DigestKeys {

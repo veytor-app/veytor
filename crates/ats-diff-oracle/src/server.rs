@@ -40,6 +40,10 @@ impl Binary {
             .env("DATABASE_URL", &self.database_url)
             .env("VEYTOR_LISTEN_ADDR", "127.0.0.1:0")
             .env("PUBLIC_ORIGIN", ORIGIN)
+            .env(
+                "PIPELINE_CURSOR_KEY",
+                "ERERERERERERERERERERERERERERERERERERERERERE",
+            )
             // 32 bytes, base64: the key of ADR 0010 section 2, the same for both editions.
             .env(
                 "IDENTITY_DIGEST_KEY",

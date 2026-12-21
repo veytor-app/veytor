@@ -966,6 +966,10 @@
     "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
+    "live": {
+      "live": "Live",
+      "notLive": "Not live: reconnecting"
+    },
     "loadingCount": "Loading…",
     "unavailable": "Unavailable",
     "retry": "Try again",

@@ -209,6 +209,8 @@ pub enum ApiError {
     JobNotReady(Vec<FieldError>),
     #[error("rate limited")]
     RateLimited { retry_after: Duration },
+    #[error("too many streams")]
+    TooManyStreams { retry_after: Duration },
     #[error("budget exhausted")]
     BudgetExhausted { retry_after: Duration },
     /// The organization has no usable LLM configuration for the AI Job Architect (job
@@ -318,6 +320,7 @@ impl ApiError {
             Self::SelfApprovalNotAllowed => &SELF_APPROVAL_NOT_ALLOWED,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
+            Self::TooManyStreams { .. } => &TOO_MANY_STREAMS,
             Self::BudgetExhausted { .. } => &BUDGET_EXHAUSTED,
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
@@ -345,6 +348,7 @@ impl ApiError {
         match self {
             Self::RateLimited { retry_after }
             | Self::BudgetExhausted { retry_after }
+            | Self::TooManyStreams { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
             _ => None,
         }
@@ -575,6 +579,8 @@ kinds! {
         "The job is incomplete or breaks a legal guardrail rule. See errors for details.";
     RATE_LIMITED: "rate-limited", TOO_MANY_REQUESTS, "Rate Limited",
         "Too many requests. Retry after the time given in the Retry-After header.";
+    TOO_MANY_STREAMS: "too-many-streams", TOO_MANY_REQUESTS, "Too Many Streams",
+        "This session, organization or server has too many live board streams open. Retry after the time given in the Retry-After header.";
     BUDGET_EXHAUSTED: "budget-exhausted", TOO_MANY_REQUESTS, "Budget Exhausted",
         "The usage budget for this period is exhausted. Retry after the time given in the Retry-After header.";
     AI_NOT_CONFIGURED: "ai-not-configured", CONFLICT, "AI Not Configured",
