@@ -187,6 +187,45 @@ pub fn retention_sweep_schedule(cron: &str) -> Result<ZonedSchedule, WorkerError
         .map_err(|_| WorkerError::Schedule)
 }
 
+/// Queue name of the job that sweeps the live pipeline event outbox (ADR 0009 §2).
+pub const PIPELINE_EVENTS_SWEEP_JOB: &str = "pipeline.events_sweep";
+
+/// When [`PIPELINE_EVENTS_SWEEP_JOB`] runs: every minute, in UTC. The horizon samples it
+/// writes decide how far the stored sweep frontier may advance.
+pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
+
+/// Input of [`PIPELINE_EVENTS_SWEEP_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepPipelineEvents {}
+
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
+
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+pub async fn sweep_pipeline_events_job(
+    pool: PgPool,
+) -> Result<SweepPipelineEventsJob, WorkerError> {
+    let sweep_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, SweepPipelineEvents {}| {
+            let pool = sweep_pool.clone();
+            async move {
+                ats_core::pipeline::events::sweep(&pool)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "sweeping pipeline events failed".to_owned(),
+                        )
+                    })?;
+                To::done()
+            }
+        })
+        .name(PIPELINE_EVENTS_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
     /// The identity digest keys, loaded and checked against the database by
@@ -240,8 +279,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 11 jobs), and an advisory lock and a listener per scheduler of a scheduled job (4).
-pub const IDLE_CONNECTIONS: u32 = 2 * 11 + 2 * 4;
+/// worker (up to 12 jobs), and an advisory lock and a listener per scheduler of a scheduled job (5).
+pub const IDLE_CONNECTIONS: u32 = 2 * 12 + 2 * 5;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -258,6 +297,7 @@ pub struct Workers {
     retention_sweep: RetentionSweepJob,
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
+    pipeline_events_sweep: SweepPipelineEventsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     handles: Vec<JobHandle>,
@@ -277,6 +317,7 @@ impl std::fmt::Debug for Workers {
                     privacy_jobs::RECOVER_KEY_NOTICES_JOB,
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
+                    PIPELINE_EVENTS_SWEEP_JOB,
                 ],
             )
             .field("running", &self.handles.len())
@@ -328,6 +369,13 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
+            .await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        pipeline_events_sweep
+            .schedule(&every_minute, &SweepPipelineEvents {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -397,6 +445,7 @@ impl Workers {
             retention_sweep.start(),
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
+            pipeline_events_sweep.start(),
         ];
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
@@ -415,6 +464,7 @@ impl Workers {
             retention_sweep,
             delete_due_objects,
             enqueue_due_deletions,
+            pipeline_events_sweep,
             deliver_notice,
             stage_entry,
             handles,
@@ -444,6 +494,11 @@ impl Workers {
     /// The [`RETENTION_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
     pub fn retention_sweep(&self) -> &RetentionSweepJob {
         &self.retention_sweep
+    }
+
+    /// The [`PIPELINE_EVENTS_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn pipeline_events_sweep(&self) -> &SweepPipelineEventsJob {
+        &self.pipeline_events_sweep
     }
 
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.

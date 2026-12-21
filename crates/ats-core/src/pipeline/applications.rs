@@ -11,6 +11,7 @@ use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
+use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition};
@@ -138,6 +139,15 @@ pub async fn create(
         },
     )
     .await?;
+    events::record(
+        tx,
+        unit,
+        input.job,
+        NewEvent::new(EventKind::ApplicationCreated)
+            .stages([stage])
+            .applications([id]),
+    )
+    .await?;
     Ok(ApplicationId::from_uuid(id))
 }
 
@@ -159,6 +169,16 @@ pub async fn release(
     let rows = repo::applications::move_rows(tx, unit, &[application.as_uuid()], true).await?;
     let row = rows.first().ok_or(ApplicationError::NotFound)?;
     let released = repo::applications::release(tx, unit, application.as_uuid(), at).await?;
+    if released {
+        // The card's unconfirmed flag changed: an open board refetches it (spec §7.10).
+        events::record(
+            tx,
+            unit,
+            JobId::from_uuid(row.job_id),
+            NewEvent::new(EventKind::CandidatesChanged).applications([row.id]),
+        )
+        .await?;
+    }
     if released && candidate.anonymized_at.is_none() {
         let history =
             repo::applications::history(tx, unit, JobId::from_uuid(row.job_id), row.id).await?;
@@ -315,7 +335,13 @@ pub async fn move_stage(
     let bulk_move = input.job.map(|_| Uuid::new_v4());
     let actor = audit_actor(input.moved_by);
     let principal = actor.to_json();
+    let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
+    let mut moved_application_ids = Vec::with_capacity(applications.len());
     for row in applications {
+        if !moved_stage_ids.contains(&row.current_stage_id) {
+            moved_stage_ids.push(row.current_stage_id);
+        }
+        moved_application_ids.push(row.id);
         repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
         let transition = repo::applications::append_transition(
             tx,
@@ -355,6 +381,16 @@ pub async fn move_stage(
         )
         .await?;
     }
+    // One event for the whole move, single or bulk (ADR 0009 §2).
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::ApplicationsMoved)
+            .stages(moved_stage_ids)
+            .applications(moved_application_ids),
+    )
+    .await?;
     Ok(Moved {
         bulk_move,
         applications: input
