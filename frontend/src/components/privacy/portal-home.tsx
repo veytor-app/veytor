@@ -15,7 +15,6 @@ import { NoticeText } from "./notice-text";
 import { PhoneFiling } from "./phone-filing";
 import { PhoneRequests } from "./phone-requests";
 import { PortalEvaluations } from "./portal-evaluations";
-import { PortalExport } from "./portal-export";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { CodeHelp } from "./portal-phone";
 import { PortalRequests } from "./portal-requests";
@@ -259,12 +258,7 @@ function EmailOverview({
         me={me}
         onErased={onErased}
       />
-      <PortalExport
-        key={me.session_reference}
-        organizationSlug={organizationSlug}
-        sessionReference={me.session_reference}
-      />
-      <PortalRights organizationSlug={organizationSlug} />
+      <PortalRights organizationSlug={organizationSlug} sessionReference={me.session_reference} />
     </>
   );
 }

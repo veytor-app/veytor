@@ -13,11 +13,14 @@ import { parseSsoError, type SsoErrorResult } from "@/lib/sso";
 export type SignInSearch = { redirect?: string; notice?: "password-reset"; sso_error?: SsoErrorResult };
 
 export const Route = createFileRoute("/auth/sign-in")({
-  validateSearch: (search: Record<string, unknown>): SignInSearch => ({
-    ...(typeof search.redirect === "string" ? { redirect: search.redirect } : {}),
-    ...(search.notice === "password-reset" ? { notice: "password-reset" as const } : {}),
-    ...(parseSsoError(search.sso_error) ? { sso_error: parseSsoError(search.sso_error) as SsoErrorResult } : {}),
-  }),
+  validateSearch: (search: Record<string, unknown>): SignInSearch => {
+    return {
+      ...(typeof search.redirect === "string" ? { redirect: search.redirect } : {}),
+      ...(search.notice === "password-reset" ? { notice: "password-reset" as const } : {}),
+      // Override unknown values explicitly because the router merges in raw search parameters.
+      sso_error: parseSsoError(search.sso_error),
+    };
+  },
   // AC 4: a signed-in user opening sign-in goes to the Overview.
   beforeLoad: async ({ context }) => {
     let session = null;

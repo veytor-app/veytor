@@ -18,7 +18,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api-client";
 import {
   createReviewRequest,
-  endPortalSession,
   isPortalSessionChanged,
   isReviewOutcomeUncertain,
   isSignedOutOfPortal,
@@ -33,6 +32,7 @@ import { serverFieldErrors } from "@/lib/server-errors";
 import { MONO_CLASSES, USER_CONTENT, useFormatDateTime } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader } from "./portal-section";
+import { useLeavePortal } from "./use-leave-portal";
 
 /** A locked field keeps its text at full contrast: the lock shows as a muted background, not as dimming. */
 const LOCKED_CLASSES = "disabled:bg-muted disabled:opacity-100";
@@ -86,6 +86,7 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
   const formatDateTime = useFormatDateTime();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const leavePortal = useLeavePortal(organizationSlug);
   const submission = useRef<Submission | null>(null);
   // Set when a reply is lost and cleared only by leaving the page: the submission it holds is the
   // only one the form can send again.
@@ -120,17 +121,18 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
       // A session that ended or changed: forget the stale overview and the draft. The candidate
       // loads a fresh overview and starts a new request; nothing is sent again.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
-        endPortalSession(queryClient);
-        void navigate({
-          to: "/privacy/$organizationSlug",
-          params: { organizationSlug },
-          search: { notice: isPortalSessionChanged(error) ? "session-changed" : "session-ended" },
-          replace: true,
-        });
+        leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
-      if (isApiError(error) && serverFieldErrors(error, ["message"] as const).length > 0) {
-        form.setError("message", { type: "server", message: "privacy.review.validation.messageRequired" });
+      const issue = isApiError(error) ? serverFieldErrors(error, ["message"] as const)[0] : undefined;
+      if (issue) {
+        form.setError("message", {
+          type: "server",
+          message:
+            issue.code === "message.too_long"
+              ? "privacy.review.validation.messageTooLong"
+              : "privacy.review.validation.messageRequired",
+        });
         form.setFocus("message");
       }
     },

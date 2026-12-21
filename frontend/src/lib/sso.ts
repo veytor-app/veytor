@@ -2,8 +2,8 @@
  * Single sign-on with OpenID Connect (multi-tenant workspaces spec §9.2, §11 S11b), through the
  * generated client. The edition and the sign-in start are public routes; the configuration is the
  * owner's (`sso.manage`, Enterprise build only). The API never returns the client secret, only
- * whether one is stored, and the app never keeps one: the secret the owner types goes into one
- * `PUT` body and nowhere else (no cache, no storage, no log).
+ * whether one is stored. The form holds the typed secret for editing and retry. A save consumes
+ * its snapshot before the request, leaving no secret in the settled mutation.
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
@@ -17,11 +17,6 @@ export type EditionName = components["schemas"]["EditionName"];
 
 export const EDITION_QUERY_KEY = ["edition"] as const;
 export const SSO_CONFIGURATION_QUERY_KEY = ["sso-configuration"] as const;
-
-/** `400`: SSO cannot start for this organization and email. One body for every cause (spec §9.2.3). */
-export const SSO_NOT_AVAILABLE_TYPE = "urn:talvoro:problem:sso-not-available";
-/** `503`: the server has no `SECRETS_ENCRYPTION_KEYS`, so it cannot store a secret (spec §4). */
-export const ENCRYPTION_NOT_CONFIGURED_TYPE = "urn:talvoro:problem:encryption-not-configured";
 
 /** The results the callback puts in `/auth/sign-in?sso_error=` (spec §9.2.4). */
 export const SSO_ERRORS = ["cancelled", "expired", "no_account", "failed"] as const;
@@ -39,7 +34,6 @@ export const MAX_ALLOWED_DOMAINS = 20;
 
 /** The form fields a server validation error can point at. */
 export const SSO_FIELDS = ["issuer", "client_id", "client_secret", "allowed_email_domains"] as const;
-export type SsoField = (typeof SSO_FIELDS)[number];
 
 /** `GET /v1/edition`: public, so the sign-in page knows whether to offer SSO. */
 export function editionQueryOptions(client: ApiClient = apiClient) {

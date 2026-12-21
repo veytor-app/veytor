@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 import { Link } from "@tanstack/react-router";
 
 import { Trash2 } from "lucide-react";
@@ -7,42 +5,27 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 
+import { PortalExport } from "./portal-export";
 import { PortalSection } from "./portal-section";
-
-function RightRow({
-  testId,
-  title,
-  description,
-  action,
-}: {
-  testId: string;
-  title: string;
-  description: string;
-  action: ReactNode;
-}) {
-  return (
-    <li data-testid={testId} className="flex flex-col gap-3 border-b p-5 last:border-b-0">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="font-display text-base font-semibold tracking-tight">{title}</h3>
-          <p className="text-muted-foreground text-sm">{description}</p>
-        </div>
-        {action}
-      </div>
-    </li>
-  );
-}
+import { RightRow } from "./right-row";
 
 /**
  * The candidate's rights over their data (spec §7.6, §9 S8). Erasing opens its own page, which
- * explains what it does and asks for confirmation; nothing here acts on the data.
+ * explains what it does and asks for confirmation; the download stays on this page.
  */
-export function PortalRights({ organizationSlug }: { organizationSlug: string }) {
+export function PortalRights({
+  organizationSlug,
+  sessionReference,
+}: {
+  organizationSlug: string;
+  sessionReference: string;
+}) {
   const { t } = useTranslation();
 
   return (
     <PortalSection id="privacy-rights" title={t("privacy.rights.title")} description={t("privacy.rights.description")}>
       <ul className="bg-card text-card-foreground flex flex-col rounded-md border">
+        <PortalExport key={sessionReference} organizationSlug={organizationSlug} sessionReference={sessionReference} />
         <RightRow
           testId="privacy-right-erasure"
           title={t("privacy.rights.erasure.title")}

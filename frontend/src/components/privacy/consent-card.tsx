@@ -1,7 +1,7 @@
 import { useContext } from "react";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 
 import { FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,6 @@ import {
   type ConsentPurpose,
   type ConsentReceipt,
   decideConsent,
-  endPortalSession,
   isErasureScheduled,
   isNoticeChanged,
   isPortalSessionChanged,
@@ -31,6 +30,7 @@ import { ConsentStatusBadge } from "./consent-status-badge";
 import { NoticeText } from "./notice-text";
 import { PhoneReceipts } from "./phone-receipts";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
+import { useLeavePortal } from "./use-leave-portal";
 
 /**
  * One consent purpose in the portal (spec §7.4, §9 S4 AC 2): its notice, its status, and one
@@ -58,7 +58,7 @@ export function ConsentCard({
   const { t } = useTranslation();
   const formatDate = useFormatDate();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const leavePortal = useLeavePortal(organizationSlug);
   const grants = useContext(PhoneReceipts);
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
@@ -102,13 +102,7 @@ export function ConsentCard({
       // Forget the stale overview after session expiry or replacement. Require a new overview
       // and a new decision before submitting any other change.
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
-        endPortalSession(queryClient);
-        void navigate({
-          to: "/privacy/$organizationSlug",
-          params: { organizationSlug },
-          search: { notice: isPortalSessionChanged(error) ? "session-changed" : "session-ended" },
-          replace: true,
-        });
+        leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
       // A changed notice: the overview loads again, with the current notice.
