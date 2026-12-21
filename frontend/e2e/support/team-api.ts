@@ -142,14 +142,12 @@ export class OwnerApi {
     businessUnitId: string,
     candidate: {
       fullName: string;
-      email: string;
       locale: "en-US" | "pt-BR";
-      phone?: string;
       linkedinUrl?: string;
       taxId?: { kind: string; value: string };
       /** The candidate's residence, such as `US` for the one-year legal hold. */
       countryCode?: string;
-    },
+    } & ({ email: string; phone?: string } | { phone: string; email?: never }),
   ): Promise<string> {
     const created = await ok<{ id: string }>(
       await this.context.post(`/v1/business-units/${businessUnitId}/candidates`, {

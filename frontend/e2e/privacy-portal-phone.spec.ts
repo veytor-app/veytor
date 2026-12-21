@@ -1,5 +1,7 @@
+import type { Page } from "@playwright/test";
+
 import type { ApiPortalMe } from "../src/lib/portal";
-import { expect, test } from "./support/app-test";
+import { type AppDriver, expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, messageCount } from "./support/mailpit";
 import { openCandidate } from "./support/open-candidate";
@@ -20,6 +22,16 @@ test("recovery clears the fragment and masks the code", async ({ app, account, p
   await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
   await expect(page.getByTestId("portal-phone")).toHaveCount(0);
 });
+
+async function rejectWrongCode(app: AppDriver, page: Page, code: string) {
+  const url = apiUrl(app, "v1/portal/codes/verify");
+  app.monitor.expectErrorResponse({ url, status: 422 });
+  await page.getByTestId("portal-code").fill(code);
+  expect(await answerTo(page, "POST", url, () => page.getByTestId("portal-code-verify").click())).toBe(422);
+  await expect(page.getByTestId("portal-code-error")).toHaveText(app.t("privacy.phone.error"));
+  await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+  await expect(page.getByTestId("portal-unit-0")).toHaveCount(0);
+}
 
 test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
   const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
@@ -56,10 +68,58 @@ test("an unknown phone receives no message and sees the same code form and help"
     await expect(page.getByTestId("portal-code")).toBeVisible();
     await expect(help).toHaveText(before);
     await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
+    await rejectWrongCode(app, page, "123456");
+    await expect(help).toHaveText(before);
     await expect(page.getByTestId("page-privacy-recover")).toHaveCount(0);
   } finally {
     await owner.dispose();
   }
+});
+
+test("a phone-only candidate can correct a wrong code and choose their unit", async ({ app, account, page }) => {
+  const destination = `+55119${randomInt(10000000, 100000000)}`;
+  const names = ["North", "South"].map((region) => `${region} ${destination.slice(-8)}`);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  let organization_id: string;
+  try {
+    organization_id = await owner.organizationId();
+    for (const name of names) {
+      const unit = await owner.createUnit(name);
+      await owner.createCandidate(unit, { fullName: "Ada Candidate", phone: destination, locale: app.locale });
+    }
+  } finally {
+    await owner.dispose();
+  }
+  app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+  await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+  await page.getByTestId("portal-phone-option").click();
+  const help = page.getByTestId("portal-code-help");
+  const before = (await help.textContent()) ?? "";
+  expect(before.trim()).not.toBe("");
+  await page.getByTestId("portal-phone").fill(destination);
+  const delivery = await phoneDeliveries(
+    { organization_id, destination, kind: "code" },
+    async () => {
+      expect(
+        await answerTo(page, "POST", apiUrl(app, "v1/portal/codes"), () =>
+          page.getByTestId("portal-code-request").click(),
+        ),
+      ).toBe(202);
+    },
+    1,
+  );
+  if (!delivery) throw new Error("Missing phone delivery");
+  await rejectWrongCode(app, page, delivery.code === "123456" ? "654321" : "123456");
+  await page.getByTestId("portal-code").fill(delivery.code);
+  await page.getByTestId("portal-code-verify").click();
+  for (const name of names) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(help).toHaveText(before);
+  await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+  const overview = page.waitForResponse(apiUrl(app, `v1/portal/me?locale=${app.locale}`));
+  await page.getByRole("button", { name: names[1], exact: true }).click();
+  const phone = (await (await overview).json()) as ApiPortalMe;
+  expect(phone.controller.business_unit_name).toBe(names[1]);
+  await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
 });
 
 for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as const) {
