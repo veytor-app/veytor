@@ -719,6 +719,12 @@ async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_on
     let (a, b) = tokio::join!(recover(), recover());
     assert_eq!(a + b, 1);
     assert_eq!(recover().await, 0);
+    let mut read = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *read)
+        .await
+        .unwrap();
     let rows: Vec<(Value, Value, Value)> = sqlx::query_as(
         "SELECT a.actor,a.subject,a.details FROM audit_logs a JOIN llm_usage_records u
          ON a.organization_id=u.organization_id AND a.details->>'usage_record_id'=u.id::text
@@ -727,9 +733,10 @@ async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_on
     )
     .bind(org.as_uuid())
     .bind(id)
-    .fetch_all(&pool)
+    .fetch_all(&mut *read)
     .await
     .unwrap();
+    read.commit().await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0["id"], user.as_uuid().to_string());
     assert_eq!(rows[0].1["id"], job.as_uuid().to_string());

@@ -272,3 +272,63 @@ impl PgUsageStore {
         Ok(id)
     }
 }
+
+impl PgUsageStore {
+    /// Interrupt one bounded batch of abandoned attempts. The caller commits the
+    /// usage transition and its audits together. Never replay provider requests.
+    pub async fn recover_architect(tx: &mut crate::tenancy::TenantTx) -> Result<usize, DbError> {
+        use crate::ids::{ApiKeyId, BusinessUnitId, JobId, UserId};
+        use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+
+        let org = tx.organization_id().as_uuid();
+        let rows = sqlx::query(
+            "WITH abandoned AS (
+                 SELECT id, pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, request_id
+                 FROM llm_usage_records
+                 WHERE organization_id = $1 AND outcome = 'pending'
+                   AND occurred_at < now() - interval '1 hour'
+                 ORDER BY occurred_at, id LIMIT 32 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE llm_usage_records AS u
+             SET outcome = 'interrupted', pending_unit_id = NULL, pending_job_id = NULL,
+                 pending_actor_kind = NULL, pending_actor_id = NULL
+             FROM abandoned AS a
+             WHERE u.organization_id = $1 AND u.id = a.id AND u.outcome = 'pending'
+             RETURNING a.*",
+        )
+        .bind(org)
+        .fetch_all(tx.conn())
+        .await?;
+        for row in &rows {
+            let id = row.try_get("pending_actor_id")?;
+            // architect_pending_context restricts reservations to these two actors.
+            let actor = match row.try_get::<&str, _>("pending_actor_kind")? {
+                "user" => Actor::User(UserId::from_uuid(id)),
+                "api_key" => Actor::ApiKey(ApiKeyId::from_uuid(id)),
+                _ => return Err(sqlx::Error::Protocol("invalid pending actor".into()).into()),
+            };
+            crate::repo::audit_logs::append(
+                tx,
+                &NewAuditEntry {
+                    business_unit_id: Some(BusinessUnitId::from_uuid(
+                        row.try_get("pending_unit_id")?,
+                    )),
+                    actor,
+                    subject: Subject::Job(JobId::from_uuid(row.try_get("pending_job_id")?)),
+                    event: AuditEvent::JobAiDraftGenerated {
+                        provider: None,
+                        model: None,
+                        prompt_version: crate::jobs::architect::PROMPT_VERSION,
+                        usage_record_id: row.try_get("id")?,
+                        outcome: "interrupted",
+                        finding_rule_ids: Vec::new(),
+                    },
+                    trace_id: TraceId::parse(row.try_get("request_id")?),
+                    occurred_at: Timestamp::now(),
+                },
+            )
+            .await?;
+        }
+        Ok(rows.len())
+    }
+}
