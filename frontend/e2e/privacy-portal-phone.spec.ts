@@ -192,9 +192,10 @@ for (const scenario of [
     let organization_id: string;
     try {
       organization_id = await owner.organizationId();
-      unit = await owner.createUnit(name);
+      unit = await owner.createUnit(name, { countryCode: scenario === "review" ? "US" : "BR" });
       id = await owner.createCandidate(unit, {
         fullName: "Ada Candidate",
+        ...(scenario === "review" ? { countryCode: "BR" } : {}),
         email,
         phone: destination,
         locale: app.locale,
@@ -250,6 +251,15 @@ for (const scenario of [
     const phone = (await (await overview).json()) as ApiPortalMe;
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
     if (scenario === "review") {
+      // The US unit has 45 days, but the Brazilian resident's review is due in 15.
+      expect(phone.profile.response_days.review).toBe(45);
+      const review = phone.requests.find((request) => request.id === reviewId);
+      if (!review) throw new Error("Missing completed review");
+      expect(review.due_at).toBeNull();
+      const due = new Date(review.created_at);
+      due.setUTCDate(due.getUTCDate() + 15);
+      const date = new Intl.DateTimeFormat(app.locale, { dateStyle: "medium", timeZone: "UTC" }).format(due);
+      await expect(page.getByTestId("privacy-requests")).not.toContainText(date);
       await expect(page.getByTestId(`privacy-request-status-${reviewId}`)).toHaveText(
         app.t("candidates.requests.statuses.completed"),
       );
@@ -264,6 +274,7 @@ for (const scenario of [
       const fresh = await emailedPortalLink(email, slug, next);
       await page.goto(fresh.toString());
       await detail.click();
+      await expect(page.getByTestId("privacy-request-detail-due")).toHaveText(date);
       await expect(page.getByTestId("privacy-request-detail-response")).toHaveText(answer);
       return;
     }
