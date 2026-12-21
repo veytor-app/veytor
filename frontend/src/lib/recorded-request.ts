@@ -33,3 +33,17 @@ export function recordedRequestBody(
     ...(checked && { phone_checked: true, phone_revision: seen.phone_revision }),
   };
 }
+
+export function identityCheckBody(
+  form: FormData,
+  seen: Pick<Candidate, "phone" | "phone_revision">,
+): components["schemas"]["IdentityCheck"] | null {
+  const received_via = field(form, "received_via");
+  const checked = form.get("phone_checked") === "on";
+  if (form.get("identity_checked") !== "on" || !received_via || (checked && !seen.phone)) return null;
+  return {
+    identity_checked: true,
+    received_via,
+    ...(checked && { phone_checked: true, phone_revision: seen.phone_revision }),
+  };
+}

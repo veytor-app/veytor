@@ -1,5 +1,6 @@
 {
   "staffRecord": {
+    "check": "Registrar verificação de identidade",
     "byStaff": "Registrado pela equipe",
     "via": "Como a solicitação foi recebida?",
     "request": "Registrar solicitação",

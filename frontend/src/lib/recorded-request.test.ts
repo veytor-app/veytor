@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { recordedRequestBody, withdrawalBody } from "./recorded-request";
+import { identityCheckBody, recordedRequestBody, withdrawalBody } from "./recorded-request";
 
 const seen = { phone: "+12025550111", phone_revision: 7 };
 const receipt = { received_on: "2026-01-20", received_via: "phone_call", identity_checked: true };
@@ -45,4 +45,23 @@ test.each(["export", "erasure", "dispute"])("%s excludes prior evaluation and un
   form.set("message", "  Details  ");
   form.delete("phone_checked");
   expect(recordedRequestBody(form, seen)).toStrictEqual({ ...receipt, kind, message: "Details" });
+});
+
+test("a waiting request needs a fresh identity statement and a separate phone check", () => {
+  const form = new FormData();
+  form.set("received_via", "in_person");
+  form.set("phone_checked", "on");
+  expect(identityCheckBody(form, seen)).toBeNull();
+  form.set("identity_checked", "on");
+  expect(identityCheckBody(form, seen)).toEqual({
+    identity_checked: true,
+    received_via: "in_person",
+    phone_checked: true,
+    phone_revision: 7,
+  });
+  expect(identityCheckBody(form, { ...seen, phone: null })).toBeNull();
+  form.delete("phone_checked");
+  expect(identityCheckBody(form, seen)).toEqual({ identity_checked: true, received_via: "in_person" });
+  form.delete("received_via");
+  expect(identityCheckBody(form, seen)).toBeNull();
 });
