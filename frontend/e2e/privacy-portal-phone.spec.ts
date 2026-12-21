@@ -269,13 +269,39 @@ for (const scenario of ["export", "erasure", "replaced", "consent", "staff"] as 
       expect(downloads).toEqual([]);
       return;
     }
-    const confirmed = post(`requests/${request.id}/confirm`);
+    const path = `requests/${request.id}/confirm`;
+    const submissions: unknown[] = [];
+    const downloads: string[] = [];
+    page.on("request", (outgoing) => {
+      if (outgoing.url() === url(path) && outgoing.method() === "POST") submissions.push(outgoing.postDataJSON());
+    });
+    page.on("download", (file) => downloads.push(file.suggestedFilename()));
+    const submit = async () => {
+      await confirm.click();
+      if (kind === "erasure") await page.getByTestId("privacy-confirm-erase").click();
+    };
+
+    // A second tab replaces the cookie while the original overview stays on screen.
+    await expect(confirm).toBeVisible();
+    const replacement = await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+    expect(replacement.session_reference).not.toBe(session.session_reference);
+    app.monitor.expectErrorResponse({ url: url(path), status: 409 });
+    expect(await answerTo(page, "POST", url(path), submit)).toBe(409);
+    await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
+    await page.getByTestId("privacy-refresh-overview").click();
+    await expect(confirm).toBeVisible();
+    const stale = { confirm: true, session_reference: session.session_reference };
+    expect(submissions).toEqual([stale]);
+    expect(downloads).toEqual([]);
+
+    const confirmed = post(path);
     const download = kind === "export" ? page.waitForEvent("download") : null;
-    await confirm.click();
-    if (kind === "erasure") await page.getByTestId("privacy-confirm-erase").click();
+    await submit();
     const result = await confirmed;
     expect(result.status()).toBe(200);
-    expect(result.request().postDataJSON()).toEqual({ confirm: true, session_reference: session.session_reference });
+    expect(submissions).toEqual([stale, { confirm: true, session_reference: replacement.session_reference }]);
     if (download) {
       const file = await download;
       expect(JSON.parse(await readFile(await file.path(), "utf8")).candidate.email).toBe(email);
