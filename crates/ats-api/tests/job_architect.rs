@@ -747,3 +747,24 @@ async fn default_gateway_denies_a_stored_loopback_endpoint_before_connecting() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[tokio::test]
+async fn reservation_failure_prevents_dispatch_and_generation_audit() {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let org = Org::with_gateway(fake_gateway(
+        &fake,
+        fake_resolver(),
+        GatewaySettings::default(),
+    ))
+    .await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    sqlx::query("ALTER TABLE llm_usage_records ADD CHECK (outcome <> 'pending')")
+        .execute(&org.app.pool)
+        .await
+        .unwrap();
+    let response = org.architect(&job, "Canary brief").await;
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(fake.requests().is_empty());
+    assert!(org.architect_audit(&job).await.is_empty());
+}
