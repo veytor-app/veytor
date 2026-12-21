@@ -210,12 +210,12 @@ test.describe("public allowance", () => {
     account,
     page,
   }) => {
-    await useOwnClientAddress(page);
+    const address = await useOwnClientAddress(page);
     const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
     try {
       const organization_id = await owner.organizationId();
       const unit = await owner.createUnit("Allowance");
-      const headers = { Origin: app.monitor.appOrigin };
+      const headers = { Origin: app.monitor.appOrigin, "x-forwarded-for": address };
       await app.signIn();
       const ceiling = await page.request.put("/v1/privacy/code-channel", { headers, data: { daily_ceiling: 40 } });
       expect(ceiling.status()).toBe(200);
