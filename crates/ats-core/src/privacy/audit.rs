@@ -15,8 +15,9 @@ use uuid::Uuid;
 use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
-    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
+    ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId,
+    UserId,
 };
 use crate::jobs::JobStatus;
 
@@ -93,10 +94,12 @@ pub enum AuditAction {
     JobOpeningReopened,
     /// The last open opening was filled and the job became filled.
     JobFilled,
+    CareerSiteRevisionCreated,
+    CareerSitePublished,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 48] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -143,6 +146,8 @@ impl AuditAction {
         Self::JobOpeningCancelled,
         Self::JobOpeningReopened,
         Self::JobFilled,
+        Self::CareerSiteRevisionCreated,
+        Self::CareerSitePublished,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -194,6 +199,8 @@ impl AuditAction {
             Self::JobOpeningCancelled => "job.opening_cancelled",
             Self::JobOpeningReopened => "job.opening_reopened",
             Self::JobFilled => "job.filled",
+            Self::CareerSiteRevisionCreated => "career_site.revision_created",
+            Self::CareerSitePublished => "career_site.published",
         }
     }
 
@@ -438,6 +445,24 @@ pub enum PipelineStageField {
     EntryAutomations,
 }
 
+/// How a career site revision was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionKind {
+    Manual,
+    Generate,
+    Refine,
+}
+
+impl RevisionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Generate => "generate",
+            Self::Refine => "refine",
+        }
+    }
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -666,6 +691,17 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// A career site revision was stored (career site spec §7.3). The subject is the unit; no
+    /// prompt or site text reaches the trail.
+    CareerSiteRevisionCreated {
+        revision_id: CareerSiteRevisionId,
+        kind: RevisionKind,
+    },
+    /// A revision became the live one (career site spec §7.5). The subject is the unit.
+    CareerSitePublished {
+        revision_id: CareerSiteRevisionId,
+        previous_revision_id: Option<CareerSiteRevisionId>,
+    },
 }
 
 impl AuditEvent {
@@ -673,6 +709,8 @@ impl AuditEvent {
         match self {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
+            Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
             Self::PipelineStageCreated { .. } => AuditAction::PipelineStageCreated,
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
@@ -724,6 +762,15 @@ impl AuditEvent {
     pub fn details(&self) -> Value {
         match self {
             Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::CareerSiteRevisionCreated { revision_id, kind } => {
+                json!({ "revision_id": revision_id, "kind": kind.as_str() })
+            }
+            Self::CareerSitePublished {
+                revision_id,
+                previous_revision_id,
+            } => {
+                json!({ "revision_id": revision_id, "previous_revision_id": previous_revision_id })
+            }
             Self::PipelineStageCreated { stage_id } | Self::PipelineStageArchived { stage_id } => {
                 json!({ "stage_id": stage_id })
             }
@@ -1086,6 +1133,8 @@ mod tests {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
+                AuditEvent::CareerSiteRevisionCreated { revision_id: CareerSiteRevisionId::new(), kind: RevisionKind::Refine },
+                AuditEvent::CareerSitePublished { revision_id: CareerSiteRevisionId::new(), previous_revision_id: None },
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
                 AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
                 AuditEvent::PrivacyNoticeSent { channel: "email" },
@@ -1120,7 +1169,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "refine"].contains(&text)
             };
             for event in events {
                 let details = event.details();

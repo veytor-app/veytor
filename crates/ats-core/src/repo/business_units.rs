@@ -93,6 +93,10 @@ WHERE /*tenant*/organization_id = $1 AND id = $2"
 
 // Retention updates hold this lock while waiting for candidates. Key-share locks for
 // references to the unit (such as portal audit rows) must be able to proceed.
+const CAREER_SITE_SLUG: &str = "\
+SELECT career_site_slug FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+
 const GET_FOR_NO_KEY_UPDATE: &str = concat!(
     "SELECT ",
     columns!(),
@@ -151,7 +155,8 @@ WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 
 /// The queries that address one unit by its ID. The REL-01 test runs each of them through this
 /// module's functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 9] = [
+pub const UNIT_QUERIES: [&str; 10] = [
+    CAREER_SITE_SLUG,
     GET,
     GET_FOR_NO_KEY_UPDATE,
     INSERT,
@@ -257,6 +262,23 @@ async fn fetch_unit(
         .fetch_optional(tx.conn())
         .await?;
     row.map(read).transpose()
+}
+
+/// The public slug of one unit's career site, or `None` before it is set.
+pub async fn career_site_slug(
+    tx: &mut TenantTx,
+    id: BusinessUnitId,
+) -> Result<Option<String>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(CAREER_SITE_SLUG))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    match row {
+        Some(row) => Ok(row.try_get("career_site_slug")?),
+        None => Ok(None),
+    }
 }
 
 /// The country code of one unit of the transaction's organization, or `None`, read as of now
