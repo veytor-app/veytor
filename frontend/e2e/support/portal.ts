@@ -16,6 +16,7 @@ export type PortalNotice = { version: number; sha256: string; text: string };
 
 /** The parts of `PortalMe` the scenarios read. */
 export type PortalMe = {
+  consents: Record<string, { status: string; receipt_id: string | null }>;
   session_reference: string;
   candidate: { full_name: string; email: string; locale: string };
   controller: { organization_name: string; business_unit_name: string };
