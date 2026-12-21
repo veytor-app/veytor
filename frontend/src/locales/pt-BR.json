@@ -1,4 +1,17 @@
 {
+  "staffRecord": {
+    "via": "Como a solicitação foi recebida?",
+    "request": "Registrar solicitação",
+    "withdrawal": "Registrar retirada de consentimento",
+    "kind": "Tipo de solicitação",
+    "purpose": "Finalidade do consentimento",
+    "select": "Selecione uma opção",
+    "date": "Data de recebimento",
+    "summary": "Resumo (opcional)",
+    "saved": "Solicitação registrada.",
+    "withdrawn": "Retirada de consentimento registrada.",
+    "failed": "Não foi possível salvar o registro. Confira os dados e tente novamente."
+  },
   "staffPhone": {
     "confirm": "Confirmar telefone",
     "recover": "Enviar código de recuperação para entrar",

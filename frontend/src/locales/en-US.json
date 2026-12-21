@@ -1,4 +1,17 @@
 {
+  "staffRecord": {
+    "via": "How did the request arrive?",
+    "request": "Record request",
+    "withdrawal": "Record consent withdrawal",
+    "kind": "Request type",
+    "purpose": "Consent purpose",
+    "select": "Select an option",
+    "date": "Date received",
+    "summary": "Summary (optional)",
+    "saved": "Request recorded.",
+    "withdrawn": "Withdrawal recorded.",
+    "failed": "Could not save this record. Check the details and try again."
+  },
   "staffPhone": {
     "confirm": "Confirm phone",
     "recover": "Send recovery code (to sign in)",
