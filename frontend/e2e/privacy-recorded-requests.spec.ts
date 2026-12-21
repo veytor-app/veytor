@@ -1,9 +1,11 @@
+import type { Page } from "@playwright/test";
+
 import type { components } from "../src/lib/api-types.gen";
-import { expect, test } from "./support/app-test";
+import { type AppDriver, expect, test } from "./support/app-test";
 import { useOwnClientAddress } from "./support/client-address";
 import { phoneDeliveries } from "./support/phone-delivery";
 import { answerTo, apiUrl } from "./support/portal";
-import { OwnerApi, uniqueEmail } from "./support/team-api";
+import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomInt } from "node:crypto";
 
 test("raising today's limit only increases the recovery allowance", async ({ page, app }) => {
@@ -64,16 +66,7 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
       phone: destination,
       locale: app.locale,
     });
-    await app.open("/candidates");
-    const current = page.getByTestId("business-unit-current-name");
-    await expect(current).toBeVisible();
-    const currentText = await current.textContent();
-    if (currentText !== name) {
-      await page.getByTestId("business-unit-switcher-trigger").click();
-      await page.getByTestId(`business-unit-option-${unit}`).click();
-      await expect(current).toHaveText(name);
-    }
-    await app.open(`/candidates/${id}`);
+    await openCandidate(page, app, unit, name, id);
     const field = (key: string) => page.getByTestId(`staff-phone-${key}`);
     const attest = async (action: "confirm" | "recover", stale = false) => {
       await field(action).click();
@@ -121,6 +114,90 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
       ),
     ).toBe(200);
     await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+  } finally {
+    await owner.dispose();
+  }
+});
+
+async function openCandidate(page: Page, app: AppDriver, unit: string, name: string, id: string) {
+  await app.open("/candidates");
+  const current = page.getByTestId("business-unit-current-name");
+  await expect(current).toBeVisible();
+  const currentText = await current.textContent();
+  if (currentText !== name) {
+    await page.getByTestId("business-unit-switcher-trigger").click();
+    await page.getByTestId(`business-unit-option-${unit}`).click();
+    await expect(current).toHaveText(name);
+  }
+  await app.open(`/candidates/${id}`);
+}
+
+test("staff record a phone erasure for a LinkedIn-only candidate and see its deadline", async ({
+  page,
+  account,
+  app,
+}) => {
+  await useOwnClientAddress(page);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  const suffix = randomInt(10000000, 100000000);
+  const name = `Erasure ${suffix}`;
+  try {
+    const unit = await owner.createUnit(name);
+    const recruiter = await owner.createUser("record-recruiter", "member", [
+      { business_unit_id: unit, role: "recruiter" },
+    ]);
+    const admin = await owner.createUser("record-admin", "admin");
+    await signInAs(page, app.monitor.appOrigin, recruiter);
+    app.signedIn();
+    await app.open("/candidates");
+    await page.getByTestId("candidate-create").click();
+    await page.getByTestId("field-candidate-full-name").fill("Ada Candidate");
+    const linkedin = `https://www.linkedin.com/in/candidate-${suffix}`;
+    await page.getByTestId("field-candidate-linkedin-url").fill(linkedin);
+    await page.getByTestId("candidate-create-submit").click();
+    await expect(page.getByTestId("candidate-linkedin_url")).toHaveText(linkedin);
+    const id = await page.getByTestId("page-candidate").getAttribute("data-candidate-id");
+    if (!id) throw new Error("Missing candidate ID");
+    await signInAs(page, app.monitor.appOrigin, admin);
+    app.signedIn();
+    await openCandidate(page, app, unit, name, id);
+    const field = (key: string) => page.getByTestId(`staff-record-${key}`);
+    await field("request").click();
+    await field("kind").selectOption("erasure");
+    await field("via").selectOption("phone_call");
+    const received_on = new Date().toISOString().slice(0, 10);
+    await field("date").fill(received_on);
+    await expect(field("phone")).toHaveCount(0);
+    await expect(field("identity")).not.toBeChecked();
+    await field("identity").click();
+    const recorded = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/privacy-requests`));
+    await field("submit").click();
+    const response = await recorded;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).toEqual({
+      kind: "erasure",
+      received_on,
+      received_via: "phone_call",
+      identity_checked: true,
+    });
+    const entry: components["schemas"]["RequestEntry"] = await response.json();
+    expect(entry).toMatchObject({
+      candidate_id: id,
+      kind: "erasure",
+      status: "open",
+      requested_by: "staff",
+      received_via: "phone_call",
+    });
+    await expect(field("result")).toHaveText(app.t("staffRecord.saved"));
+    await app.open("/settings/privacy");
+    const row = page.getByTestId(`privacy-register-row-${entry.id}`);
+    await expect(row).toHaveAttribute("data-status", "open");
+    await expect(row.getByTestId("privacy-register-origin")).toHaveText(
+      `${app.t("staffRecord.byStaff")} · ${app.t("candidates.notice.methods.phone_call")}`,
+    );
+    await expect(row.getByTestId("privacy-register-due")).toHaveText(
+      new Intl.DateTimeFormat(app.locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(entry.due_at)),
+    );
   } finally {
     await owner.dispose();
   }
