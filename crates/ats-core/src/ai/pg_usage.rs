@@ -226,3 +226,49 @@ impl UsageStore for PgUsageStore {
         })
     }
 }
+
+impl PgUsageStore {
+    /// Confirm the reservation before dispatch, even if the COMMIT reply was lost.
+    pub async fn reserve_architect(
+        &self,
+        ctx: &crate::ai::AiCallContext,
+        unit: crate::ids::BusinessUnitId,
+        job: crate::ids::JobId,
+        actor: crate::privacy::audit::Actor,
+    ) -> Result<Uuid, DbError> {
+        let id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO llm_usage_records
+             (id, organization_id, purpose, operation, input_tokens, output_tokens,
+              attempts, truncated_inputs, duration_ms, outcome, request_id, occurred_at,
+              pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id)
+             VALUES ($1, $2, $3, 'structured', 0, 0, 0, 0, 0, 'pending', $4,
+                     clock_timestamp(), $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(ctx.organization_id)
+        .bind(crate::jobs::architect::PURPOSE)
+        .bind(&ctx.request_id)
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(actor.kind())
+        .bind(actor.id())
+        .execute(&mut *tx)
+        .await?;
+        if let Err(error) = tx.commit().await {
+            let visible: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM llm_usage_records
+                 WHERE organization_id = $1 AND id = $2 AND outcome = 'pending')",
+            )
+            .bind(ctx.organization_id)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+            if !visible {
+                return Err(error.into());
+            }
+        }
+        Ok(id)
+    }
+}

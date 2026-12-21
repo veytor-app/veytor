@@ -467,7 +467,11 @@ async fn usage_records_are_stored_with_ids_names_and_counts_only() {
             "duration_ms",
             "outcome",
             "request_id",
-            "occurred_at"
+            "occurred_at",
+            "pending_job_id",
+            "pending_unit_id",
+            "pending_actor_kind",
+            "pending_actor_id"
         ]
     );
 
@@ -627,5 +631,48 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
             ("secret_hash".to_owned(), "bytea".to_owned())
         ],
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn architect_reservation_is_committed_with_only_recovery_metadata() {
+    use ats_core::ids::{BusinessUnitId, JobId, UserId};
+    use ats_core::privacy::audit::Actor;
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let org = new_org(&pool).await;
+    let ctx = AiCallContext {
+        organization_id: org,
+        purpose: ats_core::jobs::architect::PURPOSE,
+        request_id: "request-1".into(),
+    };
+    let (unit, job, user) = (BusinessUnitId::new(), JobId::new(), UserId::new());
+    let store = PgUsageStore::new(pool.clone());
+    let id = store
+        .reserve_architect(&ctx, unit, job, Actor::User(user))
+        .await
+        .unwrap();
+    let reader = db::connect(&test_db.settings()).await.unwrap();
+    let row: (Uuid, Uuid, Uuid, String) = sqlx::query_as(
+        "SELECT pending_unit_id, pending_job_id, pending_actor_id, pending_actor_kind
+         FROM llm_usage_records WHERE organization_id = $1 AND id = $2
+         AND outcome = 'pending' AND request_id = 'request-1' AND attempts = 0",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_one(&reader)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (unit.as_uuid(), job.as_uuid(), user.as_uuid(), "user".into())
+    );
+    assert!(
+        store
+            .reserve_architect(&ctx, unit, job, Actor::System)
+            .await
+            .is_err()
+    );
+    reader.close().await;
     pool.close().await;
 }
