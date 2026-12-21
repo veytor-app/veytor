@@ -3,6 +3,7 @@
 use ats_core::career_site::document::{
     self, CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
 };
+use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::{RefOr, schema::Schema};
@@ -37,25 +38,6 @@ pub struct CareerSitePromptEntry {
     pub author_user_id: Uuid,
     #[schema(format = DateTime)]
     pub at: String,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct CareerSitePalette {
-    pub primary: String,
-    pub on_primary: String,
-    pub adjusted: bool,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct CareerSiteSurface {
-    pub surface: String,
-    pub body_text: String,
-}
-
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
-pub struct CareerSiteSurfaces {
-    pub light: CareerSiteSurface,
-    pub dark: CareerSiteSurface,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
