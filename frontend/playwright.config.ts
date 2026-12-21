@@ -1,7 +1,7 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 
 import type { AppOptions } from "./e2e/support/app-test";
-import { e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
+import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
 
@@ -63,7 +63,7 @@ function apiEnvironment(
     // carry over between scenarios or runs.
     TRUSTED_PROXY_CIDRS: "127.0.0.1/32,::1/128",
     IDENTITY_DIGEST_KEY: process.env.IDENTITY_DIGEST_KEY ?? Buffer.alloc(32, 0x7c).toString("base64"),
-    // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by both API
+    // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by all API
     // servers so a cursor sealed by one opens on the other (ADR 0009 §5).
     PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
@@ -90,7 +90,7 @@ function apiEnvironment(
  * `MAILPIT_HTTP_PORT` by `e2e/support/mailpit.ts`), which must be running before the run starts.
  */
 function localConfig(): PlaywrightTestConfig<AppOptions> {
-  const { webPort: port, apiPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
+  const { webPort: port, apiPort, boardWriterPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
   const communityOrigin = new URL(baseURL).origin;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
@@ -144,6 +144,16 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         timeout: 15 * 60_000,
         reuseExistingServer: false,
         stdout: "pipe",
+      },
+      {
+        // Start after phone_ce publishes its throwaway database and before bootstrap.
+        command: "exec cargo run --locked --quiet -p ats-api --no-default-features --example board_writer",
+        cwd: "..",
+        gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
+        env: apiEnvironment(boardWriterPort, boardWriterOrigin(), "ce", smtpPort, { fakeLlm: true }),
+        url: `${boardWriterOrigin()}/healthz`,
+        timeout: 15 * 60_000,
+        reuseExistingServer: false,
       },
       {
         // Serves the built static files, so `pnpm --dir frontend build` must run first. The API's

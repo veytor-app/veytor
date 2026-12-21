@@ -103,7 +103,7 @@ describe("playwright.config.ts", () => {
 
   it("keeps four ordinary local projects with bootstrap and traces on failure", async () => {
     const config = await loadConfig(LOCAL_ENV);
-    expect(config.webServer).toHaveLength(4);
+    expect(config.webServer).toHaveLength(5);
     expect(config.globalSetup).toBe("./e2e/support/global-setup.ts");
     const ordinary = config.projects?.filter((project) => !project.name?.startsWith("phone-"));
     expect(ordinary?.map((project) => project.name)).toEqual(variants);
@@ -134,8 +134,10 @@ describe("playwright.config.ts", () => {
         );
       }
     }
-    const [ce, , ee] = config.webServer as { command: string; env: Record<string, string> }[];
+    const [ce, writer, , ee] = config.webServer as { command: string; env: Record<string, string> }[];
     expect(ce?.command).toContain("-p ats-api --no-default-features --example phone_ce");
+    expect(writer?.command).toContain("-p ats-api --no-default-features --example board_writer");
+    expect(writer?.env.VEYTOR_E2E_PHONE_DIR).toBe(ce?.env.VEYTOR_E2E_PHONE_DIR);
     expect(ee?.command).toContain("-p ats-ee --features enterprise --example phone_ee");
     expect(ce?.env.VEYTOR_E2E_PHONE_DIR).toMatch(/-ce$/);
     expect(ee?.env.VEYTOR_E2E_PHONE_DIR).toMatch(/-ee$/);
@@ -143,12 +145,14 @@ describe("playwright.config.ts", () => {
 
   it("starts the Enterprise API and its static server on the Community ports plus 100, with the same email", async () => {
     const config = await loadConfig({ ...LOCAL_ENV, API_PORT: "8102", WEB_PORT: "3102" });
-    const [api, web, enterpriseApi, enterpriseWeb] = config.webServer as {
+    const [api, writer, web, enterpriseApi, enterpriseWeb] = config.webServer as {
       command: string;
       url: string;
       env?: Record<string, string>;
     }[];
     expect(api?.env?.VEYTOR_LISTEN_ADDR).toBe("127.0.0.1:8102");
+    expect(writer?.url).toBe("http://127.0.0.1:8402/healthz");
+    expect(writer?.env).toMatchObject({ VEYTOR_LISTEN_ADDR: "127.0.0.1:8402", PUBLIC_ORIGIN: "http://127.0.0.1:8402" });
     expect(web?.url).toBe("http://127.0.0.1:3102");
     expect(enterpriseApi?.url).toBe("http://127.0.0.1:8202/healthz");
     expect(enterpriseApi?.env).toMatchObject({

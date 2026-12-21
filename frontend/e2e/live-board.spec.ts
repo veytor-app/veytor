@@ -3,7 +3,7 @@ import type { Browser, Page } from "@playwright/test";
 import type { components } from "../src/lib/api-types.gen";
 import { enterpriseAccountFor, otherAccountFor } from "./support/accounts";
 import { expect, test } from "./support/app-test";
-import { enterpriseAppOrigin } from "./support/editions";
+import { boardWriterOrigin, enterpriseAppOrigin } from "./support/editions";
 import { openJob } from "./support/pipeline-job";
 import { idleExpiry } from "./support/pipeline-seed";
 import { endSessionThroughApi } from "./support/session";
@@ -100,9 +100,8 @@ test.describe("Live board", () => {
     const screening = job.stage("screening");
     await app.open(job.path);
     await liveBoard(page);
-    // The writer and the subscriber run in separate serving processes.
     const streams: string[] = [];
-    const second = await secondBoard(browser, enterpriseAppOrigin(), appTheme, peer, job.path, async (reader) => {
+    const second = await secondBoard(browser, origin, appTheme, peer, job.path, async (reader) => {
       await reader.addInitScript(() => {
         window.EventSource = class extends EventSource {
           constructor(url: string | URL, options?: EventSourceInit) {
@@ -136,9 +135,12 @@ test.describe("Live board", () => {
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("1");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("0");
 
-      const unitUrl = job.url.slice(0, job.url.indexOf("/jobs/"));
+      // Both boards subscribe on the primary. The move must cross a process boundary.
+      const writer = boardWriterOrigin();
+      expect(writer).not.toBe(origin);
+      const unitUrl = `${writer}/v1/business-units/${unit}`;
       const moved = await page.request.post(`${unitUrl}/applications/${application.id}/move-stage`, {
-        headers: { Origin: origin },
+        headers: { Origin: writer },
         data: { to_stage_id: screening, from_stage_id: applied },
       });
       expect(moved.status(), "move the application").toBe(200);
@@ -152,7 +154,7 @@ test.describe("Live board", () => {
       ).toHaveCount(0);
       await expect(second.page.getByTestId(`pipeline-count-${applied}`)).toHaveText("0");
       await expect(second.page.getByTestId(`pipeline-count-${screening}`)).toHaveText("1");
-      await endSessionThroughApi(second.page, enterpriseAppOrigin());
+      await endSessionThroughApi(second.page, origin);
       await second.page.evaluate(() => window.dispatchEvent(new Event("expire-guard")));
       await expect(second.page.getByTestId("page-auth-sign-in")).toBeVisible();
       expect(streams).toHaveLength(2);
