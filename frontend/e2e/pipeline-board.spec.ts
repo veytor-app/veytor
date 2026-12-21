@@ -300,6 +300,16 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
     await page.screenshot({ path: info.outputPath("pipeline-board.png") });
 
+    // Keep this reader on its original snapshot until the real conflict has reconciled.
+    // The live-board suite exercises uninterrupted propagation between browsers.
+    let releaseEvents!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseEvents = resolve;
+    });
+    await other.route("**/pipeline/events**", async (route) => {
+      await held;
+      await route.continue();
+    });
     await other.goto(job.path);
     if (appLocale !== "en-US") {
       await choose(other, "locale-switcher", `locale-option-${appLocale}`);
@@ -318,12 +328,18 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
       response.url().endsWith(`/applications/${first.id}/move-stage`),
     );
     await moveTo(other, first.id, job.stage("interview"));
-    expect((await conflict).status()).toBe(409);
+    const response = await conflict;
+    expect(response.request().postDataJSON()).toMatchObject({
+      from_stage_id: job.stage("screening"),
+      to_stage_id: job.stage("interview"),
+    });
+    expect(response.status()).toBe(409);
     await expect(other.getByTestId("pipeline-move-error")).toContainText(app.t("pipeline.error.stageConflict"));
     await expect(
       other.getByTestId(`pipeline-column-${job.stage("rejected")}`).getByTestId(`pipeline-card-${first.id}`),
     ).toBeVisible();
 
+    releaseEvents();
     await app.open(`/candidates/${candidate}`);
     await expect(page.getByTestId(`candidate-application-${first.id}`)).toBeVisible();
     await page.getByTestId("candidate-add-to-job").click();
