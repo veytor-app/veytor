@@ -1,3 +1,5 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+
 import { describe, expect, it } from "vitest";
 
 import { type ApiClient, ApiError } from "./api-client";
@@ -17,7 +19,9 @@ import {
   isRetryablePortalFailure,
   lastPortalMe,
   newIdempotencyKey,
+  PORTAL_ME_QUERY_KEY,
   type PortalMe,
+  refreshPhoneOverview,
 } from "./portal";
 
 function problem(type: string, status: number) {
@@ -254,4 +258,30 @@ describe("email-link confirmation", () => {
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
   });
+});
+
+it("replaces an unfinished locale read when a phone write commits", async () => {
+  const client = new QueryClient();
+  const queryKey = [...PORTAL_ME_QUERY_KEY, "pt-BR"];
+  let reads = 0;
+  let release!: (value: string) => void;
+  const stale = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: () => (++reads === 1 ? stale : Promise.resolve("committed")),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    expect(reads).toBe(1);
+    await refreshPhoneOverview(client);
+    release("stale");
+    await stale;
+    expect(reads).toBe(2);
+    expect(client.getQueryData(queryKey)).toBe("committed");
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });

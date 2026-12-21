@@ -12,7 +12,7 @@ import {
   isPortalSessionChanged,
   isSignedOutOfPortal,
   newIdempotencyKey,
-  PORTAL_ME_QUERY_KEY,
+  refreshPhoneOverview,
 } from "@/lib/portal";
 
 type Kind = "export" | "erasure";
@@ -36,13 +36,13 @@ export function PhoneFiling({
       keys.current.set(kind, key);
       return createReviewRequest({ kind, session_reference: sessionReference }, key);
     },
+    onSuccess: (_, kind) => {
+      keys.current.delete(kind);
+      return refreshPhoneOverview(client);
+    },
   });
   function file(kind: Kind) {
     filing.mutate(kind, {
-      onSuccess: () => {
-        keys.current.delete(kind);
-        void client.invalidateQueries({ queryKey: PORTAL_ME_QUERY_KEY });
-      },
       onError: (error) => {
         if (isPortalSessionChanged(error) || isSignedOutOfPortal(error)) {
           void navigate({

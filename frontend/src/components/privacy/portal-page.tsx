@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
@@ -34,6 +34,7 @@ export function usePortalMe(enabled = true) {
   const locale = readPortalSessionRecord()?.phoneSession ? (i18n.resolvedLanguage ?? i18n.language) : undefined;
   const query = useQuery({
     queryKey: locale ? [...PORTAL_ME_QUERY_KEY, locale] : PORTAL_ME_QUERY_KEY,
+    placeholderData: locale ? keepPreviousData : undefined,
     queryFn: ({ signal }) =>
       fetchPortalOverview(signal, undefined, readPortalSessionRecord()?.phoneSession ? locale : undefined),
     refetchOnWindowFocus: "always",
@@ -120,10 +121,23 @@ function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
       </AuthCard>
     );
   }
-  const { current } = me;
+  // Preserve session-keyed mutation observers and retry keys while the translated
+  // overview loads. Never display or enable the previous locale's notices.
+  const current =
+    me.current ?? (me.isPlaceholderData && me.data?.signed_in_with !== "email_link" ? me.data : undefined);
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
-      <PortalHome onErased={setErased} organizationSlug={organizationSlug} me={current} />
+      <>
+        <div className={me.isPlaceholderData ? "hidden" : "contents"}>
+          <PortalHome
+            key={current.session_reference}
+            onErased={setErased}
+            organizationSlug={organizationSlug}
+            me={current}
+          />
+        </div>
+        {me.isPlaceholderData && <QueryLoading testId="privacy-portal-loading" label={t("privacy.home.loading")} />}
+      </>
     ) : (
       <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );

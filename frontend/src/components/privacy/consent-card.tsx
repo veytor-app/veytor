@@ -21,6 +21,7 @@ import {
   type PortalConsentState,
   type PortalNotice,
   portalReceiptQueryKey,
+  refreshPhoneOverview,
 } from "@/lib/portal";
 
 import { ReceiptDetails } from "./consent-receipt-page";
@@ -55,18 +56,18 @@ export function ConsentCard({
   const formatDate = useFormatDate();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const overviewKey = phone ? [...PORTAL_ME_QUERY_KEY, noticeLocale] : PORTAL_ME_QUERY_KEY;
   const mutation = useMutation({
     mutationFn: (action: ConsentDecisionAction) => decideConsent(purpose, action, notice, sessionReference),
-    onSuccess: (result) => {
-      if (queryClient.getQueryData<ApiPortalMe>(overviewKey)?.session_reference !== sessionReference) {
+    onSuccess: async (result) => {
+      if (phone) return refreshPhoneOverview(queryClient);
+      if (queryClient.getQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY)?.session_reference !== sessionReference) {
         return;
       }
-      const receipt = phone ? null : (result.receipt ?? null);
+      const receipt = result.receipt ?? null;
       if (receipt) {
         queryClient.setQueryData<ConsentReceipt>(portalReceiptQueryKey(receipt.consent_id), receipt);
       }
-      queryClient.setQueryData<ApiPortalMe>(overviewKey, (me) =>
+      queryClient.setQueryData<ApiPortalMe>(PORTAL_ME_QUERY_KEY, (me) =>
         me
           ? {
               ...me,
@@ -75,8 +76,8 @@ export function ConsentCard({
                 [purpose]: {
                   status: result.status,
                   since: result.since ?? null,
-                  expires_at: phone ? null : (result.expires_at ?? null),
-                  receipt_id: phone ? null : (receipt?.consent_id ?? state.receipt_id ?? null),
+                  expires_at: result.expires_at ?? null,
+                  receipt_id: receipt?.consent_id ?? state.receipt_id ?? null,
                 },
               },
             }

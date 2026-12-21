@@ -193,6 +193,34 @@ for (const scenario of [
     const email = uniqueEmail(account, "candidate");
     const slug = account.organizationSlug;
     const url = (path: string) => apiUrl(app, `v1/portal/${path}`);
+    async function switchDuringWrite(endpoint: string, button: string, target: typeof app.locale) {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        endpoint,
+        async (route) => {
+          await held;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const outgoing = page.waitForRequest(endpoint);
+      try {
+        await page.getByTestId(button).click();
+        await outgoing;
+        const read = page.waitForResponse(url(`me?locale=${target}`));
+        await app.switchLocale(target);
+        const before: ApiPortalMe = await (await read).json();
+        await expect(page.getByTestId("privacy-notice-text")).toHaveAttribute("lang", target);
+        await expect(page.getByTestId(button)).toBeVisible();
+        await expect(page.getByTestId(button)).toBeDisabled();
+        return before;
+      } finally {
+        release();
+      }
+    }
     const post = (path: string) =>
       page.waitForResponse((response) => response.url() === url(path) && response.request().method() === "POST");
     const name = `Workforce Rights ${destination.slice(-8)}`;
@@ -364,13 +392,19 @@ for (const scenario of [
       for (const action of ["grant", "withdraw"] as const) {
         const result = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
         const request = page.waitForRequest((r) => r.url() === endpoint && r.method() === "PUT");
-        expect(
-          await answerTo(page, "PUT", endpoint, () => page.getByTestId(`consent-${action}-ai_scoring`).click()),
-        ).toBe(200);
+        const button = `consent-${action}-ai_scoring`;
+        if (action === "grant") {
+          const before = await switchDuringWrite(endpoint, button, app.locale);
+          expect(before.session_reference).toBe(fresh.session_reference);
+          expect(before.consents.ai_scoring.status).not.toBe("active");
+        } else {
+          await page.getByTestId(button).click();
+        }
+        expect((await result).status()).toBe(200);
         expect((await request).postDataJSON()).toMatchObject({
           action,
           session_reference: fresh.session_reference,
-          notice_sha256: localized.notices.ai_scoring.sha256,
+          notice_sha256: (action === "grant" ? localized : fresh).notices.ai_scoring.sha256,
         });
         const receipt = (await (await result).json()).receipt;
         if (action === "grant") {
@@ -384,7 +418,7 @@ for (const scenario of [
         }
         await expect(page.getByTestId("consent-status-ai_scoring")).toHaveText(
           translate(
-            locale,
+            app.locale,
             action === "grant" ? "privacy.consents.status.active" : "privacy.consents.status.withdrawn",
           ),
         );
@@ -448,13 +482,34 @@ for (const scenario of [
       return;
     }
     const filed = post("requests");
-    await page.getByTestId(`phone-file-${kind}`).click();
+    let filingCount = 0;
+    page.on("request", (r) => {
+      if (r.url() === url("requests") && r.method() === "POST") filingCount++;
+    });
+    const switchWhileFiling = scenario === "export" || scenario === "erasure";
+    if (switchWhileFiling) {
+      const target = app.locale === "en-US" ? "pt-BR" : "en-US";
+      const before = await switchDuringWrite(url("requests"), `phone-file-${kind}`, target);
+      expect(before.session_reference).toBe(phone.session_reference);
+      expect(before.requests).toHaveLength(0);
+    } else {
+      await page.getByTestId(`phone-file-${kind}`).click();
+    }
     const response = await filed;
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON()).toEqual({ kind, session_reference: phone.session_reference });
     const request = (await response.json()) as { id: string };
     expect(request).toMatchObject({ kind, status: "awaiting_identity_check" });
     await expect(page.getByTestId(`privacy-request-${request.id}`)).toBeVisible();
+    await expect(page.getByTestId(`privacy-request-${request.id}`)).toHaveAttribute(
+      "data-status",
+      "awaiting_identity_check",
+    );
+    expect(filingCount).toBe(1);
+    if (switchWhileFiling) {
+      await app.switchLocale(app.locale);
+      await expect(privacy).toHaveAttribute("lang", app.locale);
+    }
     const confirm = page.getByTestId(`privacy-confirm-${request.id}`);
     await expect(confirm).toHaveCount(0);
     await page.getByTestId("privacy-sign-out").click();

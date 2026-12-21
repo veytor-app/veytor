@@ -130,6 +130,14 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
 
+// A locale switch may have started its first read before the write committed.
+// Invalidation alone would reuse that in-flight read when it has no data yet.
+export async function refreshPhoneOverview(client: QueryClient) {
+  const filters = { queryKey: PORTAL_ME_QUERY_KEY };
+  await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
+}
+
 export function portalRequestQueryKey(requestId: string) {
   return ["portal", "request", requestId] as const;
 }
