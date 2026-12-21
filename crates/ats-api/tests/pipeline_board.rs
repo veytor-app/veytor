@@ -2280,3 +2280,124 @@ async fn live_board_explicit_drawer_stages_read_extends_idle_expiry() {
         200
     );
 }
+
+#[tokio::test]
+async fn live_board_cancelled_start_poll() {
+    cancelled_start(false).await;
+}
+
+#[tokio::test]
+async fn live_board_cancelled_start_guard() {
+    cancelled_start(true).await;
+}
+
+async fn cancelled_start(guard_check: bool) {
+    use ats_api::{
+        app::{LayerConfig, router},
+        auth::StreamGuard,
+        live::LiveHub,
+    };
+    use ats_core::{auth::sessions::SessionToken, pipeline::events::CursorKeys};
+    use std::{sync::Arc, time::Duration};
+
+    let board = Board::new().await;
+    // Disable the checkout ping to isolate BEGIN, then repeat with the production default.
+    for ping in [false, true] {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .test_before_acquire(ping)
+            .connect_with(board.app.test_db.connect_options())
+            .await
+            .unwrap();
+        let hub = LiveHub::for_tests(
+            Default::default(),
+            Arc::new(CursorKeys::for_tests(42)),
+            board.app.clock.clone(),
+            pool.clone(),
+        );
+        let guard = StreamGuard::new(
+            pool.clone(),
+            SessionToken::from_cookie_value(&board.session).unwrap(),
+            board.unit,
+            JobId::from_uuid(Uuid::parse_str(&board.job).unwrap()),
+            board.app.clock.clone(),
+        );
+        let app = router(
+            common::state(pool.clone()).with_clock(board.app.clock.clone()),
+            LayerConfig::default(),
+        );
+        for queued in [true, false] {
+            let held = if queued {
+                Some(pool.acquire().await.unwrap())
+            } else {
+                None
+            };
+            if !queued {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while pool.num_idle() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+            {
+                let mut operation = Box::pin(async {
+                    if guard_check {
+                        assert!(guard.still_authorized().await);
+                    } else {
+                        hub.poll_once().await.unwrap();
+                    }
+                });
+                std::future::poll_fn(|cx| {
+                    assert!(operation.as_mut().poll(cx).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                assert_eq!(pool.num_idle(), 0);
+            }
+            drop(held);
+            let mut conn = tokio::time::timeout(Duration::from_secs(4), pool.acquire())
+                .await
+                .unwrap()
+                .unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            let idle: bool = sqlx::query_scalar(
+                "SELECT state = 'idle' AND xact_start IS NULL FROM pg_stat_activity WHERE pid = $1",
+            )
+            .bind(pid)
+            .fetch_one(&board.app.pool)
+            .await
+            .unwrap();
+            assert!(idle, "queued={queued}, ping={ping}");
+            let clean: bool = sqlx::query_scalar(
+                "SELECT nullif(current_setting('talvoro.organization_id', true), '') IS NULL
+                AND nullif(current_setting('talvoro.system_access', true), '') IS NULL",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+            assert!(clean, "queued={queued}, ping={ping}");
+            drop(conn);
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.rollback().await.unwrap();
+            let response = call(
+                &app,
+                "GET",
+                &format!("{}{}/pipeline", board.scope, board.job_path()),
+                &board.session,
+                None,
+            )
+            .await;
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+        pool.close().await;
+    }
+}
