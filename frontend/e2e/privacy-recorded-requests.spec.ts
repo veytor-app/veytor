@@ -196,7 +196,9 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await page.getByTestId("request-complete").click();
     await expect(page.getByRole("dialog")).toContainText(entry.id);
     await page.getByTestId("request-complete-cancel").click();
+    await expect(page.getByTestId("request-complete-confirm")).toHaveCount(0);
     await page.getByTestId("request-complete").click();
+    await expect(page.getByRole("dialog")).toContainText(entry.id);
     const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
     await page.getByTestId("request-complete-confirm").click();
     const receipt = await erased;
