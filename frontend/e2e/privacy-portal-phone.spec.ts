@@ -120,6 +120,36 @@ test("a phone-only candidate can correct a wrong code and choose their unit", as
   const phone = (await (await overview).json()) as ApiPortalMe;
   expect(phone.controller.business_unit_name).toBe(names[1]);
   await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+  await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
+  await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+  await expect(page.getByTestId("privacy-evaluations")).toHaveCount(0);
+  await expect(page.getByTestId("privacy-export-download")).toHaveCount(0);
+  const days = phone.profile.response_days;
+  await expect(page.getByTestId("privacy-requests")).toContainText(
+    app.t("privacy.phone.policy", {
+      exportDays: String(days.export),
+      erasureDays: String(days.erasure),
+      reviewDays: String(days.review),
+    }),
+  );
+  const downloads: string[] = [];
+  page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  const filing = page.waitForResponse(
+    (r) => r.url() === apiUrl(app, "v1/portal/requests") && r.request().method() === "POST",
+  );
+  await page.getByTestId("phone-file-export").click();
+  const response = await filing;
+  expect(response.status()).toBe(201);
+  const request = await response.json();
+  expect(request).toMatchObject({ kind: "export", status: "awaiting_identity_check", due_at: null });
+  await expect(page.getByTestId(`privacy-request-status-${request.id}`)).toHaveText(
+    app.t("candidates.requests.statuses.awaiting_identity_check"),
+  );
+  const card = page.getByTestId(`privacy-request-${request.id}`);
+  await expect(card.getByRole("definition")).toHaveCount(2);
+  await expect(card.getByTestId(/due|overdue/)).toHaveCount(0);
+  await expect(page.getByTestId(`privacy-confirm-${request.id}`)).toHaveCount(0);
+  expect(downloads).toEqual([]);
 });
 
 for (const scenario of [
