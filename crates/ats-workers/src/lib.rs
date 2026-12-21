@@ -59,8 +59,12 @@ pub type PurgeRateWindowsJob = Job<PurgeRateWindows, ()>;
 /// The step error of [`PURGE_RATE_WINDOWS_JOB`]: which purge failed. Underway logs a step error
 /// with its `Display`, so the text is fixed (never SQL or driver text) and names every purge
 /// that failed. The task is retried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PurgeExpiredFailed {
+    #[error("recovering abandoned Job Architect attempts failed")]
+    Recovery,
+    #[error("{0}; recovering abandoned Job Architect attempts failed")]
+    PurgeAndRecovery(Box<PurgeExpiredFailed>),
     #[error("purging expired LLM rate windows failed")]
     RateWindows,
     #[error("purging expired sessions and login throttling windows failed")]
@@ -86,11 +90,21 @@ pub async fn purge_expired(pool: &PgPool, clock: &dyn Clock) -> Result<(), Purge
     let auth = ats_core::auth::cleanup::purge_expired(pool, now)
         .await
         .is_ok();
-    match (rate_windows, auth) {
+    let purges = match (rate_windows, auth) {
         (true, true) => Ok(()),
         (false, true) => Err(PurgeExpiredFailed::RateWindows),
         (true, false) => Err(PurgeExpiredFailed::AuthExpiry),
         (false, false) => Err(PurgeExpiredFailed::Both),
+    };
+    match PgUsageStore::new(pool.clone())
+        .recover_abandoned_architect()
+        .await
+    {
+        Ok(()) => purges,
+        Err(_) => Err(match purges {
+            Ok(()) => PurgeExpiredFailed::Recovery,
+            Err(error) => PurgeExpiredFailed::PurgeAndRecovery(Box::new(error)),
+        }),
     }
 }
 

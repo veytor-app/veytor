@@ -13092,6 +13092,16 @@
               }
             },
             "description": "Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: generation accounting could not be confirmed."
           }
         },
         "summary": "Drafts a job proposal with the AI Job Architect.",
