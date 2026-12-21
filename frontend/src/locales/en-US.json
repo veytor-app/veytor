@@ -899,6 +899,10 @@
     "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
+    "live": {
+      "live": "Live",
+      "notLive": "Not live: reconnecting"
+    },
     "loadingCount": "Loading…",
     "unavailable": "Unavailable",
     "retry": "Try again",
@@ -2217,8 +2221,8 @@
       "erasedAt": "Erased at",
       "receiptSignedOut": "You are signed out. The organization no longer holds your personal data, so this portal can no longer show it.",
       "scheduledTitle": "Your erasure is scheduled",
-      "scheduledDescription": "A legal hold requires the organization to keep your record until the date below; your data is erased on that date. Every consent was withdrawn, so no AI processing happens until then.",
-      "scheduledFor": "Erasure scheduled for",
+      "scheduledDescription": "A legal hold requires the organization to keep your records until at least the date below. Your data will be erased at the next daily run after that date, normally within one day. New activity on your application or a change to the rules that apply to it can move the date later. All consent was withdrawn, so AI processing has stopped.",
+      "scheduledFor": "Earliest erasure date",
       "unconfirmedTitle": "We could not confirm your erasure",
       "unconfirmedDescription": "The answer to your erasure did not arrive, so we do not know whether your data was erased. Open your privacy overview and check your requests before you try again.",
       "unconfirmedCheck": "Check your privacy overview",

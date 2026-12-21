@@ -24,3 +24,17 @@ binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
 | (binary_id(ats-api::startup) & test(=serving_runs_the_job_workers_and_stops_them_on_shutdown))
 """
 test-group = "job-workers"
+
+# These cases measure real database deadlines (guard renewal, poll recovery and
+# competing 100-item moves). Reserve the runner while each executes. The races
+# inside each test still run concurrently against PostgreSQL.
+[[profile.default.overrides]]
+filter = """
+binary_id(ats-api::pipeline_board) & (
+    test(=live_board_revocation_after_a_successful_guard_takes_at_most_50ms)
+    | test(=live_board_supervisor_recovers_from_a_blocked_connection)
+    | test(=live_board_supervisor_recovers_from_a_panicked_child)
+    | test(=overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties)
+)
+"""
+threads-required = "num-cpus"

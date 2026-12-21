@@ -652,3 +652,24 @@ test.describe("Privacy portal rights: review and dispute", () => {
     expect(submitted).toHaveLength(2);
   });
 });
+
+test("a US candidate sees why the earliest erasure date can move after re-entry", async ({ app, page, account }) => {
+  test.setTimeout(180_000);
+  await useOwnClientAddress(page);
+  const { me } = await signInToPortal(app, account, { countryCode: "US" });
+  const hold = me.profile.legal_hold_until;
+  if (!hold) throw new Error("Expected a US legal hold");
+  await page.getByTestId("privacy-erase-open").click();
+  await page.getByTestId("privacy-erase-start").click();
+  await page.getByTestId("privacy-erase-confirm").click();
+  const view = page.getByTestId("privacy-erasure-scheduled");
+  await expect(view).toBeVisible();
+  await page.reload();
+  await expect(view.getByTestId("privacy-erasure-scheduled-date")).toHaveText(portalDate(app.locale, hold));
+  await expect(view).toContainText(app.t("privacy.erase.scheduledDescription"));
+  await expect(view).toContainText(app.t("privacy.erase.scheduledFor"));
+  if (app.locale === "en-US") {
+    await expect(view).toContainText(/at least.*next daily run.*within one day.*activity.*rules.*later/i);
+  }
+  await screenshot(page, "privacy-erasure-earliest-date");
+});

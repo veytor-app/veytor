@@ -1,7 +1,8 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 
 import type { AppOptions } from "./e2e/support/app-test";
-import { e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
+import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
+import { phoneDirectory } from "./e2e/support/phone-launch";
 import { e2eTarget, REMOTE_TAG, REMOTE_VARIABLES } from "./e2e/support/target";
 
 const target = e2eTarget();
@@ -38,7 +39,7 @@ const browser = {
 function apiEnvironment(
   listenPort: number,
   publicOrigin: string,
-  peerOrigin: string,
+  edition: "ce" | "ee",
   smtpPort: string,
   { fakeLlm = false, privateIssuers = false } = {},
 ): Record<string, string> {
@@ -48,8 +49,7 @@ function apiEnvironment(
     // the API's `PUBLIC_ORIGIN` is the app's origin, its `Origin` check runs for real, and the
     // emailed links open the app under test.
     PUBLIC_ORIGIN: publicOrigin,
-    // Either worker can claim a privacy notice on the shared queue.
-    PRIVACY_NOTICE_TRUSTED_ORIGINS: peerOrigin,
+    VEYTOR_E2E_PHONE_DIR: phoneDirectory(edition),
     // Plain SMTP to the local Mailpit (loopback only, so no TLS).
     EMAIL_BACKEND: "smtp",
     EMAIL_FROM: "Veytor E2E <no-reply@veytor.test>",
@@ -62,9 +62,10 @@ function apiEnvironment(
     // per-address limits (20 requests per hour, spec §7.4) hold for each scenario and never
     // carry over between scenarios or runs.
     TRUSTED_PROXY_CIDRS: "127.0.0.1/32,::1/128",
-    // Both editions share the E2E database, including its identity digest key check.
-    // Keep the fallback stable across reruns of that test database.
     IDENTITY_DIGEST_KEY: process.env.IDENTITY_DIGEST_KEY ?? Buffer.alloc(32, 0x7c).toString("base64"),
+    // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by all API
+    // servers so a cursor sealed by one opens on the other (ADR 0009 §5).
+    PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
     // a BYOK key (spec §7.9). It encrypts only the E2E test database's made-up keys.
     SECRETS_ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 0x5a).toString("base64")}`,
@@ -89,7 +90,7 @@ function apiEnvironment(
  * `MAILPIT_HTTP_PORT` by `e2e/support/mailpit.ts`), which must be running before the run starts.
  */
 function localConfig(): PlaywrightTestConfig<AppOptions> {
-  const { webPort: port, apiPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
+  const { webPort: port, apiPort, boardWriterPort, enterpriseWebPort, enterpriseApiPort } = e2ePorts();
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
   const communityOrigin = new URL(baseURL).origin;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
@@ -104,8 +105,25 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
       "E2E needs MAILPIT_SMTP_PORT and MAILPIT_HTTP_PORT: a local Mailpit for the invitation and password reset emails.",
     );
   }
+  const phone = /\/(?:phone-launch|privacy-(?:portal-phone|recorded-requests))\.spec\.ts$/;
   return {
     ...shared,
+    projects: [
+      ...projects.map((project) => ({ ...project, testIgnore: phone })),
+      ...(["ce", "ee"] as const).flatMap((edition) =>
+        projects.map((project) => ({
+          ...project,
+          name: `phone-${edition}-${project.name}`,
+          testMatch: phone,
+          use: {
+            ...project.use,
+            baseURL: edition === "ce" ? baseURL : enterpriseOrigin,
+            // Traces archive input values and recovery links.
+            trace: "off" as const,
+          },
+        })),
+      ),
+    ],
     globalSetup: "./e2e/support/global-setup.ts",
     fullyParallel: true,
     reporter: [["list"], ["html", { open: "never" }]],
@@ -114,10 +132,11 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
       {
         // The portal erasure journey uses the API log to see when its background link request finishes.
         command:
-          "mkdir -p frontend/test-results && bash -c 'exec cargo run --locked --quiet -p ats-api --no-default-features 2> >(tee frontend/test-results/community-api.log >&2)'",
+          "mkdir -p frontend/test-results && exec bash -c 'exec cargo run --locked --quiet -p ats-api --no-default-features --example phone_ce 2> >(tee frontend/test-results/community-api.log >&2)'",
         cwd: "..",
+        gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
         env: {
-          ...apiEnvironment(apiPort, communityOrigin, enterpriseOrigin, smtpPort, { fakeLlm: true }),
+          ...apiEnvironment(apiPort, communityOrigin, "ce", smtpPort, { fakeLlm: true }),
           RUST_LOG: "info",
           NO_COLOR: "1",
         },
@@ -125,6 +144,16 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         timeout: 15 * 60_000,
         reuseExistingServer: false,
         stdout: "pipe",
+      },
+      {
+        // Start after phone_ce publishes its throwaway database and before bootstrap.
+        command: "exec cargo run --locked --quiet -p ats-api --no-default-features --example board_writer",
+        cwd: "..",
+        gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
+        env: apiEnvironment(boardWriterPort, boardWriterOrigin(), "ce", smtpPort, { fakeLlm: true }),
+        url: `${boardWriterOrigin()}/healthz`,
+        timeout: 15 * 60_000,
+        reuseExistingServer: false,
       },
       {
         // Serves the built static files, so `pnpm --dir frontend build` must run first. The API's
@@ -135,14 +164,11 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         stdout: "pipe",
       },
       {
-        // The Enterprise Edition API (`e2e/support/editions.ts`), on the same test database and
-        // the same Mailpit, for the scenarios that need an Enterprise extension. Both APIs apply
-        // the migrations on start; the migrator's database lock runs them one after the other.
-        // Started on every local run, so the gate always runs those scenarios. The first run
-        // compiles it.
-        command: "cargo run --locked --quiet -p ats-ee --features enterprise --bin veytor-ee",
+        // Each edition owns a throwaway database, queues and recording directory.
+        command: "exec cargo run --locked --quiet -p ats-ee --features enterprise --example phone_ee",
         cwd: "..",
-        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, communityOrigin, smtpPort, { privateIssuers: true }),
+        gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
+        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, "ee", smtpPort, { privateIssuers: true }),
         url: `${enterpriseApiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,

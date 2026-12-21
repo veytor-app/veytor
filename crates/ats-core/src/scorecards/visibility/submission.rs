@@ -9,6 +9,7 @@ use crate::auth::{permissions::UnitPermission, sessions::StaffPrincipal};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, JobId};
 use crate::jobs::ScorecardAttribute;
+use crate::pipeline::events::{self as pipeline_events, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{self, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -149,6 +150,15 @@ pub async fn submit(
                 ScorecardError::Database(DbError::Query("cannot record scorecard activity".into()))
             }
         })?;
+    pipeline_events::record(
+        tx,
+        unit,
+        JobId::from_uuid(app.job_id),
+        NewEvent::new(EventKind::ScorecardsChanged)
+            .stages([input.stage.as_uuid()])
+            .applications([input.application.as_uuid()]),
+    )
+    .await?;
     repo::audit_logs::append(
         tx,
         &NewAuditEntry {

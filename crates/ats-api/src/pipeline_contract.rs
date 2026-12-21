@@ -232,6 +232,14 @@ pub struct GetPipelineBoard {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+pub struct GetPipelineEvents {
+    /// Opaque cursor from the board read's `events_position` (or a frame's `id`). A
+    /// `Last-Event-ID` header wins over it.
+    pub after: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListPipelineApplications {
     #[param(value_type = String, format = "uuid")]
     pub stage_id: Uuid,
@@ -314,6 +322,9 @@ pub struct PipelineBoardJob {
 pub struct PipelineBoard {
     pub job: PipelineBoardJob,
     pub stages: Vec<PipelineBoardColumn>,
+    /// The live-event position this read covers (spec §7.10): pass it as `after` when
+    /// opening the board's stream. Opaque; compare it for equality only.
+    pub events_position: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]

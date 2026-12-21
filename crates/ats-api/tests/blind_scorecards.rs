@@ -113,6 +113,21 @@ async fn interviewer_and_admin_sessions_and_panelist_keys_obey_blind_review() {
     )
     .await;
     assert_eq!(first_response.status, 201, "{}", first_response.text);
+    let stages = json!([fixture.interview_stage_id]);
+    let applications = json!([fixture.application_id]);
+    common::assert_pipeline_events(
+        &app,
+        org,
+        unit,
+        fixture.job_id,
+        &owner_cookie,
+        &[
+            ("stages_changed", stages.clone(), json!([])),
+            ("panel_changed", stages.clone(), applications.clone()),
+            ("scorecards_changed", stages, applications),
+        ],
+    )
+    .await;
 
     let peer_locked = call(&app.router, "GET", &scorecards, &peer_cookie, None).await;
     assert_eq!(peer_locked.status, 200, "{}", peer_locked.text);

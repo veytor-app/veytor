@@ -32,7 +32,11 @@ pub fn parse_request_line(line: &str) -> Option<RequestLine> {
     };
     Some(RequestLine {
         method: field("method")?.to_owned(),
-        route: field("route")?.to_owned(),
+        route: if field("filtered") == Some("true") {
+            format!("{}#filtered", field("route")?)
+        } else {
+            field("route")?.to_owned()
+        },
         status: field("status")?.parse().ok()?,
         latency_us: field("latency_us")?.parse().ok()?,
     })
@@ -41,6 +45,7 @@ pub fn parse_request_line(line: &str) -> Option<RequestLine> {
 /// The API and what it logged.
 pub struct ApiProcess {
     child: Child,
+    pub commits: Arc<Mutex<Vec<u64>>>,
     requests: Arc<Mutex<Vec<RequestLine>>>,
     reader: Option<JoinHandle<()>>,
 }
@@ -67,7 +72,11 @@ impl ApiProcess {
                 settings.db_connections.to_string(),
             )
             .env("IDENTITY_DIGEST_KEY", settings.identity_digest_key)
-            .env("RUST_LOG", "info")
+            .env("RUST_LOG", "info,pipeline_commit=debug")
+            .env(
+                "PIPELINE_CURSOR_KEY",
+                ats_core::auth::sessions::SessionToken::generate().cookie_value(),
+            )
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -78,9 +87,17 @@ impl ApiProcess {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let (serving_tx, serving_rx) = mpsc::channel::<()>();
         let sink = Arc::clone(&requests);
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let timestamps = Arc::clone(&commits);
         let reader = std::thread::spawn(move || {
             let mut tail: Vec<String> = Vec::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(us) = line
+                    .split_whitespace()
+                    .find_map(|s| s.strip_prefix("commit_started_us=")?.parse::<u64>().ok())
+                {
+                    timestamps.lock().expect("commit log").push(us);
+                }
                 if let Some(request) = parse_request_line(&line) {
                     sink.lock().expect("the log sink").push(request);
                     continue;
@@ -100,6 +117,7 @@ impl ApiProcess {
         });
         let mut api = Self {
             child,
+            commits,
             requests,
             reader: Some(reader),
         };

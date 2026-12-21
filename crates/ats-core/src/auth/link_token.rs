@@ -34,6 +34,14 @@ impl LinkToken {
         }
     }
 
+    /// The token that holds `bytes`, for a value derived from a key (a recovery handle).
+    pub(crate) fn from_bytes(bytes: [u8; TOKEN_BYTES]) -> Self {
+        Self {
+            bytes,
+            encoded: URL_SAFE_NO_PAD.encode(bytes),
+        }
+    }
+
     /// Parses a token from a request body. Anything but 32 base64url bytes is `None`: such a
     /// token names nothing.
     pub fn parse(value: &str) -> Option<Self> {

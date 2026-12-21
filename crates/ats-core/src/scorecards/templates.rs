@@ -176,5 +176,13 @@ pub async fn put(
         .fetch_one(tx.conn())
         .await
         .map_err(DbError::from)?;
+    use crate::pipeline::events::{self, EventKind, NewEvent};
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::StagesChanged).stages([stage.as_uuid()]),
+    )
+    .await?;
     Ok(row.into())
 }

@@ -23,7 +23,7 @@ use crate::routes::auth::trace_id;
 use crate::routes::team::path_id;
 
 /// How recent a portal sign-in must be to erase (spec §4, decision P9).
-const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(15);
+pub(crate) const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(15);
 
 /// The confirmation every erasure needs: erasure cannot be undone.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -94,7 +94,7 @@ impl From<ErasureReceipt> for ErasureBody {
     }
 }
 
-fn confirmed(confirm: bool) -> Result<(), ApiError> {
+pub(crate) fn confirmed(confirm: bool) -> Result<(), ApiError> {
     if confirm {
         return Ok(());
     }
@@ -121,7 +121,7 @@ fn confirmed(confirm: bool) -> Result<(), ApiError> {
     responses(
         (status = 200, description = "The erasure receipt.", body = ErasureBody),
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Identity Check Required: the session was opened by a phone code, which never erases directly. Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Portal Session Changed: the reference belongs to a different session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change, or too many portal requests are in progress: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the erasure may have been recorded. Do not resubmit blindly: retry once; `401` then means the erasure was recorded (the candidate is anonymized and the session ended) or the session expired, and a repeated request never records a second erasure or audit entry.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -134,6 +134,7 @@ pub async fn portal_erasure(
     ApiJson(request): ApiJson<PortalErasureRequest>,
 ) -> Result<Json<ErasureBody>, ApiError> {
     let ctx = session.admit(&state).await?;
+    ctx.require_link_session()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let now = state.clock.now();
     let principal = &ctx.principal;
@@ -164,6 +165,9 @@ pub async fn portal_erasure(
         .await
         .map_err(|error| match error {
             PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
+            PrivacyError::IdentityCheckPending => ApiError::Conflict {
+                detail: "The request waits for an identity check.",
+            },
             PrivacyError::Database(error) => error.into(),
         })?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
@@ -240,6 +244,9 @@ pub async fn staff_erasure(
         .map_err(|error| match error {
             PrivacyError::NotFound => ApiError::NotFound,
             PrivacyError::Anonymized => ApiError::CandidateAnonymized,
+            PrivacyError::IdentityCheckPending => ApiError::Conflict {
+                detail: "Record the identity check of the waiting request first.",
+            },
             PrivacyError::Database(error) => {
                 crate::routes::team::database_error(error, state.lock_timeout)
             }

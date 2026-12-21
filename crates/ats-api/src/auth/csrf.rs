@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 49] = [
+const KEY_ROUTES: [(&str, &str); 56] = [
     ("POST", "/v1/ai-audit-logs/verify"),
     ("POST", "/v1/compliance-exports"),
     ("POST", "/v1/api-keys"),
@@ -69,6 +69,14 @@ const KEY_ROUTES: [(&str, &str); 49] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
     ),
     ("POST", "/v1/business-units/{business_unit_id}/jobs"),
     (
@@ -159,6 +167,20 @@ const KEY_ROUTES: [(&str, &str); 49] = [
         "POST",
         "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
     ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+    ),
+    ("PUT", "/v1/privacy/code-channel"),
+    ("PUT", "/v1/privacy/code-channel/today"),
     ("POST", "/v1/business-units/{business_unit_id}/unarchive"),
     ("POST", "/v1/invitations"),
     ("DELETE", "/v1/invitations/{invitation_id}"),
@@ -180,7 +202,7 @@ const KEY_ROUTES: [(&str, &str); 49] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 13] = [
+const NON_KEY_ROUTES: [(&str, &str); 18] = [
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
@@ -189,9 +211,14 @@ const NON_KEY_ROUTES: [(&str, &str); 13] = [
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),
     ("PUT", "/v1/portal/consents/{purpose}"),
+    ("POST", "/v1/portal/codes"),
+    ("POST", "/v1/portal/codes/recover"),
+    ("POST", "/v1/portal/codes/select"),
+    ("POST", "/v1/portal/codes/verify"),
     ("POST", "/v1/portal/erasure"),
     ("POST", "/v1/portal/links"),
     ("POST", "/v1/portal/requests"),
+    ("POST", "/v1/portal/requests/{id}/confirm"),
     ("POST", "/v1/portal/sessions"),
     ("DELETE", "/v1/portal/sessions/current"),
 ];

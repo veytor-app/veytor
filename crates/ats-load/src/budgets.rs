@@ -41,6 +41,9 @@ mod tests {
         assert_eq!(by_name("column_page"), 50);
         assert_eq!(by_name("single_move"), 75);
         assert_eq!(by_name("bulk_move"), 500);
+        assert_eq!(by_name("filtered_board"), 300);
+        assert_eq!(by_name("filtered_column"), 200);
+        assert_eq!(by_name("live_delivery"), 1000);
         assert_eq!(budgets.p95_micros("bulk_move"), Some(500_000));
         assert_eq!(budgets.p95_micros("unknown"), None);
     }
