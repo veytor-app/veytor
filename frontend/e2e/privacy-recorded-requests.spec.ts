@@ -88,6 +88,7 @@ test("staff repeat both checks before recovery and the delivered code opens a ph
         // The same digits can represent a new revision. The original checks must expire.
         await owner.changeCandidatePhone(unit, id, null);
         await owner.changeCandidatePhone(unit, id, destination);
+        app.monitor.expectErrorResponse({ url, status: 409 });
         expect(await answerTo(page, "POST", url, () => field("submit").click())).toBe(409);
         await expect(field("result")).toHaveText(app.t("staffPhone.changed"));
         return;
