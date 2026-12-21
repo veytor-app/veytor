@@ -316,6 +316,8 @@ mod tests {
 
     #[tokio::test]
     async fn interrupted_begin_discards_uncertain_connections_and_rolls_back_unclaimed_starts() {
+        use sqlx::Connection;
+
         let db = crate::testing::TestDatabase::create().await;
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
@@ -327,13 +329,39 @@ mod tests {
         let mut conn = pool.acquire().await.unwrap();
         let before: i32 = sqlx::query_scalar(pid).fetch_one(&mut *conn).await.unwrap();
         {
-            // Simulate shutdown during the round trip, before SQLx records depth.
+            // A local BEGIN can finish on its first poll. Queue it behind a query
+            // blocked by another session so SQLx cannot receive its acknowledgment.
+            let mut blocker = PgConnection::connect_with(&db.connect_options())
+                .await
+                .unwrap();
+            let mut lock = blocker.begin().await.unwrap();
+            let acquire = "SELECT pg_advisory_xact_lock(pg_backend_pid()::bigint)";
+            sqlx::query("SELECT pg_advisory_xact_lock($1::bigint)")
+                .bind(i64::from(before))
+                .execute(&mut *lock)
+                .await
+                .unwrap();
+            tokio::select! {
+                result = sqlx::query(acquire).execute(&mut *conn) => panic!("unexpected lock result: {result:?}"),
+                ready = tokio::time::timeout(limit, async {
+                    while !sqlx::query_scalar::<_, bool>("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))")
+                        .bind(before)
+                        .fetch_one(&mut *lock)
+                        .await
+                        .unwrap()
+                    {
+                        tokio::task::yield_now().await;
+                    }
+                }) => ready.expect("query never blocked"),
+            }
             let mut start = Box::pin(ScopedTransaction::start(conn, limit));
             std::future::poll_fn(|cx| {
                 assert!(start.as_mut().poll(cx).is_pending());
                 std::task::Poll::Ready(())
             })
             .await;
+            drop(start);
+            lock.rollback().await.unwrap();
         }
         let mut replacement = pool.acquire().await.unwrap();
         let after: i32 = sqlx::query_scalar(pid)
