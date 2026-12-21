@@ -432,7 +432,24 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: StructuredRequest,
     ) -> (Result<StructuredResponse<T>, LlmError>, TrackedCall) {
+        let (result, tracked, record) = self.meter_completion(ctx, request, Uuid::new_v4()).await;
+        let _ = self.write_usage(&record).await;
+        (result, tracked)
+    }
+
+    /// For reserved calls the tenant transaction persists this tally with its audit.
+    pub(crate) async fn meter_completion<T: DeserializeOwned>(
+        &self,
+        ctx: &AiCallContext,
+        request: StructuredRequest,
+        id: Uuid,
+    ) -> (
+        Result<StructuredResponse<T>, LlmError>,
+        TrackedCall,
+        UsageRecord,
+    ) {
         let mut tally = self.tally(Operation::Structured);
+        tally.record_id = id;
         let result = self
             .run_complete(ctx, &request, &mut tally, None)
             .await
@@ -446,9 +463,7 @@ impl LlmGateway {
             .as_ref()
             .err()
             .map_or(UsageOutcome::Success, LlmError::outcome);
-        let recorded = self.finish(ctx, tally, outcome).await;
-        debug_assert_eq!(recorded, tracked.usage_record_id);
-        (result, tracked)
+        (result, tracked, self.usage_record(ctx, tally, outcome))
     }
 
     /// A structured completion over candidate data: the only way candidate data reaches a
@@ -983,6 +998,16 @@ impl LlmGateway {
         tally: Tally,
         outcome: UsageOutcome,
     ) -> Result<Uuid, DbError> {
+        self.write_usage(&self.usage_record(ctx, tally, outcome))
+            .await
+    }
+
+    fn usage_record(
+        &self,
+        ctx: &AiCallContext,
+        tally: Tally,
+        outcome: UsageOutcome,
+    ) -> UsageRecord {
         let now = self.clock.now();
         let record = UsageRecord {
             id: tally.record_id,
@@ -1018,7 +1043,11 @@ impl LlmGateway {
             request_id = record.request_id.as_str(),
             "llm call finished"
         );
-        if let Err(err) = self.store.record(&record).await {
+        record
+    }
+
+    async fn write_usage(&self, record: &UsageRecord) -> Result<Uuid, DbError> {
+        if let Err(err) = self.store.record(record).await {
             tracing::error!(
                 organization_id = %record.organization_id,
                 request_id = record.request_id.as_str(),
