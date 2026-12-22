@@ -485,10 +485,25 @@ impl HeldChange {
     /// Starts a change on a router whose hasher gates the verification, and returns once the
     /// verification is done.
     async fn start(app: &AuthApp, token: &str, current: &str, new: &str) -> Self {
+        Self::start_with(app, token, current, new, None).await
+    }
+
+    /// As [`HeldChange::start`], on a router whose `lock_timeout` is `lock_timeout` when given.
+    async fn start_with(
+        app: &AuthApp,
+        token: &str,
+        current: &str,
+        new: &str,
+        lock_timeout: Option<Duration>,
+    ) -> Self {
         let (reached_tx, reached_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
+        let mut state = common::state(app.pool.clone());
+        if let Some(lock_timeout) = lock_timeout {
+            state = state.with_lock_timeout(lock_timeout);
+        }
         let router = ats_api::app::router(
-            common::state(app.pool.clone())
+            state
                 .with_clock(app.clock.clone())
                 .with_auth(ats_api::app::AuthConfig {
                     public_origin: Some(ORIGIN.to_owned()),
@@ -797,4 +812,108 @@ async fn two_sessions_changing_the_password_concurrently_second_locker_gets_401(
         401,
         "unauthenticated",
     );
+}
+
+/// The session of the change expires while the change waits for the user row: the clock is read
+/// after the lock is granted, so the change is refused, the hash is kept, and the throttle
+/// reservation stays counted.
+#[tokio::test]
+async fn a_session_that_expires_while_the_change_waits_for_the_user_row_refuses_it() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    ats_core::repo::users::lock_for_sign_in(&mut blocker, acme.owner)
+        .await
+        .unwrap()
+        .expect("the owner");
+    let blocker_pid = testing::backend_pid(&mut blocker).await;
+    held.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, blocker_pid, 1),
+    )
+    .await
+    .expect("the change waits on the held user row");
+
+    // Past the idle and the absolute expiry of every session.
+    app.clock.advance(Duration::from_secs(365 * 86_400));
+    blocker.commit().await.unwrap();
+
+    let response = held.task.await.unwrap();
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(
+        password_matches(&app, acme.owner, OWNER_PASSWORD).await,
+        "the hash is unchanged"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(throttle_counts(&app).await, (2, 2));
+}
+
+/// On a database whose default is repeatable read, a reset confirmation that commits after the
+/// change verified still refuses the change as `401 invalid-credentials` (not a `500` from a
+/// serialization failure), and nothing is written.
+#[tokio::test]
+async fn a_competing_commit_on_a_repeatable_read_database_refuses_the_change_with_401() {
+    let app = AuthApp::with_repeatable_read(None).await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start(&app, &acme.owner_token, OWNER_PASSWORD, NEW_PASSWORD).await;
+
+    let reset =
+        testing::insert_password_reset(&app.pool, acme.id, acme.owner, common::start_time()).await;
+    let confirmed = confirm(&app, reset.expose(), RESET_PASSWORD).await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text);
+
+    let response = held.finish().await;
+    assert_problem(&response, 401, "invalid-credentials");
+    assert!(password_matches(&app, acme.owner, RESET_PASSWORD).await);
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(throttle_counts(&app).await, (2, 2));
+}
+
+/// A transaction that holds the initiating session's row longer than the `lock_timeout` makes
+/// the change answer the retryable `503`: nothing is written and the reservation stays counted.
+#[tokio::test]
+async fn a_held_session_row_makes_the_change_answer_a_retryable_503() {
+    let app = AuthApp::new().await;
+    let acme = org(&app, "acme").await;
+    let held = HeldChange::start_with(
+        &app,
+        &acme.owner_token,
+        OWNER_PASSWORD,
+        NEW_PASSWORD,
+        Some(Duration::from_secs(1)),
+    )
+    .await;
+
+    let token = ats_core::auth::sessions::SessionToken::from_cookie_value(&acme.owner_token)
+        .expect("the owner's session token");
+    let (caller, _) = ats_core::auth::sessions::resolve(&app.pool, &token, common::start_time())
+        .await
+        .unwrap()
+        .expect("the owner's session");
+    let mut blocker = testing::tenant_tx(&app.pool, acme.id).await;
+    ats_core::repo::sessions::share_times(&mut blocker, caller.session_id())
+        .await
+        .unwrap()
+        .expect("the session");
+    let blocker_pid = testing::backend_pid(&mut blocker).await;
+    held.release();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        testing::until_waiters_on(&app.pool, blocker_pid, 1),
+    )
+    .await
+    .expect("the change waits on the held session row");
+
+    let response = held.task.await.unwrap();
+    assert_eq!(response.status, 503, "{}", response.text);
+    blocker.commit().await.unwrap();
+    assert!(
+        password_matches(&app, acme.owner, OWNER_PASSWORD).await,
+        "the hash is unchanged"
+    );
+    assert!(!password_matches(&app, acme.owner, NEW_PASSWORD).await);
+    assert_eq!(throttle_counts(&app).await, (2, 2));
 }

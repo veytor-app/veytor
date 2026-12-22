@@ -51,22 +51,25 @@ impl fmt::Display for ConsentAction {
     }
 }
 
-/// Where the candidate gave or withdrew consent. Later epics add `application_form`.
+/// Where the candidate gave or withdrew consent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConsentSource {
     Portal,
     /// A `privacy.manage` user recorded a withdrawal the person asked for outside the portal
     /// (consent spec §7.11). There is no staff-recorded grant.
     StaffRecorded,
+    /// Ticked on the public application form and granted at its confirmation.
+    ApplicationForm,
 }
 
 impl ConsentSource {
-    pub const ALL: [Self; 2] = [Self::Portal, Self::StaffRecorded];
+    pub const ALL: [Self; 3] = [Self::Portal, Self::StaffRecorded, Self::ApplicationForm];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Portal => "portal",
             Self::StaffRecorded => "staff_recorded",
+            Self::ApplicationForm => "application_form",
         }
     }
 
