@@ -10,6 +10,7 @@ import {
   KeyRound,
   LayoutGrid,
   LockKeyhole,
+  LogIn,
   Settings,
   ShieldCheck,
   Users,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
+import type { EditionName } from "@/lib/sso";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -32,6 +34,7 @@ type NavLabelKey = `nav.${
   | "settingsRoles"
   | "settingsApiKeys"
   | "settingsAi"
+  | "settingsSso"
   | "settingsPrivacy"}`;
 
 export type NavItem = {
@@ -46,6 +49,8 @@ export type NavItem = {
    * `access` means every signed-in user may open the page.
    */
   access?: PageAccess;
+  /** The only build that offers the page: navigation hides the item in any other edition. */
+  edition?: EditionName;
 };
 
 /** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */
@@ -124,6 +129,14 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-ai",
     icon: Cpu,
     access: { org: "llm_credentials.manage" },
+  },
+  {
+    labelKey: "nav.settingsSso",
+    to: "/settings/sso",
+    testId: "nav-settings-sso",
+    icon: LogIn,
+    access: { org: "sso.manage" },
+    edition: "enterprise",
   },
   {
     labelKey: "nav.settingsPrivacy",

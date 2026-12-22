@@ -1,10 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
-import type { AppDriver } from "./support/app-test";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
-import { type CreatedUser, OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
+import { openJob } from "./support/pipeline-job";
+import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
@@ -71,45 +71,6 @@ async function drag(page: Page, handle: Locator, target: Locator) {
   await page.mouse.move(start.x + start.width / 2 - 12, start.y + start.height / 2, { steps: 2 });
   await page.mouse.move(end.x + 16, end.y + 16, { steps: 12 });
   await page.mouse.up();
-}
-
-async function openJob(app: AppDriver, unit: string, recruiter: CreatedUser, approver: CreatedUser) {
-  const { page } = app;
-  const origin = app.monitor.appOrigin;
-  const headers = { Origin: origin };
-  const jobs = new URL(`v1/business-units/${unit}/jobs`, app.monitor.apiBase).toString();
-  await signInAs(page, origin, recruiter);
-  app.signedIn();
-  const draft = {
-    title: "Pipeline test role",
-    contract_type: "clt",
-    location_city: "Campinas",
-    location_subdivision_code: "BR-SP",
-    description: "Build reliable software for the recruiting team.",
-    requirements_json: { criteria: [{ name: "Software development", weight: 100 }] },
-  } satisfies Schema["CreateJob"];
-  const created = await page.request.post(jobs, { headers, data: draft });
-  expect(created.status(), "create pipeline job").toBe(201);
-  const { id }: Schema["JobBody"] = await created.json();
-  const url = `${jobs}/${id}`;
-  const submitted = await page.request.post(`${url}/submit`, { headers });
-  expect(submitted.status(), "submit the ready job").toBe(200);
-  const submittedJob: Schema["JobBody"] = await submitted.json();
-  const approvalId = submittedJob.pending_approval?.id;
-  expect(approvalId, "approval ID").toBeTruthy();
-  await signInAs(page, origin, approver);
-  const approval = await page.request.post(`${url}/approve`, { headers, data: { approval_id: approvalId } });
-  expect(approval.status(), "approve the pipeline job").toBe(200);
-  await signInAs(page, origin, recruiter);
-  const stageResponse = await page.request.get(`${url}/stages`);
-  expect(stageResponse.status()).toBe(200);
-  const pipeline: Schema["PipelineStages"] = await stageResponse.json();
-  const stage = (key: Schema["PipelineStageDefaultKey"]) => {
-    const match = pipeline.items.find((item) => item.default_key === key);
-    if (!match) throw new Error(`Job has no ${key} stage.`);
-    return match.id;
-  };
-  return { id, url, path: `/jobs/${id}/pipeline`, stage };
 }
 
 test("recruiters intake and move applications, manage stages, and reconcile stale moves", async ({
@@ -339,6 +300,16 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
     await expect(screening.getByTestId(`pipeline-card-${first.id}`)).toBeVisible();
     await page.screenshot({ path: info.outputPath("pipeline-board.png") });
 
+    // Keep this reader on its original snapshot until the real conflict has reconciled.
+    // The live-board suite exercises uninterrupted propagation between browsers.
+    let releaseEvents!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseEvents = resolve;
+    });
+    await other.route("**/pipeline/events**", async (route) => {
+      await held;
+      await route.continue();
+    });
     await other.goto(job.path);
     if (appLocale !== "en-US") {
       await choose(other, "locale-switcher", `locale-option-${appLocale}`);
@@ -357,12 +328,18 @@ test("recruiters intake and move applications, manage stages, and reconcile stal
       response.url().endsWith(`/applications/${first.id}/move-stage`),
     );
     await moveTo(other, first.id, job.stage("interview"));
-    expect((await conflict).status()).toBe(409);
+    const response = await conflict;
+    expect(response.request().postDataJSON()).toMatchObject({
+      from_stage_id: job.stage("screening"),
+      to_stage_id: job.stage("interview"),
+    });
+    expect(response.status()).toBe(409);
     await expect(other.getByTestId("pipeline-move-error")).toContainText(app.t("pipeline.error.stageConflict"));
     await expect(
       other.getByTestId(`pipeline-column-${job.stage("rejected")}`).getByTestId(`pipeline-card-${first.id}`),
     ).toBeVisible();
 
+    releaseEvents();
     await app.open(`/candidates/${candidate}`);
     await expect(page.getByTestId(`candidate-application-${first.id}`)).toBeVisible();
     await page.getByTestId("candidate-add-to-job").click();

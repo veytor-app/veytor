@@ -77,3 +77,20 @@ export function enterpriseAccountFor(projectName: string): BootstrapAccount {
     password: E2E_PASSWORD,
   };
 }
+
+/**
+ * The owner of the organization whose single sign-on configuration the SSO scenarios change
+ * (`e2e-pt-br-dark-sso`), served by the Enterprise API. It has its own organization because the
+ * configuration belongs to the organization, and the SSO scenarios of a project run one after another.
+ */
+export function ssoAccountFor(projectName: string): BootstrapAccount {
+  const account = accountFor(projectName);
+  const slug = `${account.organizationSlug}-sso`;
+  return {
+    organizationSlug: slug,
+    organizationName: `Umbrella Recruiting ${projectName}`,
+    email: `owner@${slug}.example.com`,
+    displayName: "Margaret Hamilton",
+    password: E2E_PASSWORD,
+  };
+}

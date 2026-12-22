@@ -226,9 +226,67 @@ fn pipeline_plans(
             None,
             UnitPermission::JobsManage,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            "GET",
+            format!("/jobs/{job}/stages/{destination}/scorecard-template"),
+            None,
+            UnitPermission::JobsRead,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            "PUT",
+            format!("/jobs/{job}/stages/{destination}/scorecard-template"),
+            Some(json!({"attributes":[{"name":"Communication"}]})),
+            UnitPermission::JobsManage,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (
+            "PUT",
+            format!("/applications/{application}/stages/{destination}/panel"),
+            Some(json!({"user_ids":[]})),
+            UnitPermission::ApplicationsManage,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
+        ) => (
+            "GET",
+            format!("/applications/{application}/scorecards"),
+            None,
+            UnitPermission::ScorecardsReadAll,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            "POST",
+            format!("/applications/{application}/stages/{destination}/scorecard"),
+            Some(json!({"ratings":[],"recommendation":"yes"})),
+            UnitPermission::InterviewsFeedbackWrite,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/scorecard-requests") => {
+            return Some(vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/scorecard-requests"),
+                None,
+            )]);
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
             "GET",
             format!("/jobs/{job}/pipeline"),
+            None,
+            UnitPermission::ApplicationsRead,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            "GET",
+            format!("/jobs/{job}/pipeline/events"),
             None,
             UnitPermission::ApplicationsRead,
         ),
@@ -285,6 +343,22 @@ fn pipeline_plans(
         format!("/v1/business-units/{foreign_unit}{suffix}"),
         body.clone(),
     )];
+    // The search and filter parameters of the board and column reads reach the same statements
+    // with another job's identifiers: they answer as the plain reads do.
+    let searched = (method == "get"
+        && (path.ends_with("/jobs/{job_id}/pipeline")
+            || path.ends_with("/jobs/{job_id}/applications")))
+    .then(|| {
+        let joiner = if suffix.contains('?') { '&' } else { '?' };
+        format!("{suffix}{joiner}q=search&scorecards=none")
+    });
+    if let Some(searched) = &searched {
+        requests.push(Plan::foreign(
+            verb,
+            format!("/v1/business-units/{foreign_unit}{searched}"),
+            None,
+        ));
+    }
     let permissions = Permissions::for_user(caller.role, &caller.memberships);
     if permissions.has_in(unit, permission) {
         let local = format!("/v1/business-units/{unit}");
@@ -293,7 +367,57 @@ fn pipeline_plans(
             format!("{local}{suffix}"),
             body.clone(),
         ));
+        if let Some(searched) = &searched {
+            requests.push(Plan::foreign(verb, format!("{local}{searched}"), None));
+        }
         match (method, path) {
+            (
+                "get" | "put",
+                "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/jobs/{}/stages/{destination}/scorecard-template",
+                        primary.job_id
+                    ),
+                    body,
+                ));
+            }
+            (
+                "put",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{destination}/panel",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+                requests.push(Plan::own(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{}/panel",
+                        primary.application_id, primary.interview_stage_id
+                    ),
+                    Some(json!({"user_ids":[other.users[0].id]})),
+                ));
+            }
+            (
+                "post",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/stages/{destination}/scorecard",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+            }
             ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => {
                 requests.push(Plan::foreign(
                     verb,
@@ -512,6 +636,28 @@ fn plans(
         ("get", "/readyz") => vec![Plan::own("GET", "/readyz", None)],
         ("get", "/openapi.json") => vec![Plan::own("GET", "/openapi.json", None)],
         ("get", "/v1/countries") => vec![Plan::own("GET", "/v1/countries", None)],
+        ("get", "/v1/edition") => vec![Plan::own("GET", "/v1/edition", None)],
+        ("get", "/v1/auth/sso/callback") => {
+            vec![Plan::own("GET", "/v1/auth/sso/callback", None)]
+        }
+        ("get", "/v1/sso/oidc") => vec![Plan::own("GET", "/v1/sso/oidc", None)],
+        ("post", "/v1/auth/sso/start") => vec![Plan::own(
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": &own.slug, "email": &caller.email })),
+        )],
+        ("put", "/v1/sso/oidc") => vec![Plan::own(
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": format!("https://{}.example.com/", own.slug),
+                "client_id": own.id.to_string(),
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        )],
+        ("delete", "/v1/sso/oidc") => vec![Plan::own("DELETE", "/v1/sso/oidc", None)],
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             vec![Plan::own("GET", "/v1/countries/DE/privacy-profile", None)]
         }
@@ -602,6 +748,30 @@ fn plans(
             "/privacy-notice",
             Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => per_candidate(
+            "POST",
+            "/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": true,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => {
+            vec![Plan::own("GET", "/v1/privacy/code-channel", None)]
+        }
+        ("put", "/v1/privacy/code-channel") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        )],
+        ("put", "/v1/privacy/code-channel/today") => vec![Plan::own(
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        )],
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.
@@ -932,6 +1102,33 @@ fn plans(
             "/v1/portal/sessions",
             Some(json!({ "token": UNKNOWN_TOKEN })),
         )],
+        // The sign-in by code is public: a request for a number of the other organization
+        // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        ("post", "/v1/portal/codes") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": target.slug, "phone": "+14155550123" })),
+        )],
+        ("post", "/v1/portal/codes/verify") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/recover") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/select") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/capabilities") => vec![Plan::own(
+            "GET",
+            format!("/v1/portal/capabilities?organization_slug={}", target.slug),
+            None,
+        )],
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
         }
@@ -1128,6 +1325,11 @@ fn privacy_request_plans(
             format!("/v1/portal/requests/{foreign_id}"),
             None,
         )],
+        ("post", "/v1/portal/requests/{id}/confirm") => vec![Plan::own(
+            "POST",
+            format!("/v1/portal/requests/{foreign_id}/confirm"),
+            Some(json!({ "confirm": true })),
+        )],
         ("post", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/export") => {
             let mut plans = vec![Plan::foreign(
                 "POST",
@@ -1153,6 +1355,15 @@ fn privacy_request_plans(
                 "POST",
                 format!("/v1/business-units/{foreign_unit}/privacy-requests/{foreign_id}/resolve"),
                 Some(json!({ "resolution": "confirmed", "response": "Reviewed." })),
+            )]
+        }
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => {
+            vec![Plan::foreign(
+                "POST",
+                format!(
+                    "/v1/business-units/{foreign_unit}/privacy-requests/{foreign_id}/identity-check"
+                ),
+                Some(json!({ "identity_checked": true })),
             )]
         }
         ("get", "/v1/privacy-requests") => vec![Plan::own(
@@ -1193,6 +1404,33 @@ fn portal_plans(
             "POST",
             "/v1/portal/sessions",
             Some(json!({ "token": UNKNOWN_TOKEN })),
+        )],
+        // The sign-in by code is public: a request for a number of the other organization
+        // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        ("post", "/v1/portal/codes") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": target.slug, "phone": "+14155550123" })),
+        )],
+        ("post", "/v1/portal/codes/verify") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/recover") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": UNKNOWN_TOKEN, "code": "000000" })),
+        )],
+        ("post", "/v1/portal/codes/select") => vec![Plan::own(
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": UNKNOWN_TOKEN })),
+        )],
+        ("get", "/v1/portal/capabilities") => vec![Plan::own(
+            "GET",
+            format!("/v1/portal/capabilities?organization_slug={}", target.slug),
+            None,
         )],
         ("delete", "/v1/portal/sessions/current") => {
             vec![Plan::own("DELETE", "/v1/portal/sessions/current", None)]
@@ -1243,6 +1481,11 @@ fn portal_privacy_request_plans(method: &str, path: &str, target: &Tenant) -> Op
             format!("/v1/portal/requests/{}", target.id),
             None,
         )],
+        ("post", "/v1/portal/requests/{id}/confirm") => vec![Plan::foreign(
+            "POST",
+            format!("/v1/portal/requests/{}/confirm", target.id),
+            Some(json!({ "confirm": true })),
+        )],
         _ => return None,
     })
 }
@@ -1276,6 +1519,76 @@ fn erasure_plans(
                     "POST",
                     format!("/v1/business-units/{unit}/candidates/{foreign_id}/erasure"),
                     confirm,
+                ));
+            }
+            plans
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => {
+            let statement = Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": true, "phone_checked": true, "phone_revision": 0,
+            }));
+            let mut plans = vec![Plan::foreign(
+                "POST",
+                format!("/v1/business-units/{foreign_unit}/candidates/{foreign_id}/recovery-code"),
+                statement.clone(),
+            )];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign(
+                    "POST",
+                    format!("/v1/business-units/{unit}/candidates/{foreign_id}/recovery-code"),
+                    statement,
+                ));
+            }
+            plans
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => {
+            let statement = Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": true, "phone_checked": true, "phone_revision": 0,
+            }));
+            let mut plans = vec![Plan::foreign(
+                "POST",
+                format!(
+                    "/v1/business-units/{foreign_unit}/candidates/{foreign_id}/phone-enrollment"
+                ),
+                statement.clone(),
+            )];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign(
+                    "POST",
+                    format!("/v1/business-units/{unit}/candidates/{foreign_id}/phone-enrollment"),
+                    statement,
+                ));
+            }
+            plans
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => {
+            let statement = Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": true,
+            }));
+            let mut plans = vec![Plan::foreign(
+                "POST",
+                format!(
+                    "/v1/business-units/{foreign_unit}/candidates/{foreign_id}/privacy-requests"
+                ),
+                statement.clone(),
+            )];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign(
+                    "POST",
+                    format!("/v1/business-units/{unit}/candidates/{foreign_id}/privacy-requests"),
+                    statement,
                 ));
             }
             plans
@@ -1461,6 +1774,7 @@ async fn run_case(
         n,
     )
     .await;
+    super::sso::run(app, digest, own, target).await;
 }
 
 /// Whether `(method, path)` is open to an API key principal (S8a2, S8a3): a route that
@@ -1475,6 +1789,11 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
+            | ("get", "/v1/edition")
+            // The live stream accepts cookie sessions only.
+            | ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events")
+            // The owner-only Enterprise configuration cannot be exercised by a key.
+            | ("get" | "put" | "delete", "/v1/sso/oidc")
             | ("get", "/v1/countries/{country_code}/privacy-profile")
             | ("get", "/v1/countries/{country_code}/job-profile")
             | ("get", "/v1/public/organizations/{organization_slug}/jobs")
@@ -1483,14 +1802,24 @@ fn key_open(method: &str, path: &str) -> bool {
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
             )
             | ("post", "/v1/auth/sessions")
+            | ("post", "/v1/auth/sso/start")
+            | ("get", "/v1/auth/sso/callback")
             | ("delete", "/v1/auth/sessions/current")
             | ("post", "/v1/auth/password-reset")
             | ("post", "/v1/auth/password-reset/confirm")
             | ("post", "/v1/invitations/lookup")
             | ("post", "/v1/invitations/accept")
             | ("post", "/v1/me/password")
+            | ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards")
+            | ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard")
+            | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
+            | ("post", "/v1/portal/codes")
+            | ("post", "/v1/portal/codes/verify")
+            | ("post", "/v1/portal/codes/recover")
+            | ("post", "/v1/portal/codes/select")
+            | ("get", "/v1/portal/capabilities")
             | ("delete", "/v1/portal/sessions/current")
             | ("get", "/v1/portal/me")
             | ("put", "/v1/portal/consents/{purpose}")
@@ -1498,6 +1827,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/portal/export")
             | ("post", "/v1/portal/requests")
             | ("get", "/v1/portal/requests/{id}")
+            | ("post", "/v1/portal/requests/{id}/confirm")
             | ("post", "/v1/portal/erasure")
             // Enterprise only: the Community build refuses before any scope resolution, so no
             // pair could be counted. The Enterprise tests cover keys and foreign IDs.
@@ -1557,7 +1887,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 7] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
@@ -1565,6 +1895,8 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 7] = [
     ("post", "/v1/ai-audit-logs/verify"),
     ("post", "/v1/messaging/accounts"),
     ("put", "/v1/llm-credentials"),
+    ("put", "/v1/privacy/code-channel"),
+    ("put", "/v1/privacy/code-channel/today"),
 ];
 
 /// Own-phase operations an organization-wide key passes but a business-unit key never
@@ -1572,11 +1904,12 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 7] = [
 /// a unit key holds (`business_units.manage`, `organization.manage`, `roles.read`,
 /// `users.read`, `privacy.read`). The admin pair is counted on its `2xx`; the unit
 /// pairs are dropped from the expected set and their `403` is asserted separately.
-const KEY_ADMIN_ONLY: [(&str, &str); 15] = [
+const KEY_ADMIN_ONLY: [(&str, &str); 16] = [
     ("delete", "/v1/invitations/{invitation_id}"),
     ("get", "/v1/ai-audit-logs"),
     ("get", "/v1/audit-logs"),
     ("get", "/v1/privacy-requests"),
+    ("get", "/v1/privacy/code-channel"),
     ("get", "/v1/invitations"),
     ("get", "/v1/roles"),
     ("get", "/v1/users"),
@@ -1909,7 +2242,7 @@ async fn run_portal_case(
         None => None,
     };
     let session = || {
-        ats_core::testing::insert_portal_session(
+        common::portal::insert_portal_session(
             &app.pool,
             own.id,
             unit,
@@ -2171,6 +2504,8 @@ fn check(seed: u64, cases: u32) {
         "privacy_requests",
         "sessions",
         "llm_credentials",
+        "sso_oidc_configurations",
+        "sso_sign_in_flows",
     ] {
         assert!(tables.contains(&table.to_owned()), "{table} in {tables:?}");
     }

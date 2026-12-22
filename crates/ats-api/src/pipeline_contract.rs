@@ -204,14 +204,20 @@ pub enum PipelineScorecardFilter {
 #[derive(Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PipelineFilters {
-    /// Search support starts with the board search feature.
+    /// A partial match on the candidate's name or email, case- and accent-insensitive. At least
+    /// three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+    /// for a viewer who sees the name or the email masked.
     #[param(max_length = 100)]
     pub q: Option<String>,
+    /// Time in the current stage: `stage_entered_at` at or after this time.
     #[param(format = DateTime)]
     pub entered_after: Option<String>,
+    /// Time in the current stage: `stage_entered_at` before this time.
     #[param(format = DateTime)]
     pub entered_before: Option<String>,
-    pub scorecards: Option<PipelineScorecardFilter>,
+    /// Scorecard status over the application's counters, every stage included.
+    #[param(value_type = Option<PipelineScorecardFilter>)]
+    pub scorecards: Option<String>, // text: a bad value answers 422 with a pointer
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -222,6 +228,14 @@ pub struct GetPipelineBoard {
     #[serde(flatten)]
     #[param(ignore)]
     pub filters: PipelineFilters,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GetPipelineEvents {
+    /// Opaque cursor from the board read's `events_position` (or a frame's `id`). A
+    /// `Last-Event-ID` header wins over it.
+    pub after: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -308,6 +322,9 @@ pub struct PipelineBoardJob {
 pub struct PipelineBoard {
     pub job: PipelineBoardJob,
     pub stages: Vec<PipelineBoardColumn>,
+    /// The live-event position this read covers (spec §7.10): pass it as `after` when
+    /// opening the board's stream. Opaque; compare it for equality only.
+    pub events_position: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -340,11 +357,58 @@ pub struct PipelineTransition {
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationType {
+    SendCandidateEmail,
+    NotifyUsers,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationStatus {
+    Pending,
+    Sending,
+    Sent,
+    Skipped,
+    Failed,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationOutcome {
+    StageLeft,
+    CandidateErased,
+    NoEmail,
+    NoRecipient,
+    SendFailed,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+pub struct PipelineAutomationRun {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub transition_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub automation_id: Uuid,
+    #[serde(rename = "type")]
+    pub automation_type: PipelineAutomationType,
+    pub status: PipelineAutomationStatus,
+    #[schema(required = true)]
+    pub outcome_code: Option<PipelineAutomationOutcome>,
+    #[schema(format = DateTime, required = true)]
+    pub completed_at: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct PipelineApplication {
     #[serde(flatten)]
     pub card: PipelineApplicationCard,
     /// Most recent transition first.
     pub history: Vec<PipelineTransition>,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub automation_runs: Vec<PipelineAutomationRun>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

@@ -146,9 +146,57 @@ impl GatewaySettings {
     }
 }
 
+/// Local pre-admission bounds writes even when the shared gateway refuses every call.
+/// The database still enforces the shared provider rate and budget across replicas.
+#[derive(Default)]
+struct ArchitectAdmission {
+    window: Option<Timestamp>,
+    organizations: std::collections::HashMap<Uuid, ArchitectCounts>,
+}
+
+#[derive(Default)]
+struct ArchitectCounts {
+    total: u32,
+    principals: std::collections::HashMap<(&'static str, Option<Uuid>), u32>,
+}
+
+impl LlmGateway {
+    /// Admit only after job authorization, before creating any usage or audit record.
+    pub fn admit_architect(
+        &self,
+        organization: Uuid,
+        actor: crate::privacy::audit::Actor,
+    ) -> Result<(), LlmError> {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.clock.now();
+        let (start, next) = usage::rate_window(now);
+        if admission.window != Some(start) {
+            admission.organizations.clear();
+            admission.window = Some(start);
+        }
+        let counts = admission.organizations.entry(organization).or_default();
+        let limit = self.settings.rate_per_minute;
+        let key = (actor.kind(), actor.id());
+        if counts.total >= limit
+            || counts.principals.get(&key).copied().unwrap_or_default() >= limit.min(10)
+        {
+            return Err(LlmError::RateLimited {
+                retry_after: clock::until(now, next),
+            });
+        }
+        counts.total += 1;
+        *counts.principals.entry(key).or_default() += 1;
+        Ok(())
+    }
+}
+
 /// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
+    admission: Arc<std::sync::Mutex<ArchitectAdmission>>,
     settings: GatewaySettings,
     credentials: Arc<dyn CredentialResolver>,
     store: Arc<dyn UsageStore>,
@@ -338,6 +386,7 @@ impl LlmGateway {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            admission: Default::default(),
             settings,
             credentials,
             store,
@@ -383,7 +432,24 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: StructuredRequest,
     ) -> (Result<StructuredResponse<T>, LlmError>, TrackedCall) {
+        let (result, tracked, record) = self.meter_completion(ctx, request, Uuid::new_v4()).await;
+        let _ = self.write_usage(&record).await;
+        (result, tracked)
+    }
+
+    /// For reserved calls the tenant transaction persists this tally with its audit.
+    pub(crate) async fn meter_completion<T: DeserializeOwned>(
+        &self,
+        ctx: &AiCallContext,
+        request: StructuredRequest,
+        id: Uuid,
+    ) -> (
+        Result<StructuredResponse<T>, LlmError>,
+        TrackedCall,
+        UsageRecord,
+    ) {
         let mut tally = self.tally(Operation::Structured);
+        tally.record_id = id;
         let result = self
             .run_complete(ctx, &request, &mut tally, None)
             .await
@@ -397,9 +463,7 @@ impl LlmGateway {
             .as_ref()
             .err()
             .map_or(UsageOutcome::Success, LlmError::outcome);
-        let recorded = self.finish(ctx, tally, outcome).await;
-        debug_assert_eq!(recorded, tracked.usage_record_id);
-        (result, tracked)
+        (result, tracked, self.usage_record(ctx, tally, outcome))
     }
 
     /// A structured completion over candidate data: the only way candidate data reaches a
@@ -778,12 +842,12 @@ impl LlmGateway {
         let mut retry = 0;
         loop {
             let held = self.reserve(ctx, estimate).await?;
-            if let Some(gate) = gate {
-                if let Err(stop) = self.authorize(gate).await {
-                    // Settlement reports its own failure. Preserve the authorization decision.
-                    let _ = held.settle(0).await;
-                    return Err(stop);
-                }
+            if let Some(gate) = gate
+                && let Err(stop) = self.authorize(gate).await
+            {
+                // Settlement reports its own failure. Preserve the authorization decision.
+                let _ = held.settle(0).await;
+                return Err(stop);
             }
             let started = self.clock.now();
             tally.attempts += 1;
@@ -934,6 +998,16 @@ impl LlmGateway {
         tally: Tally,
         outcome: UsageOutcome,
     ) -> Result<Uuid, DbError> {
+        self.write_usage(&self.usage_record(ctx, tally, outcome))
+            .await
+    }
+
+    fn usage_record(
+        &self,
+        ctx: &AiCallContext,
+        tally: Tally,
+        outcome: UsageOutcome,
+    ) -> UsageRecord {
         let now = self.clock.now();
         let record = UsageRecord {
             id: tally.record_id,
@@ -969,7 +1043,11 @@ impl LlmGateway {
             request_id = record.request_id.as_str(),
             "llm call finished"
         );
-        if let Err(err) = self.store.record(&record).await {
+        record
+    }
+
+    async fn write_usage(&self, record: &UsageRecord) -> Result<Uuid, DbError> {
+        if let Err(err) = self.store.record(record).await {
             tracing::error!(
                 organization_id = %record.organization_id,
                 request_id = record.request_id.as_str(),

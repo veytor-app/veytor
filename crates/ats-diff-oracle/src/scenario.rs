@@ -47,6 +47,7 @@ struct Request {
     /// time (an invitation or portal link token).
     shown_body: Option<Value>,
     without_origin: bool,
+    portal_session_reference: Option<String>,
 }
 
 impl Request {
@@ -117,6 +118,10 @@ impl Run {
         if request.without_origin {
             let _ = writeln!(self.out, "> (no Origin)");
         }
+        if let Some(reference) = &request.portal_session_reference {
+            let shown = self.normalizer.text(reference);
+            let _ = writeln!(self.out, "> talvoro-portal-session-reference: {shown}");
+        }
         if let Some(body) = request.shown_body.as_ref().or(request.body.as_ref()) {
             self.json_lines("> ", body);
         }
@@ -139,6 +144,9 @@ impl Run {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
             }
             As::Anonymous => {}
+        }
+        if let Some(reference) = &request.portal_session_reference {
+            builder = builder.header("talvoro-portal-session-reference", reference);
         }
         if let Some(body) = &request.body {
             builder = builder
@@ -419,14 +427,16 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     let owner = As::User(&owner);
-    run.call(
-        "GET /v1/me",
-        owner,
-        Method::GET,
-        "/v1/me",
-        Request::default(),
-    )
-    .await;
+    let owner_me = run
+        .call(
+            "GET /v1/me",
+            owner,
+            Method::GET,
+            "/v1/me",
+            Request::default(),
+        )
+        .await;
+    let owner_id = id(&owner_me.body["user"]["id"]);
     run.call(
         "the role matrix",
         owner,
@@ -520,6 +530,7 @@ pub async fn run(binary: &Binary) -> String {
             body: Some(json!({ "token": token })),
             shown_body: Some(json!({ "token": "<invitation-token>" })),
             without_origin: false,
+            ..Request::default()
         },
     )
     .await;
@@ -537,6 +548,7 @@ pub async fn run(binary: &Binary) -> String {
                     "token": "<invitation-token>", "display_name": "Rita Recruiter", "password": RECRUITER_PASSWORD,
                 })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;
@@ -963,6 +975,7 @@ pub async fn run(binary: &Binary) -> String {
                 body: Some(json!({ "token": token })),
                 shown_body: Some(json!({ "token": "<portal-token>" })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;
@@ -979,13 +992,17 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(me.status, 200, "{}", me.body);
+    let reference = me.body["session_reference"]
+        .as_str()
+        .expect("a portal session reference");
+    assert_eq!(opened.body["session_reference"], reference);
     let review = run
         .call(
             "the candidate requests a human review",
             portal,
             Method::POST,
             "/v1/portal/requests",
-            Request::json(json!({ "kind": "human_review", "message": "Please review my record." })),
+            Request::json(json!({ "kind": "human_review", "message": "Please review my record.", "session_reference": reference })),
         )
         .await;
     assert_eq!(review.status, 201, "{}", review.body);
@@ -1022,13 +1039,43 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(register.status, 200, "{}", register.body);
+    let missing = run
+        .call(
+            "an export without the displayed session reference is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/export",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(missing.status, 422, "{}", missing.body);
+    let changed = run
+        .call(
+            "an export from a different portal session is refused",
+            portal,
+            Method::GET,
+            "/v1/portal/export",
+            Request {
+                portal_session_reference: Some("previous-session-reference".to_owned()),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(changed.status, 409, "{}", changed.body);
+    assert_eq!(
+        changed.body["type"],
+        "urn:talvoro:problem:portal-session-changed"
+    );
     let export = run
         .call(
             "the candidate downloads their export",
             portal,
             Method::GET,
             "/v1/portal/export",
-            Request::default(),
+            Request {
+                portal_session_reference: Some(reference.to_owned()),
+                ..Request::default()
+            },
         )
         .await;
     assert_eq!(export.status, 200, "{}", export.body);
@@ -1061,6 +1108,7 @@ pub async fn run(binary: &Binary) -> String {
                     "action": action,
                     "notice_version": notice["version"],
                     "notice_sha256": notice["sha256"],
+                    "session_reference": reference,
                 })),
             )
             .await;
@@ -1096,6 +1144,7 @@ pub async fn run(binary: &Binary) -> String {
                 body: Some(json!({ "token": notice_token })),
                 shown_body: Some(json!({ "token": "<portal-token>" })),
                 without_origin: false,
+                ..Request::default()
             },
         )
         .await;
@@ -1186,6 +1235,17 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(made_unit.status, 201, "{}", made_unit.body);
 
+    let edition = run
+        .call(
+            "GET /v1/edition without a session",
+            As::Anonymous,
+            Method::GET,
+            "/v1/edition",
+            Request::default(),
+        )
+        .await;
+    assert_eq!(edition.status, 200, "{}", edition.body);
+    assert_eq!(edition.body["edition"], me.body["edition"]);
     let jobs = format!("/v1/business-units/{engineering}/jobs");
     let created = run
         .call(
@@ -1254,6 +1314,19 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(stages.status, 200, "{}", stages.body);
     let applied = id(&stages.body["items"][0]["id"]);
     let screening = id(&stages.body["items"][1]["id"]);
+    let configured = run
+        .call(
+            "configure the screening stage email",
+            owner,
+            Method::PATCH,
+            &format!("{job}/stages/{screening}"),
+            Request::json(json!({
+                "entry_automations": [{ "type": "send_candidate_email",
+                    "subject": "Hello {{candidate_name}}", "body": "Thank you for applying." }]
+            })),
+        )
+        .await;
+    assert_eq!(configured.status, 200, "{}", configured.body);
     let application = run
         .call(
             "the owner adds a candidate to the open job",
@@ -1278,6 +1351,123 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(moved.status, 200, "{}", moved.body);
     assert_eq!(moved.body["stage_id"], screening);
+    assert_eq!(moved.body["automation_runs"][0]["status"], "pending");
+    let message = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(message) = email.sent().into_iter().find(|message| {
+                message["to"] == json!(["carla@candidates.example"])
+                    && message["subject"] == "Hello Carla Candidate"
+            }) {
+                return message;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the stage entry email");
+    assert_eq!(message["text"], "Thank you for applying.");
+    let _ = writeln!(
+        run.out,
+        "email to {}: {}",
+        message["to"], message["subject"]
+    );
+
+    // Blind scorecards (ATS-004 S3): the same lock and instant unlock hold in both editions.
+    let membership = run
+        .call(
+            "give the former recruiter interview access in engineering",
+            owner,
+            Method::PUT,
+            &format!("/v1/users/{recruiter_id}/memberships"),
+            Request::json(json!([{"business_unit_id": engineering, "role": "interviewer"}])),
+        )
+        .await;
+    assert_eq!(membership.status, 200);
+    let interviewer_cookie = run
+        .sign_in(
+            "sign-in as the interviewer",
+            "acme",
+            "rita@acme.example",
+            RECRUITER_PASSWORD,
+        )
+        .await;
+    let interviewer = As::User(&interviewer_cookie);
+    let template = run
+        .call(
+            "the owner sets a scorecard template",
+            owner,
+            Method::PUT,
+            &format!("{job}/stages/{screening}/scorecard-template"),
+            Request::json(json!({"attributes":[{"name":"Communication"}]})),
+        )
+        .await;
+    assert_eq!(template.status, 200);
+    let attribute = id(&template.body["attributes"][0]["id"]);
+    let application_path = format!(
+        "/v1/business-units/{engineering}/applications/{}",
+        id(&application.body["id"])
+    );
+    let stage_path = format!("{application_path}/stages/{screening}");
+    let panel = run
+        .call(
+            "the owner sets the panel",
+            owner,
+            Method::PUT,
+            &format!("{stage_path}/panel"),
+            Request::json(json!({"user_ids":[owner_id, recruiter_id]})),
+        )
+        .await;
+    assert_eq!(panel.status, 200);
+    let submitted = run.call(
+        "the interviewer submits a final scorecard", interviewer, Method::POST, &format!("{stage_path}/scorecard"),
+        Request::json(json!({"ratings":[{"attribute_id":attribute,"rating":"yes"}],"recommendation":"yes","notes":"Interview evidence"})),
+    ).await;
+    assert_eq!(submitted.status, 201);
+    let locked = run
+        .call(
+            "the owner on the panel sees only status before submitting",
+            owner,
+            Method::GET,
+            &format!("{application_path}/scorecards"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(locked.status, 200);
+    assert_eq!(locked.body["stages"][0]["locked"], true);
+    assert!(!locked.body.to_string().contains("Interview evidence"));
+    let denied = run
+        .call(
+            "the organization-wide key cannot read evaluation content",
+            admin,
+            Method::GET,
+            &format!("{application_path}/scorecards"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(denied.status, 403);
+    let unlocked = run.call(
+        "the owner's final submission unlocks the panel", owner, Method::POST, &format!("{stage_path}/scorecard"),
+        Request::json(json!({"ratings":[{"attribute_id":attribute,"rating":"strong_yes"}],"recommendation":"strong_yes"})),
+    ).await;
+    assert_eq!(unlocked.status, 201);
+    assert_eq!(
+        unlocked.body["stages"][0]["submissions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let requests = run
+        .call(
+            "the interviewer lists their own submitted scorecard",
+            interviewer,
+            Method::GET,
+            &format!("/v1/business-units/{engineering}/scorecard-requests?status=submitted"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(requests.status, 200);
+    assert_eq!(requests.body["items"].as_array().unwrap().len(), 1);
 
     // Compliance export packs (ATS-002 S10): `fcra` is no pack in either edition. The two packs
     // themselves differ by design: the Community build answers `403 enterprise-feature`.
@@ -1295,7 +1485,6 @@ pub async fn run(binary: &Binary) -> String {
         )
         .await;
     assert_eq!(fcra.status, 422, "{}", fcra.body);
-
     // Stops the server.
     run.server = None;
     run.out

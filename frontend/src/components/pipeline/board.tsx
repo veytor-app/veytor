@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import {
@@ -32,6 +32,7 @@ import { hasUnitPermission, useMe } from "@/lib/access";
 import { type MeBusinessUnit, useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import {
+  type BoardFilters,
   boardQuery,
   type Card,
   type Column,
@@ -40,15 +41,25 @@ import {
   moveApplications,
   pipelineKey,
 } from "@/lib/pipeline/api";
+import { hasRequestFilters, type PipelineView, requestFilters } from "@/lib/pipeline/filters";
+import { type LiveState, useBoardLive } from "@/lib/pipeline/live";
 import { bindToIdentity } from "@/lib/session";
 
 import { ApplicationSheet } from "./application-sheet";
 import { BoardColumn, type CardPlacement, type ColumnSnapshot } from "./board-column";
+import { BoardFilters as FilterBar } from "./board-filters";
 import { AddCandidateDialog } from "./intake";
 import { PipelineKeyboardSensor } from "./keyboard-sensor";
-import { cardName, pipelineError, stageName } from "./labels";
+import { cardName, pipelineError, searchProblem, stageName } from "./labels";
 
-type BoardProps = { job: string; applicationId: string | undefined; showApplication: (id?: string) => void };
+type BoardProps = {
+  job: string;
+  applicationId: string | undefined;
+  view: PipelineView;
+  showApplication: (id?: string) => void;
+  changeView: (view: PipelineView) => void;
+};
+const NO_FILTERS: BoardFilters = {};
 const EMPTY_PLACEMENTS: ReadonlyMap<string, CardPlacement> = new Map();
 const KEYBOARD_DROP_CODES = ["Space", "Enter"];
 type BoardMove = Move & { keyboardCard?: Card };
@@ -78,19 +89,80 @@ function sameFirstPage(column: Column, page: ColumnSnapshot["pages"][number]) {
   );
 }
 
+/** The board's stream state: live, or not live (delayed or reconnecting) while it polls instead. */
+function LiveStatus({ state }: { state: LiveState }) {
+  const { t } = useTranslation();
+  const live = state === "live";
+  return (
+    <p
+      role="status"
+      data-testid="pipeline-live-status"
+      data-live={live ? "true" : "false"}
+      className="text-muted-foreground inline-flex items-center gap-1.5 text-xs"
+    >
+      <span
+        aria-hidden="true"
+        className={live ? "bg-muted-foreground size-1.5 rounded-full" : "bg-warning size-1.5 rounded-full"}
+      />
+      {live ? t("pipeline.live.live") : t("pipeline.live.notLive")}
+    </p>
+  );
+}
+
 export function PipelineBoardPage(props: BoardProps) {
   const { unit } = useActiveBusinessUnit();
   return unit ? <UnitBoard key={`${unit.id}:${props.job}`} unit={unit} {...props} /> : null;
 }
 
-function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: BoardProps & { unit: MeBusinessUnit }) {
+function UnitBoard({
+  unit: businessUnit,
+  job,
+  applicationId,
+  view,
+  showApplication,
+  changeView,
+}: BoardProps & { unit: MeBusinessUnit }) {
   const unit = businessUnit.id;
   const { t } = useTranslation();
   const me = useMe();
   const canMove = hasUnitPermission(me, unit, "applications.manage");
   const canCreate = hasUnitPermission(me, unit, "candidates.manage");
   const canConfigure = hasUnitPermission(me, unit, "jobs.manage");
-  const board = useQuery(boardQuery(unit, job));
+  const [searchBlocked, setSearchBlocked] = useState(false);
+  const effectiveView = searchBlocked ? { ...view, q: undefined } : view;
+  // The time presets resolve against the moment they were chosen, so a refetch asks the same question.
+  const clock = useRef({ entered: view.entered, at: Date.now() });
+  if (clock.current.entered !== view.entered) clock.current = { entered: view.entered, at: Date.now() };
+  const enteredAt = clock.current.at;
+  const filters = requestFilters(effectiveView, enteredAt);
+  const filtered = hasRequestFilters(filters);
+  const filteredBoard = useQuery({ ...boardQuery(unit, job, 50, filters), placeholderData: keepPreviousData });
+  // A one-column scope filters that column only; the others keep their unfiltered view.
+  const scoped = Boolean(view.stage) && filtered;
+  const plainBoard = useQuery({ ...boardQuery(unit, job), enabled: scoped, placeholderData: keepPreviousData });
+  const scopedColumn = filteredBoard.data?.stages.find(({ stage }) => stage.id === view.stage);
+  const boardData =
+    scoped && scopedColumn && plainBoard.data
+      ? {
+          ...plainBoard.data,
+          // Neither opaque cursor covers both snapshots. Request an initial resync.
+          events_position: "",
+          stages: plainBoard.data.stages.map((column) => (column.stage.id === view.stage ? scopedColumn : column)),
+        }
+      : scoped
+        ? undefined
+        : filteredBoard.data;
+  const board = scoped && !filteredBoard.isError && plainBoard.isError ? plainBoard : filteredBoard;
+  // A board kept from the previous filters shows the page chrome only: its cards would seed the new columns.
+  const outdated = filteredBoard.isPlaceholderData || (scoped && plainBoard.isPlaceholderData);
+  const problem = searchProblem(filteredBoard.error);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new answer of the API hides the field.
+  useEffect(() => {
+    if (problem !== "unavailable") return;
+    setSearchBlocked(true);
+    changeView({ ...view, q: undefined });
+  }, [problem]);
+  const filtersOf = (stage: string): BoardFilters => (scoped && stage !== view.stage ? NO_FILTERS : filters);
   const client = useQueryClient();
   const [active, setActive] = useState<Card>();
   const [adding, setAdding] = useState(false);
@@ -104,7 +176,7 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
   const dragCard = useRef<Card | null>(null);
   const inspectTrigger = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLDivElement>(null);
-  const columns = board.data?.stages ?? [];
+  const columns = boardData?.stages ?? [];
   const stages = columns.map(({ stage }) => stage);
   const nameOfStage = (id: string) =>
     stageName(
@@ -120,24 +192,31 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
     await identity(async () => {
       setRefreshing(true);
       setRefreshFailed(false);
-      const boardOptions = boardQuery(unit, job);
+      const boardOptions = [boardQuery(unit, job, 50, filters), ...(scoped ? [boardQuery(unit, job)] : [])];
       const columnPrefix = [...pipelineKey(unit), "column", job];
-      const boardFilter = { queryKey: boardOptions.queryKey, exact: true };
+      const boardFilter = { queryKey: [...pipelineKey(unit), "board", job] };
       const columnFilter = { queryKey: columnPrefix, type: "active" } as const;
       try {
         // A read started before the POST cannot confirm the result of the write.
         await Promise.all([client.cancelQueries(boardFilter), client.cancelQueries(columnFilter)]);
         const reads = identity(() =>
           Promise.all([
-            client.fetchQuery({ ...boardOptions, staleTime: 0 }),
+            Promise.all(boardOptions.map((options) => client.fetchQuery({ ...options, staleTime: 0 }))),
             client.refetchQueries(columnFilter, { throwOnError: true }),
           ]),
         );
         if (!reads) return;
-        const [fresh] = await reads;
+        const [[freshFiltered, freshPlain]] = await reads;
         identity(() => {
-          const agree = fresh.stages.every((column) => {
-            const options = columnQuery(unit, job, column);
+          const fresh = {
+            stages: (freshPlain ?? freshFiltered)?.stages.map((column) =>
+              scoped && column.stage.id === view.stage
+                ? (freshFiltered?.stages.find(({ stage }) => stage.id === column.stage.id) ?? column)
+                : column,
+            ),
+          };
+          const agree = (fresh.stages ?? []).every((column) => {
+            const options = columnQuery(unit, job, column, filtersOf(column.stage.id));
             const firstPage = client.getQueryData(options.queryKey)?.pages[0];
             return !firstPage || sameFirstPage(column, firstPage);
           });
@@ -163,7 +242,7 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
       // Hold cards and counts from the same pre-write view until the refresh can replace both.
       const before = new Map<string, ColumnSnapshot>();
       for (const column of columns) {
-        const pages = client.getQueryData(columnQuery(unit, job, column).queryKey)?.pages;
+        const pages = client.getQueryData(columnQuery(unit, job, column, filtersOf(column.stage.id)).queryKey)?.pages;
         const firstPage = pages?.[0];
         before.set(column.stage.id, {
           pages: firstPage && sameFirstPage(column, firstPage) ? pages : [column],
@@ -218,6 +297,13 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
     },
   });
   const busy = mutation.isPending || refreshing || refreshFailed;
+  // The board's live stream (spec §7.10): events apply after a drag ends, never in the middle of it.
+  const live = useBoardLive({
+    unit,
+    job,
+    position: boardData?.events_position,
+    hold: () => dragCard.current !== null,
+  });
 
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context }) => {
     if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return;
@@ -245,8 +331,26 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
     return pointerWithin(args);
   };
 
-  if (board.isPending) return <QueryLoading testId="pipeline-loading" label={t("pipeline.loading")} />;
-  if (board.isError && !board.data) {
+  if (board.isPending || (scoped && !boardData && !board.isError))
+    return <QueryLoading testId="pipeline-loading" label={t("pipeline.loading")} />;
+  if (problem === "unavailable") return <QueryLoading testId="pipeline-loading" label={t("pipeline.loading")} />;
+  if (problem === "too_short") {
+    return (
+      <QueryError
+        error={board.error}
+        testId="pipeline-error"
+        message={t("pipeline.search.tooShort")}
+        retryLabel={t("pipeline.filters.clearAll")}
+        onRetry={() => changeView({})}
+      />
+    );
+  }
+  if (live.denied === 404) return <NotFoundContent />;
+  if (live.denied === 403) return <ForbiddenContent />;
+  if (
+    board.isError &&
+    (!boardData || live.state === "ended" || (isApiError(board.error) && [401, 403, 404].includes(board.error.status)))
+  ) {
     if (isApiError(board.error) && board.error.status === 404) return <NotFoundContent />;
     if (isApiError(board.error) && board.error.status === 403) return <ForbiddenContent />;
     return (
@@ -259,7 +363,7 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
       />
     );
   }
-  if (!board.data) return null;
+  if (!boardData) return null;
 
   function moveCards(cards: Card[], target: string, bulk: boolean, keyboardCard?: Card) {
     if (!canMove || busy || !cards.length || cards.some((card) => card.stage_id === target)) return;
@@ -275,12 +379,13 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
     <div data-testid="pipeline-board" className="min-w-0">
       <div ref={heading} tabIndex={-1}>
         <PageHeader
-          title={<bdi {...USER_CONTENT}>{board.data.job.title}</bdi>}
+          title={<bdi {...USER_CONTENT}>{boardData.job.title}</bdi>}
           description={t("pipeline.boardDescription")}
         />
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <JobStatusBadge status={board.data.job.status} testId="pipeline-job-status" />
+        <JobStatusBadge status={boardData.job.status} testId="pipeline-job-status" />
+        <LiveStatus state={live.state} />
         <Button asChild variant="outline" size="sm">
           <Link to="/pipeline" data-testid="pipeline-index-link">
             {t("pipeline.allJobs")}
@@ -293,12 +398,13 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
             </Link>
           </Button>
         )}
-        {canMove && board.data.job.status === "open" && (
+        {canMove && boardData.job.status === "open" && (
           <Button size="sm" className="sm:ms-auto" data-testid="pipeline-add-candidate" onClick={() => setAdding(true)}>
             {t("pipeline.intake.addCandidate")}
           </Button>
         )}
       </div>
+      <FilterBar view={effectiveView} stages={stages} canSearch={!searchBlocked} change={(next) => changeView(next)} />
       {selected.size > 0 && canMove && (
         <div className="bg-card mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2">
           <span className="text-sm" role="status">
@@ -381,6 +487,7 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
         onDragEnd={({ over, activatorEvent }) => {
           const target = keyboardTarget.current ?? over?.id;
@@ -391,15 +498,22 @@ function UnitBoard({ unit: businessUnit, job, applicationId, showApplication }: 
           keyboardTarget.current = null;
           dragCard.current = null;
           setActive(undefined);
+          live.flush();
         }}
       >
         <div data-testid="pipeline-columns" className="flex gap-3 overflow-x-auto overscroll-x-contain pb-3">
-          {columns.map((column) => (
+          {outdated && (
+            <div className="min-w-0 flex-1">
+              <QueryLoading testId="pipeline-filtering" label={t("pipeline.loading")} />
+            </div>
+          )}
+          {(outdated ? [] : columns).map((column) => (
             <BoardColumn
               key={column.stage.id}
               unit={unit}
               job={job}
               column={column}
+              filters={filtersOf(column.stage.id)}
               stages={stages}
               placements={projection?.cards ?? EMPTY_PLACEMENTS}
               snapshot={projection?.columns.get(column.stage.id)}

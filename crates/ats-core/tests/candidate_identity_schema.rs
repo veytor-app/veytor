@@ -204,7 +204,10 @@ async fn the_table_says_a_live_candidate_has_a_name_and_a_key_and_an_anonymized_
     // Each key alone is enough for a live candidate with a name.
     for (columns, values) in [
         (", full_name, email", ", 'A', 'a@example.com'".to_owned()),
-        (", full_name, phone", ", 'A', '+14155550123'".to_owned()),
+        (
+            ", full_name, phone, phone_digest",
+            format!(", 'A', '+14155550123', {digest}"),
+        ),
         (
             ", full_name, tax_id_kind, tax_id_digest",
             format!(", 'A', 'cpf', {digest}"),
@@ -313,8 +316,8 @@ async fn each_key_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
             "candidates_unit_email_idx",
         ),
         (
-            ", full_name, phone",
-            ", 'A', '+14155550123'".to_owned(),
+            ", full_name, phone, phone_digest",
+            format!(", 'A', '+14155550123', {digest}"),
             "candidates_unit_phone_idx",
         ),
         (
@@ -339,7 +342,8 @@ async fn each_key_is_unique_per_unit_among_candidates_that_are_not_anonymized() 
 
     // Erasure releases every key.
     let erase = "UPDATE candidates SET full_name = NULL, email = NULL, phone = NULL,
-             tax_id_kind = NULL, tax_id_digest = NULL, linkedin_url = NULL, anonymized_at = now()
+             phone_digest = NULL, tax_id_kind = NULL, tax_id_digest = NULL, linkedin_url = NULL,
+             anonymized_at = now()
          WHERE organization_id = $1 AND business_unit_id = $2";
     assert_eq!(try_sql(&pool, org, unit, erase).await, None);
     for (columns, values, index) in &keys {

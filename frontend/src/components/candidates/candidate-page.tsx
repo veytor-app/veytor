@@ -35,7 +35,11 @@ import { CandidateNotice } from "./candidate-notice";
 import { ConsentSummary } from "./consent-summary";
 import { CandidateDialog } from "./create-candidate-dialog";
 import { PrivacyRequestStatus } from "./privacy-request-status";
+import { type Completion, RequestCompletion } from "./request-completion";
+import { RequestIdentity } from "./request-identity";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
+import { StaffPhone } from "./staff-phone";
+import { StaffRecord } from "./staff-record";
 
 /**
  * `/candidates/{candidate_id}` (spec §9 S9 AC 1): a candidate of the active business unit, with
@@ -139,6 +143,13 @@ function UnitCandidatePage({ unit, candidateId }: { unit: MeBusinessUnit; candid
               </p>
             ) : null}
             <ConsentSummary consents={candidate.data.consents} testIdPrefix="candidate-consent" detailed />
+            {live && unmasked && hasOrgPermission(me, "privacy.manage") ? (
+              <>
+                {" "}
+                <StaffRecord key={candidate.data.id} candidate={candidate.data} writing={writing} />
+                <StaffPhone candidate={candidate.data} writing={writing} />
+              </>
+            ) : null}
           </Card>
         </div>
         <CandidateApplicationsSection unit={unit.id} candidate={candidate.data} />
@@ -292,7 +303,15 @@ function PrivacyRequestsSection({ unit, candidate }: { unit: MeBusinessUnit; can
       description={t("candidates.detail.requestsDescription")}
     >
       {canManage ? (
-        <CandidateRequests businessUnitId={unit.id} candidateId={candidate.id} />
+        <CandidateRequests
+          businessUnitId={unit.id}
+          candidateId={candidate.id}
+          checkCandidate={
+            hasOrgPermission(me, "privacy.manage") && !candidate.anonymized_at && !candidate.masked_fields.length
+              ? candidate
+              : null
+          }
+        />
       ) : (
         <Restricted testId="candidate-requests-restricted" text={t("candidates.detail.requestsRestricted")} />
       )}
@@ -300,7 +319,15 @@ function PrivacyRequestsSection({ unit, candidate }: { unit: MeBusinessUnit; can
   );
 }
 
-function CandidateRequests({ businessUnitId, candidateId }: { businessUnitId: string; candidateId: string }) {
+function CandidateRequests({
+  businessUnitId,
+  candidateId,
+  checkCandidate,
+}: {
+  checkCandidate: Candidate | null;
+  businessUnitId: string;
+  candidateId: string;
+}) {
   const { t } = useTranslation();
   const requests = useQuery({
     ...unitPrivacyRequestsQueryOptions(businessUnitId),
@@ -332,7 +359,7 @@ function CandidateRequests({ businessUnitId, candidateId }: { businessUnitId: st
   }
   return (
     <>
-      <RequestsTable requests={requests.data} onResolve={setResolving} />
+      <RequestsTable checkCandidate={checkCandidate} requests={requests.data} onResolve={setResolving} />
       <ReviewResolutionDialog
         request={resolving}
         onOpenChange={(open) => {
@@ -346,18 +373,30 @@ function CandidateRequests({ businessUnitId, candidateId }: { businessUnitId: st
 }
 
 function RequestsTable({
+  checkCandidate,
   requests,
   onResolve,
 }: {
+  checkCandidate: Candidate | null;
   requests: PrivacyRequest[];
   onResolve: (request: PrivacyRequest) => void;
 }) {
   const { t } = useTranslation();
   const labels = useRequestLabels();
+  const [result, setResult] = useState<Completion | null>(null);
   const formatDate = useFormatDate();
 
   return (
     <div className="bg-card overflow-x-auto rounded-md border">
+      {result && (
+        <p
+          role={result === "uncertain" ? "alert" : "status"}
+          className="p-3 text-sm"
+          data-testid="request-completion-result"
+        >
+          {t(`privacy.staffRecord.${result}`)}
+        </p>
+      )}
       <Table data-testid="candidate-requests-table">
         <TableHeader>
           <TableRow>
@@ -408,6 +447,16 @@ function RequestsTable({
                 {formatDate(request.due_at)}
               </TableCell>
               <TableCell className="text-right align-top">
+                {checkCandidate &&
+                  request.status === "awaiting_identity_check" &&
+                  (request.kind === "export" || request.kind === "erasure") && (
+                    <RequestIdentity candidate={checkCandidate} request={request} />
+                  )}
+                {checkCandidate &&
+                  request.status === "open" &&
+                  (request.kind === "export" || request.kind === "erasure") && (
+                    <RequestCompletion request={request} onResult={setResult} />
+                  )}
                 {isResolvable(request) ? (
                   <Button
                     size="sm"

@@ -610,8 +610,7 @@ async fn client_reviewer_is_an_enterprise_feature_in_the_community_build() {
             .is_empty()
     );
 
-    // An invitation that names the role (stored directly, as no route creates one) creates
-    // the account without the membership.
+    // A reviewer invitation issued before a switch to Community must stay unused (ADR 0003 A4).
     let (_, token) = testing::insert_invitation(
         &app.pool,
         acme.id,
@@ -622,8 +621,17 @@ async fn client_reviewer_is_an_enterprise_feature_in_the_community_build() {
         common::start_time(),
     )
     .await;
+    let users = testing::snapshot(&app.pool, "users").await;
+    let sessions = testing::snapshot(&app.pool, "sessions").await;
+    let invitations = testing::snapshot(&app.pool, "invitations").await;
     let accepted = accept(&app, token.expose(), "Client", "client long password").await;
-    assert_eq!(accepted.status, 200, "{}", accepted.text);
+    assert_problem(&accepted, 403, "enterprise-feature");
+    assert_eq!(testing::snapshot(&app.pool, "users").await, users);
+    assert_eq!(testing::snapshot(&app.pool, "sessions").await, sessions);
+    assert_eq!(
+        testing::snapshot(&app.pool, "invitations").await,
+        invitations
+    );
     assert!(
         testing::snapshot(&app.pool, "business_unit_memberships")
             .await

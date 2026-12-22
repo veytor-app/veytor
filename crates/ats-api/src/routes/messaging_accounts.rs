@@ -366,8 +366,8 @@ fn write_error(error: AccountWriteError, state: &AppState) -> ApiError {
 fn caller(ctx: &AuthContext) -> Result<Caller<'static>, ApiError> {
     let session = ctx.session().ok_or(ApiError::Forbidden)?;
     Ok(Caller::Session {
-        user_id: session.user_id,
-        session_id: session.session_id,
+        user_id: session.user_id(),
+        session_id: session.session_id(),
     })
 }
 

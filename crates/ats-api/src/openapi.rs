@@ -26,9 +26,10 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, messaging_accounts, organization, password_reset, pipeline, portal,
-    privacy_requests, public_jobs, roles, screening_questions, users,
+    code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
+    llm_credentials, messaging_accounts, organization, password_reset, phone_enrollment, pipeline,
+    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
+    scorecards, screening_questions, sso, users,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -76,6 +77,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::create_session))
         .routes(routes!(auth::delete_current_session))
         .routes(routes!(auth::get_me))
+        .routes(routes!(auth::get_edition))
+        .routes(routes!(sso::start::start_sign_in))
+        .routes(routes!(sso::callback::finish_sign_in))
+        .routes(routes!(
+            sso::get_configuration,
+            sso::put_configuration,
+            sso::delete_configuration
+        ))
         .routes(routes!(password_reset::change_password))
         .routes(routes!(password_reset::request_password_reset))
         .routes(routes!(password_reset::confirm_password_reset))
@@ -106,6 +115,8 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             candidates::update_candidate
         ))
         .routes(routes!(candidates::record_privacy_notice))
+        .routes(routes!(phone_enrollment::enroll_candidate_phone))
+        .routes(routes!(recovery_code::send_candidate_recovery_code))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
         .routes(routes!(jobs::get_job, jobs::update_job))
         .routes(routes!(
@@ -115,6 +126,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(pipeline::update_pipeline_stage))
         .routes(routes!(pipeline::archive_pipeline_stage))
         .routes(routes!(pipeline::get_pipeline_board))
+        .routes(routes!(pipeline::get_pipeline_events))
         .routes(routes!(
             pipeline::list_pipeline_applications,
             pipeline::create_pipeline_application
@@ -123,6 +135,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(pipeline::list_candidate_applications))
         .routes(routes!(pipeline::move_pipeline_application))
         .routes(routes!(pipeline::move_pipeline_applications))
+        .routes(routes!(scorecards::get_template, scorecards::put_template))
+        .routes(routes!(scorecards::set_panel))
+        .routes(routes!(scorecards::get_scorecards))
+        .routes(routes!(scorecards::submit_scorecard))
+        .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
         .routes(routes!(public_jobs::list_public_jobs))
@@ -155,6 +172,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(users::reactivate_user))
         .routes(routes!(portal::request_portal_link))
         .routes(routes!(portal::create_portal_session))
+        .routes(routes!(portal_codes::get_portal_capabilities))
+        .routes(routes!(portal_codes::request_portal_code))
+        .routes(routes!(portal_codes::verify_portal_code))
+        .routes(routes!(portal_codes::recover_portal_code))
+        .routes(routes!(portal_codes::select_portal_code_unit))
         .routes(routes!(portal::delete_current_portal_session))
         .routes(routes!(portal::get_portal_me))
         .routes(routes!(portal::put_portal_consent))
@@ -168,6 +190,13 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(privacy_requests::list_unit_requests))
         .routes(routes!(privacy_requests::list_requests))
         .routes(routes!(privacy_requests::resolve_request))
+        .routes(routes!(recorded_requests::identity_check))
+        .routes(routes!(recorded_requests::record_request))
+        .routes(routes!(recorded_requests::record_withdrawal))
+        .routes(routes!(code_channel::get_code_channel))
+        .routes(routes!(code_channel::put_code_channel))
+        .routes(routes!(code_channel::put_code_channel_today))
+        .routes(routes!(recorded_requests::confirm_portal_request))
         .routes(routes!(candidate_exports::portal_export))
         .routes(routes!(candidate_exports::staff_export))
         .routes(routes!(erasure::portal_erasure))

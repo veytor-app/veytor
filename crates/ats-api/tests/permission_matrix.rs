@@ -35,16 +35,25 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// Archived or unreadable units are hidden even from stream subscribers.
+    LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
     /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    /// A caller on no panel: read-all users see the template, client reviewers are forbidden,
+    /// and other interviewers see no resource.
+    ScorecardRead,
+    /// The matrix fixture has no requested row for the caller.
+    ScorecardSubmit,
     /// An organization permission behind the business unit scope.
     StaffExport,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
     /// caller who may erase.
     StaffErasure,
+    /// The Community fixture authenticates the caller before rejecting an Enterprise route.
+    EnterpriseFeature,
 }
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
@@ -61,6 +70,30 @@ fn requirement(
         ("get", "/readyz") => (Nothing, "GET", "/readyz", None),
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
+        ("get", "/v1/edition") => (Nothing, "GET", "/v1/edition", None),
+        ("get", "/v1/auth/sso/callback") => {
+            (EnterpriseFeature, "GET", "/v1/auth/sso/callback", None)
+        }
+        ("get", "/v1/sso/oidc") => (EnterpriseFeature, "GET", "/v1/sso/oidc", None),
+        ("post", "/v1/auth/sso/start") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": "nobody", "email": "x@example.com" })),
+        ),
+        ("put", "/v1/sso/oidc") => (
+            EnterpriseFeature,
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": "https://identity.example.com/",
+                "client_id": "test-client",
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        ),
+        ("delete", "/v1/sso/oidc") => (EnterpriseFeature, "DELETE", "/v1/sso/oidc", None),
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             (Nothing, "GET", "/v1/countries/BR/privacy-profile", None)
         }
@@ -311,10 +344,67 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/stages/{pterminal}/archive",
             None,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            Some(json!({"attributes":[{"name":"Communication"}]})),
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/panel",
+            Some(json!({"user_ids":[]})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
+        ) => (
+            ScorecardRead,
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/scorecards",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            ScorecardSubmit,
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/scorecard",
+            Some(json!({"ratings":[],"recommendation":"yes"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/scorecard-requests") => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/scorecard-requests",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
             Unit(UnitPermission::ApplicationsRead),
             "GET",
             "/v1/business-units/{u}/jobs/{pj}/pipeline",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            LiveBoard,
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline/events",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
@@ -478,6 +568,37 @@ fn requirement(
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
+        // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/portal/codes") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": "nobody", "phone": "+14155550100" })),
+        ),
+        ("post", "/v1/portal/codes/verify") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/recover") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/select") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": "unknown" })),
+        ),
+        ("get", "/v1/portal/capabilities") => (
+            Nothing,
+            "GET",
+            "/v1/portal/capabilities?organization_slug=nobody",
+            None,
+        ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,
@@ -633,6 +754,84 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/recovery-code",
+            Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/phone-enrollment",
+            Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/code-channel",
+            None,
+        ),
+        ("put", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("put", "/v1/privacy/code-channel/today") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/privacy-requests/{review}/identity-check",
+            Some(json!({ "identity_checked": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-requests",
+            Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/portal/requests/{id}/confirm") => (
+            Nothing,
+            "POST",
+            "/v1/portal/requests/{review}/confirm",
+            Some(json!({ "confirm": true })),
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",
@@ -774,6 +973,23 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit.id,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::ids::PipelineStageId::from_uuid(pipeline.interview_stage_id),
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        common::start_time(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let mut invitations = Vec::new();
     for kind in ["resent", "revoked"] {
         let (invitation, _) = ats_core::testing::insert_invitation(
@@ -788,7 +1004,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         .await;
         invitations.push(invitation.to_string());
     }
-    let (_, portal) = ats_core::testing::insert_portal_session(
+    let (_, portal) = common::portal::insert_portal_session(
         &app.pool,
         tenant.id,
         unit.id,
@@ -888,7 +1104,41 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
-        let response = common::call(&app.router, verb, &uri, &token, body).await;
+        // An authorized stream never finishes. Inspect its handshake and first frame.
+        let response = if matches!(needs, Requirement::LiveBoard) {
+            use http_body_util::BodyExt;
+            use tower::ServiceExt;
+            let request = common::session_request(verb, &uri, Some(&token), None);
+            let mut stream = app.router.clone().oneshot(request).await.unwrap();
+            let bytes = if stream.status().is_success() {
+                assert_eq!(stream.headers()["content-type"], "text/event-stream");
+                let frame = tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    stream.body_mut().frame(),
+                )
+                .await
+                .expect("initial event")
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+                assert!(
+                    std::str::from_utf8(&frame)
+                        .unwrap()
+                        .contains("event: resync")
+                );
+                frame
+            } else {
+                stream.body_mut().collect().await.unwrap().to_bytes()
+            };
+            common::TestResponse {
+                status: stream.status(),
+                headers: stream.headers().clone(),
+                text: String::from_utf8(bytes.to_vec()).unwrap(),
+            }
+        } else {
+            common::call(&app.router, verb, &uri, &token, body).await
+        };
         let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
             "[creation response redacted]"
         } else {
@@ -900,6 +1150,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         );
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
+            Requirement::EnterpriseFeature => assert_eq!(response.status, 403, "{what}"),
             // Every check passed: the operation itself succeeds.
             Requirement::Organization(permission) if holds(permission) => {
                 assert!(response.status.is_success(), "{what}");
@@ -915,6 +1166,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::LiveBoard => {
+                let allowed =
+                    |permission| spec_matrix::user_holds_in(user.role, membership, permission);
+                let expected = if archived || !allowed(UnitPermission::BusinessUnitRead) {
+                    404
+                } else if !allowed(UnitPermission::ApplicationsRead) {
+                    403
+                } else {
+                    200
+                };
+                assert_eq!(response.status, expected, "{what}");
             }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {
@@ -954,6 +1217,47 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
+            Requirement::ScorecardRead => {
+                let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    404
+                } else if spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ScorecardsReadAll,
+                ) {
+                    200
+                } else if !spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::BusinessUnitRead,
+                ) || spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ApplicationsRead,
+                ) {
+                    403
+                } else {
+                    404
+                };
+                assert_eq!(response.status, expected, "{what}");
+            }
+            Requirement::ScorecardSubmit => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    assert_eq!(response.status, 403, "{what}");
+                    let expected = if spec_matrix::user_holds_in(
+                        user.role,
+                        membership,
+                        UnitPermission::InterviewsFeedbackWrite,
+                    ) {
+                        "urn:talvoro:problem:not-a-panelist"
+                    } else {
+                        "urn:talvoro:problem:forbidden"
+                    };
+                    assert_eq!(response.json()["type"], expected, "{what}");
+                }
+            }
             Requirement::StaffErasure => {
                 let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
                     404
@@ -975,10 +1279,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 assert_eq!(response.status, expected, "{what}");
             }
         }
-        if response.status == 403 && !matches!(needs, Requirement::EnterpriseOrganization(_)) {
+        if response.status == 403
+            && !matches!(
+                needs,
+                Requirement::EnterpriseOrganization(_) | Requirement::ScorecardSubmit
+            )
+        {
             assert_eq!(
                 response.json()["type"],
-                "urn:talvoro:problem:forbidden",
+                match needs {
+                    Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
+                    _ => "urn:talvoro:problem:forbidden",
+                },
                 "{what}"
             );
         }

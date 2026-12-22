@@ -1,5 +1,10 @@
 //! Helpers for the privacy portal tests (consent and privacy spec §7.3, §7.4).
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+use ats_core::auth::sessions::SessionToken;
+use ats_core::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
@@ -10,9 +15,81 @@ use super::{AuthApp, ORIGIN, TestResponse};
 /// The portal cookie's name.
 pub const PORTAL_COOKIE: &str = "__Host-talvoro_portal";
 
+// Existing route fixtures keep the binding of the session they created. This lets lock and
+// expiry tests submit the action directly, without an extra overview read that could itself block
+// or extend the session. Tests of the reference contract use `unbound_portal_request` explicitly.
+static SESSION_REFERENCES: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn remember_reference(cookie: &str, reference: String) {
+    SESSION_REFERENCES
+        .lock()
+        .unwrap()
+        .insert(cookie.to_owned(), reference);
+}
+
+pub fn fixture_reference(cookie: &str) -> Option<String> {
+    SESSION_REFERENCES.lock().unwrap().get(cookie).cloned()
+}
+
+pub async fn insert_portal_session(
+    pool: &sqlx::PgPool,
+    organization_id: OrganizationId,
+    business_unit_id: BusinessUnitId,
+    candidate_id: CandidateId,
+    evidence: &str,
+    now: jiff::Timestamp,
+) -> (PortalSessionId, SessionToken) {
+    let (id, token) = ats_core::testing::insert_portal_session(
+        pool,
+        organization_id,
+        business_unit_id,
+        candidate_id,
+        evidence,
+        now,
+    )
+    .await;
+    remember_reference(token.cookie_value(), id.to_string());
+    (id, token)
+}
+
+/// A request with the reference of its test fixture session on protected actions.
+pub fn portal_request(
+    method: &str,
+    uri: &str,
+    portal_token: Option<&str>,
+    body: Option<&Value>,
+    peer: &str,
+) -> Request<Body> {
+    let reference = portal_token.and_then(fixture_reference);
+    let mut body = body.cloned();
+    let action = (method == "PUT" && uri.starts_with("/v1/portal/consents/"))
+        || (method == "POST" && matches!(uri, "/v1/portal/requests" | "/v1/portal/erasure"))
+        || (method == "POST"
+            && uri.starts_with("/v1/portal/requests/")
+            && uri.ends_with("/confirm"));
+    if let (true, Some(fields), Some(reference)) = (
+        action,
+        body.as_mut().and_then(Value::as_object_mut),
+        &reference,
+    ) {
+        fields
+            .entry("session_reference")
+            .or_insert_with(|| json!(reference));
+    }
+    let mut request = unbound_portal_request(method, uri, portal_token, body.as_ref(), peer);
+    if let (true, Some(reference)) = (uri == "/v1/portal/export", reference) {
+        request.headers_mut().insert(
+            "talvoro-portal-session-reference",
+            reference.parse().unwrap(),
+        );
+    }
+    request
+}
+
 /// A request with an optional portal cookie, the public `Origin`, the socket peer `peer`, and an
 /// optional JSON body.
-pub fn portal_request(
+pub fn unbound_portal_request(
     method: &str,
     uri: &str,
     portal_token: Option<&str>,
@@ -87,6 +164,9 @@ impl TestResponse {
             .strip_prefix(&format!("{PORTAL_COOKIE}="))
             .expect("the portal cookie");
         assert!(!token.is_empty(), "a portal token: {value}");
+        if let Some(reference) = self.json()["session_reference"].as_str() {
+            remember_reference(token, reference.to_owned());
+        }
         token.to_owned()
     }
 }
@@ -150,6 +230,7 @@ pub async fn correct_email_during(
     fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         org.unit,
         candidate,
         &fields,
@@ -189,6 +270,7 @@ pub async fn change_email_while_waiting(
     fields.email = Some(email.to_owned());
     repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         org.unit,
         candidate,
         &fields,

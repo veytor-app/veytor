@@ -86,6 +86,45 @@ pub enum PortalAccess {
     Write,
 }
 
+/// What proved the key that opened a portal session (ADR 0010 section 5, **A phone session is
+/// limited, in three tiers**).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofGrade {
+    /// An emailed single-use link: the full session.
+    EmailLink,
+    /// A one-time code sent to the candidate's phone, with its place in the order of issuance
+    /// (`identity_challenges.issue_seq`).
+    PhoneCode { issue_seq: i64 },
+    /// A recovery code that staff sent to the checked candidate's phone.
+    RecoveryCode { issue_seq: i64 },
+}
+
+impl ProofGrade {
+    /// The grade stored on a session row, or `None` for a combination the schema forbids.
+    pub(crate) fn from_row(method: &str, issue_seq: Option<i64>) -> Option<Self> {
+        match (method, issue_seq) {
+            ("email_link", None) => Some(Self::EmailLink),
+            ("phone_code", Some(issue_seq)) => Some(Self::PhoneCode { issue_seq }),
+            ("recovery_code", Some(issue_seq)) => Some(Self::RecoveryCode { issue_seq }),
+            _ => None,
+        }
+    }
+
+    /// The `issue_seq` of the phone proof, or `None` for a link.
+    pub fn phone_issue_seq(self) -> Option<i64> {
+        match self {
+            Self::EmailLink => None,
+            Self::PhoneCode { issue_seq } | Self::RecoveryCode { issue_seq } => Some(issue_seq),
+        }
+    }
+
+    /// Whether a phone proof opened the session. Such a session never exports, erases, or reads
+    /// the content of a request.
+    pub fn is_phone(self) -> bool {
+        self.phone_issue_seq().is_some()
+    }
+}
+
 /// An authenticated portal session: the candidate it belongs to and the scope to open tenant
 /// transactions with. Only this module creates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,9 +140,35 @@ pub struct PortalPrincipal {
     /// The Message-ID of the link email that opened the session. Every consent the session
     /// writes stores it as evidence that the candidate controls the address.
     pub evidence_message_id: String,
+    /// What proved the key that opened the session.
+    pub proof: ProofGrade,
 }
 
 impl PortalPrincipal {
+    /// The principal of a session that a proof other than an emailed link just opened.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn opened(
+        keys: &DigestKeys,
+        organization: OrganizationId,
+        session_id: PortalSessionId,
+        business_unit_id: BusinessUnitId,
+        candidate_id: CandidateId,
+        created_at: Timestamp,
+        evidence_message_id: String,
+        proof: ProofGrade,
+    ) -> Self {
+        Self {
+            scope: TenantScope::new(organization),
+            keys: keys.clone(),
+            session_id,
+            business_unit_id,
+            candidate_id,
+            created_at,
+            evidence_message_id,
+            proof,
+        }
+    }
+
     /// Opens a tenant transaction if this session is unexpired and proves the current email.
     /// The candidate stays locked until the operation commits or rolls back.
     pub async fn begin(
@@ -175,7 +240,10 @@ pub(crate) async fn bound_candidate_lock_wait(
     Ok(previous)
 }
 
-async fn set_lock_timeout(conn: &mut sqlx::PgConnection, value: &str) -> Result<(), DbError> {
+pub(crate) async fn set_lock_timeout(
+    conn: &mut sqlx::PgConnection,
+    value: &str,
+) -> Result<(), DbError> {
     sqlx::query("SELECT set_config('lock_timeout', $1, true)")
         .bind(value)
         .execute(conn)

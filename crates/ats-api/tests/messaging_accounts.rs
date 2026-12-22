@@ -1415,14 +1415,19 @@ async fn account_writes_wait_for_the_target_before_checking_absolute_expiry() {
             .unwrap()
             .unwrap();
         let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-        let times = repo::sessions::lock_times(&mut tx, principal.session_id)
+        let times = repo::sessions::lock_times(&mut tx, principal.0.session_id())
             .await
             .unwrap()
             .unwrap();
         let expiry = times.absolute_expires_at;
-        repo::sessions::extend_forward(&mut tx, principal.session_id, times.last_seen_at, expiry)
-            .await
-            .unwrap();
+        repo::sessions::extend_forward(
+            &mut tx,
+            principal.0.session_id(),
+            times.last_seen_at,
+            expiry,
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let before = rows(&app.pool).await;
@@ -1477,7 +1482,7 @@ async fn account_writes_wait_for_the_target_before_checking_absolute_expiry() {
         let accepted = call(&app.router, method, &uri, fresh.cookie_value(), body).await;
         assert_eq!(accepted.status, 200, "{}", accepted.text);
         let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-        let times = repo::sessions::lock_times(&mut tx, fresh_principal.session_id)
+        let times = repo::sessions::lock_times(&mut tx, fresh_principal.0.session_id())
             .await
             .unwrap()
             .unwrap();

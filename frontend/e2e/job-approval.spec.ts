@@ -140,7 +140,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
 
     const expectUnavailable = async () => {
       await publicPage.goto(careers);
-      await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+      await expect(
+        publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
+      ).toBeVisible();
       await expect(publicPage.getByRole("link", { name: title, exact: true })).toHaveCount(0);
       await publicPage.goto(publicJob);
       await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
@@ -351,7 +353,10 @@ test("a compliant Colorado job goes live only after approval and disappears when
     await test.step("the public list and detail show pay and plain text", async () => {
       await publicPage.goto(careers);
       await expect(publicPage.locator("html")).toHaveAttribute("lang", app.locale);
-      await expect(publicPage.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
+      const listEntry = publicPage
+        .getByRole("listitem")
+        .filter({ has: publicPage.getByRole("link", { name: title, exact: true }) });
+      await expect(listEntry.getByTestId("careers-job-pay")).toHaveText(revisedPayLabel);
       await captureLayouts(publicPage, "careers-list");
       const detailUrl = new URL(`v1/public/organizations/${account.organizationSlug}${jobPath}`, app.monitor.apiBase);
       const detailResponse = publicPage.waitForResponse(
@@ -425,7 +430,14 @@ test("a compliant Colorado job goes live only after approval and disappears when
 
       for (const action of ["unpublish", "close"] as const) {
         await page.getByTestId("job-submit").click();
+        // The second iteration's history already holds the first self-approval, so wait for this
+        // iteration's own answer and the open status before opening the careers pages.
+        const approval = page.waitForResponse(
+          (response) => response.url() === `${ownerJobUrl}/approve` && response.request().method() === "POST",
+        );
         await page.getByTestId("job-approve").click();
+        expect((await approval).status()).toBe(200);
+        await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
         await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.selfApproved"));
         await publicPage.goto(careers);
         await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveAttribute(
@@ -439,7 +451,9 @@ test("a compliant Colorado job goes live only after approval and disappears when
           app.t(action === "close" ? "jobs.statuses.closed" : "jobs.statuses.draft"),
         );
         await publicPage.goto(careers);
-        await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));
+        await expect(
+          publicPage.getByTestId("careers-list").or(publicPage.getByTestId("careers-not-found")),
+        ).toBeVisible();
         await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveCount(0);
         await publicPage.goto(ownerPublicJob);
         await expect(publicPage.getByTestId("careers-not-found")).toHaveText(app.t("jobs.careers.notFoundTitle"));

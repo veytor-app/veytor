@@ -45,7 +45,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 48] = [
+const KEY_ROUTES: [(&str, &str); 60] = [
     ("POST", "/v1/ai-audit-logs/verify"),
     ("POST", "/v1/compliance-exports"),
     ("POST", "/v1/api-keys"),
@@ -70,7 +70,27 @@ const KEY_ROUTES: [(&str, &str); 48] = [
         "POST",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+    ),
     ("POST", "/v1/business-units/{business_unit_id}/jobs"),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+    ),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages",
@@ -151,6 +171,20 @@ const KEY_ROUTES: [(&str, &str); 48] = [
         "POST",
         "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
     ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+    ),
+    ("PUT", "/v1/privacy/code-channel"),
+    ("PUT", "/v1/privacy/code-channel/today"),
     ("POST", "/v1/business-units/{business_unit_id}/unarchive"),
     ("POST", "/v1/invitations"),
     ("DELETE", "/v1/invitations/{invitation_id}"),
@@ -162,6 +196,8 @@ const KEY_ROUTES: [(&str, &str); 48] = [
     ("PATCH", "/v1/messaging/accounts/{account_id}"),
     ("POST", "/v1/messaging/accounts/{account_id}/disable"),
     ("PATCH", "/v1/organization"),
+    ("PUT", "/v1/sso/oidc"),
+    ("DELETE", "/v1/sso/oidc"),
     ("PATCH", "/v1/users/{user_id}"),
     ("POST", "/v1/users/{user_id}/deactivate"),
     ("PUT", "/v1/users/{user_id}/memberships"),
@@ -173,17 +209,23 @@ const KEY_ROUTES: [(&str, &str); 48] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 12] = [
+const NON_KEY_ROUTES: [(&str, &str); 18] = [
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
+    ("POST", "/v1/auth/sso/start"),
     ("DELETE", "/v1/auth/sessions/current"),
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),
     ("PUT", "/v1/portal/consents/{purpose}"),
+    ("POST", "/v1/portal/codes"),
+    ("POST", "/v1/portal/codes/recover"),
+    ("POST", "/v1/portal/codes/select"),
+    ("POST", "/v1/portal/codes/verify"),
     ("POST", "/v1/portal/erasure"),
     ("POST", "/v1/portal/links"),
     ("POST", "/v1/portal/requests"),
+    ("POST", "/v1/portal/requests/{id}/confirm"),
     ("POST", "/v1/portal/sessions"),
     ("DELETE", "/v1/portal/sessions/current"),
 ];

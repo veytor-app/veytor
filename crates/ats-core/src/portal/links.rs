@@ -468,6 +468,7 @@ pub async fn redeem(
             candidate_id,
             created_at: now,
             evidence_message_id: message_id,
+            proof: crate::portal::ProofGrade::EmailLink,
         },
         token: session_token,
         link_id,

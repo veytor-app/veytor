@@ -70,6 +70,22 @@ jobs:
             *) echo "unexpected filter output: $code"; exit 1 ;;
           esac
 
+  # The declared workspace minimum (rust-version) against the locked graph: a dependency update
+  # that raises the Rust floor fails here instead of after someone notices it on an older toolchain.
+  msrv-check:
+    name: MSRV (rust-version)
+    needs: changes
+    # Same fail-closed condition as rust-ce-check.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - run: bash .github/scripts/check-msrv.sh
+
   rust-ce-check:
     name: Rust Community Edition (--no-default-features)
     needs: changes
@@ -87,6 +103,10 @@ jobs:
           POSTGRES_USER: veytor
           POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The full Playwright suite opens more than the default 100 connections. This cannot go
+          # in `options`: the runner places those before the image in `docker create`, where `-c`
+          # means --cpu-shares. initdb's own `-c` writes the setting into postgresql.conf instead.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
@@ -140,13 +160,26 @@ jobs:
           PGUSER: veytor
           PGPASSWORD: veytor
         run: &create-test-role |
-          # Databases the tests create copy template1, so they inherit `vector`, which the
-          # non-superuser role cannot create. talvoro_test already exists, so it gets it too.
-          psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          # postgres_fdw refuses a non-superuser mapping when the server never asks for a password,
+          # and the image trusts loopback. Require scram-sha-256 on loopback, as production does.
+          container="$(docker ps --filter publish=5432 --format '{{.ID}}' | head -n 1)"
+          docker exec "$container" sh -ec '
+            sed -i "1i host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256" "$PGDATA/pg_hba.conf"
+            psql -U veytor -d talvoro_test -c "SELECT pg_reload_conf()"'
+          # The non-superuser test provisioning role cannot install these extensions.
+          # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
-            -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
+            -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
+            -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
+          for database in template1 talvoro_test; do
+            psql -v ON_ERROR_STOP=1 -d "$database" \
+              -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+              -c 'CREATE EXTENSION IF NOT EXISTS postgres_fdw' \
+              -c 'REVOKE ALL ON FOREIGN DATA WRAPPER postgres_fdw FROM PUBLIC' \
+              -c 'GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO talvoro_app'
+          done
       # Pinned by commit, so the toolchain is named here instead of by the ref.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -345,9 +378,12 @@ jobs:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The same build the Playwright config's `cargo run` uses, so the API starts without compiling.
-      - name: Build the API
+      - name: Build the bootstrap command and both Playwright servers
         if: steps.frontend.outputs.present == 'true'
-        run: cargo build --locked -p ats-api --no-default-features
+        run: |
+          cargo build --locked -p ats-api --no-default-features --bin ats-api --example phone_ce
+          cargo build --locked -p ats-ee --features enterprise --bin veytor-ee --example phone_ee
+          node --test frontend/scripts/phone-drain.test.mjs
       - name: Build the web app
         if: steps.frontend.outputs.present == 'true'
         run: pnpm --dir frontend build
@@ -368,9 +404,12 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-      # Every scenario in the four projects (en-US/pt-BR x Light/Dark), headless, video on, no retries
+      - name: Verify phone launcher lifecycle and production exclusion
+        if: steps.frontend.outputs.present == 'true'
+        run: node frontend/scripts/phone-lifecycle.mjs
+      # Every scenario in the four combinations (en-US/pt-BR x Light/Dark), headless, video on, no retries
       # (frontend/playwright.config.ts). Playwright starts the API and the static server and waits on
-      # their readiness URLs (`/healthz`, the app's origin); global setup migrates and bootstraps.
+      # their readiness URLs (`/healthz`, the app's origin); each API migrates its own database before bootstrap.
       - name: Playwright E2E
         id: playwright
         if: steps.frontend.outputs.present == 'true'

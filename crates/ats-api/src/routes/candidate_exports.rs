@@ -3,8 +3,9 @@
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
-use ats_core::privacy::registry::{self, CandidateRef, PrivacyError};
+use ats_core::privacy::registry::{self, CandidateRef, ExportFor, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
 use ats_core::repo;
 use axum::extract::{Path, State};
@@ -41,6 +42,28 @@ pub struct CandidateExport {
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
+    pub scorecards: ScorecardExport,
+}
+
+/// Submitted content is projected for its authenticated export audience.
+#[derive(ToSchema)]
+pub struct ScorecardExport {
+    pub submissions: Vec<ScorecardExportItem>,
+    pub omitted_stages: Vec<ScorecardOmission>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ScorecardExportItem {
+    Staff(ats_core::scorecards::VisibleSubmission),
+    Candidate(ats_core::scorecards::ExportedSubmission),
+}
+
+#[derive(ToSchema)]
+pub struct ScorecardOmission {
+    #[schema(format = "uuid")]
+    pub stage_id: String,
+    pub reason: String,
 }
 
 #[derive(ToSchema)]
@@ -164,7 +187,7 @@ pub struct ExportFile {
     pub expires_at: String,
 }
 
-fn attachment(document: Value) -> impl IntoResponse {
+pub(crate) fn attachment(document: Value) -> impl IntoResponse {
     (
         [
             (CACHE_CONTROL, "private, no-store"),
@@ -183,11 +206,14 @@ fn attachment(document: Value) -> impl IntoResponse {
     path = "/v1/portal/export",
     tag = "portal",
     operation_id = "downloadPortalExport",
+    params(("Talvoro-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
-            headers(("Content-Disposition" = String, description = "An attachment."))),
+            headers(("Content-Disposition" = String, description = "An attachment."), ("Cache-Control" = String, description = "private, no-store"))),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed: the reference belongs to a different session.", body = ProblemDetails, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 422, description = "Validation Failed: the session reference header is missing or empty.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -203,7 +229,13 @@ pub async fn portal_export(
     if cross_site_read(&headers, state.auth.public_origin.as_deref()) {
         return Err(ApiError::CsrfRejected);
     }
+    ctx.require_link_session()?;
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
+    ctx.check_session_reference(
+        headers
+            .get("Talvoro-Portal-Session-Reference")
+            .and_then(|value| value.to_str().ok()),
+    )?;
     let document = registry::export(
         &mut tx,
         &CandidateRef {
@@ -211,17 +243,32 @@ pub async fn portal_export(
             candidate_id: ctx.principal.candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Candidate(ctx.principal.clone()),
         RequestedBy::Candidate,
         Actor::Candidate(ctx.principal.candidate_id),
+        ExportFor::NewRequest,
         TraceId::parse(trace_id(&request_id)),
     )
     .await
     .map_err(|error| match error {
         PrivacyError::NotFound | PrivacyError::Anonymized => ApiError::Unauthenticated,
+        PrivacyError::IdentityCheckPending => ApiError::Conflict {
+            detail: "The request waits for an identity check.",
+        },
         PrivacyError::Database(error) => error.into(),
     })?;
     tx.commit().await?;
     Ok(attachment(document))
+}
+
+/// Names the open export request this export completes.
+#[derive(serde::Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StaffExportRequest {
+    /// A request of this candidate that is `open`: staff recorded it, or an identity check
+    /// released it. Without it, the export is stored as a new completed request.
+    #[schema(value_type = String, format = "uuid")]
+    privacy_request_id: uuid::Uuid,
 }
 
 /// Generate the same candidate data export for authorized staff.
@@ -234,9 +281,11 @@ pub async fn portal_export(
         ("business_unit_id" = String, Path, format = "uuid", description = "The business unit's ID."),
         ("candidate_id" = String, Path, format = "uuid", description = "The candidate's ID."),
     ),
+    request_body(content = Option<StaffExportRequest>, description = "Optional: the open request this export completes."),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
             headers(("Content-Disposition" = String, description = "An attachment."))),
+        (status = 409, description = "Conflict: the named request waits for an identity check or is not an open export of this candidate.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "A staff session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Requires privacy.manage and the public Origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "The unit or candidate was not found.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -248,9 +297,13 @@ pub async fn staff_export(
     request_id: Option<Extension<RequestId>>,
     scope: BusinessUnitScope,
     Path((_, raw_id)): Path<(String, String)>,
+    body: Option<crate::error::ApiJson<StaffExportRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let candidate_id = CandidateId::from_uuid(path_id(&raw_id)?);
     let unit = scope.business_unit.id;
+    let target = body.map_or(ExportFor::NewRequest, |body| {
+        ExportFor::Request(body.0.privacy_request_id)
+    });
     let mut tx = scope.ctx.tenant_tx().await?;
     repo::candidates::get(&mut tx, unit, candidate_id)
         .await?
@@ -265,14 +318,25 @@ pub async fn staff_export(
             candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Staff(
+            scope
+                .ctx
+                .staff_principal()
+                .ok_or(ApiError::Forbidden)?
+                .clone(),
+        ),
         RequestedBy::Staff,
         Actor::User(user_id),
+        target,
         TraceId::parse(trace_id(&request_id)),
     )
     .await
     .map_err(|error| match error {
         PrivacyError::NotFound => ApiError::NotFound,
         PrivacyError::Anonymized => ApiError::CandidateAnonymized,
+        PrivacyError::IdentityCheckPending => ApiError::Conflict {
+            detail: "The request waits for an identity check.",
+        },
         PrivacyError::Database(error) => error.into(),
     })?;
     tx.commit().await?;

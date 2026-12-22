@@ -2,6 +2,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { backgroundHeaders, liveReads } from "@/lib/background-reads";
 
 type Schema = components["schemas"];
 export type Stage = Schema["PipelineStage"];
@@ -10,33 +11,46 @@ export type Board = Schema["PipelineBoard"];
 export type Column = Schema["PipelineBoardColumn"];
 export type Automation = Schema["StageEntryAutomationInput"];
 export type StageUpdate = Schema["UpdatePipelineStage"];
+export type BoardFilters = {
+  q?: string;
+  entered_after?: string;
+  entered_before?: string;
+  scorecards?: Schema["PipelineScorecardFilter"];
+};
 export type Move = { cards: Card[]; target: string; bulk: boolean };
 
 export const pipelineKey = (unit: string) => ["pipeline", unit] as const;
 const jobPath = (unit: string, job: string) => ({ business_unit_id: unit, job_id: job });
 const appPath = (unit: string, app: string) => ({ business_unit_id: unit, application_id: app });
 
-export function boardQuery(unit: string, job: string, limit = 50) {
+export function boardQuery(unit: string, job: string, limit = 50, filters: BoardFilters = {}) {
   return queryOptions({
-    queryKey: [...pipelineKey(unit), "board", job, limit],
-    queryFn: ({ signal }) =>
+    ...liveReads,
+    queryKey: [...pipelineKey(unit), "board", job, limit, filters],
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline", {
-        params: { path: jobPath(unit, job), query: { limit_per_stage: limit } },
-        signal,
+        params: { path: jobPath(unit, job), query: { limit_per_stage: limit, ...filters } },
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
 
-export function columnQuery(unit: string, job: string, column: Column) {
+export function columnQuery(unit: string, job: string, column: Column, filters: BoardFilters = {}) {
   return infiniteQueryOptions({
-    queryKey: [...pipelineKey(unit), "column", job, column.stage.id],
+    ...liveReads,
+    queryKey: [...pipelineKey(unit), "column", job, column.stage.id, filters],
     initialPageParam: null as string | null,
     initialData: { pages: [{ items: column.items, next_cursor: column.next_cursor }], pageParams: [null] },
     initialDataUpdatedAt: Date.now(),
-    queryFn: ({ signal, pageParam }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/applications", {
-        params: { path: jobPath(unit, job), query: { stage_id: column.stage.id, cursor: pageParam ?? undefined } },
-        signal,
+        params: {
+          path: jobPath(unit, job),
+          query: { stage_id: column.stage.id, cursor: context.pageParam ?? undefined, ...filters },
+        },
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
@@ -44,22 +58,26 @@ export function columnQuery(unit: string, job: string, column: Column) {
 
 export function stagesQuery(unit: string, job: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "stages", job],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/stages", {
         params: { path: jobPath(unit, job), query: { include_archived: true } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
 
 export function applicationQuery(unit: string, app: string) {
   return queryOptions({
+    ...liveReads,
     queryKey: [...pipelineKey(unit), "application", app],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/applications/{application_id}", {
         params: { path: appPath(unit, app) },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
@@ -67,10 +85,11 @@ export function applicationQuery(unit: string, app: string) {
 export function candidateApplicationsQuery(unit: string, candidate: string) {
   return queryOptions({
     queryKey: [...pipelineKey(unit), "candidate", candidate],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications", {
         params: { path: { business_unit_id: unit, candidate_id: candidate } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }

@@ -132,13 +132,20 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   ];
   const application = card(ids.application, ids.candidate, ids.applied, initialTime);
   const applications = new Map<string, Application>([
-    [application.id, { ...application, history: [transition(null, ids.applied, null, initialTime)] }],
+    [
+      application.id,
+      { ...application, automation_runs: [], history: [transition(null, ids.applied, null, initialTime)] },
+    ],
   ]);
   for (let index = 1; index < applicationCount + screeningCount; index++) {
     const destination = index < applicationCount ? ids.applied : ids.screening;
     const item = card(id(10_000 + index), id(20_000 + index), destination, tick());
     item.candidate.full_name = `Candidate ${index + 1}`;
-    applications.set(item.id, { ...item, history: [transition(null, destination, null, item.created_at)] });
+    applications.set(item.id, {
+      ...item,
+      automation_runs: [],
+      history: [transition(null, destination, null, item.created_at)],
+    });
   }
 
   function transition(from: string | null, to: string, bulkMove: string | null, movedAt: string): Transition {
@@ -180,7 +187,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
   function cardsIn(stageId: string): Card[] {
     return [...applications.values()]
       .filter((application) => application.stage_id === stageId)
-      .map(({ history: _, ...card }) => card)
+      .map(({ history: _, automation_runs: _runs, ...card }) => card)
       .sort((left, right) => comparePositions(position(left), position(right)));
   }
 
@@ -256,10 +263,16 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       }
     }
 
+    if (path === `${jobPath}/pipeline/events` && method === "GET") {
+      // The contract fixture has no publisher. HTTP 204 ends an EventSource.
+      return new Response(null, { status: 204 });
+    }
     if (path === `${jobPath}/pipeline` && method === "GET") {
       const limit = Number(url.searchParams.get("limit_per_stage") ?? 50);
       if (!validLimit(limit)) return problem(422, "validation-failed");
       return Response.json({
+        // The opaque position of the board read; the fixture has no event history.
+        events_position: "fixture-events-position",
         job: { id: ids.job, title: "Example job", status: "open" },
         stages: stages
           .filter((stage) => stage.archived_at === null)
@@ -298,7 +311,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
         if (!first) return problem(409, "pipeline-not-ready");
         const enteredAt = tick();
         const newCard = card(nextId(), body.candidate_id, first.id, enteredAt);
-        const created = { ...newCard, history: [transition(null, first.id, null, enteredAt)] };
+        const created = { ...newCard, automation_runs: [], history: [transition(null, first.id, null, enteredAt)] };
         applications.set(created.id, created);
         return Response.json(created satisfies Application, { status: 201 });
       }
@@ -332,6 +345,18 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       } satisfies Schema["BulkStageMove"]);
     }
 
+    const [, scorecardsOf] = /^\/applications\/([^/]+)\/scorecards$/.exec(path) ?? [];
+    if (scorecardsOf && method === "GET") {
+      const app = applications.get(scorecardsOf);
+      if (!app) return problem(404, "not-found");
+      return Response.json({
+        application_id: app.id,
+        candidate: { id: app.candidate.id, full_name: app.candidate.full_name ?? null },
+        job: { id: app.job_id, title: "Pipeline test role" },
+        stages: [],
+      } satisfies Schema["ApplicationScorecards"]);
+    }
+
     const [, applicationId, action] = /^\/applications\/([^/]+)(?:\/(move-stage))?$/.exec(path) ?? [];
     if (applicationId) {
       const app = applications.get(applicationId);
@@ -353,7 +378,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     if (candidateId && method === "GET") {
       const result = [...applications.values()]
         .filter((application) => application.candidate.id === candidateId)
-        .map(({ history: _, ...card }) => card);
+        .map(({ history: _, automation_runs: _runs, ...card }) => card);
       return Response.json({ items: result } satisfies Schema["CandidateApplications"]);
     }
 
@@ -364,7 +389,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
-    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage)?|candidates\/[^/]+\/applications)$/;
+    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
   await page.route(
     (url) => matcher.test(url.pathname),
     async (route) => {

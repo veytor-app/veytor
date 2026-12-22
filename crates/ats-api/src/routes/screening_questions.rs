@@ -299,8 +299,8 @@ async fn save_screening_questions(
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))?;
     let caller = match ctx.session() {
         Some(session) => Caller::Session {
-            user_id: session.user_id,
-            session_id: session.session_id,
+            user_id: session.user_id(),
+            session_id: session.session_id(),
         },
         None => Caller::ApiKey {
             id: ctx.api_key_id().ok_or(ApiError::Forbidden)?,

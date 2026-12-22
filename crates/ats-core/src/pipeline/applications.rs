@@ -10,6 +10,8 @@ use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId};
 use crate::jobs::{JobStatus, accepts_applications};
+use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
+use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{NewApplication, NewTransition};
@@ -44,7 +46,7 @@ pub enum ApplicationError {
     Stale(Vec<StaleMove>),
 }
 
-/// Staff intake requests Enqueue. Actual stage-entry automation delivery starts in the next slice.
+/// Staff intake enqueues automations; held intake waits for release.
 pub enum Dispatch {
     Enqueue,
     Hold,
@@ -63,6 +65,7 @@ pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Intake,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<ApplicationId, ApplicationError> {
     let candidate = repo::candidates::get_for_update(tx, unit, input.candidate)
         .await?
@@ -95,7 +98,7 @@ pub async fn create(
     )
     .await?
     .map_err(|id| ApplicationError::Exists(ApplicationId::from_uuid(id)))?;
-    repo::applications::append_transition(
+    let transition = repo::applications::append_transition(
         tx,
         unit,
         NewTransition {
@@ -109,6 +112,17 @@ pub async fn create(
         },
     )
     .await?;
+    if matches!(input.dispatch, Dispatch::Enqueue) {
+        automations::enqueue(
+            tx,
+            queue,
+            unit,
+            transition,
+            input.at,
+            StageEntryPurpose::Create,
+        )
+        .await?;
+    }
     record_activity(tx, unit, &candidate, input.at).await?;
     repo::audit_logs::append(
         tx,
@@ -125,6 +139,15 @@ pub async fn create(
         },
     )
     .await?;
+    events::record(
+        tx,
+        unit,
+        input.job,
+        NewEvent::new(EventKind::ApplicationCreated)
+            .stages([stage])
+            .applications([id]),
+    )
+    .await?;
     Ok(ApplicationId::from_uuid(id))
 }
 
@@ -135,17 +158,43 @@ pub async fn release(
     unit: BusinessUnitId,
     application: ApplicationId,
     at: Timestamp,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<bool, ApplicationError> {
     let candidate = repo::applications::candidate_of(tx, unit, application.as_uuid())
         .await?
         .ok_or(ApplicationError::NotFound)?;
-    repo::candidates::get_for_share(tx, unit, candidate)
+    let candidate = repo::candidates::get_for_share(tx, unit, candidate)
         .await?
         .ok_or(ApplicationError::NotFound)?;
-    Ok(repo::applications::release(tx, unit, application.as_uuid(), at).await?)
+    let rows = repo::applications::move_rows(tx, unit, &[application.as_uuid()], true).await?;
+    let row = rows.first().ok_or(ApplicationError::NotFound)?;
+    let released = repo::applications::release(tx, unit, application.as_uuid(), at).await?;
+    if released {
+        // The card's unconfirmed flag changed: an open board refetches it (spec §7.10).
+        events::record(
+            tx,
+            unit,
+            JobId::from_uuid(row.job_id),
+            NewEvent::new(EventKind::CandidatesChanged).applications([row.id]),
+        )
+        .await?;
+    }
+    if released && candidate.anonymized_at.is_none() {
+        let history =
+            repo::applications::history(tx, unit, JobId::from_uuid(row.job_id), row.id).await?;
+        if let Some(creation) = history
+            .first()
+            .filter(|latest| latest.from_stage_id.is_none())
+        {
+            repo::applications::lock_target(tx, unit, creation.to_stage_id).await?;
+            automations::enqueue(tx, queue, unit, creation.id, at, StageEntryPurpose::Release)
+                .await?;
+        }
+    }
+    Ok(released)
 }
 
-async fn record_activity(
+pub(crate) async fn record_activity(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: &Candidate,
@@ -200,6 +249,7 @@ pub async fn move_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     input: Move,
+    queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
     if !(1..=100).contains(&input.items.len()) || (input.job.is_none() && input.items.len() != 1) {
         return Err(ApplicationError::InvalidItems);
@@ -285,9 +335,15 @@ pub async fn move_stage(
     let bulk_move = input.job.map(|_| Uuid::new_v4());
     let actor = audit_actor(input.moved_by);
     let principal = actor.to_json();
+    let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
+    let mut moved_application_ids = Vec::with_capacity(applications.len());
     for row in applications {
+        if !moved_stage_ids.contains(&row.current_stage_id) {
+            moved_stage_ids.push(row.current_stage_id);
+        }
+        moved_application_ids.push(row.id);
         repo::applications::move_to(tx, unit, job, row.id, input.to_stage.as_uuid(), at).await?;
-        repo::applications::append_transition(
+        let transition = repo::applications::append_transition(
             tx,
             unit,
             NewTransition {
@@ -301,6 +357,9 @@ pub async fn move_stage(
             },
         )
         .await?;
+        if !row.automations_held {
+            automations::enqueue(tx, queue, unit, transition, at, StageEntryPurpose::Move).await?;
+        }
         let candidate = &locked_candidates[&row.candidate_id];
         record_activity(tx, unit, candidate, at).await?;
         repo::audit_logs::append(
@@ -322,6 +381,16 @@ pub async fn move_stage(
         )
         .await?;
     }
+    // One event for the whole move, single or bulk (ADR 0009 §2).
+    events::record(
+        tx,
+        unit,
+        job,
+        NewEvent::new(EventKind::ApplicationsMoved)
+            .stages(moved_stage_ids)
+            .applications(moved_application_ids),
+    )
+    .await?;
     Ok(Moved {
         bulk_move,
         applications: input

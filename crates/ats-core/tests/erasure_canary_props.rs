@@ -168,6 +168,12 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
     let dump = dump_database(pool).await;
     let logs = harness.logs.contents();
     let mut exports = String::new();
+    let token = testing::insert_session(pool, world.org, world.owner, after_hold).await;
+    let (_, staff) = ats_core::auth::sessions::resolve(pool, &token, after_hold)
+        .await
+        .unwrap()
+        .unwrap();
+    let audience = ats_core::privacy::ExportAudience::Staff(staff.unwrap());
     for (candidate, plan) in &seeded {
         if plan.erase.is_some() {
             continue;
@@ -180,8 +186,10 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 candidate_id: candidate.id,
                 at: after_hold,
             },
+            &audience,
             RequestedBy::Staff,
             Actor::User(world.owner),
+            ats_core::privacy::registry::ExportFor::NewRequest,
             None,
         )
         .await

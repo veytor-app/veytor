@@ -125,6 +125,7 @@ async fn create_at(
     let mut tx = testing::tenant_tx(&w.pool, w.org).await;
     let created = repo::candidates::create(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.unit,
         CandidateId::new(),
         &valid,
@@ -166,6 +167,7 @@ async fn change_email(w: &World, id: CandidateId, email: Option<&str>) -> Option
     };
     repo::candidates::update(
         &mut tx,
+        &ats_core::testing::digest_keys(),
         w.unit,
         id,
         &changed,

@@ -12,6 +12,7 @@ use common::get;
 fn config_for(test_db: &TestDatabase, migrate_on_start: bool) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "VEYTOR_MIGRATE_ON_START" => Some(migrate_on_start.to_string()),
         _ => None,
@@ -27,6 +28,10 @@ fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
     command.env(
         "IDENTITY_DIGEST_KEY",
         ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+    );
+    command.env(
+        "PIPELINE_CURSOR_KEY",
+        ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
     );
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
@@ -124,6 +129,9 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
         queues,
         vec![
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
+            ats_workers::PIPELINE_EVENTS_SWEEP_JOB.to_owned(),
+            ats_core::queue::STAGE_ENTRY_QUEUE.to_owned(),
+            "pipeline.stage_entry_recovery".to_owned(),
             ats_core::privacy::jobs::DELETE_OBJECTS_JOB.to_owned(),
             ats_core::privacy::jobs::RECOVER_KEY_NOTICES_JOB.to_owned(),
             ats_core::privacy::jobs::RETENTION_SWEEP_JOB.to_owned(),
@@ -259,6 +267,7 @@ fn an_unknown_llm_provider_fails_at_startup() {
 fn llm_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -291,6 +300,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
 fn email_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -365,6 +375,7 @@ fn invalid_email_settings_fail_at_startup() {
 fn storage_settings_are_part_of_the_typed_configuration() {
     let base = |name: &str| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
         _ => None,
     };
@@ -558,4 +569,20 @@ fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
         assert!(error.to_string().contains("SCREENING_HASH_KEY"));
         assert!(!format!("{error:?}").contains(invalid));
     }
+}
+
+#[test]
+fn live_board_requires_a_cursor_key_before_serving() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ats-api"))
+        .env_clear()
+        .env("DATABASE_URL", "postgres://localhost/unused")
+        .env(
+            "IDENTITY_DIGEST_KEY",
+            ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
+        )
+        .arg("serve")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PIPELINE_CURSOR_KEY"));
 }

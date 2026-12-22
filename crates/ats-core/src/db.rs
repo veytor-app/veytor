@@ -169,6 +169,21 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
     let after = applied_set(conn).await?;
     // Still under our lock: concurrent runners never race on `CREATE SCHEMA underway`.
     underway::run_migrations(&mut *conn).await?;
+    // Underway owns this table and creates it after our application migrations. Keep the
+    // dispatch time on the task itself so retries retain it and task pruning removes it.
+    // Set the default separately to avoid rewriting existing tasks.
+    sqlx::raw_sql(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'underway.task'::regclass
+                          AND attname = 'sweep_cutoff_us' AND NOT attisdropped) THEN
+             ALTER TABLE underway.task ADD COLUMN sweep_cutoff_us bigint;
+             ALTER TABLE underway.task ALTER COLUMN sweep_cutoff_us SET DEFAULT
+               NULLIF(current_setting('veytor.sweep_cutoff_us', true), '')::bigint;
+           END IF;
+         END $$;",
+    )
+    .execute(&mut *conn)
+    .await?;
     conn.unlock().await?;
     Ok(MigrationReport {
         applied: after.difference(&before).copied().collect(),

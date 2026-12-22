@@ -115,6 +115,17 @@ pub fn resolve(
     Ok(unit)
 }
 
+/// Live subscriptions hide unreadable units and stop on archival even for owners.
+pub fn live_unit(
+    permissions: &Permissions,
+    unit: Option<BusinessUnit>,
+) -> Result<BusinessUnit, AuthError> {
+    let unit = resolve(permissions, unit.filter(|row| !row.is_archived()))
+        .map_err(|_| AuthError::NotFound)?;
+    permissions.require_in(unit.id, UnitPermission::ApplicationsRead)?;
+    Ok(unit)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

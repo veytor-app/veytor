@@ -135,6 +135,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                     "organization.read", "organization.manage", "owners.manage", "users.read",
                     "users.manage", "business_units.manage", "roles.read", "api_keys.manage",
                     "llm_credentials.manage", "privacy.read", "privacy.manage", "messaging.manage",
+                    "llm_credentials.manage", "privacy.read", "privacy.manage", "sso.manage",
                 ],
                 "business_units": {
                     unit.clone(): [
@@ -142,6 +143,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "applications.read", "applications.manage",
                         "candidates.read", "candidates.manage", "candidates.pii.read", "interviews.feedback.write",
                         "screening.read",
+                        "scorecards.read_all",
                     ],
                 },
             },

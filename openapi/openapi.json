@@ -341,6 +341,33 @@
         ],
         "type": "string"
       },
+      "ApplicationScorecards": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageScorecards"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "candidate",
+          "job",
+          "stages"
+        ],
+        "type": "object"
+      },
       "ApprovalBody": {
         "description": "One submission of a job for approval, and how it ended.",
         "properties": {
@@ -954,6 +981,19 @@
               "null"
             ]
           },
+          "phone_enrolled_at": {
+            "description": "When the phone was enrolled or last used to sign in. `null` for a phone that nobody proved\nor checked, and without a phone. A number staff typed is not enrolled.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_revision": {
+            "description": "Incremented by every write that changes or clears the phone. A staff statement that names\nthe phone carries the value the user saw (`409 candidate.phone_changed` otherwise).",
+            "format": "int32",
+            "type": "integer"
+          },
           "privacy_notice": {
             "oneOf": [
               {
@@ -986,6 +1026,7 @@
           "id",
           "business_unit_id",
           "locale",
+          "phone_revision",
           "created_at",
           "last_activity_at",
           "retention_until",
@@ -1041,6 +1082,9 @@
             },
             "type": "array"
           },
+          "scorecards": {
+            "$ref": "#/components/schemas/ScorecardExport"
+          },
           "version": {
             "format": "int32",
             "minimum": 0,
@@ -1057,7 +1101,8 @@
           "ai_evaluations",
           "requests",
           "files",
-          "applications"
+          "applications",
+          "scorecards"
         ],
         "type": "object"
       },
@@ -1192,6 +1237,81 @@
           "fail"
         ],
         "type": "string"
+      },
+      "CodeChannelLanes": {
+        "description": "The four lanes of the day.",
+        "properties": {
+          "confirm": {
+            "$ref": "#/components/schemas/LaneUsage"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/LaneUsage"
+          },
+          "public": {
+            "$ref": "#/components/schemas/LaneUsage"
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/LaneUsage"
+          }
+        },
+        "required": [
+          "public",
+          "confirm",
+          "notice",
+          "recovery"
+        ],
+        "type": "object"
+      },
+      "CodeChannelStatus": {
+        "description": "The code channel as staff see it: configuration, the day, and the four lanes.",
+        "properties": {
+          "channel_configured": {
+            "description": "The organization has a messaging account for the code channel.",
+            "type": "boolean"
+          },
+          "daily_ceiling": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "day": {
+            "description": "The UTC day the counters and the raise belong to.",
+            "format": "date",
+            "type": "string"
+          },
+          "deferred_privacy_notices": {
+            "description": "Unclaimed pending privacy notices still within their delivery window across all units.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lanes": {
+            "$ref": "#/components/schemas/CodeChannelLanes"
+          },
+          "phone_form": {
+            "description": "The career form offers the phone as a key (the channel; it reads no counter).",
+            "type": "boolean"
+          },
+          "phone_sign_in": {
+            "description": "The portal offers phone sign-in (the channel; it reads no counter).",
+            "type": "boolean"
+          },
+          "today_ceiling": {
+            "description": "`daily_ceiling` plus today's staff raise.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel_configured",
+          "phone_sign_in",
+          "phone_form",
+          "day",
+          "daily_ceiling",
+          "today_ceiling",
+          "deferred_privacy_notices",
+          "lanes"
+        ],
+        "type": "object"
       },
       "ComplianceAiAuditEntry": {
         "properties": {
@@ -1372,6 +1492,26 @@
           }
         ]
       },
+      "ConfirmRequest": {
+        "additionalProperties": false,
+        "description": "The candidate confirms a request that waits for an identity check, after signing in with an\nemail link.",
+        "properties": {
+          "confirm": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "session_reference"
+        ],
+        "type": "object"
+      },
       "ConsentActionBody": {
         "description": "What the candidate did, as the ledger recorded it.",
         "enum": [
@@ -1397,9 +1537,15 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "session_reference",
           "action",
           "notice_version",
           "notice_sha256"
@@ -2127,59 +2273,6 @@
         ],
         "type": "object"
       },
-      "CreateMessagingAccount": {
-        "additionalProperties": false,
-        "description": "An account to create.",
-        "properties": {
-          "access_secret": {
-            "description": "WhatsApp: the access token. SMS: the auth token, which also signs its webhooks. 1 to 4096\ncharacters. Write-only.",
-            "type": "string",
-            "writeOnly": true
-          },
-          "display_name": {
-            "description": "1 to 80 characters.",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/MessagingAccountKind"
-          },
-          "provider_account_id": {
-            "description": "WhatsApp: the WhatsApp Business Account ID (digits). SMS: the Twilio account SID (`AC` and\n32 hexadecimal characters). A provider account belongs to one organization.",
-            "type": "string"
-          },
-          "sender_id": {
-            "description": "WhatsApp: the Cloud API phone number ID (digits). SMS: the sending number in E.164.",
-            "type": "string"
-          },
-          "templates": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MessagingTemplates",
-                "description": "WhatsApp only."
-              }
-            ]
-          },
-          "webhook_secret": {
-            "description": "WhatsApp: the app secret that signs webhooks; required. Not allowed for `sms`. 1 to 4096\ncharacters. Write-only.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "writeOnly": true
-          }
-        },
-        "required": [
-          "kind",
-          "display_name",
-          "sender_id",
-          "provider_account_id",
-          "access_secret"
-        ],
-        "type": "object"
-      },
       "CreatePipelineApplication": {
         "additionalProperties": false,
         "properties": {
@@ -2238,14 +2331,23 @@
             "$ref": "#/components/schemas/ReviewKind"
           },
           "message": {
+            "description": "Required for a review or a dispute; absent for an export or an erasure.",
             "maxLength": 2000,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
             "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "kind",
-          "message"
+          "session_reference",
+          "kind"
         ],
         "type": "object"
       },
@@ -2283,23 +2385,6 @@
           "id"
         ],
         "type": "object"
-      },
-      "CreatedMessagingAccount": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/MessagingAccount"
-          },
-          {
-            "properties": {
-              "verify_token": {
-                "description": "WhatsApp only: the token of the webhook subscription handshake, generated by the server\n(32 random bytes, base64url). Set it as the verify token of the webhook in the Meta app.\nIt is never shown again.",
-                "type": "string"
-              }
-            },
-            "type": "object"
-          }
-        ],
-        "description": "A created account. `verify_token` is shown in this response only."
       },
       "CriterionBody": {
         "description": "A weighted criterion.",
@@ -2485,6 +2570,18 @@
         ],
         "type": "string"
       },
+      "EditionInfo": {
+        "description": "The edition shown before sign-in.",
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/EditionName"
+          }
+        },
+        "required": [
+          "edition"
+        ],
+        "type": "object"
+      },
       "EditionName": {
         "description": "The build's edition.",
         "enum": [
@@ -2492,6 +2589,43 @@
           "enterprise"
         ],
         "type": "string"
+      },
+      "EnrollPhone": {
+        "additionalProperties": false,
+        "description": "The identity statement of a user who checked the person and their phone.",
+        "properties": {
+          "identity_checked": {
+            "description": "Must be `true`: the user checked the person's identity.",
+            "type": "boolean"
+          },
+          "phone_checked": {
+            "description": "Must be `true`: the user checked that the person holds the candidate's current phone.",
+            "type": "boolean"
+          },
+          "phone_revision": {
+            "description": "The `phone_revision` the user saw on the candidate page.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "received_on": {
+            "description": "The day the person was checked, from the candidate's creation through today.",
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "`in_person`, `phone_call`, `letter`, or `other`.",
+            "example": "in_person",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_via",
+          "received_on",
+          "identity_checked",
+          "phone_checked",
+          "phone_revision"
+        ],
+        "type": "object"
       },
       "ErasureBody": {
         "description": "The erasure receipt. Erasing again returns the same receipt.",
@@ -3096,6 +3230,55 @@
         ],
         "type": "object"
       },
+      "ExportedSubmission": {
+        "description": "A submitted scorecard in the candidate's export, without interviewer identity.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "stage_id",
+          "stage",
+          "job_title",
+          "submitted_at",
+          "ratings",
+          "recommendation",
+          "notes"
+        ],
+        "type": "object"
+      },
       "FieldError": {
         "description": "One invalid field in a `validation-failed` response.",
         "properties": {
@@ -3264,6 +3447,39 @@
           "with_review_request",
           "share_basis_points",
           "outcomes"
+        ],
+        "type": "object"
+      },
+      "IdentityCheck": {
+        "additionalProperties": false,
+        "description": "The identity statement of a user who released a waiting request.",
+        "properties": {
+          "identity_checked": {
+            "description": "Must be `true`: the user checked the person's identity.",
+            "type": "boolean"
+          },
+          "phone_checked": {
+            "description": "`true` when the user also checked that the person holds the candidate's current phone.",
+            "type": "boolean"
+          },
+          "phone_revision": {
+            "description": "The `phone_revision` the user saw; required with `phone_checked`.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "received_via": {
+            "description": "How the person was checked: `in_person`, `phone_call`, `letter`, or `other` (default).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "identity_checked"
         ],
         "type": "object"
       },
@@ -3665,6 +3881,24 @@
         ],
         "type": "object"
       },
+      "LaneUsage": {
+        "description": "One lane's sends of the day against its allowance.",
+        "properties": {
+          "allowance": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "allowance"
+        ],
+        "type": "object"
+      },
       "LiveStatus": {
         "enum": [
           "ok"
@@ -4044,156 +4278,6 @@
         ],
         "type": "object"
       },
-      "MessagingAccount": {
-        "description": "A channel account. Never a secret.",
-        "properties": {
-          "adapter": {
-            "description": "`whatsapp_cloud` or `twilio`.",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          },
-          "has_access_secret": {
-            "description": "Always `true`: the access token (WhatsApp) or auth token (SMS) is required.",
-            "type": "boolean"
-          },
-          "has_webhook_secret": {
-            "description": "Whether a webhook secret is stored: `true` for `whatsapp`, `false` for `sms`.",
-            "type": "boolean"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/MessagingAccountKind"
-          },
-          "provider_account_id": {
-            "description": "WhatsApp: the WhatsApp Business Account ID. SMS: the Twilio account SID.",
-            "type": "string"
-          },
-          "sender_id": {
-            "description": "WhatsApp: the Cloud API phone number ID. SMS: the sending number in E.164.",
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/MessagingAccountStatus"
-          },
-          "templates": {
-            "$ref": "#/components/schemas/MessagingTemplates"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "webhook_url": {
-            "description": "Where the provider sends webhooks: `PUBLIC_ORIGIN` and\n`/v1/webhooks/messaging/{adapter}/{id}`; the path alone when the server has no\n`PUBLIC_ORIGIN`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "adapter",
-          "display_name",
-          "sender_id",
-          "provider_account_id",
-          "templates",
-          "status",
-          "webhook_url",
-          "has_access_secret",
-          "has_webhook_secret",
-          "created_at",
-          "updated_at"
-        ],
-        "type": "object"
-      },
-      "MessagingAccountKind": {
-        "description": "The kind of channel an account serves. The email channel needs no account.",
-        "enum": [
-          "whatsapp",
-          "sms"
-        ],
-        "type": "string"
-      },
-      "MessagingAccountList": {
-        "description": "The organization's accounts.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/MessagingAccount"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "MessagingAccountStatus": {
-        "description": "Whether an account sends.",
-        "enum": [
-          "active",
-          "disabled"
-        ],
-        "type": "string"
-      },
-      "MessagingTemplateLanguages": {
-        "additionalProperties": false,
-        "description": "The provider's language code of a template, for each locale.",
-        "properties": {
-          "en-US": {
-            "description": "Such as `en_US`.",
-            "type": "string"
-          },
-          "pt-BR": {
-            "description": "Such as `pt_BR`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "en-US",
-          "pt-BR"
-        ],
-        "type": "object"
-      },
-      "MessagingTemplateSet": {
-        "additionalProperties": false,
-        "description": "The approved template of one purpose at the provider, per locale.",
-        "properties": {
-          "languages": {
-            "$ref": "#/components/schemas/MessagingTemplateLanguages"
-          },
-          "name": {
-            "description": "The template's name at the provider: lowercase letters, digits, and underscores.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "languages"
-        ],
-        "type": "object"
-      },
-      "MessagingTemplates": {
-        "additionalProperties": false,
-        "description": "A WhatsApp account's approved templates: `opening` carries the pack's opening text and two\nquick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an\naccount without any, and always for `sms`.",
-        "properties": {
-          "opening": {
-            "$ref": "#/components/schemas/MessagingTemplateSet"
-          },
-          "resume": {
-            "$ref": "#/components/schemas/MessagingTemplateSet"
-          }
-        },
-        "type": "object"
-      },
       "MovePipelineApplication": {
         "additionalProperties": false,
         "properties": {
@@ -4446,6 +4530,80 @@
         ],
         "type": "object"
       },
+      "PanelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_ids"
+        ],
+        "type": "object"
+      },
+      "PanelMember": {
+        "properties": {
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "$ref": "#/components/schemas/PanelUser"
+          }
+        },
+        "required": [
+          "user",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "PanelResponse": {
+        "properties": {
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "panel"
+        ],
+        "type": "object"
+      },
+      "PanelUser": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "PasswordChange": {
         "additionalProperties": false,
         "description": "A password change by the signed-in user.",
@@ -4598,6 +4756,53 @@
         ],
         "type": "string"
       },
+      "PhoneRequestEntry": {
+        "description": "A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it\narrived, and the dates it was created and completed. Never the message, the evaluation, the\nanswer, who filed it, a deadline or a date the staff set.",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "description": "Always `null`: a date computed from the unit's profile alone would differ from the date\nthe organization works to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Export, erasure, human review, or dispute.",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Awaiting identity check, open, scheduled, completed, or rejected.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "received_via",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "PipelineApplication": {
         "allOf": [
           {
@@ -4605,6 +4810,12 @@
           },
           {
             "properties": {
+              "automation_runs": {
+                "items": {
+                  "$ref": "#/components/schemas/PipelineAutomationRun"
+                },
+                "type": "array"
+              },
               "history": {
                 "description": "Most recent transition first.",
                 "items": {
@@ -4614,7 +4825,8 @@
               }
             },
             "required": [
-              "history"
+              "history",
+              "automation_runs"
             ],
             "type": "object"
           }
@@ -4689,8 +4901,88 @@
         ],
         "type": "object"
       },
+      "PipelineAutomationOutcome": {
+        "enum": [
+          "stage_left",
+          "candidate_erased",
+          "no_email",
+          "no_recipient",
+          "send_failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationRun": {
+        "properties": {
+          "automation_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineAutomationOutcome"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PipelineAutomationStatus"
+          },
+          "transition_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PipelineAutomationType"
+          }
+        },
+        "required": [
+          "id",
+          "transition_id",
+          "automation_id",
+          "type",
+          "status",
+          "outcome_code",
+          "completed_at"
+        ],
+        "type": "object"
+      },
+      "PipelineAutomationStatus": {
+        "enum": [
+          "pending",
+          "sending",
+          "sent",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "PipelineAutomationType": {
+        "enum": [
+          "send_candidate_email",
+          "notify_users"
+        ],
+        "type": "string"
+      },
       "PipelineBoard": {
         "properties": {
+          "events_position": {
+            "description": "The live-event position this read covers (spec §7.10): pass it as `after` when\nopening the board's stream. Opaque; compare it for equality only.",
+            "type": "string"
+          },
           "job": {
             "$ref": "#/components/schemas/PipelineBoardJob"
           },
@@ -4703,7 +4995,8 @@
         },
         "required": [
           "job",
-          "stages"
+          "stages",
+          "events_position"
         ],
         "type": "object"
       },
@@ -5069,6 +5362,13 @@
           },
           "locale": {
             "$ref": "#/components/schemas/CandidateLocale"
+          },
+          "phone": {
+            "description": "`null` for a candidate who holds no phone.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5076,6 +5376,159 @@
           "locale"
         ],
         "type": "object"
+      },
+      "PortalCapabilities": {
+        "description": "What the portal may offer without signing in. Organization-level facts, never data about\nanyone: they read configuration only, no counter and no lane.",
+        "properties": {
+          "phone_form": {
+            "description": "The organization has a code channel: the career site's form offers the phone as a key.",
+            "type": "boolean"
+          },
+          "phone_sign_in": {
+            "description": "The organization has a code channel: the portal offers \"Text me a code\".",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phone_sign_in",
+          "phone_form"
+        ],
+        "type": "object"
+      },
+      "PortalCodeAccepted": {
+        "description": "The answer to a code request: the same shape for every request.",
+        "properties": {
+          "challenge_token": {
+            "description": "32 random bytes, base64url. Send it with the code to `POST /v1/portal/codes/verify`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_token"
+        ],
+        "type": "object"
+      },
+      "PortalCodeRecoverRequest": {
+        "additionalProperties": false,
+        "description": "The handle of a recovery link and the code of the same message.",
+        "properties": {
+          "code": {
+            "description": "The 6 digits that were sent with the link.",
+            "type": "string"
+          },
+          "handle": {
+            "description": "The handle in the fragment of the recovery link.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "code"
+        ],
+        "type": "object"
+      },
+      "PortalCodeRequest": {
+        "additionalProperties": false,
+        "description": "A request for a sign-in code.",
+        "properties": {
+          "locale": {
+            "description": "The language of the message: `en-US` (default) or `pt-BR`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization_slug": {
+            "description": "The organization's slug, from the portal's address.",
+            "type": "string"
+          },
+          "phone": {
+            "description": "The number, in international form (`+`, country code, number) or national form with\n`phone_country_code`.",
+            "type": "string"
+          },
+          "phone_country_code": {
+            "description": "The ISO 3166-1 alpha-2 country of a national number.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "phone"
+        ],
+        "type": "object"
+      },
+      "PortalCodeSelectRequest": {
+        "additionalProperties": false,
+        "description": "A selection token to redeem.",
+        "properties": {
+          "selection_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "selection_token"
+        ],
+        "type": "object"
+      },
+      "PortalCodeUnits": {
+        "description": "The units that hold a verified number; no session is open yet.",
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PortalUnitChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "type": "object"
+      },
+      "PortalCodeVerified": {
+        "description": "What a verified code answers.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PortalMe",
+            "description": "One candidate holds the number: signed in."
+          },
+          {
+            "$ref": "#/components/schemas/PortalCodeUnits",
+            "description": "Several units hold the number: choose one."
+          }
+        ]
+      },
+      "PortalCodeVerifyRequest": {
+        "additionalProperties": false,
+        "description": "A code to check.",
+        "properties": {
+          "challenge_token": {
+            "type": "string"
+          },
+          "code": {
+            "description": "The 6 digits that were sent.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_token",
+          "code"
+        ],
+        "type": "object"
+      },
+      "PortalConfirmation": {
+        "description": "Confirmation returns the requested export attachment or the erasure receipt.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CandidateExport"
+          },
+          {
+            "$ref": "#/components/schemas/ErasureBody"
+          }
+        ]
       },
       "PortalConsentState": {
         "description": "The state of one purpose, as the candidate sees it.",
@@ -5159,6 +5612,26 @@
         ],
         "type": "object"
       },
+      "PortalErasureRequest": {
+        "additionalProperties": false,
+        "description": "The candidate confirms erasure using the reference of the overview they saw.",
+        "properties": {
+          "confirm": {
+            "description": "Must be `true`.",
+            "type": "boolean"
+          },
+          "session_reference": {
+            "description": "Reference from the displayed overview; required after session authentication.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "session_reference"
+        ],
+        "type": "object"
+      },
       "PortalLinkRequest": {
         "additionalProperties": false,
         "description": "A magic link request.",
@@ -5184,20 +5657,42 @@
         "description": "What the privacy portal shows the signed-in candidate.",
         "properties": {
           "ai_evaluations": {
-            "description": "The AI evaluations of the candidate's data, newest first.",
+            "description": "The AI evaluations of the candidate's data, newest first. `null` in a phone session.",
             "items": {
               "$ref": "#/components/schemas/PortalAiEvaluation"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "can_grant_consent": {
+            "description": "Whether the portal should offer the consent grant now.",
+            "type": "boolean"
           },
           "candidate": {
-            "$ref": "#/components/schemas/PortalCandidateBody"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortalCandidateBody",
+                "description": "`null` on an unenrolled phone."
+              }
+            ]
           },
           "consents": {
             "$ref": "#/components/schemas/PortalConsents"
           },
           "controller": {
             "$ref": "#/components/schemas/PortalController"
+          },
+          "grant_blocked_reason": {
+            "description": "Why not: `not_enrolled`, `sign_in_again`, or `shared_number`. `null` when it can.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "notices": {
             "$ref": "#/components/schemas/PortalNotices"
@@ -5211,15 +5706,24 @@
               "$ref": "#/components/schemas/PortalPrivacyRequest"
             },
             "type": "array"
+          },
+          "session_reference": {
+            "description": "Opaque, non-secret reference to the session that supplied this overview.",
+            "type": "string"
+          },
+          "signed_in_with": {
+            "description": "`email_link`, `phone_code`, or `recovery_code`; the last two are phone sessions.",
+            "type": "string"
           }
         },
         "required": [
-          "candidate",
+          "session_reference",
+          "signed_in_with",
+          "can_grant_consent",
           "controller",
           "profile",
           "notices",
           "consents",
-          "ai_evaluations",
           "requests"
         ],
         "type": "object"
@@ -5263,11 +5767,19 @@
             "type": "string"
           },
           "due_at": {
+            "description": "`null` in a phone session, at every tier.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "has_response": {
-            "type": "boolean"
+            "description": "Absent in a phone session, which never learns whether an answer exists.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "id": {
             "format": "uuid",
@@ -5277,8 +5789,12 @@
             "description": "`export`, `erasure`, `human_review`, or `dispute`.",
             "type": "string"
           },
+          "received_via": {
+            "description": "How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": "string"
+          },
           "status": {
-            "description": "`open`, `scheduled`, `completed`, or `rejected`.",
+            "description": "`awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`.",
             "type": "string"
           }
         },
@@ -5286,9 +5802,8 @@
           "id",
           "kind",
           "status",
-          "created_at",
-          "due_at",
-          "has_response"
+          "received_via",
+          "created_at"
         ],
         "type": "object"
       },
@@ -5296,7 +5811,7 @@
         "description": "The effective privacy profile's deadlines and the candidate's dates.",
         "properties": {
           "legal_hold_until": {
-            "description": "The end of the legal hold after the last activity. `null` without a legal hold.",
+            "description": "The end of the legal hold after the last activity. `null` without a legal hold, and in a\nphone session.",
             "format": "date-time",
             "type": [
               "string",
@@ -5307,26 +5822,39 @@
             "$ref": "#/components/schemas/ResponseDays"
           },
           "retention_until": {
-            "description": "When the candidate's data is due for anonymization.",
+            "description": "When the candidate's data is due for anonymization. `null` in a phone session.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "response_days",
-          "retention_until"
+          "response_days"
         ],
         "type": "object"
       },
-      "PortalRequestDetail": {
-        "allOf": [
+      "PortalRequestBody": {
+        "description": "The body of a request a portal session reads: the full entry in a link session, the status-only\nprojection in a phone session.",
+        "oneOf": [
           {
             "$ref": "#/components/schemas/RequestEntry"
           },
           {
+            "$ref": "#/components/schemas/PhoneRequestEntry"
+          }
+        ]
+      },
+      "PortalRequestDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PortalRequestBody"
+          },
+          {
             "properties": {
               "response": {
-                "description": "The answer, when staff resolved the request. Only the signed-in candidate can read it.",
+                "description": "The answer, when staff resolved the request. Only a signed-in link session can read it.",
                 "type": [
                   "string",
                   "null"
@@ -5348,6 +5876,23 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "PortalUnitChoice": {
+        "description": "One unit that holds the number.",
+        "properties": {
+          "business_unit_name": {
+            "type": "string"
+          },
+          "selection_token": {
+            "description": "Single use, valid for 10 minutes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "business_unit_name",
+          "selection_token"
         ],
         "type": "object"
       },
@@ -5811,20 +6356,53 @@
         ],
         "type": "object"
       },
-      "PutScreeningQuestions": {
+      "PutSsoConfiguration": {
         "additionalProperties": false,
-        "description": "The whole set of questions, replacing the stored one.",
+        "description": "A complete OIDC provider configuration. A secret is required on the first save or when the\nissuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.",
         "properties": {
-          "questions": {
-            "description": "1 to 10 questions.",
+          "allowed_email_domains": {
             "items": {
-              "$ref": "#/components/schemas/ScreeningQuestionRequest"
+              "type": "string"
             },
             "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
           }
         },
         "required": [
-          "questions"
+          "issuer",
+          "client_id",
+          "allowed_email_domains",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "RaiseToday": {
+        "additionalProperties": false,
+        "description": "A new ceiling for today.",
+        "properties": {
+          "today_ceiling": {
+            "description": "Above today's ceiling and at most 10,000: the difference adds to the recovery lane only.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "today_ceiling"
         ],
         "type": "object"
       },
@@ -5915,6 +6493,90 @@
         ],
         "type": "object"
       },
+      "RecordRequest": {
+        "additionalProperties": false,
+        "description": "A request that arrived outside the portal.",
+        "properties": {
+          "ai_audit_entry_id": {
+            "description": "Only for a human review.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity_checked": {
+            "description": "Must be `true`: the user checked the person's identity.",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "`export`, `erasure`, `human_review`, or `dispute`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "An optional summary by staff, erased by anonymization.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_checked": {
+            "description": "`true` when the user also checked that the person holds the candidate's current phone.",
+            "type": "boolean"
+          },
+          "phone_revision": {
+            "description": "The `phone_revision` the user saw; required with `phone_checked`.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "received_on": {
+            "description": "The day the request arrived, from the candidate's creation through today.",
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "`in_person`, `phone_call`, `letter`, or `other`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "received_via",
+          "received_on",
+          "identity_checked"
+        ],
+        "type": "object"
+      },
+      "RecordWithdrawal": {
+        "additionalProperties": false,
+        "description": "A withdrawal the person asked for outside the portal.",
+        "properties": {
+          "identity_checked": {
+            "description": "Must be `true`: the user checked the person's identity.",
+            "type": "boolean"
+          },
+          "received_on": {
+            "description": "The day the person asked, from the candidate's creation through today.",
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "`in_person`, `phone_call`, `letter`, or `other`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_via",
+          "received_on",
+          "identity_checked"
+        ],
+        "type": "object"
+      },
       "RejectRequest": {
         "additionalProperties": false,
         "description": "The rejection of a pending submission.",
@@ -5978,6 +6640,13 @@
             "format": "uuid",
             "type": "string"
           },
+          "identity_confirmed_via": {
+            "description": "For a request that left `awaiting_identity_check` or that staff recorded: `staff_check` or\n`email_link`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "description": "Export, erasure, human review, or dispute.",
             "type": "string"
@@ -5991,6 +6660,13 @@
           "overdue": {
             "description": "An open or scheduled request whose deadline has passed.",
             "type": "boolean"
+          },
+          "received_via": {
+            "description": "For a request staff recorded: `in_person`, `phone_call`, `letter`, or `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "requested_by": {
             "description": "Candidate or staff.",
@@ -6014,7 +6690,7 @@
             ]
           },
           "status": {
-            "description": "Open, scheduled, completed, or rejected.",
+            "description": "Awaiting identity check, open, scheduled, completed, or rejected.",
             "type": "string"
           }
         },
@@ -6042,6 +6718,32 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "RequestStage": {
+        "properties": {
+          "default_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "default_key",
+          "name"
         ],
         "type": "object"
       },
@@ -6208,7 +6910,9 @@
       "ReviewKind": {
         "enum": [
           "human_review",
-          "dispute"
+          "dispute",
+          "export",
+          "erasure"
         ],
         "type": "string"
       },
@@ -6359,6 +7063,37 @@
         ],
         "type": "string"
       },
+      "ScorecardAttribute": {
+        "description": "One attribute of a scorecard template.",
+        "properties": {
+          "criterion_id": {
+            "description": "The criterion of the same job it rates, if any.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "At most 500 characters.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 120 characters, trimmed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "criterion_id"
+        ],
+        "type": "object"
+      },
       "ScorecardAttributeBody": {
         "description": "An attribute interviewers rate.",
         "properties": {
@@ -6419,6 +7154,201 @@
         ],
         "type": "object"
       },
+      "ScorecardCandidate": {
+        "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "ScorecardExport": {
+        "description": "Submitted content is projected for its authenticated export audience.",
+        "properties": {
+          "omitted_stages": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardOmission"
+            },
+            "type": "array"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardExportItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "submissions",
+          "omitted_stages"
+        ],
+        "type": "object"
+      },
+      "ScorecardExportItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisibleSubmission"
+          },
+          {
+            "$ref": "#/components/schemas/ExportedSubmission"
+          }
+        ]
+      },
+      "ScorecardJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ScorecardOmission": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ScorecardRating": {
+        "additionalProperties": false,
+        "properties": {
+          "attribute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardRecommendation"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attribute_id"
+        ],
+        "type": "object"
+      },
+      "ScorecardRecommendation": {
+        "enum": [
+          "strong_no",
+          "no",
+          "yes",
+          "strong_yes"
+        ],
+        "type": "string"
+      },
+      "ScorecardRequest": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/ScorecardCandidate"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ScorecardJob"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/RequestStage"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScorecardStatus"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "candidate",
+          "job",
+          "stage",
+          "status",
+          "requested_at",
+          "submitted_at"
+        ],
+        "type": "object"
+      },
+      "ScorecardRequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRequest"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ScorecardStatus": {
+        "enum": [
+          "requested",
+          "submitted"
+        ],
+        "type": "string"
+      },
       "ScorecardTemplateBody": {
         "description": "The attributes interviewers rate.",
         "properties": {
@@ -6447,150 +7377,55 @@
         },
         "type": "object"
       },
-      "ScreeningCriterionBody": {
-        "description": "What a good answer contains.",
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "text"
-        ],
-        "type": "object"
-      },
-      "ScreeningCriterionRequest": {
+      "SendRecoveryCode": {
         "additionalProperties": false,
-        "description": "A criterion as a request gives it.",
+        "description": "The identity statement of the user who checked the person and their phone.",
         "properties": {
-          "id": {
-            "description": "Absent for a new criterion: the server assigns one.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+          "identity_checked": {
+            "description": "Must be `true`: the user checked the person's identity.",
+            "type": "boolean"
           },
-          "text": {
-            "description": "What a good answer contains, 1 to 200 characters.",
+          "phone_checked": {
+            "description": "Must be `true`: the user checked that the person holds the candidate's current phone.",
+            "type": "boolean"
+          },
+          "phone_revision": {
+            "description": "The `phone_revision` the user saw on the candidate page.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "received_on": {
+            "description": "The day the person was checked, from the candidate's creation through today.",
+            "format": "date",
+            "type": "string"
+          },
+          "received_via": {
+            "description": "`in_person`, `phone_call`, `letter`, or `other`.",
+            "example": "phone_call",
             "type": "string"
           }
         },
         "required": [
-          "text"
+          "received_via",
+          "received_on",
+          "identity_checked",
+          "phone_checked",
+          "phone_revision"
         ],
         "type": "object"
       },
-      "ScreeningQuestionBody": {
-        "description": "One screening question.",
-        "properties": {
-          "criteria": {
-            "items": {
-              "$ref": "#/components/schemas/ScreeningCriterionBody"
-            },
-            "type": "array"
-          },
-          "follow_up": {
-            "description": "The probe sent when the answer is vague; `null` means the pack's default probe.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "text",
-          "criteria"
-        ],
-        "type": "object"
-      },
-      "ScreeningQuestionRequest": {
+      "SetDailyCeiling": {
         "additionalProperties": false,
-        "description": "A question as a request gives it.",
+        "description": "A new daily ceiling.",
         "properties": {
-          "criteria": {
-            "description": "1 to 5 criteria.",
-            "items": {
-              "$ref": "#/components/schemas/ScreeningCriterionRequest"
-            },
-            "type": "array"
-          },
-          "follow_up": {
-            "description": "1 to 300 characters; `null` or absent for the pack's default probe.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "description": "Absent for a new question: the server assigns one.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "text": {
-            "description": "1 to 500 characters.",
-            "type": "string"
+          "daily_ceiling": {
+            "description": "40 to 10,000 billable messages per UTC day.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "text",
-          "criteria"
-        ],
-        "type": "object"
-      },
-      "ScreeningQuestionSetBody": {
-        "description": "A job's screening questions.",
-        "properties": {
-          "compliance": {
-            "$ref": "#/components/schemas/ComplianceBody",
-            "description": "The legal guardrail's findings on the stored questions, computed on every read with the\nrules of the running build. A stored set has no `block` finding when it was written; a\nlater rule release can add one."
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "job_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "questions": {
-            "items": {
-              "$ref": "#/components/schemas/ScreeningQuestionBody"
-            },
-            "type": "array"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "job_id",
-          "questions",
-          "compliance",
-          "created_at",
-          "updated_at"
+          "daily_ceiling"
         ],
         "type": "object"
       },
@@ -6622,6 +7457,77 @@
           "organization_slug",
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "SsoAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "type": "object"
+      },
+      "SsoConfiguration": {
+        "description": "An organization's OIDC provider configuration without its client secret.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "client_secret_set",
+          "allowed_email_domains",
+          "enabled",
+          "redirect_uri",
+          "updated_at",
+          "updated_by"
+        ],
+        "type": "object"
+      },
+      "StaffExportRequest": {
+        "additionalProperties": false,
+        "description": "Names the open export request this export completes.",
+        "properties": {
+          "privacy_request_id": {
+            "description": "A request of this candidate that is `open`: staff recorded it, or an identity check\nreleased it. Without it, the export is stored as a new completed request.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "privacy_request_id"
         ],
         "type": "object"
       },
@@ -6762,6 +7668,98 @@
           }
         ]
       },
+      "StageScorecardTemplate": {
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stage_id",
+          "attributes",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "StageScorecards": {
+        "properties": {
+          "locked": {
+            "type": "boolean"
+          },
+          "panel": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "type": "array"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/VisibleSubmission"
+            },
+            "type": "array"
+          },
+          "template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StageScorecardTemplate"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stage_id",
+          "template",
+          "panel",
+          "locked",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "StageTemplateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttributeRequest"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "attributes"
+        ],
+        "type": "object"
+      },
       "StalePipelineApplication": {
         "properties": {
           "application_id": {
@@ -6776,6 +7774,55 @@
         "required": [
           "application_id",
           "current_stage_id"
+        ],
+        "type": "object"
+      },
+      "StartSso": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "organization_slug": {
+            "type": "string"
+          },
+          "redirect": {
+            "description": "A path on this API's public origin. Defaults to `/`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization_slug",
+          "email"
+        ],
+        "type": "object"
+      },
+      "SubmissionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          }
+        },
+        "required": [
+          "ratings",
+          "recommendation"
         ],
         "type": "object"
       },
@@ -7029,55 +8076,6 @@
         },
         "type": "object"
       },
-      "UpdateMessagingAccount": {
-        "additionalProperties": false,
-        "description": "A change to an account: each field of the creation except `kind`, all optional. A secret that is omitted\nkeeps the stored one.",
-        "properties": {
-          "access_secret": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "writeOnly": true
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "provider_account_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "sender_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "templates": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MessagingTemplates"
-              }
-            ]
-          },
-          "webhook_secret": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "writeOnly": true
-          }
-        },
-        "type": "object"
-      },
       "UpdateOrganization": {
         "additionalProperties": false,
         "description": "The fields of the organization that may change. The slug never changes.",
@@ -7217,6 +8215,63 @@
           "deactivated"
         ],
         "type": "string"
+      },
+      "VisibleSubmission": {
+        "description": "Submitted content can be constructed only after the blind rule permits its reader.",
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "$ref": "#/components/schemas/PanelUser"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRating"
+            },
+            "type": "array"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/ScorecardRecommendation"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "template_snapshot": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAttribute"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "interviewer",
+          "template_snapshot",
+          "ratings",
+          "recommendation",
+          "notes",
+          "submitted_at"
+        ],
+        "type": "object"
       },
       "WeightedCriterionBody": {
         "description": "One criterion of an evaluation and its relative weight.",
@@ -8226,6 +9281,189 @@
         ]
       }
     },
+    "/v1/auth/sso/callback": {
+      "get": {
+        "operationId": "finishSso",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie.",
+            "headers": {
+              "Location": {
+                "description": "A same-origin redirect path.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Clears the flow cookie and sets a session cookie on success.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Enterprise Feature: OIDC single sign-on requires Enterprise."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Complete a browser OIDC flow and redirect to the application.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/sso/start": {
+      "post": {
+        "operationId": "startSso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSso"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoAuthorization"
+                }
+              }
+            },
+            "description": "The browser must visit the authorization URL.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The short-lived OIDC flow cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Not Available for this organization and email domain."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The sign-in input is invalid."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too many sign-in failures for this IP address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit resets.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "SSO Provider Unavailable."
+          }
+        },
+        "summary": "Begin an OIDC sign-in for an organization and allowed email domain.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/business-units": {
       "get": {
         "description": "The units the caller can read, by name. Owners and admins see every unit; members see the\nunits of their memberships. `include_archived=true` needs `business_units.manage`.",
@@ -8770,6 +10008,374 @@
               }
             },
             "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
+      "get": {
+        "operationId": "getApplicationScorecards",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "Scorecards visible to the authenticated staff member under blind review."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No scorecard read permission, or an API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope or the interviewer is on no panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
+      "put": {
+        "operationId": "setScorecardPanel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelResponse"
+                }
+              }
+            },
+            "description": "The panel with status only."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires applications.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No template, or a new panelist could already read a submitted scorecard."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid panel."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard": {
+      "post": {
+        "operationId": "submitScorecard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationScorecards"
+                }
+              }
+            },
+            "description": "The saved final scorecard and the unlocked stage."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff panelist with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The application is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A scorecard was already submitted."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid ratings or notes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
           }
         },
         "tags": [
@@ -9384,6 +10990,139 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal": {
+      "post": {
+        "description": "Requires `privacy.manage`. The user states that they checked the person's identity. The\nwithdrawal writes a `withdrawn` row with `source: staff_recorded` under the candidate's lock,\nso every consent guard refuses the purpose at once; withdrawing a purpose that is not active\nchanges nothing and returns its state. There is no staff-recorded grant.",
+        "operationId": "recordCandidateConsentWithdrawal",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The consent purpose: `ai_scoring`, `interview_recording`, or `talent_pool`.",
+            "in": "path",
+            "name": "purpose",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordWithdrawal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStateBody"
+                }
+              }
+            },
+            "description": "The purpose's state after the withdrawal."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit, or no such purpose."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The identity statement is missing, or a date or delivery method is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Record a consent withdrawal that arrived outside the portal.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
       "post": {
         "description": "Needs `privacy.manage`, which only owner and admin users hold: no API key can erase. Without\na legal hold, the candidate's personal data is erased at once (`completed`); under one, every\nconsent is withdrawn at once and the erasure is `scheduled` for the end of the hold. Erasing\nagain returns the same receipt. The candidate row stays, without personal data, so counts do\nnot change.",
@@ -9533,6 +11272,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StaffExportRequest"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "Optional: the open request this export completes."
+        },
         "responses": {
           "200": {
             "content": {
@@ -9582,6 +11338,16 @@
             },
             "description": "The unit or candidate was not found."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict: the named request waits for an identity check or is not an open export of this candidate."
+          },
           "410": {
             "content": {
               "application/problem+json": {
@@ -9606,6 +11372,140 @@
         "summary": "Generate the same candidate data export for authorized staff.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment": {
+      "post": {
+        "description": "Requires `privacy.manage`. The user states that they checked the person's identity and that the\nperson holds the candidate's current phone, and names the `phone_revision` they saw: a revision\nthat is no longer current answers `409 candidate.phone_changed` and records nothing. Otherwise\nthe phone is enrolled, which lets a phone session opened after this point grant consent (a\nsession opened before never does). The statement is recorded in the audit trail by user and\n`received_via`, never as text and never with the number.",
+        "operationId": "enrollCandidatePhone",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollPhone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateBody"
+                }
+              }
+            },
+            "description": "The candidate, with the phone enrolled."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Phone Changed: `phone_revision` is no longer the candidate's. Nothing was recorded."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate holds no phone, a statement is missing, or a date or delivery method is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Enroll a candidate's phone.",
+        "tags": [
+          "candidates"
         ]
       }
     },
@@ -9737,6 +11637,277 @@
           }
         },
         "summary": "Record an outstanding privacy notice. Requires `candidates.manage` in the unit.",
+        "tags": [
+          "candidates"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests": {
+      "post": {
+        "description": "Requires `privacy.manage`. The user states that they checked the person's identity; with\n`phone_checked` the phone is enrolled too (`409 candidate.phone_changed` when the revision is\nstale, nothing recorded). The request is `open`, `requested_by: staff`, and its deadline counts\nfrom `received_on`.",
+        "operationId": "recordCandidatePrivacyRequest",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestEntry"
+                }
+              }
+            },
+            "description": "The recorded request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit, or the evaluation is not the candidate's."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Phone Changed: nothing was recorded; or Conflict: the candidate already has an erasure request."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A statement, date, kind or text is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Record a privacy request that arrived by phone, in person, or by letter.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code": {
+      "post": {
+        "description": "Requires `privacy.manage`. The request is the identity check: the user states that they checked\nthe person and that the person holds the candidate's current phone, and names the\n`phone_revision` they saw. A revision that is no longer current answers\n`409 candidate.phone_changed` and nothing is recorded or sent. Otherwise the phone is enrolled,\na code is created, and a message with the code and a link to the recovery page is sent after\nthe response. The candidate's earlier recovery codes end only when this one is recorded as\nsent. It spends the recovery lane only. To exercise a right instead, record a request.",
+        "operationId": "sendCandidateRecoveryCode",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The candidate's ID.",
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRecoveryCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted: the code is queued for delivery."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such candidate in the business unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Phone Changed (`candidate.phone_changed`): `phone_revision` is no longer the candidate's; or Recovery Unavailable (`recovery-unavailable`): today's recovery allowance or the number's 3 recovery messages of the day are spent. Nothing was recorded."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate holds no phone, a statement is missing, or a date or delivery method is invalid."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate Limited: the user sent 20 recovery codes in the last hour."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Send a recovery code to a candidate's phone, so the candidate can sign in again.",
         "tags": [
           "candidates"
         ]
@@ -10198,7 +12369,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -10208,6 +12379,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -10217,6 +12389,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -10226,6 +12399,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -10925,6 +13099,16 @@
               }
             },
             "description": "Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: generation accounting could not be confirmed."
           }
         },
         "summary": "Drafts a job proposal with the AI Job Architect.",
@@ -11492,7 +13676,7 @@
             }
           },
           {
-            "description": "Search support starts with the board search feature.",
+            "description": "A partial match on the candidate's name or email, case- and accent-insensitive. At least\nthree letters or digits after folding (`422 search.too_short`); `422 search.unavailable`\nfor a viewer who sees the name or the email masked.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -11502,6 +13686,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` at or after this time.",
             "in": "query",
             "name": "entered_after",
             "required": false,
@@ -11511,6 +13696,7 @@
             }
           },
           {
+            "description": "Time in the current stage: `stage_entered_at` before this time.",
             "in": "query",
             "name": "entered_before",
             "required": false,
@@ -11520,6 +13706,7 @@
             }
           },
           {
+            "description": "Scorecard status over the application's counters, every stage included.",
             "in": "query",
             "name": "scorecards",
             "required": false,
@@ -11610,6 +13797,117 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events": {
+      "get": {
+        "description": "Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.",
+        "operationId": "getPipelineEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque cursor from the board read's `events_position` (or a frame's `id`). A\n`Last-Event-ID` header wins over it.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, or an API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The resource is outside the caller's scope or does not exist."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "pipeline-not-ready."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "too-many-streams, with Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The board's live stream of `text/event-stream` frames (spec §7.10,\nADR 0009). It is authorized like the board read, accepts cookie sessions\nonly, and re-checks its authorization every check interval without touching\nthe session.",
         "tags": [
           "pipeline"
         ]
@@ -11726,222 +14024,6 @@
         "summary": "Reject a submission.",
         "tags": [
           "jobs"
-        ]
-      }
-    },
-    "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions": {
-      "get": {
-        "description": "Needs `jobs.read` in the unit. Besides the questions, `compliance` holds the legal guardrail's\nfindings on them.",
-        "operationId": "getScreeningQuestions",
-        "parameters": [
-          {
-            "description": "The business unit's ID.",
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "The job's ID.",
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScreeningQuestionSetBody"
-                }
-              }
-            },
-            "description": "The job's screening questions."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no session or API key, or it expired or ended."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller may not read the unit or lacks `jobs.read` in it."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or the job has no screening questions."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "summary": "A job's screening questions.",
-        "tags": [
-          "screening"
-        ]
-      },
-      "put": {
-        "description": "Needs `jobs.manage` in the unit. The body is the job's whole set, 1 to 10 questions, replacing\nthe stored one: a question or criterion without an `id` gets one. Each question, criterion,\nand follow-up passes the legal guardrail like a knockout question: a `block` finding refuses\nthe write with `422`, code `compliance.<rule_id>` and the pointer of the text\n(`/questions/<i>/text`, `/questions/<i>/criteria/<j>/text`, or `/questions/<i>/follow_up`),\nand a `warn` finding is stored and listed under `compliance`. A `closed` or `filled` job\nanswers `409 job-state-conflict`. Edits change future sessions only.",
-        "operationId": "putScreeningQuestions",
-        "parameters": [
-          {
-            "description": "The business unit's ID.",
-            "in": "path",
-            "name": "business_unit_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "The job's ID.",
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutScreeningQuestions"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScreeningQuestionSetBody"
-                }
-              }
-            },
-            "description": "The stored questions."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no session or API key, or it expired or ended."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Job State Conflict: the job is `closed` or `filled`. `detail` names its status."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Failed. Codes: `questions.count`, `question.invalid_length`, `question.duplicate_id`, `criteria.count`, `criterion.invalid_length`, `criterion.duplicate_id`, `follow_up.invalid_length`, `text.control_characters`, and `compliance.<rule_id>` for a text the guardrail blocks; or a field is missing, unknown, or of the wrong type."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "A database lock wait timed out. Retry the request.",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait before retrying.",
-                "schema": {
-                  "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Save a job's screening questions.",
-        "tags": [
-          "screening"
         ]
       }
     },
@@ -12427,6 +14509,222 @@
               }
             },
             "description": "Retryable lock timeout."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template": {
+      "get": {
+        "operationId": "getScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The stage's current scorecard template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope, or has no template."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "put": {
+        "operationId": "putScorecardTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageTemplateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageScorecardTemplate"
+                }
+              }
+            },
+            "description": "The saved template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job or stage is outside the scope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The job is closed or filled."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid attributes."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A required lock was unavailable; retry."
           }
         },
         "tags": [
@@ -12951,6 +15249,140 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check": {
+      "post": {
+        "description": "Requires `privacy.manage`. The request becomes `open` and completes as a recorded request\ndoes: staff hand the export to the person, or run the erasure. With `phone_checked` the phone\nis enrolled too; a `phone_revision` that is no longer current answers `409\ncandidate.phone_changed`, and the request stays waiting.",
+        "operationId": "recordPrivacyRequestIdentityCheck",
+        "parameters": [
+          {
+            "description": "The business unit's ID.",
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestEntry"
+                }
+              }
+            },
+            "description": "The request, now `open`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage or failed the origin check."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such request in the business unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Phone Changed: `phone_revision` is no longer the candidate's, nothing was recorded; or Conflict: the request is not waiting for an identity check."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate was anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A statement is missing, or a field is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Record the identity check of a request filed in a phone session.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve": {
       "post": {
         "operationId": "resolvePrivacyRequest",
@@ -13071,6 +15503,124 @@
         "summary": "Resolve an open review request and make the response available in the privacy portal.",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/scorecard-requests": {
+      "get": {
+        "operationId": "listScorecardRequests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ScorecardStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardRequestPage"
+                }
+              }
+            },
+            "description": "The authenticated staff member's own scorecard requests."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid cursor or query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires a staff session with interviews.feedback.write."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The business unit is outside the scope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid page limit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "pipeline"
         ]
       }
     },
@@ -13408,6 +15958,37 @@
         ]
       }
     },
+    "/v1/edition": {
+      "get": {
+        "operationId": "getEdition",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditionInfo"
+                }
+              }
+            },
+            "description": "The build's edition."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Report the build's edition without requiring credentials.",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
     "/v1/files/{token}": {
       "get": {
         "description": "Always an attachment with the canonical media type. Served by the local storage backend only.",
@@ -13722,7 +16303,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works."
+            "description": "The invitation requires an Enterprise feature, or `Origin` is missing or not the public origin. Nothing changes and the invitation still works."
           },
           "409": {
             "content": {
@@ -13742,7 +16323,7 @@
                 }
               }
             },
-            "description": "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`; or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`, `memberships.archived_unit` (no grant remains for a reviewer); or a field is missing, unknown, or of the wrong type."
           },
           "500": {
             "content": {
@@ -14336,356 +16917,6 @@
         ]
       }
     },
-    "/v1/messaging/accounts": {
-      "get": {
-        "description": "Every account of the organization, oldest first, disabled ones included. Never a secret.\nNeeds `messaging.manage`.",
-        "operationId": "listMessagingAccounts",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessagingAccountList"
-                }
-              }
-            },
-            "description": "The organization's accounts."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no session or API key, or it expired or ended."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller lacks `messaging.manage`."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          }
-        },
-        "summary": "List the messaging accounts.",
-        "tags": [
-          "messaging"
-        ]
-      },
-      "post": {
-        "description": "At most one `active` account per kind. The secrets are encrypted for this organization before\nthey are stored and never come back. A WhatsApp account's response carries `verify_token`,\nshown once. A provider account (the business account ID or the account SID) can belong to one\norganization only. Without `SECRETS_ENCRYPTION_KEYS` on the server the request fails with\n`503 encryption-not-configured`. A missing or mismatched `SCREENING_HASH_KEY` also refuses\nsecret writes with `503 service-unavailable`. Needs `messaging.manage`.",
-        "operationId": "createMessagingAccount",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateMessagingAccount"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreatedMessagingAccount"
-                }
-              }
-            },
-            "description": "The account, and for WhatsApp its verify token."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no live user session."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller lacks `messaging.manage` (an API key never holds it); or CSRF Rejected: `Origin` is missing or not the public origin."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict: the organization already has an active account of this kind."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `sender_id.invalid`, `provider_account_id.invalid`, `provider_account_id.unavailable`, `access_secret.invalid`, `webhook_secret.required`, `webhook_secret.invalid`, `webhook_secret.not_allowed`, `webhook_secret.unavailable`, `templates.not_allowed`, `templates.name_invalid`, `templates.language_invalid`, `kind.unsupported`; or a field is missing, unknown, or of the wrong type. The provider's own check may add more."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: the screening hash key is unavailable, or a database lock wait timed out (retry). Nothing was stored."
-          }
-        },
-        "summary": "Create a messaging account.",
-        "tags": [
-          "messaging"
-        ]
-      }
-    },
-    "/v1/messaging/accounts/{account_id}": {
-      "patch": {
-        "description": "Any field of the creation except `kind`. A secret that is omitted keeps the stored one. When\nthe change touches `templates`, `provider_account_id`, `sender_id`, or `access_secret`, the\nprovider checks the account as it will be (stored values with the change applied) before\nanything is stored. An account that changed while the request ran answers `409 conflict`: read\nit again and retry. A disabled account cannot be changed. Needs `messaging.manage`.",
-        "operationId": "updateMessagingAccount",
-        "parameters": [
-          {
-            "description": "The account's ID.",
-            "in": "path",
-            "name": "account_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateMessagingAccount"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessagingAccount"
-                }
-              }
-            },
-            "description": "The account after the change."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no live user session."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller lacks `messaging.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found: no such account in the caller's organization."
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict: the account changed while the request ran, or it is disabled."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: a secret was submitted and the screening hash key is unavailable, or a database lock wait timed out (retry)."
-          }
-        },
-        "summary": "Change a messaging account.",
-        "tags": [
-          "messaging"
-        ]
-      }
-    },
-    "/v1/messaging/accounts/{account_id}/disable": {
-      "post": {
-        "description": "A disabled account sends nothing and its webhooks get `401`. Disabling is final and\nidempotent: there is no way back and no `DELETE`, because the account's ID stays in its\nsessions. Needs `messaging.manage`.",
-        "operationId": "disableMessagingAccount",
-        "parameters": [
-          {
-            "description": "The account's ID.",
-            "in": "path",
-            "name": "account_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessagingAccount"
-                }
-              }
-            },
-            "description": "The account, disabled."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthenticated: no live user session."
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden: the caller lacks `messaging.manage`; or CSRF Rejected: `Origin` is missing or not the public origin."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found: no such account in the caller's organization."
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Error: the server could not complete the request."
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "A database lock wait timed out. Retry the request.",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait before retrying.",
-                "schema": {
-                  "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Disable a messaging account.",
-        "tags": [
-          "messaging"
-        ]
-      }
-    },
     "/v1/organization": {
       "get": {
         "description": "The caller's organization. Every signed-in user holds `organization.read`.",
@@ -14805,6 +17036,409 @@
         "summary": "Rename the organization.",
         "tags": [
           "organization"
+        ]
+      }
+    },
+    "/v1/portal/capabilities": {
+      "get": {
+        "description": "Both flags are `true` exactly when the organization has a code channel. They read no counter,\nso a spent allowance never changes them and they cannot tell anyone whether a number is held.",
+        "operationId": "getPortalCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCapabilities"
+                }
+              }
+            },
+            "description": "The flags."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `organization_slug` is missing."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Which public portal flags an organization has. An unknown slug answers both `false`.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes": {
+      "post": {
+        "description": "Always the same `202` with a `challenge_token` of the same shape: for an unknown organization,\na number nobody holds, a number held in several units, and a request over a limit. The code is\nsent after the response, once, to a number that a candidate of the organization holds. The\nrequest must carry `Origin` equal to the public origin.",
+        "operationId": "requestPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCodeAccepted"
+                }
+              }
+            },
+            "description": "Accepted. The same shape whether or not a candidate holds the number."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: too many portal requests are in progress. Nothing was done; retry later."
+          }
+        },
+        "summary": "Request a one-time sign-in code for a phone number.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes/recover": {
+      "post": {
+        "description": "The handle comes from the link of the recovery message (its fragment, never a query) and the\ncode from the same message. A correct pair opens a portal session on the one candidate the user\nsent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other\nunits. Every failure is the same `422 code.invalid`, including an unknown handle, which charges\nnothing.",
+        "operationId": "recoverPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeRecoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalMe"
+                }
+              }
+            },
+            "description": "Signed in to the candidate's record, with the cookie.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-talvoro_portal` session cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `code.invalid`, for every pair that does not open a session."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. No cookie is set; ask for a new code."
+          }
+        },
+        "summary": "Check a recovery code.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes/select": {
+      "post": {
+        "operationId": "selectPortalCodeUnit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeSelectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalMe"
+                }
+              }
+            },
+            "description": "Signed in to that unit's record.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-talvoro_portal` session cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. No cookie is set; request a new code."
+          }
+        },
+        "summary": "Redeem the selection token of one unit.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/codes/verify": {
+      "post": {
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
+        "operationId": "verifyPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCodeVerified"
+                }
+              }
+            },
+            "description": "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header, which no portal request may."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed. Code: `code.invalid`, for every code that does not open a session."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable. No cookie is set; request a new code."
+          }
+        },
+        "summary": "Check a sign-in code.",
+        "tags": [
+          "portal"
         ]
       }
     },
@@ -14936,7 +17570,7 @@
                 }
               }
             },
-            "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "CSRF Rejected: `Origin` is missing or not the public origin. `consent.phone_not_enrolled`: a grant on the proof of a phone that is not enrolled for grants, has lapsed, or whose code was requested before the enrollment. `consent.phone_shared_number`: a grant on a number that another record of the organization holds."
           },
           "404": {
             "content": {
@@ -14956,7 +17590,7 @@
                 }
               }
             },
-            "description": "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
+            "description": "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold."
           },
           "410": {
             "content": {
@@ -15013,7 +17647,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ErasureRequest"
+                "$ref": "#/components/schemas/PortalErasureRequest"
               }
             }
           },
@@ -15048,7 +17682,17 @@
                 }
               }
             },
-            "description": "Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
+            "description": "Identity Check Required: the session was opened by a phone code, which never erases directly. Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session."
           },
           "422": {
             "content": {
@@ -15058,7 +17702,7 @@
                 }
               }
             },
-            "description": "Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
+            "description": "Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown."
           },
           "500": {
             "content": {
@@ -15090,6 +17734,17 @@
     "/v1/portal/export": {
       "get": {
         "operationId": "downloadPortalExport",
+        "parameters": [
+          {
+            "description": "Reference from the displayed portal overview.",
+            "in": "header",
+            "name": "Talvoro-Portal-Session-Reference",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15101,6 +17756,12 @@
             },
             "description": "The JSON candidate export.",
             "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Content-Disposition": {
                 "description": "An attachment.",
                 "schema": {
@@ -15127,7 +17788,35 @@
                 }
               }
             },
-            "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`)."
+            "description": "The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed: the reference belongs to a different session.",
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: the session reference header is missing or empty."
           },
           "500": {
             "content": {
@@ -15255,6 +17944,17 @@
       "get": {
         "description": "Their record, the controller, the effective privacy profile's deadlines and dates, every\nnotice in their locale, and the state of each consent.",
         "operationId": "getPortalMe",
+        "parameters": [
+          {
+            "description": "`en-US` or `pt-BR`. Only a phone session uses it: it renders the notices in that locale\n(`en-US` when absent). A link session ignores it. Any other value is `422`.",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15275,6 +17975,16 @@
               }
             },
             "description": "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `locale` is not `en-US` or `pt-BR`."
           },
           "500": {
             "content": {
@@ -15391,7 +18101,7 @@
                 }
               }
             },
-            "description": "Conflict: the `Idempotency-Key` was already used for a different request."
+            "description": "Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request."
           },
           "422": {
             "content": {
@@ -15498,6 +18208,120 @@
           }
         },
         "summary": "Read one of the signed-in candidate's own privacy requests.",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/v1/portal/requests/{id}/confirm": {
+      "post": {
+        "description": "Needs a portal session opened by an email link of the same candidate. An export downloads in\nthis session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of\n`POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`\nwith `identity_confirmed_via: email_link`.",
+        "operationId": "confirmPortalPrivacyRequest",
+        "parameters": [
+          {
+            "description": "The request ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalConfirmation"
+                }
+              }
+            },
+            "description": "An export: the candidate export JSON as an attachment; an erasure: the receipt (`ErasureBody`)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A valid portal session is required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity Check Required: the session was opened by a phone code. Recent Sign-In Required (erasure). CSRF Rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The candidate has no such request."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Portal Session Changed; or Conflict: the request is not waiting for an identity check."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "`confirm` is not `true`, or `session_reference` is missing."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request."
+          }
+        },
+        "summary": "Confirm a request that was filed in a phone session.",
         "tags": [
           "portal"
         ]
@@ -15766,6 +18590,230 @@
         ]
       }
     },
+    "/v1/privacy/code-channel": {
+      "get": {
+        "description": "Requires `privacy.read`. The counters are the reservations of the delivery claim; the\nallowances split the daily ceiling (a recovery reserve of 10% at least 10, a quarter each for\nconfirmations and notices, the rest for public sign-in) plus today's raise.",
+        "operationId": "getCodeChannel",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeChannelStatus"
+                }
+              }
+            },
+            "description": "The channel, the day, and the four lanes."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.read."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: too many requests are in progress. Nothing was done; retry the request."
+          }
+        },
+        "summary": "The code channel's status and the four lanes of the day.",
+        "tags": [
+          "privacy"
+        ]
+      },
+      "put": {
+        "description": "Requires `privacy.manage`. From 40 to 10,000; it takes effect from the next UTC day (today's\nraise is kept). Writes `code_channel.ceiling_changed` with the user and both values.",
+        "operationId": "putCodeChannelCeiling",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDailyCeiling"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeChannelStatus"
+                }
+              }
+            },
+            "description": "The status after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage, or failed the origin check."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `daily_ceiling` is outside 40 to 10,000 (`daily_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Change the daily code send ceiling.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
+    "/v1/privacy/code-channel/today": {
+      "put": {
+        "description": "Requires `privacy.manage`. Above today's ceiling and at most 10,000; the difference adds to\nthe recovery lane only and never to the public allowance. The next UTC day starts from\n`daily_ceiling` again. Writes `code_channel.ceiling_raised_today` with the user and both\nvalues.",
+        "operationId": "raiseCodeChannelToday",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RaiseToday"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeChannelStatus"
+                }
+              }
+            },
+            "description": "The status after the change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller lacks privacy.manage, or failed the origin check."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed: `today_ceiling` is not above today's ceiling or above 10,000 (`today_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Raise today's code send ceiling.",
+        "tags": [
+          "privacy"
+        ]
+      }
+    },
     "/v1/public/organizations/{organization_slug}/jobs": {
       "get": {
         "description": "Public: no credential. Only `open` jobs exist here. An unknown organization, an organization\nwith no open job, and anything else without a job to show all get the same `404`.",
@@ -15962,6 +19010,188 @@
         "summary": "The role matrix.",
         "tags": [
           "roles"
+        ]
+      }
+    },
+    "/v1/sso/oidc": {
+      "delete": {
+        "operationId": "deleteSsoConfiguration",
+        "responses": {
+          "204": {
+            "description": "The organization has no OIDC configuration."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "operationId": "getSsoConfiguration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The OIDC configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden or Enterprise Feature."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No configuration exists for this organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "Read the organization's OIDC configuration. Requires the Enterprise edition and an owner.",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "operationId": "putSsoConfiguration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSsoConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfiguration"
+                }
+              }
+            },
+            "description": "The saved configuration without the client secret."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, CSRF Rejected, or Enterprise Feature."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The configuration or the issuer's discovery document is invalid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Encryption Not Configured."
+          }
+        },
+        "summary": "Save the organization's OIDC configuration. A new issuer or client ID requires a client\nsecret, even when a secret is already stored for the previous provider identity.",
+        "tags": [
+          "auth"
         ]
       }
     },
@@ -16499,14 +19729,6 @@
     {
       "description": "The compliance audit trail, the hash-chained AI audit log, and the privacy registers.",
       "name": "privacy"
-    },
-    {
-      "description": "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets.",
-      "name": "messaging"
-    },
-    {
-      "description": "Asynchronous screening: a job's screening questions.",
-      "name": "screening"
     },
     {
       "description": "The organization's own LLM provider configuration and key (bring your own key).",

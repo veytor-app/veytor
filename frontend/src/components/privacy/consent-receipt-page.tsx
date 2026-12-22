@@ -110,10 +110,7 @@ export function ConsentReceiptPage() {
 
 function ReceiptView({ organizationSlug, receipt }: { organizationSlug: string; receipt: ConsentReceipt }) {
   const { t } = useTranslation();
-  const formatDateTime = useFormatDateTime();
-  const purpose = t(`privacy.purposes.${receipt.purpose}.title`);
   const { notice } = receipt;
-
   return (
     <section
       data-testid="consent-receipt"
@@ -129,51 +126,8 @@ function ReceiptView({ organizationSlug, receipt }: { organizationSlug: string; 
         </h1>
         <p className="text-muted-foreground text-sm">{t("privacy.receipt.description")}</p>
       </header>
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
-        <Row label={t("privacy.receipt.purpose")} testId="consent-receipt-purpose">
-          {purpose}
-        </Row>
-        <Row label={t("privacy.receipt.action")} testId="consent-receipt-action">
-          {t(`privacy.receipt.actions.${receipt.action}`)}
-        </Row>
-        <Row label={t("privacy.receipt.occurredAt")} testId="consent-receipt-occurred-at">
-          <span className={MONO_CLASSES} {...USER_CONTENT}>
-            {formatDateTime(receipt.occurred_at)}
-          </span>
-        </Row>
-        {receipt.expires_at ? (
-          <Row label={t("privacy.receipt.expiresAt")} testId="consent-receipt-expires-at">
-            <span className={MONO_CLASSES} {...USER_CONTENT}>
-              {formatDateTime(receipt.expires_at)}
-            </span>
-          </Row>
-        ) : null}
-        <Row label={t("privacy.home.organization")} testId="consent-receipt-organization">
-          <span {...USER_CONTENT}>{receipt.organization_name}</span>
-        </Row>
-        <Row label={t("privacy.home.businessUnit")} testId="consent-receipt-business-unit">
-          <span {...USER_CONTENT}>{receipt.business_unit_name}</span>
-        </Row>
-        <Row label={t("privacy.receipt.noticeVersion")} testId="consent-receipt-notice-version">
-          <span className={MONO_CLASSES} {...USER_CONTENT}>
-            {t("privacy.receipt.noticeVersionValue", {
-              pack: notice.pack,
-              version: notice.version,
-              locale: notice.locale,
-            })}
-          </span>
-        </Row>
-        <Row label={t("privacy.receipt.noticeHash")} testId="consent-receipt-notice-hash">
-          <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-            {notice.sha256}
-          </span>
-        </Row>
-        <Row label={t("privacy.receipt.receiptId")} testId="consent-receipt-id">
-          <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-            {receipt.consent_id}
-          </span>
-        </Row>
-      </dl>
+      <ReceiptDetails receipt={receipt} />
+
       <section aria-labelledby="consent-receipt-notice-title" className="flex flex-col gap-3">
         <h2 id="consent-receipt-notice-title" className="font-display text-lg font-semibold tracking-tight">
           {t("privacy.receipt.noticeTitle")}
@@ -192,5 +146,60 @@ function ReceiptView({ organizationSlug, receipt }: { organizationSlug: string; 
         )}
       </section>
     </section>
+  );
+}
+
+export function ReceiptDetails({ receipt }: { receipt: ConsentReceipt }) {
+  const { t } = useTranslation();
+  const formatDateTime = useFormatDateTime();
+  const purpose = t(`privacy.purposes.${receipt.purpose}.title`);
+  const { notice } = receipt;
+
+  return (
+    <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
+      <Row label={t("privacy.receipt.purpose")} testId="consent-receipt-purpose">
+        {purpose}
+      </Row>
+      <Row label={t("privacy.receipt.action")} testId="consent-receipt-action">
+        {t(`privacy.receipt.actions.${receipt.action}`)}
+      </Row>
+      <Row label={t("privacy.receipt.occurredAt")} testId="consent-receipt-occurred-at">
+        <span className={MONO_CLASSES} {...USER_CONTENT}>
+          {formatDateTime(receipt.occurred_at)}
+        </span>
+      </Row>
+      {receipt.expires_at ? (
+        <Row label={t("privacy.receipt.expiresAt")} testId="consent-receipt-expires-at">
+          <span className={MONO_CLASSES} {...USER_CONTENT}>
+            {formatDateTime(receipt.expires_at)}
+          </span>
+        </Row>
+      ) : null}
+      <Row label={t("privacy.home.organization")} testId="consent-receipt-organization">
+        <span {...USER_CONTENT}>{receipt.organization_name}</span>
+      </Row>
+      <Row label={t("privacy.home.businessUnit")} testId="consent-receipt-business-unit">
+        <span {...USER_CONTENT}>{receipt.business_unit_name}</span>
+      </Row>
+      <Row label={t("privacy.receipt.noticeVersion")} testId="consent-receipt-notice-version">
+        <span className={MONO_CLASSES} {...USER_CONTENT}>
+          {t("privacy.receipt.noticeVersionValue", {
+            pack: notice.pack,
+            version: notice.version,
+            locale: notice.locale,
+          })}
+        </span>
+      </Row>
+      <Row label={t("privacy.receipt.noticeHash")} testId="consent-receipt-notice-hash">
+        <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
+          {notice.sha256}
+        </span>
+      </Row>
+      <Row label={t("privacy.receipt.receiptId")} testId="consent-receipt-id">
+        <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
+          {receipt.consent_id}
+        </span>
+      </Row>
+    </dl>
   );
 }

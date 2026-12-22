@@ -226,3 +226,188 @@ impl UsageStore for PgUsageStore {
         })
     }
 }
+
+impl PgUsageStore {
+    /// Confirm the reservation before dispatch, even if the COMMIT reply was lost.
+    pub async fn reserve_architect(
+        &self,
+        ctx: &crate::ai::AiCallContext,
+        unit: crate::ids::BusinessUnitId,
+        job: crate::ids::JobId,
+        actor: crate::privacy::audit::Actor,
+        settings: &crate::ai::GatewaySettings,
+    ) -> Result<Uuid, DbError> {
+        use crate::ai::GatewaySettings;
+        // Initial generation and one schema repair can each exhaust all retries.
+        // Allow an extra hour for scheduling, credential lookup and persistence.
+        let retries = GatewaySettings::MAX_TRANSIENT_RETRIES;
+        let pause = settings
+            .backoff_base
+            .saturating_mul(1 << retries)
+            .max(GatewaySettings::MAX_RETRY_AFTER);
+        let lifetime = settings
+            .request_timeout
+            .saturating_mul(2 * (1 + retries))
+            .saturating_add(pause.saturating_mul(2 * retries))
+            .saturating_add(std::time::Duration::from_secs(3600));
+        let id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO llm_usage_records
+             (id, organization_id, purpose, operation, input_tokens, output_tokens,
+              attempts, truncated_inputs, duration_ms, outcome, request_id, occurred_at,
+              pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, pending_until, pending_prompt_version)
+             VALUES ($1, $2, $3, 'structured', 0, 0, 0, 0, 0, 'pending', $4,
+                     clock_timestamp(), $5, $6, $7, $8, clock_timestamp() + make_interval(secs => $9), $10)",
+        )
+        .bind(id)
+        .bind(ctx.organization_id)
+        .bind(crate::jobs::architect::PURPOSE)
+        .bind(&ctx.request_id)
+        .bind(unit.as_uuid())
+        .bind(job.as_uuid())
+        .bind(actor.kind())
+        .bind(actor.id())
+        .bind(lifetime.as_secs_f64())
+        .bind(crate::jobs::architect::PROMPT_VERSION)
+        .execute(&mut *tx)
+        .await?;
+        if let Err(error) = tx.commit().await {
+            let visible: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM llm_usage_records
+                 WHERE organization_id = $1 AND id = $2 AND outcome = 'pending')",
+            )
+            .bind(ctx.organization_id)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+            if !visible {
+                return Err(error.into());
+            }
+        }
+        Ok(id)
+    }
+}
+
+impl PgUsageStore {
+    /// Interrupt one bounded batch of abandoned attempts. The caller commits the
+    /// usage transition and its audits together. Never replay provider requests.
+    pub async fn recover_architect(tx: &mut crate::tenancy::TenantTx) -> Result<usize, DbError> {
+        use crate::ids::{ApiKeyId, BusinessUnitId, JobId, UserId};
+        use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+
+        let org = tx.organization_id().as_uuid();
+        let rows = sqlx::query(
+            "WITH abandoned AS (
+                 SELECT id, pending_unit_id, pending_job_id, pending_actor_kind, pending_actor_id, pending_prompt_version, request_id
+                 FROM llm_usage_records
+                 WHERE organization_id = $1 AND outcome = 'pending'
+                   AND pending_until < now()
+                 ORDER BY pending_until, id LIMIT 32 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE llm_usage_records AS u
+             SET outcome = 'interrupted', pending_unit_id = NULL, pending_job_id = NULL,
+                 pending_actor_kind = NULL, pending_actor_id = NULL, pending_until = NULL, pending_prompt_version = NULL
+             FROM abandoned AS a
+             WHERE u.organization_id = $1 AND u.id = a.id AND u.outcome = 'pending'
+             RETURNING a.*",
+        )
+        .bind(org)
+        .fetch_all(tx.conn())
+        .await?;
+        for row in &rows {
+            let id = row.try_get("pending_actor_id")?;
+            // architect_pending_context restricts reservations to these two actors.
+            let actor = match row.try_get::<&str, _>("pending_actor_kind")? {
+                "user" => Actor::User(UserId::from_uuid(id)),
+                "api_key" => Actor::ApiKey(ApiKeyId::from_uuid(id)),
+                _ => return Err(sqlx::Error::Protocol("invalid pending actor".into()).into()),
+            };
+            crate::repo::audit_logs::append(
+                tx,
+                &NewAuditEntry {
+                    business_unit_id: Some(BusinessUnitId::from_uuid(
+                        row.try_get("pending_unit_id")?,
+                    )),
+                    actor,
+                    subject: Subject::Job(JobId::from_uuid(row.try_get("pending_job_id")?)),
+                    event: AuditEvent::JobAiDraftGenerated {
+                        provider: None,
+                        model: None,
+                        prompt_version: row.try_get("pending_prompt_version")?,
+                        usage_record_id: row.try_get("id")?,
+                        outcome: "interrupted",
+                        finding_rule_ids: Vec::new(),
+                    },
+                    trace_id: TraceId::parse(row.try_get("request_id")?),
+                    occurred_at: Timestamp::now(),
+                },
+            )
+            .await?;
+        }
+        Ok(rows.len())
+    }
+}
+
+impl PgUsageStore {
+    /// Only the winner of the pending transition appends the audit. A previous
+    /// committed completion is safe to acknowledge after losing the COMMIT reply.
+    pub async fn finalize_architect(
+        tx: &mut crate::tenancy::TenantTx,
+        record: &UsageRecord,
+        entry: &crate::privacy::audit::NewAuditEntry,
+    ) -> Result<(), DbError> {
+        let org = tx.organization_id().as_uuid();
+        if org != record.organization_id {
+            return Err(sqlx::Error::RowNotFound.into());
+        }
+        let updated = sqlx::query(
+            "UPDATE llm_usage_records SET provider=$3, model=$4, input_tokens=$5, output_tokens=$6,
+             attempts=$7, truncated_inputs=$8, duration_ms=$9, outcome=$10,
+             pending_unit_id=NULL, pending_job_id=NULL, pending_actor_kind=NULL, pending_actor_id=NULL, pending_until=NULL, pending_prompt_version=NULL
+             WHERE organization_id=$1 AND id=$2 AND outcome='pending'",
+        ).bind(org).bind(record.id).bind(record.provider.map(|p| p.as_str())).bind(&record.model)
+        .bind(to_db(record.input_tokens)).bind(to_db(record.output_tokens))
+        .bind(i32::try_from(record.attempts).unwrap_or(i32::MAX))
+        .bind(i32::try_from(record.truncated_inputs).unwrap_or(i32::MAX))
+        .bind(i64::try_from(record.duration.as_millis()).unwrap_or(i64::MAX))
+        .bind(record.outcome.as_str()).execute(tx.conn()).await?;
+        if updated.rows_affected() == 1 {
+            crate::repo::audit_logs::append(tx, entry).await?;
+        } else {
+            sqlx::query("SELECT id FROM llm_usage_records WHERE organization_id=$1 AND id=$2 AND outcome=$3")
+                .bind(org).bind(record.id).bind(record.outcome.as_str()).fetch_one(tx.conn()).await?;
+        }
+        Ok(())
+    }
+}
+
+impl PgUsageStore {
+    /// Discover only tenant IDs at system scope. Process each tenant separately
+    /// so a failed audit in one does not prevent other tenants from recovering.
+    pub async fn recover_abandoned_architect(&self) -> Result<(), DbError> {
+        use crate::tenancy::{SystemTx, TenantScope, TenantTx};
+        let mut system = SystemTx::begin(&self.pool).await?;
+        let organizations: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT o.id FROM organizations o WHERE EXISTS (
+                SELECT 1 FROM llm_usage_records u WHERE u.organization_id=o.id
+                AND outcome='pending' AND pending_until < now()
+            ) ORDER BY o.id",
+        )
+        .fetch_all(system.conn())
+        .await?;
+        system.commit().await?;
+        let mut result = Ok(());
+        for id in organizations {
+            let scope = TenantScope::new(crate::ids::OrganizationId::from_uuid(id));
+            let batch = async {
+                let mut tx = TenantTx::begin(&self.pool, &scope).await?;
+                Self::recover_architect(&mut tx).await?;
+                tx.commit().await
+            }
+            .await;
+            result = result.and(batch);
+        }
+        result
+    }
+}

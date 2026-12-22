@@ -105,6 +105,54 @@ It uses the candidate's current email and preserves the original deadline. If
 recovery is unconfigured or the origin is invalid or untrusted, the notices
 stay pending and the sweep logs a configuration warning.
 
+## SSO issuers on private addresses
+
+`SSO_ALLOW_PRIVATE_ISSUERS` (default `false`) lets the Enterprise SSO client reach an identity
+provider on a private or loopback address, for development, end-to-end tests, and self-hosted
+internal identity providers. Without it, every URL the API fetches for SSO (discovery, JWKS,
+token, and UserInfo) must be `https` and must not resolve to a loopback, private, link-local,
+shared, or unspecified address; a host given as an IP literal goes through the same check, and
+`http` is accepted for loopback hosts only.
+
+Set it to `true` only when the issuer is such a provider: with it on, a configured issuer can make
+the API call internal hosts (spec §9.2.5, P15). The API logs a warning at start when it is on.
+
+## Live pipeline boards
+
+Set `PIPELINE_CURSOR_KEY` on every API instance to the same 32 random bytes encoded
+as unpadded base64url. Generate it in your secret manager. The API rejects missing
+or malformed keys. To rotate, install the new value on all instances and set
+`PIPELINE_CURSOR_PREVIOUS_KEY` to the old value for one hour. Remove the previous
+key after that hour. Only the current key seals new cursors.
+
+For the pipeline events route, use HTTP/2 or HTTP/3 toward the browser, forward
+cookies and `Last-Event-ID`, and disable caching, buffering and automatic retries.
+Use `proxy_buffering off` in nginx or `flush_interval -1` in Caddy. Allow at least
+60 seconds of upstream read time. The stream sends a keep-alive every 15 seconds,
+rechecks authorization every 30 seconds and reconnects after 15 minutes.
+
+Each API instance counts streams independently. The settings below share the
+prefix `VEYTOR_PIPELINE_LIVE_MAX_STREAMS_PER_`.
+
+| Suffix | Default |
+| --- | ---: |
+| `SESSION` | 5 |
+| `USER` | 10 |
+| `ORGANIZATION` | 500 |
+| `INSTANCE` | 5,000 |
+
+At capacity the API returns HTTP 429 with `Retry-After: 10`. The board polls every
+15 seconds during interruptions. A subscriber queue holds up to 256 frames or
+256 KiB. Overflow forces a board resync. Reserve one extra database connection
+per instance for the poller.
+
+Add `pipeline_live=debug` to `RUST_LOG` to collect the per-instance gauges
+`open_streams` and `horizon_lag_seconds` from the structured logs. The latter
+measures the age of the oldest committed event still waiting for an earlier
+transaction. At three seconds of lag or three seconds without a successful poll,
+boards enter delayed mode. Check long-running writing transactions and poller
+connectivity before increasing stream limits.
+
 ## Screening hash key
 
 `SCREENING_HASH_KEY` holds 32 independent random bytes encoded in standard base64

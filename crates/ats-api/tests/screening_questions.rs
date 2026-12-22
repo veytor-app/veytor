@@ -728,7 +728,7 @@ async fn a_session_expiring_while_put_waits_does_not_extend_activity() {
         .unwrap()
         .unwrap();
     let mut held = testing::tenant_tx(&org.app.pool, org.id).await;
-    let times = repo::sessions::share_times(&mut held, principal.session_id)
+    let times = repo::sessions::share_times(&mut held, principal.0.session_id())
         .await
         .unwrap()
         .unwrap();
@@ -777,7 +777,7 @@ async fn a_session_expiring_while_put_waits_does_not_extend_activity() {
         .unwrap();
     let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
     assert_eq!(
-        repo::sessions::share_times(&mut tx, principal.session_id)
+        repo::sessions::share_times(&mut tx, principal.0.session_id())
             .await
             .unwrap()
             .unwrap()
