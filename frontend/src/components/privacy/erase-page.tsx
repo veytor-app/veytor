@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 
 import { CircleAlert, Mail, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AuthNotice } from "@/components/auth/auth-card";
-import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { QueryError } from "@/components/shell/query-status";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,6 +19,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   type ErasureReceipt,
   endPortalSession,
@@ -35,17 +36,16 @@ import {
 } from "@/lib/portal";
 import { clearPortalSessionRecord } from "@/lib/portal-session";
 
-import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "./portal-format";
+import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader, PortalRow, PortalSection } from "./portal-section";
+import { useLeavePortal } from "./use-leave-portal";
 
 /** What erasure removes and what it keeps (spec §5.8), in the order the page lists them. */
 const REMOVED = ["record", "messages", "evaluations", "files", "sessions"] as const;
 const KEPT = ["counts", "consents", "requests", "audit"] as const;
 
-/** A completed erasure: the receipt the API answered with, and who held the data. */
-type Erased = { receipt: ErasureReceipt; organizationName: string };
-
+import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 /**
  * `/privacy/{organization_slug}/erase` (spec §7.6, §9 S8 AC 2, R2): what erasure removes and keeps,
  * a confirmation step before anything happens, a new link when the portal session is older than 15
@@ -99,7 +99,7 @@ function EraseView({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const leavePortal = useLeavePortal(organizationSlug);
   const formatDate = useFormatDate();
   // The confirmation shows the overview it opened with: its rows and its reference are the
   // action's, whatever a later refresh of the live overview answers (spec §7.6, S8b).
@@ -127,13 +127,7 @@ function EraseView({
       if (isSignedOutOfPortal(error) || isPortalSessionChanged(error)) {
         // Another session is current, or none: discard this overview and its action. The home
         // page shows the translated state and needs a fresh overview and a new action.
-        endPortalSession(queryClient);
-        void navigate({
-          to: "/privacy/$organizationSlug",
-          params: { organizationSlug },
-          search: { notice: isPortalSessionChanged(error) ? "session-changed" : "session-ended" },
-          replace: true,
-        });
+        leavePortal(isPortalSessionChanged(error) ? "session-changed" : "session-ended");
         return;
       }
       if (isRecentSignInRequired(error)) {
@@ -148,14 +142,8 @@ function EraseView({
     }
     // Another session is current: the action that was started is dropped, never sent with the new reference.
     setPinned(null);
-    endPortalSession(queryClient);
-    void navigate({
-      to: "/privacy/$organizationSlug",
-      params: { organizationSlug },
-      search: { notice: "session-changed" },
-      replace: true,
-    });
-  }, [sessionChanged, setPinned, queryClient, navigate, organizationSlug]);
+    leavePortal("session-changed");
+  }, [sessionChanged, setPinned, leavePortal]);
   const newLink = useMutation({
     mutationFn: (email: string) => requestPortalLink({ organization_slug: organizationSlug, email }),
   });
@@ -358,48 +346,6 @@ function EraseView({
   );
 }
 
-/** The receipt of a completed erasure, from the API's answer: the session and the data are gone. */
-function ErasureReceiptView({ organizationSlug, erased }: { organizationSlug: string; erased: Erased }) {
-  const { t } = useTranslation();
-  const formatDateTime = useFormatDateTime();
-  const { receipt, organizationName } = erased;
-  return (
-    <section
-      data-testid="privacy-erasure-receipt"
-      data-status={receipt.status}
-      aria-labelledby="privacy-erasure-receipt-title"
-      className="flex w-full max-w-3xl flex-col gap-6"
-    >
-      <PortalPageHeader
-        id="privacy-erasure-receipt-title"
-        title={t("privacy.erase.receiptTitle")}
-        description={t("privacy.erase.receiptDescription")}
-      />
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
-        <PortalRow label={t("privacy.home.organization")} testId="privacy-erasure-receipt-organization">
-          <span {...USER_CONTENT}>{organizationName}</span>
-        </PortalRow>
-        {receipt.erased_at ? (
-          <PortalRow label={t("privacy.erase.erasedAt")} testId="privacy-erasure-receipt-erased-at">
-            <span className={MONO_CLASSES} {...USER_CONTENT}>
-              {formatDateTime(receipt.erased_at)}
-            </span>
-          </PortalRow>
-        ) : null}
-        <PortalRow label={t("privacy.receipt.receiptId")} testId="privacy-erasure-receipt-id">
-          <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-            {receipt.request_id}
-          </span>
-        </PortalRow>
-      </dl>
-      <p className="text-muted-foreground text-sm" data-testid="privacy-erasure-receipt-signed-out">
-        {t("privacy.erase.receiptSignedOut")}
-      </p>
-      <PortalBackLink organizationSlug={organizationSlug} testId="privacy-erasure-receipt-back" />
-    </section>
-  );
-}
-
 /** An erasure that waits for the end of a legal hold: the date is the request's own `execute_after`. */
 function ErasureScheduledView({
   organizationSlug,
@@ -421,7 +367,11 @@ function ErasureScheduledView({
     staleTime: 0,
     refetchOnMount: "always",
   });
-  const executeAfter = known ? known.executeAfter : (request.data?.execute_after ?? null);
+  const executeAfter = known
+    ? known.executeAfter
+    : request.data && "execute_after" in request.data
+      ? (request.data.execute_after ?? null)
+      : null;
 
   return (
     <section
@@ -446,7 +396,10 @@ function ErasureScheduledView({
               onRetry={() => void request.refetch()}
             />
           ) : known === null && request.isPending ? (
-            <QueryLoading testId="privacy-erasure-scheduled-date-loading" label={t("privacy.home.loading")} />
+            <div role="status" data-testid="privacy-erasure-scheduled-date-loading">
+              <span className="sr-only">{t("privacy.home.loading")}</span>
+              <Skeleton className="h-5 w-28" />
+            </div>
           ) : executeAfter ? (
             <span className={MONO_CLASSES} {...USER_CONTENT}>
               {formatDate(executeAfter)}

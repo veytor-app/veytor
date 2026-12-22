@@ -1,0 +1,13 @@
+{
+  "scenario": "pipeline-board",
+  "max_heap_fetch_percent": 5,
+  "p95_ms": {
+    "board_load": 150,
+    "column_page": 50,
+    "filtered_board": 300,
+    "filtered_column": 200,
+    "live_delivery": 1000,
+    "single_move": 75,
+    "bulk_move": 500
+  }
+}

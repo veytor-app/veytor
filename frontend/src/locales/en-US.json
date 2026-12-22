@@ -273,6 +273,7 @@
     "settingsBusinessUnits": "Business units",
     "settingsCareerSite": "Career site",
     "settingsAi": "AI provider",
+    "settingsSso": "Single sign-on",
     "settingsPrivacy": "Privacy"
   },
   "shell": {
@@ -900,6 +901,7 @@
       },
       "statuses": {
         "open": "Open",
+        "awaiting_identity_check": "Waiting for identity check",
         "scheduled": "Scheduled",
         "completed": "Completed",
         "rejected": "Rejected"
@@ -955,7 +957,7 @@
     "notice": {
       "title": "Privacy notice",
       "statuses": {
-        "pending": "Privacy notice pending",
+        "pending": "Privacy notice deferred",
         "sent": "Privacy notice sent",
         "ambiguous": "Privacy notice may not have been delivered. Give it another way.",
         "undelivered": "Privacy notice undelivered",
@@ -990,6 +992,10 @@
     "boardDescription": "Move applications through the stages for this job.",
     "allJobs": "All pipelines",
     "loading": "Loading pipeline…",
+    "live": {
+      "live": "Live",
+      "notLive": "Not live: reconnecting"
+    },
     "loadingCount": "Loading…",
     "unavailable": "Unavailable",
     "retry": "Try again",
@@ -1133,12 +1139,92 @@
         "none": "None requested"
       },
       "clearAll": "Clear all"
+    },
+    "runs": {
+      "title": "Automations",
+      "type": {
+        "send_candidate_email": "Email to the candidate",
+        "notify_users": "Notification to the team"
+      },
+      "status": {
+        "pending": "Pending",
+        "sending": "Sending",
+        "sent": "Sent",
+        "skipped": "Skipped",
+        "failed": "Failed"
+      },
+      "outcome": {
+        "stage_left": "The application left the stage before this ran.",
+        "candidate_erased": "The candidate's data was erased.",
+        "no_email": "The candidate has no email address.",
+        "no_recipient": "The recipient can no longer read this application.",
+        "send_failed": "The email could not be sent."
+      }
+    },
+    "scorecards": {
+      "title": "Scorecard",
+      "yourScorecard": "Your scorecard",
+      "stagesTitle": "Scorecards",
+      "open": "Open scorecard",
+      "editPanel": "Edit panel",
+      "panel": "Panel",
+      "panelEmpty": "No one is on the panel yet.",
+      "panelDescription": "Choose who gives a scorecard for {{stage}}. A submitted scorecard stays on the panel.",
+      "status": {
+        "requested": "Not submitted",
+        "submitted": "Submitted"
+      },
+      "lockNotice": "The other scorecards unlock after you submit yours. Until then, you see who is on the panel and who has submitted.",
+      "noTemplate": "This stage has no scorecard template, so there is nothing to fill in.",
+      "unavailable": "This scorecard is not available.",
+      "submitted": "Submitted scorecards",
+      "none": "No scorecard has been submitted yet.",
+      "recommendation": "Overall recommendation",
+      "notes": "Notes",
+      "attributeNote": "Note on {{attribute}}",
+      "notePlaceholder": "Optional note",
+      "submit": "Submit scorecard",
+      "confirmTitle": "Submit this scorecard?",
+      "confirmDescription": "A submitted scorecard is final. You cannot change it afterward.",
+      "confirm": "Submit",
+      "rating": {
+        "strong_no": "Strong no",
+        "no": "No",
+        "yes": "Yes",
+        "strong_yes": "Strong yes",
+        "not_assessed": "Not assessed"
+      },
+      "error": {
+        "alreadySubmitted": "You already submitted this scorecard.",
+        "notPanelist": "You are not on the panel for this stage.",
+        "alreadyReadable": "This person can already read the submitted scorecards of this stage, so they cannot join its panel.",
+        "noTemplate": "Add a scorecard template to this stage first.",
+        "userWithoutAccess": "Choose only people who can give interview feedback in this business unit."
+      },
+      "template": {
+        "open": "Scorecard",
+        "title": "Scorecard template",
+        "description": "The attributes interviewers rate in {{stage}}.",
+        "has": "Scorecard template",
+        "none": "No scorecard template",
+        "copy": "Copy from the job's scorecard template",
+        "copyEmpty": "The job has no scorecard template to copy.",
+        "name": "Attribute",
+        "attributeDescription": "Description",
+        "add": "Add attribute",
+        "remove": "Remove"
+      }
     }
   },
   "interviews": {
+    "description": "The scorecards you are asked to fill in, and the ones you submitted.",
     "empty": {
-      "title": "Interview scheduling is coming",
-      "description": "A calendar to plan and track interviews is coming to this page."
+      "title": "No scorecards to show",
+      "description": "Scorecards you are asked to fill in appear here."
+    },
+    "group": {
+      "requested": "Waiting for your scorecard",
+      "submitted": "Submitted"
     }
   },
   "inbox": {
@@ -1600,6 +1686,72 @@
       },
       "openCandidate": "Open candidate",
       "unknownUnit": "Another business unit"
+    },
+    "sso": {
+      "description": "Let your team sign in with your organization's identity provider (OpenID Connect). Password sign-in keeps working for everyone.",
+      "loading": "Loading single sign-on…",
+      "loadFailed": "The single sign-on settings could not be loaded.",
+      "retry": "Try again",
+      "enterprise": {
+        "title": "Enterprise feature",
+        "description": "Single sign-on is part of the Enterprise Edition. This installation runs the Community Edition, so there is nothing to set up here."
+      },
+      "status": {
+        "title": "Current configuration",
+        "signIn": "SSO sign-in",
+        "on": "On",
+        "off": "Off",
+        "clientSecret": "Client secret",
+        "secretSet": "Secret set",
+        "secretNotSet": "No secret",
+        "updatedAt": "Last saved",
+        "never": "Never",
+        "emptyHint": "Nobody can sign in with SSO until a provider is saved.",
+        "saved": "Configuration saved.",
+        "removed": "Configuration removed."
+      },
+      "form": {
+        "title": "Identity provider",
+        "redirectUri": "Redirect URI",
+        "redirectUriHint": "Register this address at your identity provider as the sign-in redirect.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "issuer": "Issuer",
+        "issuerHint": "The HTTPS address of your identity provider, exactly as it names itself.",
+        "issuerPlaceholder": "https://login.example.com",
+        "clientId": "Client ID",
+        "clientSecret": "Client secret",
+        "clientSecretRequired": "Client secret",
+        "clientSecretHintRequired": "Required. The secret is write-only: it is stored encrypted and never shown again.",
+        "clientSecretHintKeep": "A secret is stored. Leave this empty to keep it, or enter a new secret to replace it.",
+        "identityChanged": "You changed the issuer or the client ID. Enter the client secret again: a stored secret is only sent to the provider it was saved for.",
+        "domains": "Allowed email domains",
+        "domainsHint": "Only people with an email in one of these domains can start an SSO sign-in. Add up to 20.",
+        "domainPlaceholder": "example.com",
+        "domainAdd": "Add",
+        "domainRemove": "Remove {{domain}}",
+        "domainRefused": "{{domain}} is not a valid email domain.",
+        "enabled": "Allow SSO sign-in",
+        "enabledHint": "Turn this off to pause SSO without losing the configuration.",
+        "save": "Save configuration",
+        "saving": "Saving…"
+      },
+      "validation": {
+        "issuerRequired": "Enter the issuer address.",
+        "clientIdRequired": "Enter the client ID."
+      },
+      "remove": {
+        "action": "Remove configuration",
+        "title": "Remove single sign-on?",
+        "description": "The provider and the stored client secret are deleted. People can still sign in with their password, but SSO stops working until a provider is saved again.",
+        "cancel": "Cancel",
+        "confirm": "Remove"
+      },
+      "errors": {
+        "failed": "This did not work. Try again in a moment.",
+        "forbidden": "Only an owner can change single sign-on.",
+        "encryptionNotConfigured": "This server cannot store secrets yet: its administrator must set up secret encryption first. Nothing was saved."
+      }
     }
   },
   "auth": {
@@ -1627,7 +1779,21 @@
         "rateLimitedLater": "Too many sign-in attempts. Try again later.",
         "unavailable": "Sign-in is not available right now. Try again in a moment."
       },
-      "passwordResetNotice": "Your password is changed. Sign in with your new password."
+      "passwordResetNotice": "Your password is changed. Sign in with your new password.",
+      "sso": {
+        "action": "Sign in with SSO",
+        "starting": "Opening your identity provider…",
+        "errors": {
+          "notAvailable": "SSO is not set up for this organization and email. You can still sign in with your password.",
+          "providerUnavailable": "Your identity provider could not be reached. Try again in a moment, or sign in with your password."
+        },
+        "results": {
+          "cancelled": "SSO sign-in was cancelled. Try again, or sign in with your password.",
+          "expired": "The SSO sign-in took too long or was already used. Start it again.",
+          "no_account": "Your identity provider signed you in, but this organization has no active account for you. Ask an admin to invite you.",
+          "failed": "SSO sign-in did not work. Try again, or sign in with your password."
+        }
+      }
     },
     "forgotPassword": {
       "title": "Reset your password",
@@ -1872,6 +2038,24 @@
       },
       "given_on": {
         "out_of_range": "Choose a date from candidate creation through today."
+      },
+      "issuer": {
+        "invalid_url": "Enter an https address without credentials, a query, or a fragment, up to 2,048 characters.",
+        "private_address": "This address points to a private or internal network, which is not allowed.",
+        "unreachable": "The identity provider did not answer. Check the address and try again.",
+        "invalid_discovery": "This address does not describe a supported OpenID Connect provider."
+      },
+      "client_id": {
+        "invalid": "Enter a client ID of 1 to 255 characters."
+      },
+      "client_secret": {
+        "required": "Enter the client secret to save.",
+        "invalid": "Enter a secret of 1 to 1,024 characters."
+      },
+      "allowed_email_domains": {
+        "required": "Add at least one email domain.",
+        "too_many": "Use at most 20 email domains.",
+        "invalid": "Enter a domain such as example.com."
       }
     }
   },
@@ -1906,6 +2090,103 @@
     }
   },
   "privacy": {
+    "staffRecord": {
+      "erase": "Erase candidate data",
+      "download": "Download export",
+      "eraseWarning": "Erasure is permanent. If a legal hold applies, erasure will run when it ends.",
+      "downloadWarning": "This completes the request. Save the file securely and share it only with the verified recipient.",
+      "cancel": "Cancel",
+      "completed": "Candidate data erased.",
+      "scheduled": "Erasure scheduled for the end of the legal hold.",
+      "downloaded": "Export completed. Download started.",
+      "uncertain": "Could not confirm the outcome. Check the register before trying again.",
+      "check": "Record identity check",
+      "byStaff": "Recorded by staff",
+      "via": "How did the request arrive?",
+      "request": "Record request",
+      "withdrawal": "Record consent withdrawal",
+      "kind": "Request type",
+      "purpose": "Consent purpose",
+      "select": "Select an option",
+      "date": "Date received",
+      "summary": "Summary (optional)",
+      "saved": "Request recorded.",
+      "withdrawn": "Withdrawal recorded.",
+      "failed": "Could not save this record. Check the details and try again."
+    },
+    "staffPhone": {
+      "confirm": "Confirm phone",
+      "recover": "Send recovery code (to sign in)",
+      "left": "Recovery messages left today: {{left}}",
+      "spent": "No more recovery messages can be sent today.",
+      "off": "Recovery messages are unavailable.",
+      "changed": "The phone changed since you opened this page. Check it again.",
+      "confirmed": "Phone confirmed.",
+      "queued": "Recovery code queued for delivery.",
+      "date": "Date checked",
+      "identity": "I checked this person’s identity.",
+      "phone": "I also checked that this person holds the phone number on file.",
+      "failed": "Could not record the check. Review the details and try again."
+    },
+    "channel": {
+      "deferred": "Phone privacy notices awaiting delivery across the organization (all days)",
+      "pendingTotal": "Pending: {{total}}",
+      "unavailable": "Unavailable",
+      "title": "Phone messages",
+      "loading": "Loading phone message usage",
+      "failed": "Could not load phone message usage.",
+      "off": "Phone messaging is not configured.",
+      "day": "{{day}} UTC",
+      "public": "Public sign-in",
+      "confirm": "Application confirmations",
+      "notice": "Candidate notices",
+      "recovery": "Recovery codes",
+      "usage": "{{sent}} / {{allowance}}",
+      "limits": "Daily limit {{daily}} · Today {{today}}",
+      "half": "At least 50% of today’s public sign-in messages have been used.",
+      "critical": "At least 80% of today’s public sign-in messages have been used.",
+      "spent": "Public sign-in codes will resume at midnight UTC. Record requests received by phone or in person. For immediate access, send a recovery code from the candidate’s page.",
+      "help": "Raising today’s total adds messages only for recovery codes. The daily limit applies again at midnight UTC.",
+      "daily": "Daily message limit (40–10,000)",
+      "today": "New total for today (up to 10,000)",
+      "raise": "Raise today’s recovery limit",
+      "save": "Save daily limit",
+      "saved": "Message limit updated.",
+      "maximum": "Today’s limit is already at the maximum.",
+      "saveFailed": "Could not update the limit. Check the current values and try again.",
+      "billing": "Counts include sends that timed out. The provider may bill them later. Set a spending limit on your messaging account to cap charges."
+    },
+    "phone": {
+      "help": "No code?",
+      "policy": "General response policy for this unit (days) — data access {{exportDays}}, erasure {{erasureDays}}, review or dispute {{reviewDays}}.",
+      "answerHelp": "Sign in with an email link to see the deadline for your request and read the answer, or ask the organization.",
+      "channel": "Received via",
+      "portal": "Portal",
+      "call": "Phone call",
+      "inPerson": "In person",
+      "letter": "Letter",
+      "other": "Other",
+      "newCode": "Sign in again with a new code to give consent.",
+      "sharedNumber": "You cannot give consent by phone because this number is shared. Use an email link to give consent, or ask staff to verify your identity and phone again once you no longer share the number.",
+      "consentIdentityCheck": "Ask staff to verify your identity before you give consent by phone.",
+      "limits": "When you sign in by phone, you cannot export or erase your data or view AI evaluations.",
+      "askExport": "Ask for my data",
+      "askErasure": "Ask to erase my data",
+      "identityCheck": "The organization must check your identity before it can act on either request.",
+      "fileError": "We could not confirm your request. Check the list below before trying again.",
+      "requestHelp": "Ask the organization to act on your request.",
+      "recoveryTitle": "Sign in with a recovery code",
+      "recoveryDescription": "Enter the six-digit code sent with this link.",
+      "recoveryHelp": "Ask the organization for a recovery code to sign in.",
+      "choose": "Choose your business unit",
+      "code": "Six-digit code",
+      "number": "Phone number with country code",
+      "verify": "Sign in",
+      "send": "Text me a code",
+      "error": "We couldn’t sign you in. Check your details and try again.",
+      "description": "Use the phone number you applied with. If it matches our records, you’ll receive a six-digit code.",
+      "unavailable": "Phone sign-in is unavailable."
+    },
     "request": {
       "title": "Your privacy",
       "description": "Enter the email you applied with. We will email you a link to see your privacy notice and manage your consents.",
@@ -2022,6 +2303,52 @@
       "noticeTitle": "The notice you saw",
       "noticeMissing": "This version of the notice is no longer available in this release. Its hash above still identifies it."
     },
+    "review": {
+      "title": "Ask for a review",
+      "description": "Your request changes nothing by itself. A person at the organization reads it and answers; you read the answer in this portal, and we email you when it is ready.",
+      "kindLabel": "What do you want?",
+      "kindHints": {
+        "human_review": "A person reviews an AI evaluation of your data and its outcome.",
+        "dispute": "You tell the organization that data it holds about you is wrong."
+      },
+      "evaluationLabel": "AI evaluation",
+      "evaluationHint": "Optional: choose the evaluation you want reviewed.",
+      "noEvaluations": "No AI evaluation of your data has been recorded. You can still ask for a review of how your application was handled.",
+      "anyEvaluation": "No specific evaluation",
+      "messageLabel": "Your message",
+      "messageHint": "Explain what you want reviewed or what is wrong. Up to {{max}} characters.",
+      "validation": {
+        "messageRequired": "Write a message of 1 to 2,000 characters.",
+        "messageTooLong": "Shorten your message to 2,000 characters or fewer."
+      },
+      "failed": "We could not send your request. Try again.",
+      "unconfirmed": "We could not confirm whether your request was sent. Check your requests before you try again, or send the same request again: it is stored once.",
+      "submit": "Send request",
+      "submitting": "Sending…",
+      "checkRequests": "Check your requests",
+      "sendAgain": "Send again"
+    },
+    "requestPage": {
+      "title": "Your request",
+      "description": "Your request and, once a person at the organization answers it, their answer.",
+      "loading": "Loading your request…",
+      "loadFailed": "We could not load this request.",
+      "notFoundTitle": "Request not found",
+      "notFoundDescription": "This request does not exist or belongs to someone else. Open your requests from your privacy portal.",
+      "sentTitle": "We received your request",
+      "sentDescription": "We emailed you a confirmation. A person at the organization will answer by the due date below.",
+      "status": "Status",
+      "created": "Made on",
+      "due": "Answer due by",
+      "executeAfter": "Scheduled for",
+      "completed": "Completed on",
+      "evaluation": "AI evaluation",
+      "requestId": "Request ID",
+      "messageTitle": "Your message",
+      "answerTitle": "Answer",
+      "resolution": "Outcome:",
+      "noAnswer": "No answer yet. A person at the organization will answer by {{date}}, and we will email you when the answer is ready."
+    },
     "evaluations": {
       "title": "AI evaluations of your data",
       "description": "Each time AI evaluated your data with your consent, it is recorded here. AI never decides alone: you can ask a person to review any evaluation.",
@@ -2031,6 +2358,8 @@
       "model": "Feature, provider, and model"
     },
     "requests": {
+      "confirmExport": "Confirm and download",
+      "confirmErasure": "Confirm erasure",
       "title": "Your requests",
       "description": "Your privacy requests, with their status and the date by which the organization must answer.",
       "empty": "You have not made a privacy request.",
@@ -2042,7 +2371,8 @@
         "completed": "Completed on"
       },
       "answered": "Answered",
-      "notCompleted": "Not yet"
+      "notCompleted": "Not yet",
+      "new": "Ask for a review or dispute"
     },
     "erase": {
       "title": "Erase your data",
@@ -2083,8 +2413,8 @@
       "erasedAt": "Erased at",
       "receiptSignedOut": "You are signed out. The organization no longer holds your personal data, so this portal can no longer show it.",
       "scheduledTitle": "Your erasure is scheduled",
-      "scheduledDescription": "A legal hold requires the organization to keep your record until the date below; your data is erased on that date. Every consent was withdrawn, so no AI processing happens until then.",
-      "scheduledFor": "Erasure scheduled for",
+      "scheduledDescription": "A legal hold requires the organization to keep your records until at least the date below. Your data will be erased at the next daily run after that date, normally within one day. New activity on your application or a change to the rules that apply to it can move the date later. All consent was withdrawn, so AI processing has stopped.",
+      "scheduledFor": "Earliest erasure date",
       "unconfirmedTitle": "We could not confirm your erasure",
       "unconfirmedDescription": "The answer to your erasure did not arrive, so we do not know whether your data was erased. Open your privacy overview and check your requests before you try again.",
       "unconfirmedCheck": "Check your privacy overview",

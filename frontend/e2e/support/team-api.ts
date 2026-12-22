@@ -62,12 +62,22 @@ export class OwnerApi {
     await this.context.dispose();
   }
 
+  async organizationId(): Promise<string> {
+    const me = await ok<components["schemas"]["Me"]>(await this.context.get("/v1/me"), "read organization", 200);
+    return me.organization.id;
+  }
+
   async readJobAudit(job: string, action: string): Promise<components["schemas"]["AuditLogList"]> {
     return ok(
       await this.context.get("/v1/audit-logs", { params: { subject_kind: "job", subject_id: job, action } }),
       "list job audit events",
       200,
     );
+  }
+
+  /** The organization's audit rows of one action. */
+  async readAudit(action: string): Promise<components["schemas"]["AuditLogList"]> {
+    return ok(await this.context.get("/v1/audit-logs", { params: { action } }), "list audit events", 200);
   }
 
   /** Creates a business unit and returns its ID. */
@@ -80,6 +90,14 @@ export class OwnerApi {
       201,
     );
     return unit.id;
+  }
+
+  async setPrivacyContact(id: string, email: string): Promise<void> {
+    await ok(
+      await this.context.patch(`/v1/business-units/${id}`, { data: { privacy_contact_email: email } }),
+      "set the privacy contact",
+      200,
+    );
   }
 
   async archiveUnit(id: string): Promise<void> {
@@ -98,6 +116,32 @@ export class OwnerApi {
     return unit?.id ?? "";
   }
 
+  async changeCandidatePhone(unit: string, id: string, phone: string | null): Promise<void> {
+    const data: components["schemas"]["UpdateCandidate"] = { phone };
+    await ok(
+      await this.context.patch(`/v1/business-units/${unit}/candidates/${id}`, { data }),
+      "change the candidate phone",
+      200,
+    );
+  }
+
+  async enrollCandidatePhone(unit: string, id: string): Promise<void> {
+    const path = `/v1/business-units/${unit}/candidates/${id}`;
+    const candidate = await ok<components["schemas"]["CandidateBody"]>(
+      await this.context.get(path),
+      "read the current phone revision",
+      200,
+    );
+    const data: components["schemas"]["EnrollPhone"] = {
+      phone_revision: candidate.phone_revision,
+      received_on: candidate.created_at.slice(0, 10),
+      received_via: "in_person",
+      identity_checked: true,
+      phone_checked: true,
+    };
+    await ok(await this.context.post(`${path}/phone-enrollment`, { data }), "enroll the candidate phone", 200);
+  }
+
   /**
    * Creates a candidate in a business unit, as a recruiter would, and returns its ID. The API then
    * emails the candidate the privacy notice with a portal link (consent spec §7.3).
@@ -106,14 +150,12 @@ export class OwnerApi {
     businessUnitId: string,
     candidate: {
       fullName: string;
-      email: string;
       locale: "en-US" | "pt-BR";
-      phone?: string;
       linkedinUrl?: string;
       taxId?: { kind: string; value: string };
       /** The candidate's residence, such as `US` for the one-year legal hold. */
       countryCode?: string;
-    },
+    } & ({ email: string; phone?: string } | { phone: string; email?: never }),
   ): Promise<string> {
     const created = await ok<{ id: string }>(
       await this.context.post(`/v1/business-units/${businessUnitId}/candidates`, {
@@ -131,6 +173,24 @@ export class OwnerApi {
       201,
     );
     return created.id;
+  }
+
+  /**
+   * Answers a human review or dispute request as a person with `candidates.manage` in the unit
+   * (consent spec §7.5). The answer reaches the candidate only in the portal.
+   */
+  async resolveReview(
+    businessUnitId: string,
+    requestId: string,
+    resolution: { resolution: "confirmed" | "changed" | "not_applicable"; response: string },
+  ): Promise<void> {
+    await ok(
+      await this.context.post(`/v1/business-units/${businessUnitId}/privacy-requests/${requestId}/resolve`, {
+        data: resolution,
+      }),
+      "resolve a review request",
+      200,
+    );
   }
 
   async invite(email: string, orgRole: OrgRole, memberships: Membership[] = []): Promise<string> {

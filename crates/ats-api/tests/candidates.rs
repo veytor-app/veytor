@@ -816,6 +816,7 @@ async fn phone_writes_see_a_release_with_a_repeatable_read_default() {
             .unwrap();
         repo::candidates::update(
             &mut held,
+            &ats_core::testing::digest_keys(),
             org.us_unit,
             holder_id,
             &updated,
@@ -1121,6 +1122,7 @@ async fn a_unit_country_change_after_a_candidate_update_recomputes_its_date() {
     let days = candidates::retention_days_for(de, None)(valid.country);
     repo::candidates::update(
         &mut held,
+        &ats_core::testing::digest_keys(),
         org.de_unit,
         id,
         &valid,
@@ -1607,6 +1609,7 @@ async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
     .unwrap();
     repo::candidates::create(
         &mut held,
+        &ats_core::testing::digest_keys(),
         org.us_unit,
         CandidateId::new(),
         &drafted,
@@ -1631,6 +1634,7 @@ async fn a_masked_caller_gets_the_same_409_with_no_conflicts_on_both_paths() {
     let drafted = ValidCandidateAlias::second(&org);
     repo::candidates::create(
         &mut held,
+        &ats_core::testing::digest_keys(),
         org.us_unit,
         CandidateId::new(),
         &drafted,

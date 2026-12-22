@@ -126,6 +126,9 @@ struct FakeOptions {
     response_types: Vec<String>,
     code_challenge_methods: Option<Vec<String>>,
     token_endpoint: bool,
+    /// Replace the `jwks_uri` / `token_endpoint` the discovery document names.
+    jwks_uri: Option<String>,
+    token_endpoint_url: Option<String>,
     auth_methods: Option<Vec<String>>,
     discovery_redirect: bool,
     discovery_oversized: bool,
@@ -145,6 +148,8 @@ impl Default for FakeOptions {
             response_types: vec!["code".to_owned()],
             code_challenge_methods: Some(vec!["S256".to_owned()]),
             token_endpoint: true,
+            jwks_uri: None,
+            token_endpoint_url: None,
             auth_methods: Some(vec!["client_secret_basic".to_owned()]),
             discovery_redirect: false,
             discovery_oversized: false,
@@ -247,13 +252,18 @@ async fn discovery(State(state): State<Arc<FakeState>>) -> Response {
         "issuer": issuer,
         "authorization_endpoint": format!("{}/authorize", state.base),
         "userinfo_endpoint": format!("{}/userinfo", state.base),
-        "jwks_uri": format!("{}/jwks", state.base),
+        "jwks_uri": options.jwks_uri.clone().unwrap_or_else(|| format!("{}/jwks", state.base)),
         "response_types_supported": options.response_types,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
     });
     if options.token_endpoint {
-        document["token_endpoint"] = json!(format!("{}/token", state.base));
+        document["token_endpoint"] = json!(
+            options
+                .token_endpoint_url
+                .clone()
+                .unwrap_or_else(|| format!("{}/token", state.base))
+        );
     }
     if let Some(methods) = &options.code_challenge_methods {
         document["code_challenge_methods_supported"] = json!(methods);
@@ -517,6 +527,37 @@ async fn missing_s256_or_token_endpoint_is_invalid_discovery() {
             .await,
         Err(DiscoveryError::InvalidDiscovery)
     );
+}
+
+/// Even with private issuers enabled, discovery rejects disallowed endpoint schemes.
+#[tokio::test]
+async fn discovery_rejects_disallowed_jwks_and_token_endpoint_schemes() {
+    for refused in [
+        "http://169.254.169.254/x",
+        "http://10.0.0.5/x",
+        "ftp://example.com/x",
+    ] {
+        let fake = FakeIdentityProvider::start(now()).await;
+        fake.modify(|options| options.jwks_uri = Some(refused.to_owned()));
+        assert_eq!(
+            private_provider()
+                .discover(&fake.base, DiscoveryMode::Refresh, now())
+                .await,
+            Err(DiscoveryError::InvalidDiscovery),
+            "jwks_uri {refused}"
+        );
+        let fake = FakeIdentityProvider::start(now()).await;
+        fake.modify(|options| options.token_endpoint_url = Some(refused.to_owned()));
+        assert_eq!(
+            private_provider()
+                .discover(&fake.base, DiscoveryMode::Refresh, now())
+                .await,
+            Err(DiscoveryError::InvalidDiscovery),
+            "token_endpoint {refused}"
+        );
+        assert_eq!(fake.count("jwks"), 0);
+        assert_eq!(fake.count("token"), 0);
+    }
 }
 
 #[tokio::test]
@@ -816,6 +857,35 @@ async fn client_secret_post_is_used_when_discovery_lists_only_it() {
             .await
             .is_ok()
     );
+}
+
+/// The key set is cached for an hour per issuer, as the discovery document is.
+#[tokio::test]
+async fn the_key_set_is_cached_for_an_hour() {
+    let fake = FakeIdentityProvider::start(now()).await;
+    // Tokens that stay valid across the hour.
+    fake.modify(|options| options.id_token.exp_offset = 7200);
+    let provider = private_provider();
+    assert!(
+        TestFlow::new(&fake)
+            .exchange(&provider, now())
+            .await
+            .is_ok()
+    );
+    assert_eq!(fake.count("jwks"), 1);
+
+    let soon: Timestamp = "2026-12-18T10:30:00Z".parse().unwrap();
+    assert!(TestFlow::new(&fake).exchange(&provider, soon).await.is_ok());
+    assert_eq!(fake.count("jwks"), 1);
+
+    let later: Timestamp = "2026-12-18T11:00:00Z".parse().unwrap();
+    assert!(
+        TestFlow::new(&fake)
+            .exchange(&provider, later)
+            .await
+            .is_ok()
+    );
+    assert_eq!(fake.count("jwks"), 2);
 }
 
 #[tokio::test]

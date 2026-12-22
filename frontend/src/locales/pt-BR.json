@@ -273,6 +273,7 @@
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsCareerSite": "Site de carreiras",
     "settingsAi": "Provedor de IA",
+    "settingsSso": "Login único",
     "settingsPrivacy": "Privacidade"
   },
   "shell": {
@@ -900,6 +901,7 @@
       },
       "statuses": {
         "open": "Aberta",
+        "awaiting_identity_check": "Aguardando verificação de identidade",
         "scheduled": "Agendada",
         "completed": "Concluída",
         "rejected": "Recusada"
@@ -955,7 +957,7 @@
     "notice": {
       "title": "Aviso de privacidade",
       "statuses": {
-        "pending": "Aviso de privacidade pendente",
+        "pending": "Aviso de privacidade adiado",
         "sent": "Aviso de privacidade enviado",
         "ambiguous": "O aviso de privacidade pode não ter sido entregue. Entregue-o por outro meio.",
         "undelivered": "Aviso de privacidade não entregue",
@@ -990,6 +992,10 @@
     "boardDescription": "Mova as candidaturas pelas etapas desta vaga.",
     "allJobs": "Todos os funis",
     "loading": "Carregando funil…",
+    "live": {
+      "live": "Ao vivo",
+      "notLive": "Sem conexão ao vivo: reconectando"
+    },
     "loadingCount": "Carregando…",
     "unavailable": "Indisponível",
     "retry": "Tentar novamente",
@@ -1133,12 +1139,92 @@
         "none": "Nenhuma solicitada"
       },
       "clearAll": "Limpar tudo"
+    },
+    "runs": {
+      "title": "Automações",
+      "type": {
+        "send_candidate_email": "E-mail para a pessoa candidata",
+        "notify_users": "Notificação para a equipe"
+      },
+      "status": {
+        "pending": "Pendente",
+        "sending": "Enviando",
+        "sent": "Enviada",
+        "skipped": "Ignorada",
+        "failed": "Com falha"
+      },
+      "outcome": {
+        "stage_left": "A candidatura saiu da etapa antes da execução.",
+        "candidate_erased": "Os dados da pessoa candidata foram apagados.",
+        "no_email": "A pessoa candidata não tem e-mail.",
+        "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "send_failed": "Não foi possível enviar o e-mail."
+      }
+    },
+    "scorecards": {
+      "title": "Ficha de avaliação",
+      "yourScorecard": "Sua ficha de avaliação",
+      "stagesTitle": "Fichas de avaliação",
+      "open": "Abrir ficha",
+      "editPanel": "Editar painel",
+      "panel": "Painel",
+      "panelEmpty": "Ninguém está no painel ainda.",
+      "panelDescription": "Escolha quem avalia a etapa {{stage}}. Uma ficha enviada permanece no painel.",
+      "status": {
+        "requested": "Não enviada",
+        "submitted": "Enviada"
+      },
+      "lockNotice": "As outras fichas são liberadas depois que você enviar a sua. Até lá, você vê quem está no painel e quem já enviou.",
+      "noTemplate": "Esta etapa não tem modelo de ficha, então não há nada a preencher.",
+      "unavailable": "Esta ficha não está disponível.",
+      "submitted": "Fichas enviadas",
+      "none": "Nenhuma ficha foi enviada ainda.",
+      "recommendation": "Recomendação geral",
+      "notes": "Observações",
+      "attributeNote": "Observação sobre {{attribute}}",
+      "notePlaceholder": "Observação opcional",
+      "submit": "Enviar ficha",
+      "confirmTitle": "Enviar esta ficha?",
+      "confirmDescription": "Uma ficha enviada é definitiva. Você não poderá alterá-la depois.",
+      "confirm": "Enviar",
+      "rating": {
+        "strong_no": "Não, com certeza",
+        "no": "Não",
+        "yes": "Sim",
+        "strong_yes": "Sim, com certeza",
+        "not_assessed": "Não avaliado"
+      },
+      "error": {
+        "alreadySubmitted": "Você já enviou esta ficha.",
+        "notPanelist": "Você não está no painel desta etapa.",
+        "alreadyReadable": "Esta pessoa já pode ler as fichas enviadas desta etapa, por isso não pode entrar no painel.",
+        "noTemplate": "Adicione primeiro um modelo de ficha a esta etapa.",
+        "userWithoutAccess": "Escolha apenas pessoas que podem dar feedback de entrevista nesta unidade de negócio."
+      },
+      "template": {
+        "open": "Ficha",
+        "title": "Modelo de ficha de avaliação",
+        "description": "Os atributos que os entrevistadores avaliam na etapa {{stage}}.",
+        "has": "Modelo de ficha",
+        "none": "Sem modelo de ficha",
+        "copy": "Copiar do modelo de ficha da vaga",
+        "copyEmpty": "A vaga não tem modelo de ficha para copiar.",
+        "name": "Atributo",
+        "attributeDescription": "Descrição",
+        "add": "Adicionar atributo",
+        "remove": "Remover"
+      }
     }
   },
   "interviews": {
+    "description": "As fichas que pedem para você preencher e as que você enviou.",
     "empty": {
-      "title": "O agendamento de entrevistas está chegando",
-      "description": "Um calendário para planejar e acompanhar entrevistas está chegando a esta página."
+      "title": "Nenhuma ficha para mostrar",
+      "description": "As fichas que pedirem para você preencher aparecem aqui."
+    },
+    "group": {
+      "requested": "Aguardando sua ficha",
+      "submitted": "Enviadas"
     }
   },
   "inbox": {
@@ -1600,6 +1686,72 @@
       },
       "openCandidate": "Abrir candidato",
       "unknownUnit": "Outra unidade de negócio"
+    },
+    "sso": {
+      "description": "Permita que sua equipe entre com o provedor de identidade da sua organização (OpenID Connect). O login com senha continua funcionando para todos.",
+      "loading": "Carregando o login único…",
+      "loadFailed": "Não foi possível carregar as configurações de login único.",
+      "retry": "Tentar novamente",
+      "enterprise": {
+        "title": "Recurso Enterprise",
+        "description": "O login único faz parte da Edição Enterprise. Esta instalação usa a Edição Community, então não há nada para configurar aqui."
+      },
+      "status": {
+        "title": "Configuração atual",
+        "signIn": "Login com SSO",
+        "on": "Ativado",
+        "off": "Desativado",
+        "clientSecret": "Segredo do cliente",
+        "secretSet": "Segredo definido",
+        "secretNotSet": "Sem segredo",
+        "updatedAt": "Última gravação",
+        "never": "Nunca",
+        "emptyHint": "Ninguém consegue entrar com SSO até que um provedor seja salvo.",
+        "saved": "Configuração salva.",
+        "removed": "Configuração removida."
+      },
+      "form": {
+        "title": "Provedor de identidade",
+        "redirectUri": "URI de redirecionamento",
+        "redirectUriHint": "Cadastre este endereço no seu provedor de identidade como o redirecionamento de login.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "issuer": "Emissor",
+        "issuerHint": "O endereço HTTPS do seu provedor de identidade, exatamente como ele se identifica.",
+        "issuerPlaceholder": "https://login.example.com",
+        "clientId": "ID do cliente",
+        "clientSecret": "Segredo do cliente",
+        "clientSecretRequired": "Segredo do cliente",
+        "clientSecretHintRequired": "Obrigatório. O segredo é somente de escrita: fica guardado criptografado e nunca é mostrado de novo.",
+        "clientSecretHintKeep": "Há um segredo guardado. Deixe vazio para mantê-lo ou informe um novo para substituí-lo.",
+        "identityChanged": "Você mudou o emissor ou o ID do cliente. Informe o segredo do cliente de novo: um segredo guardado só é enviado ao provedor para o qual foi salvo.",
+        "domains": "Domínios de email permitidos",
+        "domainsHint": "Só quem tem email em um destes domínios pode iniciar o login com SSO. Adicione até 20.",
+        "domainPlaceholder": "example.com",
+        "domainAdd": "Adicionar",
+        "domainRemove": "Remover {{domain}}",
+        "domainRefused": "{{domain}} não é um domínio de email válido.",
+        "enabled": "Permitir login com SSO",
+        "enabledHint": "Desative para pausar o SSO sem perder a configuração.",
+        "save": "Salvar configuração",
+        "saving": "Salvando…"
+      },
+      "validation": {
+        "issuerRequired": "Informe o endereço do emissor.",
+        "clientIdRequired": "Informe o ID do cliente."
+      },
+      "remove": {
+        "action": "Remover configuração",
+        "title": "Remover o login único?",
+        "description": "O provedor e o segredo do cliente guardado são apagados. As pessoas ainda podem entrar com a senha, mas o SSO para de funcionar até que um provedor seja salvo de novo.",
+        "cancel": "Cancelar",
+        "confirm": "Remover"
+      },
+      "errors": {
+        "failed": "Não funcionou. Tente novamente em instantes.",
+        "forbidden": "Só um proprietário pode alterar o login único.",
+        "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      }
     }
   },
   "auth": {
@@ -1627,7 +1779,21 @@
         "rateLimitedLater": "Muitas tentativas de entrar. Tente novamente mais tarde.",
         "unavailable": "Não é possível entrar agora. Tente novamente em instantes."
       },
-      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha."
+      "passwordResetNotice": "Sua senha foi alterada. Entre com a nova senha.",
+      "sso": {
+        "action": "Entrar com SSO",
+        "starting": "Abrindo seu provedor de identidade…",
+        "errors": {
+          "notAvailable": "O SSO não está configurado para esta organização e este email. Você ainda pode entrar com a senha.",
+          "providerUnavailable": "Não foi possível falar com seu provedor de identidade. Tente novamente em instantes ou entre com a senha."
+        },
+        "results": {
+          "cancelled": "O login com SSO foi cancelado. Tente de novo ou entre com a senha.",
+          "expired": "O login com SSO demorou demais ou já foi usado. Comece de novo.",
+          "no_account": "Seu provedor de identidade confirmou você, mas esta organização não tem uma conta ativa para você. Peça a um administrador para convidá-lo.",
+          "failed": "O login com SSO não funcionou. Tente de novo ou entre com a senha."
+        }
+      }
     },
     "forgotPassword": {
       "title": "Redefina sua senha",
@@ -1872,6 +2038,24 @@
       },
       "given_on": {
         "out_of_range": "Selecione uma data entre a criação do registro e hoje."
+      },
+      "issuer": {
+        "invalid_url": "Informe um endereço https sem credenciais, consulta ou fragmento, com até 2.048 caracteres.",
+        "private_address": "Este endereço aponta para uma rede privada ou interna, o que não é permitido.",
+        "unreachable": "O provedor de identidade não respondeu. Confira o endereço e tente novamente.",
+        "invalid_discovery": "Este endereço não descreve um provedor OpenID Connect compatível."
+      },
+      "client_id": {
+        "invalid": "Informe um ID do cliente de 1 a 255 caracteres."
+      },
+      "client_secret": {
+        "required": "Informe o segredo do cliente para salvar.",
+        "invalid": "Informe um segredo de 1 a 1.024 caracteres."
+      },
+      "allowed_email_domains": {
+        "required": "Adicione pelo menos um domínio de email.",
+        "too_many": "Use no máximo 20 domínios de email.",
+        "invalid": "Informe um domínio como example.com."
       }
     }
   },
@@ -1906,6 +2090,103 @@
     }
   },
   "privacy": {
+    "staffRecord": {
+      "erase": "Apagar dados da pessoa candidata",
+      "download": "Baixar exportação",
+      "eraseWarning": "A exclusão é permanente. Se houver retenção legal, os dados serão apagados quando ela terminar.",
+      "downloadWarning": "Esta ação conclui a solicitação. Guarde o arquivo em local seguro e compartilhe-o somente com o destinatário verificado.",
+      "cancel": "Cancelar",
+      "completed": "Dados da pessoa candidata apagados.",
+      "scheduled": "Exclusão agendada para o fim da retenção legal.",
+      "downloaded": "Exportação concluída. Download iniciado.",
+      "uncertain": "Não foi possível confirmar o resultado. Consulte o registro antes de tentar novamente.",
+      "check": "Registrar verificação de identidade",
+      "byStaff": "Registrado pela equipe",
+      "via": "Como a solicitação foi recebida?",
+      "request": "Registrar solicitação",
+      "withdrawal": "Registrar retirada de consentimento",
+      "kind": "Tipo de solicitação",
+      "purpose": "Finalidade do consentimento",
+      "select": "Selecione uma opção",
+      "date": "Data de recebimento",
+      "summary": "Resumo (opcional)",
+      "saved": "Solicitação registrada.",
+      "withdrawn": "Retirada de consentimento registrada.",
+      "failed": "Não foi possível salvar o registro. Confira os dados e tente novamente."
+    },
+    "staffPhone": {
+      "confirm": "Confirmar telefone",
+      "recover": "Enviar código de recuperação para entrar",
+      "left": "Mensagens de recuperação restantes hoje: {{left}}",
+      "spent": "Não é possível enviar mais mensagens de recuperação hoje.",
+      "off": "Mensagens de recuperação indisponíveis.",
+      "changed": "O telefone mudou desde que você abriu esta página. Confira novamente.",
+      "confirmed": "Telefone confirmado.",
+      "queued": "Código de recuperação na fila de envio.",
+      "date": "Data da verificação",
+      "identity": "Verifiquei a identidade desta pessoa.",
+      "phone": "Também verifiquei que esta pessoa possui o número de telefone cadastrado.",
+      "failed": "Não foi possível registrar a verificação. Confira os dados e tente novamente."
+    },
+    "channel": {
+      "deferred": "Avisos de privacidade por telefone pendentes de envio em toda a organização (todos os dias)",
+      "pendingTotal": "Pendentes: {{total}}",
+      "unavailable": "Indisponível",
+      "title": "Mensagens por telefone",
+      "loading": "Carregando uso de mensagens por telefone",
+      "failed": "Não foi possível carregar o uso de mensagens por telefone.",
+      "off": "O envio de mensagens por telefone não está configurado.",
+      "day": "Dia {{day}} (UTC)",
+      "public": "Acesso público",
+      "confirm": "Confirmações de candidatura",
+      "notice": "Avisos a candidatos",
+      "recovery": "Códigos de recuperação",
+      "usage": "{{sent}} de {{allowance}}",
+      "limits": "Limite diário {{daily}} · Hoje {{today}}",
+      "half": "Pelo menos 50% das mensagens de acesso público de hoje já foram usadas.",
+      "critical": "Pelo menos 80% das mensagens de acesso público de hoje já foram usadas.",
+      "spent": "O envio de códigos de acesso público será retomado à meia-noite UTC. Registre as solicitações recebidas por telefone ou pessoalmente. Para acesso imediato, envie um código de recuperação pela página do candidato.",
+      "help": "Aumentar o total de hoje libera mensagens apenas para códigos de recuperação. O limite diário volta a valer à meia-noite UTC.",
+      "daily": "Limite diário de mensagens (40 a 10.000)",
+      "today": "Novo total de hoje (até 10.000)",
+      "raise": "Aumentar limite de recuperação de hoje",
+      "save": "Salvar limite diário",
+      "saved": "Limite de mensagens atualizado.",
+      "maximum": "O limite de hoje já atingiu o máximo.",
+      "saveFailed": "Não foi possível atualizar o limite. Confira os valores atuais e tente novamente.",
+      "billing": "As contagens incluem envios que excederam o tempo de espera. O provedor pode cobrá-los depois. Para limitar os gastos, defina um teto na conta de mensagens."
+    },
+    "phone": {
+      "help": "Não recebeu o código?",
+      "policy": "Política geral de resposta desta unidade (em dias) — acesso aos dados {{exportDays}}, exclusão {{erasureDays}}, revisão ou contestação {{reviewDays}}.",
+      "answerHelp": "Entre com um link por e-mail para ver o prazo da sua solicitação e ler a resposta ou consulte a organização.",
+      "channel": "Canal de recebimento",
+      "portal": "Portal de privacidade",
+      "call": "Ligação telefônica",
+      "inPerson": "Presencialmente",
+      "letter": "Carta",
+      "other": "Outro",
+      "newCode": "Entre novamente com um novo código para dar consentimento.",
+      "sharedNumber": "Você não pode dar consentimento por telefone porque este número é compartilhado. Use um link enviado por e-mail para dar consentimento ou peça à equipe que verifique sua identidade e seu telefone novamente quando o número deixar de ser compartilhado.",
+      "consentIdentityCheck": "Peça à equipe que verifique sua identidade antes de dar consentimento por telefone.",
+      "limits": "Ao entrar pelo telefone, você não pode exportar nem apagar seus dados ou consultar avaliações de IA.",
+      "askExport": "Solicitar meus dados",
+      "askErasure": "Solicitar a exclusão dos meus dados",
+      "identityCheck": "A organização precisa verificar sua identidade antes de atender a qualquer uma dessas solicitações.",
+      "fileError": "Não foi possível confirmar sua solicitação. Confira a lista abaixo antes de tentar novamente.",
+      "requestHelp": "Peça à organização que atenda à sua solicitação.",
+      "recoveryTitle": "Entrar com código de recuperação",
+      "recoveryDescription": "Digite o código de seis dígitos enviado com este link.",
+      "recoveryHelp": "Peça à organização um código de recuperação para entrar.",
+      "choose": "Escolha sua unidade de negócio",
+      "code": "Código de seis dígitos",
+      "number": "Telefone com código do país",
+      "verify": "Entrar",
+      "send": "Receber código por SMS",
+      "error": "Não foi possível entrar. Confira os dados e tente novamente.",
+      "description": "Use o telefone informado na candidatura. Se ele estiver cadastrado, você receberá um código de seis dígitos.",
+      "unavailable": "O acesso por telefone está indisponível."
+    },
     "request": {
       "title": "Sua privacidade",
       "description": "Informe o e-mail usado na sua candidatura. Enviaremos um link para você ver o aviso de privacidade e gerenciar os seus consentimentos.",
@@ -2022,6 +2303,52 @@
       "noticeTitle": "O aviso que você viu",
       "noticeMissing": "Esta versão do aviso não está mais disponível nesta versão do sistema. O hash acima ainda a identifica."
     },
+    "review": {
+      "title": "Pedir uma revisão",
+      "description": "A sua solicitação não muda nada sozinha. Uma pessoa da organização a lê e responde; você lê a resposta neste portal, e avisamos por email quando ela estiver pronta.",
+      "kindLabel": "O que você quer?",
+      "kindHints": {
+        "human_review": "Uma pessoa revisa uma avaliação de IA dos seus dados e o resultado dela.",
+        "dispute": "Você avisa a organização que dados que ela guarda sobre você estão errados."
+      },
+      "evaluationLabel": "Avaliação de IA",
+      "evaluationHint": "Opcional: escolha a avaliação que você quer revisar.",
+      "noEvaluations": "Nenhuma avaliação de IA dos seus dados foi registrada. Você ainda pode pedir a revisão de como a sua candidatura foi tratada.",
+      "anyEvaluation": "Nenhuma avaliação específica",
+      "messageLabel": "Sua mensagem",
+      "messageHint": "Explique o que você quer revisar ou o que está errado. Até {{max}} caracteres.",
+      "validation": {
+        "messageRequired": "Escreva uma mensagem de 1 a 2.000 caracteres.",
+        "messageTooLong": "Reduza a sua mensagem para no máximo 2.000 caracteres."
+      },
+      "failed": "Não foi possível enviar a sua solicitação. Tente de novo.",
+      "unconfirmed": "Não conseguimos confirmar se a sua solicitação foi enviada. Confira as suas solicitações antes de tentar de novo, ou envie a mesma solicitação outra vez: ela é registrada uma só vez.",
+      "submit": "Enviar solicitação",
+      "submitting": "Enviando…",
+      "checkRequests": "Conferir as suas solicitações",
+      "sendAgain": "Enviar de novo"
+    },
+    "requestPage": {
+      "title": "Sua solicitação",
+      "description": "A sua solicitação e, quando uma pessoa da organização responder, a resposta dela.",
+      "loading": "Carregando a sua solicitação…",
+      "loadFailed": "Não foi possível carregar esta solicitação.",
+      "notFoundTitle": "Solicitação não encontrada",
+      "notFoundDescription": "Esta solicitação não existe ou pertence a outra pessoa. Abra as suas solicitações pelo seu portal de privacidade.",
+      "sentTitle": "Recebemos a sua solicitação",
+      "sentDescription": "Enviamos uma confirmação por email. Uma pessoa da organização vai responder até o prazo abaixo.",
+      "status": "Situação",
+      "created": "Feita em",
+      "due": "Resposta até",
+      "executeAfter": "Agendada para",
+      "completed": "Concluída em",
+      "evaluation": "Avaliação de IA",
+      "requestId": "ID da solicitação",
+      "messageTitle": "Sua mensagem",
+      "answerTitle": "Resposta",
+      "resolution": "Resultado:",
+      "noAnswer": "Ainda sem resposta. Uma pessoa da organização vai responder até {{date}}, e avisaremos por email quando a resposta estiver pronta."
+    },
     "evaluations": {
       "title": "Avaliações de IA dos seus dados",
       "description": "Cada vez que a IA avaliou os seus dados com o seu consentimento, isso fica registrado aqui. A IA nunca decide sozinha: você pode pedir que uma pessoa revise qualquer avaliação.",
@@ -2031,6 +2358,8 @@
       "model": "Recurso, provedor e modelo"
     },
     "requests": {
+      "confirmExport": "Confirmar e baixar",
+      "confirmErasure": "Confirmar exclusão",
       "title": "Suas solicitações",
       "description": "As suas solicitações de privacidade, com a situação e a data até a qual a organização precisa responder.",
       "empty": "Você não fez nenhuma solicitação de privacidade.",
@@ -2042,7 +2371,8 @@
         "completed": "Concluída em"
       },
       "answered": "Respondida",
-      "notCompleted": "Ainda não"
+      "notCompleted": "Ainda não",
+      "new": "Pedir uma revisão ou contestar"
     },
     "erase": {
       "title": "Excluir seus dados",
@@ -2083,8 +2413,8 @@
       "erasedAt": "Excluídos em",
       "receiptSignedOut": "Você saiu do portal. A organização não guarda mais os seus dados pessoais, então este portal não pode mais exibi-los.",
       "scheduledTitle": "A sua exclusão está agendada",
-      "scheduledDescription": "Uma retenção legal exige que a organização guarde o seu cadastro até a data abaixo; os seus dados são excluídos nessa data. Todos os consentimentos foram retirados, então nenhum processamento por IA acontece até lá.",
-      "scheduledFor": "Exclusão agendada para",
+      "scheduledDescription": "Por obrigação legal, a organização deve manter seus dados pelo menos até a data abaixo. Seus dados serão excluídos na próxima execução diária após essa data, normalmente em até um dia. Novas atividades na sua candidatura ou mudanças nas regras aplicáveis a ela podem adiar a data. Todos os consentimentos foram retirados, por isso o processamento por IA foi interrompido.",
+      "scheduledFor": "Data mais próxima para a exclusão",
       "unconfirmedTitle": "Não foi possível confirmar a exclusão",
       "unconfirmedDescription": "A resposta à sua exclusão não chegou, então não sabemos se os seus dados foram excluídos. Abra a sua visão geral de privacidade e confira as suas solicitações antes de tentar de novo.",
       "unconfirmedCheck": "Conferir a sua visão geral de privacidade",

@@ -137,6 +137,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         &ExportAudience::Staff(staff[1].clone()),
         RequestedBy::Staff,
         Actor::User(second),
+        ats_core::privacy::registry::ExportFor::NewRequest,
         None,
     )
     .await
@@ -167,6 +168,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         &ExportAudience::Candidate(principal),
         RequestedBy::Candidate,
         Actor::Candidate(candidate),
+        ats_core::privacy::registry::ExportFor::NewRequest,
         None,
     )
     .await
@@ -248,6 +250,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         &ExportAudience::Staff(staff[1].clone()),
         RequestedBy::Staff,
         Actor::User(second),
+        ats_core::privacy::registry::ExportFor::NewRequest,
         None,
     )
     .await

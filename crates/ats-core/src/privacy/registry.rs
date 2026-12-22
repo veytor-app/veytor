@@ -29,6 +29,9 @@ pub enum PrivacyError {
     NotFound,
     #[error("candidate anonymized")]
     Anonymized,
+    /// The request waits for an identity check that nobody recorded yet.
+    #[error("the request waits for an identity check")]
+    IdentityCheckPending,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -61,9 +64,19 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &Requests,
     &AiAudit,
     &PortalSignIn,
+    &IdentityProofs,
     &Applications,
     &crate::scorecards::PROVIDER,
 ];
+
+/// Which request an export completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFor {
+    /// A new request, stored as completed.
+    NewRequest,
+    /// An export request that is `open` (staff released it, or the candidate confirmed it).
+    Request(Uuid),
+}
 
 /// Assembles the versioned document and records the completed request and audit entry in the
 /// same transaction. Locking the candidate first keeps the export ordered against erasure,
@@ -74,6 +87,7 @@ pub async fn export(
     audience: &ExportAudience,
     requester: RequestedBy,
     actor: Actor,
+    target: ExportFor,
     trace_id: Option<TraceId>,
 ) -> Result<Value, PrivacyError> {
     let matched = match audience {
@@ -105,6 +119,32 @@ pub async fn export(
         .ok_or(PrivacyError::NotFound)?;
     let kind = RequestKind::Export;
     let now = reference.at;
+    if let ExportFor::Request(id) = target {
+        let existing = repo::privacy_requests::find_for_update(tx, unit, id)
+            .await?
+            .filter(|request| {
+                request.candidate_id == reference.candidate_id && request.kind == kind
+            })
+            .ok_or(PrivacyError::NotFound)?;
+        if existing.status == RequestStatus::AwaitingIdentityCheck {
+            return Err(PrivacyError::IdentityCheckPending);
+        }
+        let completed = repo::privacy_requests::complete_export(tx, unit, id, now)
+            .await?
+            .ok_or(PrivacyError::NotFound)?;
+        completed
+            .audit(
+                tx,
+                actor,
+                AuditEvent::ExportGenerated {
+                    request_id: completed.id,
+                },
+                trace_id,
+                now,
+            )
+            .await?;
+        return assemble(tx, reference, audience, now).await;
+    }
     let request = PrivacyRequest {
         id: Uuid::new_v4(),
         business_unit_id: unit,
@@ -121,6 +161,7 @@ pub async fn export(
         execute_after: None,
         created_at: now,
         completed_at: Some(now),
+        intake: crate::privacy::requests::Intake::default(),
     };
     repo::privacy_requests::insert(tx, &request).await?;
     request
@@ -134,7 +175,15 @@ pub async fn export(
             now,
         )
         .await?;
+    assemble(tx, reference, audience, now).await
+}
 
+async fn assemble(
+    tx: &mut TenantTx,
+    reference: &CandidateRef,
+    audience: &ExportAudience,
+    now: Timestamp,
+) -> Result<Value, PrivacyError> {
     let mut document = Map::from_iter([
         ("format".into(), json!("talvoro.candidate-export")),
         ("version".into(), json!(1)),
@@ -259,7 +308,7 @@ struct Applications;
 
 impl CandidateDataProvider for Applications {
     fn tables(&self) -> &'static [&'static str] {
-        &["applications", "stage_transitions"]
+        &["applications", "stage_transitions", "stage_automation_runs"]
     }
 
     fn export<'a>(
@@ -301,11 +350,41 @@ impl CandidateDataProvider for Applications {
 
     fn erase<'a>(
         &'a self,
-        _tx: &'a mut TenantTx,
-        _reference: &'a CandidateRef,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
-        // These rows contain no identifying fields and remain for funnel reporting.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let runs = repo::stage_automation_runs::erase(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+                reference.at,
+            )
+            .await?;
+            for run in runs {
+                repo::audit_logs::append(tx, &crate::privacy::audit::NewAuditEntry {
+                    business_unit_id: Some(reference.business_unit_id),
+                    actor: Actor::System,
+                    subject: crate::privacy::audit::Subject::Candidate(reference.candidate_id),
+                    event: AuditEvent::AutomationEmailSent {
+                        run_id: run.id,
+                        transition_id: run.transition_id,
+                        automation_id: run.automation_id,
+                        outcome: crate::privacy::audit::AutomationEmailOutcome::PossiblySentAfterErasure,
+                    },
+                    trace_id: None,
+                    occurred_at: reference.at,
+                }).await?;
+            }
+            // Every open board of the candidate's jobs refetches the erased cards (spec §7.10).
+            crate::pipeline::events::record_candidates_changed(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+            )
+            .await?;
+            Ok(Vec::new())
+        })
     }
 }
 
@@ -455,6 +534,47 @@ impl CandidateDataProvider for PortalSignIn {
         Box::pin(async move {
             repo::portal::revoke_sign_in(tx, reference.business_unit_id, reference.candidate_id)
                 .await?;
+            Ok(Vec::new())
+        })
+    }
+}
+
+/// The proofs of control that name one candidate (ADR 0010 section 5): none of them belongs in an
+/// export, and erasure deletes them by `candidate_id` only.
+struct IdentityProofs;
+
+impl CandidateDataProvider for IdentityProofs {
+    fn tables(&self) -> &'static [&'static str] {
+        &[
+            "identity_challenges",
+            "identity_delivery_holders",
+            "identity_evidence_links",
+            "identity_selections",
+            "privacy_notices",
+        ]
+    }
+
+    fn export<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _candidate: &'a CandidateRef,
+        _audience: &'a ExportAudience,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        Box::pin(async { Ok(Map::new()) })
+    }
+
+    fn erase<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        reference: &'a CandidateRef,
+    ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
+        Box::pin(async move {
+            repo::portal::erase_identity_proofs(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+            )
+            .await?;
             Ok(Vec::new())
         })
     }
