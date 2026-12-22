@@ -202,7 +202,7 @@ fn is_bidi_control(c: char) -> bool {
 /// Whether `value` has a character no job text keeps: a control character, NUL included (Postgres
 /// refuses it in `text` and `jsonb`), or a bidi control. Multiline text keeps its line breaks
 /// and tabs.
-fn has_control_characters(value: &str, multiline: bool) -> bool {
+pub fn has_control_characters(value: &str, multiline: bool) -> bool {
     value.chars().any(|c| {
         is_bidi_control(c) || (c.is_control() && !(multiline && matches!(c, '\n' | '\r' | '\t')))
     })

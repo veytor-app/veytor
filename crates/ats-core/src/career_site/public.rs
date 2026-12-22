@@ -46,6 +46,10 @@ pub async fn get_site(
     slug: &str,
     site_slug: &str,
 ) -> Result<PublicSite, PublicError> {
+    // No stored slug is anything else, and PostgreSQL refuses a NUL.
+    if !super::revisions::is_valid_slug(site_slug) {
+        return Err(PublicError::NotFound);
+    }
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;

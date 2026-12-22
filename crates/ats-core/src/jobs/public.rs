@@ -165,6 +165,13 @@ pub async fn list_open(
     let organization_id = crate::organizations::public_id_by_slug(pool, slug)
         .await?
         .ok_or(PublicError::NotFound)?;
+    if filters
+        .career_site
+        .as_deref()
+        .is_some_and(|site| !crate::career_site::revisions::is_valid_slug(site))
+    {
+        return Err(PublicError::NotFound);
+    }
     let limit = page.limit.clamp(1, MAX_PAGE);
     let mut tx = PublicReadTx::begin(pool, organization_id).await?;
     // One more than the page, to know whether another page follows.

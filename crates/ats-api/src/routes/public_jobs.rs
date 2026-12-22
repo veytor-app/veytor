@@ -12,7 +12,7 @@
 //! or API key IDs are ever in a response.
 
 use ats_core::ids::JobId;
-use ats_core::jobs::drafts::ListCursor;
+use ats_core::jobs::drafts::{self, ListCursor};
 use ats_core::jobs::public::{
     self, JobFilters, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary,
 };
@@ -250,7 +250,7 @@ pub(crate) fn no_store<T: IntoResponse>(body: T) -> Response {
     ),
     responses(
         (status = 200, description = "A page of the organization's open jobs.", body = PublicJobListBody),
-        (status = 400, description = "Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 400, description = "Malformed Request: `limit` is outside 1 to 100, `cursor` is not one this API returned, or a filter holds a control character.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: the same answer for an unknown organization and for an organization without an open job.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -264,6 +264,13 @@ pub async fn list_public_jobs(
     let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
     let Query(filters) =
         filters.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    if [&filters.country_code, &filters.department]
+        .into_iter()
+        .flatten()
+        .any(|value| drafts::has_control_characters(value, false))
+    {
+        return Err(PublicRouteError::Other(ApiError::MalformedRequest));
+    }
     let filters = JobFilters {
         career_site: filters.career_site,
         country_code: filters.country_code,

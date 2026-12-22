@@ -14603,6 +14603,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
           }
         },
         "summary": "Sets the public address of the unit's career site.",
@@ -14948,6 +14958,16 @@
               }
             },
             "description": "Provider or structured output failure."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
           }
         },
         "summary": "Writes a new draft from a prompt: a whole site, or a change of the parent revision.",
@@ -22890,7 +22910,7 @@
                 }
               }
             },
-            "description": "Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned."
+            "description": "Malformed Request: `limit` is outside 1 to 100, `cursor` is not one this API returned, or a filter holds a control character."
           },
           "404": {
             "content": {

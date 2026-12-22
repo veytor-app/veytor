@@ -9218,6 +9218,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     listCareerSiteRevisions: {
@@ -9470,6 +9479,15 @@ export interface operations {
             };
             /** @description Provider or structured output failure. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15529,7 +15547,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicJobListBody"];
                 };
             };
-            /** @description Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned. */
+            /** @description Malformed Request: `limit` is outside 1 to 100, `cursor` is not one this API returned, or a filter holds a control character. */
             400: {
                 headers: {
                     [name: string]: unknown;

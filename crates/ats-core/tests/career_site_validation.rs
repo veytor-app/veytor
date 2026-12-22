@@ -210,6 +210,47 @@ fn every_list_is_held_to_its_item_count() {
     }
 }
 
+/// Every text member of [`full_document`], and whether it keeps line breaks.
+const TEXT_MEMBERS: [(&str, bool); 21] = [
+    ("/blocks/0/headline", false),
+    ("/blocks/0/subheadline", false),
+    ("/blocks/0/cta_label", false),
+    ("/blocks/1/items/1/value", false),
+    ("/blocks/1/items/1/label", false),
+    ("/blocks/2/title", false),
+    ("/blocks/2/items/1/title", false),
+    ("/blocks/2/items/1/description", false),
+    ("/blocks/3/title", false),
+    ("/blocks/3/items/1/title", false),
+    ("/blocks/3/items/1/description", false),
+    ("/blocks/4/title", false),
+    ("/blocks/4/items/0/quote", true),
+    ("/blocks/4/items/0/author_name", false),
+    ("/blocks/4/items/0/author_role", false),
+    ("/blocks/5/title", false),
+    ("/blocks/6/title", false),
+    ("/blocks/6/items/0/question", false),
+    ("/blocks/6/items/0/answer", true),
+    ("/blocks/7/headline", false),
+    ("/blocks/7/button_label", false),
+];
+
+#[test]
+fn only_quotes_and_answers_keep_line_breaks() {
+    for (pointer, breaks) in TEXT_MEMBERS {
+        let found = codes_with(pointer, json!("a\r\nb"));
+        if breaks {
+            assert_eq!(found, [], "{pointer}");
+        } else {
+            assert_eq!(
+                found,
+                [(pointer.to_owned(), "career_site.control_character")],
+                "{pointer}"
+            );
+        }
+    }
+}
+
 /// `needle` in any case, with whitespace, control characters or NUL between its characters.
 fn disguised(needle: &'static str) -> impl Strategy<Value = String> {
     let gap = prop::sample::select(vec!["", " ", "\t", "\n", "\r", "\0"]);
@@ -227,14 +268,19 @@ fn disguised(needle: &'static str) -> impl Strategy<Value = String> {
 
 proptest! {
     #[test]
-    fn markup_and_script_schemes_are_refused_in_text(
+    fn markup_and_script_schemes_are_refused_in_every_text_member(
+        member in prop::sample::select(TEXT_MEMBERS.to_vec()),
         payload in prop::sample::select(vec!["<script", "</script>", "javascript:", "vbscript:"])
             .prop_flat_map(disguised),
-        before in "[a-zA-Z ]{0,20}",
-        after in "[a-zA-Z ]{0,20}",
+        before in "[a-zA-Z ]{0,3}",
+        after in "[a-zA-Z ]{0,3}",
     ) {
         let text = format!("{before}{payload}{after}");
-        prop_assert!(validate(&document(&text, None)).is_err());
+        let found = codes_with(member.0, json!(text));
+        prop_assert!(
+            found.contains(&(member.0.to_owned(), "career_site.markup")),
+            "{:?}: {:?}", member.0, found
+        );
     }
 
     #[test]
@@ -249,12 +295,17 @@ proptest! {
     }
 
     #[test]
-    fn allowed_text_is_accepted_and_survives_a_round_trip(
-        headline in "[a-zA-Z0-9 .,!?'%=:-]{1,120}",
+    fn allowed_text_in_every_block_is_accepted_and_survives_a_round_trip(
+        // The shortest member holds 16 characters.
+        texts in prop::collection::vec("[a-zA-Z0-9 .,!?'%=:-]{1,16}", TEXT_MEMBERS.len()),
     ) {
-        prop_assume!(!headline.to_lowercase().replace(' ', "").contains("script:"));
-        let original = document(&headline, None);
-        prop_assert!(validate(&original).is_ok());
+        let mut json = full_document();
+        for ((pointer, _), text) in TEXT_MEMBERS.iter().zip(&texts) {
+            prop_assume!(!text.to_lowercase().replace(' ', "").contains("script:"));
+            *json.pointer_mut(pointer).expect("a member of the document") = json!(text);
+        }
+        let original: CareerSiteDocument = serde_json::from_value(json).expect("well-formed");
+        prop_assert_eq!(codes(&original), []);
         let json = serde_json::to_string(&original).expect("serializable");
         let parsed: CareerSiteDocument = serde_json::from_str(&json).expect("parsable");
         prop_assert!(parsed == original);

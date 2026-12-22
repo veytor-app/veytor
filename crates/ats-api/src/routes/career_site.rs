@@ -13,7 +13,7 @@ use ats_core::career_site::revisions::{
 };
 use ats_core::career_site::theme::{CareerSitePalette, resolve, surfaces};
 use ats_core::ids::{BusinessUnitId, CareerSiteRevisionId, JobId, UserId};
-use ats_core::jobs::drafts::ListCursor;
+use ats_core::jobs::drafts::{self, ListCursor};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo::{audit_logs, organizations};
 use ats_core::tenancy::TenantTx;
@@ -188,6 +188,7 @@ pub async fn get_career_site_settings(
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Career-site-conflict or slug already in use.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn update_career_site_settings(
@@ -366,6 +367,7 @@ pub async fn get_career_site_revision(
         (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "The gateway rate limit or token budget is exhausted.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
         (status = 502, description = "Provider or structured output failure.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn generate_career_site_revision(
@@ -383,6 +385,14 @@ pub async fn generate_career_site_revision(
             "/prompt",
             "Write 1 to 2,000 characters.",
             "career_site.length",
+        ));
+    }
+    // Refused before the call: PostgreSQL stores no NUL in the prompt history.
+    if drafts::has_control_characters(&request.prompt, true) {
+        return Err(invalid(
+            "/prompt",
+            "Remove control characters.",
+            "career_site.control_character",
         ));
     }
     // First transaction: read and commit. None stays open across the AI call (ADR 0005 §3).

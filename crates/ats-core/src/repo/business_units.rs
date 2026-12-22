@@ -294,8 +294,6 @@ pub async fn career_site_slug(
     }
 }
 
-/// The country code of one unit of the transaction's organization, or `None`, read as of now
-/// without a lock.
 /// Stores a validated slug. [`WriteError::SlugTaken`] when another unit holds it.
 pub async fn set_career_site_slug(
     tx: &mut TenantTx,
@@ -312,6 +310,8 @@ pub async fn set_career_site_slug(
     Ok(())
 }
 
+/// The country code of one unit of the transaction's organization, or `None`, read as of now
+/// without a lock.
 pub async fn country_code(
     tx: &mut TenantTx,
     id: BusinessUnitId,

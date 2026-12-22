@@ -375,6 +375,8 @@ async fn every_public_miss_is_the_same_answer() {
         "/v1/public/organizations/org-a/career-sites/draft-only",
         "/v1/public/organizations/org-a/career-sites/theirs",
         "/v1/public/organizations/org-a/career-sites",
+        "/v1/public/organizations/org-b/career-sites/%00",
+        "/v1/public/organizations/org-b/jobs?career_site=%00",
     ] {
         let response = common::get(&app.router, uri).await;
         assert_eq!(response.status, 404, "{uri}");
@@ -454,6 +456,24 @@ async fn only_a_user_with_career_site_manage_may_touch_the_site() {
     );
 }
 
+fn job_content(title: &str, department: &str) -> Value {
+    json!({
+        "title": title,
+        "department": department,
+        "description": "Build the product.",
+        "contract_type": "full_time",
+        "location_subdivision_code": "US-TX",
+        "location_city": "Austin",
+        "salary_min_cents": 9_000_000,
+        "salary_max_cents": 12_000_000,
+        "salary_period": "year",
+        "requirements_json": { "criteria": [
+            { "name": "Craft", "description": "Shipped work.", "weight": 100, "must_have": true },
+        ] },
+        "scorecard_template": { "attributes": [ { "name": "Craft", "description": "Care." } ] },
+    })
+}
+
 #[tokio::test]
 async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_department() {
     let app = AuthApp::new().await;
@@ -465,21 +485,7 @@ async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_departm
         response.json()
     };
     for (title, department) in [("Designer", " Design "), ("Engineer", "Engineering")] {
-        let content = json!({
-            "title": title,
-            "department": department,
-            "description": "Build the product.",
-            "contract_type": "full_time",
-            "location_subdivision_code": "US-TX",
-            "location_city": "Austin",
-            "salary_min_cents": 9_000_000,
-            "salary_max_cents": 12_000_000,
-            "salary_period": "year",
-            "requirements_json": { "criteria": [
-                { "name": "Craft", "description": "Shipped work.", "weight": 100, "must_have": true },
-            ] },
-            "scorecard_template": { "attributes": [ { "name": "Craft", "description": "Care." } ] },
-        });
+        let content = job_content(title, department);
         let job = post(jobs.clone(), Some(content)).await;
         assert_eq!(job["department"], department.trim());
         let id = job["id"].as_str().unwrap().to_owned();
@@ -517,6 +523,31 @@ async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_departm
     assert_eq!(design["items"][0]["department"], "Design");
     assert_eq!(design["facets"], all["facets"]);
 
+    for filter in ["country_code=%00", "department=%00"] {
+        let refused = list(&format!("?career_site=careers&{filter}")).await;
+        assert_eq!(refused.status, 400, "{filter}: {}", refused.text);
+    }
+
+    // Neither a draft of this unit nor another unit's open job reaches the board or its facets.
+    let other = json!({ "name": "Other", "country_code": "US" });
+    let other_unit = post("/v1/business-units".to_owned(), Some(other)).await;
+    let other_unit = other_unit["id"].as_str().unwrap().to_owned();
+    let content = |title: &str, department: &str| {
+        let mut content = job_content(title, department);
+        content["location_subdivision_code"] = "US-NY".into();
+        content
+    };
+    post(jobs.clone(), Some(job_content("Draft", "Secret"))).await;
+    let elsewhere = format!("/v1/business-units/{other_unit}/jobs");
+    let job = post(elsewhere.clone(), Some(content("Elsewhere", "Legal"))).await;
+    let id = job["id"].as_str().unwrap().to_owned();
+    let pending = post(format!("{elsewhere}/{id}/submit"), None).await;
+    let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
+    post(format!("{elsewhere}/{id}/approve"), Some(approval)).await;
+    let scoped = list("?career_site=careers").await.json();
+    assert_eq!(scoped["items"].as_array().unwrap().len(), 2);
+    assert_eq!(scoped["facets"], all["facets"]);
+
     let none = list("?career_site=careers&country_code=BR").await;
     assert_eq!(none.status, 200, "{}", none.text);
     assert_eq!(none.json()["items"], json!([]));
@@ -524,9 +555,47 @@ async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_departm
 }
 
 #[tokio::test]
-async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
+async fn a_model_answer_with_a_logo_url_stores_the_parents_logo_or_none() {
     let app = AuthApp::new().await;
     let org = org(&app, "acme").await;
+    let (router, fake) = scripted_router(&app);
+    let uri = format!("{}/revisions/generate", org.root());
+    let mut repaired = document("Join us");
+    repaired["theme"]
+        .as_object_mut()
+        .unwrap()
+        .remove("logo_url");
+    let mut with_logo = repaired.clone();
+    with_logo["theme"]["logo_url"] = "https://model.example.com/logo.png".into();
+    let generate = async |parent: Value| {
+        // The strict schema refuses the first answer, so the repair attempt runs.
+        fake.script(FakeStep::Respond(with_logo.to_string()));
+        fake.script(FakeStep::Respond(repaired.to_string()));
+        let mut body = json!({ "language": "en-US", "prompt": "A site" });
+        if !parent.is_null() {
+            body["parent_revision_id"] = parent;
+        }
+        let response = call(&router, "POST", &uri, &org.owner, Some(body)).await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        response.json()
+    };
+
+    let without_parent = generate(Value::Null).await;
+    assert_eq!(without_parent["document"]["theme"]["logo_url"], Value::Null);
+
+    let mut ours = document("By hand");
+    ours["theme"]["logo_url"] = "https://cdn.example.com/logo.png".into();
+    let body = json!({ "language": "en-US", "document": ours });
+    let parent = org.ok(&app, "POST", "/revisions", Some(body)).await;
+    let refined = generate(parent["id"].clone()).await;
+    assert_eq!(
+        refined["document"]["theme"]["logo_url"],
+        "https://cdn.example.com/logo.png"
+    );
+}
+
+/// A router whose provider answers what the test scripts.
+fn scripted_router(app: &AuthApp) -> (axum::Router, Arc<FakeProvider>) {
     let fake = Arc::new(FakeProvider::new());
     let gateway = LlmGateway::new(
         GatewaySettings::default(),
@@ -542,12 +611,26 @@ async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
         app.clock.clone() as Arc<dyn Clock>,
     )
     .with_provider(fake.clone());
-    let router = app.router_with_gateway(gateway);
+    (app.router_with_gateway(gateway), fake)
+}
+
+#[tokio::test]
+async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let (router, fake) = scripted_router(&app);
     let uri = format!("{}/revisions/generate", org.root());
     let generate = async || {
         let body = json!({ "language": "en-US", "prompt": "canary-9b1c" });
         call(&router, "POST", &uri, &org.owner, Some(body)).await
     };
+
+    // A NUL is refused before the provider is called.
+    let body = json!({ "language": "en-US", "prompt": "canary\u{0}" });
+    let refused = call(&router, "POST", &uri, &org.owner, Some(body)).await;
+    assert_eq!(refused.status, 422, "{}", refused.text);
+    assert_eq!(refused.json()["errors"][0]["pointer"], "/prompt");
+    assert_eq!(fake.requests().len(), 0);
 
     // Not JSON, twice: the answer and its one repair.
     fake.script(FakeStep::Respond("not a document".to_owned()));
