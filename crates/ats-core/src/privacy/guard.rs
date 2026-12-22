@@ -15,22 +15,24 @@
 //!   takes one.
 //!
 //! **Active** means: the latest ledger row of the (candidate, purpose) pair is a grant, it has not
-//! expired on the caller's clock, its notice version is at least the effective profile's minimum,
-//! the candidate is not anonymized, and no erasure of theirs is `scheduled` behind a legal hold
-//! (spec §7.6). The guard locks the candidate's row `FOR SHARE` first
-//! (ADR 0004 §1): consent writers and erasure take it `FOR UPDATE`, so a withdrawal waits for a
-//! commit that holds a proof, and the commit waits for a withdrawal in flight.
+//! expired on the caller's clock, its notice version is at least the effective minimum
+//! ([`effective_min_notice_version`]: the greater of the `consent_notice_minimums` row of the
+//! unit's country and this process's Country Pack, ADR 0012 section 5), the candidate is not
+//! anonymized, and no erasure of theirs is `scheduled` behind a legal hold (spec §7.6). The guard
+//! locks the candidate's row `FOR SHARE` first (ADR 0004 §1): consent writers and erasure take it
+//! `FOR UPDATE`, so a withdrawal waits for a commit that holds a proof, and the commit waits for
+//! a withdrawal in flight.
 
 use std::fmt;
 
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::candidates::effective_profile;
-use crate::country_packs::{CountryCode, Purpose};
+use crate::country_packs::Purpose;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use crate::privacy::consents::ConsentState;
+use crate::privacy::notice_minimums::effective_min_notice_version;
 use crate::repo;
 use crate::tenancy::TenantTx;
 
@@ -187,20 +189,7 @@ pub(crate) async fn require_active_consent_at(
     if repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await? {
         return Err(ConsentError::NoActiveConsent { purpose });
     }
-    let unit_row = repo::business_units::get(tx, unit)
-        .await?
-        .ok_or(ConsentError::NotFound)?;
-    let unit_country = CountryCode::parse(&unit_row.country_code)
-        .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
-    let min_version = min_notice_version(
-        tx.organization_id(),
-        purpose,
-        effective_profile(unit_country, locked.country)
-            .min_valid_notice_version
-            .get(&purpose)
-            .copied()
-            .unwrap_or(1),
-    );
+    let min_version = effective_min_notice_version(tx, unit, purpose).await?;
     let latest = repo::privacy_consents::latest(tx, unit, candidate, purpose).await?;
     let state = ConsentState::of(latest.as_ref(), clock(), min_version, false);
     match latest {
@@ -216,14 +205,4 @@ pub(crate) async fn require_active_consent_at(
         }),
         _ => Err(ConsentError::NoActiveConsent { purpose }),
     }
-}
-
-/// The minimum notice version: the pack's, or a higher one a test set for the organization.
-fn min_notice_version(organization: OrganizationId, purpose: Purpose, pack: u32) -> u32 {
-    #[cfg(feature = "test-support")]
-    if let Some(raised) = crate::testing::raised_min_notice_version(organization, purpose) {
-        return pack.max(raised);
-    }
-    let _ = (organization, purpose);
-    pack
 }
