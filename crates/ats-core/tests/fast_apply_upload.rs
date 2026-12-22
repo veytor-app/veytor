@@ -1,11 +1,13 @@
 //! The upload step of a public application (career-site-and-fast-apply §§5.11, 7.6).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use ats_core::ai::SystemClock;
+use ats_core::ai::{BoxFuture, Clock, ManualClock, SystemClock};
 use ats_core::db;
 use ats_core::fast_apply::upload::{
-    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Upload,
+    self, Admission, AdmissionConfigError, AdmissionSettings, Limits, Upload, UploadError,
 };
 use ats_core::ids::{BusinessUnitId, OrganizationId};
 use ats_core::secret::Secret;
@@ -21,9 +23,40 @@ fn now() -> Timestamp {
     AT.parse().unwrap()
 }
 
+fn clock() -> ManualClock {
+    ManualClock::new(now())
+}
+
+/// Reads `now()` once, then `late` after it: the write is about to start that much later.
+struct LateStart {
+    read: AtomicBool,
+    late: SignedDuration,
+}
+
+impl Clock for LateStart {
+    fn now(&self) -> Timestamp {
+        if self.read.swap(true, Ordering::SeqCst) {
+            now() + self.late
+        } else {
+            now()
+        }
+    }
+
+    fn sleep(&self, _duration: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn starting_after(late: SignedDuration) -> LateStart {
+    LateStart {
+        read: AtomicBool::new(false),
+        late,
+    }
+}
+
 struct Fixture {
     _database: TestDatabase,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     pool: PgPool,
     store: LocalFsObjectStore,
     org: OrganizationId,
@@ -44,7 +77,7 @@ async fn fixture() -> Fixture {
     );
     Fixture {
         _database: database,
-        _root: root,
+        root,
         pool,
         store,
         org,
@@ -78,18 +111,23 @@ impl Fixture {
 #[tokio::test]
 async fn a_staged_upload_is_owned_by_its_orphan_row_until_the_sweep_is_due() {
     let fixture = fixture().await;
-    let staged = upload::stage(&fixture.pool, &fixture.store, &fixture.upload(PDF), now())
-        .await
-        .unwrap();
+    let staged = upload::stage(
+        &fixture.pool,
+        &fixture.store,
+        &fixture.upload(PDF),
+        &clock(),
+    )
+    .await
+    .unwrap();
     assert_eq!(fixture.orphans().await, 1);
     assert!(staged.object_key.belongs_to(fixture.org.as_uuid()));
 
-    let early = now() + SignedDuration::from_mins(59);
+    let early = now() + SignedDuration::from_mins(24 * 60 - 1);
     let retired = upload::sweep_orphans(&fixture.pool, &fixture.store, early).await;
     assert_eq!(retired.unwrap(), 0);
     fixture.store.head(&staged.object_key).await.unwrap();
 
-    let due = now() + SignedDuration::from_hours(1);
+    let due = now() + SignedDuration::from_hours(24);
     let retired = upload::sweep_orphans(&fixture.pool, &fixture.store, due).await;
     assert_eq!(retired.unwrap(), 1);
     assert_eq!(fixture.orphans().await, 0);
@@ -106,11 +144,62 @@ async fn a_refused_write_leaves_the_orphan_row_for_the_sweep() {
         &fixture.pool,
         &fixture.store,
         &fixture.upload(b"MZ not a resume"),
-        now(),
+        &clock(),
     )
     .await;
     assert!(result.is_err());
     assert_eq!(fixture.orphans().await, 1);
+}
+
+#[tokio::test]
+async fn an_object_that_appears_late_is_gone_after_the_write_bound() {
+    let fixture = fixture().await;
+    let staged = upload::stage(
+        &fixture.pool,
+        &fixture.store,
+        &fixture.upload(PDF),
+        &clock(),
+    )
+    .await
+    .unwrap();
+    // The write failed as far as the server saw, and the object shows up two hours later.
+    let key = &staged.object_key;
+    fixture.store.delete_permanently(key).await.unwrap();
+    let late = now() + SignedDuration::from_hours(2);
+    let retired = upload::sweep_orphans(&fixture.pool, &fixture.store, late).await;
+    assert_eq!(retired.unwrap(), 0);
+    fixture.store.put(key, PDF, ContentKind::Pdf).await.unwrap();
+
+    let due = now() + SignedDuration::from_hours(24);
+    let retired = upload::sweep_orphans(&fixture.pool, &fixture.store, due).await;
+    assert_eq!(retired.unwrap(), 1);
+    assert!(matches!(
+        fixture.store.head(key).await,
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn a_write_that_would_start_late_is_not_started() {
+    let fixture = fixture().await;
+    let late = starting_after(SignedDuration::from_secs(5 * 60 + 1));
+    let result = upload::stage(&fixture.pool, &fixture.store, &fixture.upload(PDF), &late).await;
+    assert!(matches!(
+        result,
+        Err(UploadError::Storage(StorageError::Backend(_)))
+    ));
+    assert_eq!(fixture.orphans().await, 1);
+    assert_eq!(std::fs::read_dir(fixture.root.path()).unwrap().count(), 0);
+
+    let in_time = starting_after(SignedDuration::from_mins(5));
+    upload::stage(
+        &fixture.pool,
+        &fixture.store,
+        &fixture.upload(PDF),
+        &in_time,
+    )
+    .await
+    .unwrap();
 }
 
 fn settings() -> AdmissionSettings {

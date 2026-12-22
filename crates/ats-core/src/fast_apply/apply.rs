@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use uuid::Uuid;
 
+use crate::ai::Clock;
 use crate::ai::clock;
 use crate::auth::link_token::LinkToken;
 use crate::auth::password_reset::{WINDOW, take_window, window_start};
@@ -162,6 +163,8 @@ pub struct Intake {
     pub keys: DigestKeys,
     pub store: Arc<dyn ObjectStore>,
     pub admission: Arc<Admission>,
+    /// Times the write of the file.
+    pub clock: Arc<dyn Clock>,
     pub public_origin: String,
 }
 
@@ -301,12 +304,17 @@ impl Stored {
             bytes: &bytes,
             kind,
         };
-        let staged = upload::stage(&intake.pool, intake.store.as_ref(), &upload, now)
-            .await
-            .map_err(|error| match error {
-                UploadError::Db(error) => ApplyError::Db(error),
-                UploadError::Storage(error) => ApplyError::Storage(error),
-            })?;
+        let staged = upload::stage(
+            &intake.pool,
+            intake.store.as_ref(),
+            &upload,
+            intake.clock.as_ref(),
+        )
+        .await
+        .map_err(|error| match error {
+            UploadError::Db(error) => ApplyError::Db(error),
+            UploadError::Storage(error) => ApplyError::Storage(error),
+        })?;
         let (source, source_detail) = attribution(submission.utm_source.as_deref());
         let new = NewSubmission {
             id: ApplicationSubmissionId::from_uuid(Uuid::new_v4()),

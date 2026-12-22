@@ -220,6 +220,7 @@ pub async fn submit_application(
         keys: state.digest_keys.clone(),
         store,
         admission: Arc::clone(&state.upload_admission),
+        clock: Arc::clone(&state.clock),
         public_origin: public_origin(&state).to_owned(),
     };
     let target = apply::Target {

@@ -13,19 +13,24 @@ use sqlx::{PgPool, Row};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use crate::ai::Clock;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, OrganizationId};
 use crate::repo::{micros, record_query, tenant_sql};
-use crate::storage::{ContentKind, ObjectKey, ObjectStore, StorageError, StoredObject};
+use crate::storage::{
+    BackendFailure, ContentKind, ObjectKey, ObjectStore, StorageError, StoredObject,
+};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 /// How long after its creation the sweep may take an orphan row.
 pub const ORPHAN_GRACE: SignedDuration = SignedDuration::from_hours(1);
 
-/// How long after a write starts it can no longer make the object visible. S3 refuses a signed
-/// request more than 15 minutes old, and the body is at most 11 MiB; the hour leaves the server
-/// three times that to finish.
-pub const WRITE_BOUND: SignedDuration = SignedDuration::from_hours(1);
+/// How long after a write starts its object is taken to be unable to appear. S3 documents no
+/// completion bound; 24 hours is the margin we accept (ADR 0014 A5).
+pub const WRITE_BOUND: SignedDuration = SignedDuration::from_hours(24);
+
+/// How long after its orphan row a write may still start.
+pub const LATEST_START: SignedDuration = SignedDuration::from_mins(5);
 
 const INSERT_ORPHAN: &str = "INSERT INTO upload_orphans
     (id, organization_id, business_unit_id, object_key, created_at, writes_end_by)
@@ -180,12 +185,14 @@ impl From<sqlx::Error> for UploadError {
 }
 
 /// Commits the orphan row, then writes the object while holding that row. On any failure the
-/// row stays, and the sweep reconciles it.
+/// row stays, and the sweep reconciles it. A write that would start more than [`LATEST_START`]
+/// after the row's time is not started: the store is reported as unreachable, so the caller can
+/// retry.
 pub async fn stage(
     pool: &PgPool,
     store: &dyn ObjectStore,
     upload: &Upload<'_>,
-    now: Timestamp,
+    clock: &dyn Clock,
 ) -> Result<Staged, UploadError> {
     let organization = upload.organization;
     let scope = TenantScope::new(organization);
@@ -196,16 +203,19 @@ pub async fn stage(
         &Uuid::new_v4().hyphenated().to_string(),
     )
     .map_err(|_| DbError::Query("a resume object key is invalid".into()))?;
-    let writes_end_by = now.checked_add(WRITE_BOUND).unwrap_or(Timestamp::MAX);
 
     let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+    let created_at = clock.now();
+    let writes_end_by = created_at
+        .checked_add(WRITE_BOUND)
+        .unwrap_or(Timestamp::MAX);
     record_query(INSERT_ORPHAN);
     sqlx::query(INSERT_ORPHAN)
         .bind(organization.as_uuid())
         .bind(orphan_id)
         .bind(upload.business_unit_id.as_uuid())
         .bind(object_key.as_str())
-        .bind(micros(now))
+        .bind(micros(created_at))
         .bind(micros(writes_end_by))
         .execute(tx.conn())
         .await?;
@@ -218,6 +228,9 @@ pub async fn stage(
         .bind(orphan_id)
         .fetch_one(tx.conn())
         .await?;
+    if clock.now().duration_since(created_at) > LATEST_START {
+        return Err(StorageError::Backend(BackendFailure::Unreachable).into());
+    }
     let object = store.put(&object_key, upload.bytes, upload.kind).await?;
     tx.commit().await?;
     Ok(Staged {
