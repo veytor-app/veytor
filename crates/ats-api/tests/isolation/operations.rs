@@ -999,6 +999,32 @@ fn plans(
             Plan::own("DELETE", format!("/v1/api-keys/{}", own.api_key), None),
             Plan::foreign("DELETE", format!("/v1/api-keys/{}", target.api_key), None),
         ],
+        ("get", "/v1/me/mcp-keys") => vec![Plan::own("GET", "/v1/me/mcp-keys", None)],
+        ("post", "/v1/me/mcp-keys") => vec![Plan::own(
+            "POST",
+            "/v1/me/mcp-keys",
+            Some(json!({
+                "name": "Isolation request",
+                "expires_at": "2026-02-01T00:00:00Z",
+                "current_password": "not the password of anyone",
+            })),
+        )],
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") => vec![Plan::foreign(
+            "DELETE",
+            format!("/v1/me/mcp-keys/{}", target.mcp_key),
+            None,
+        )],
+        ("get", "/v1/mcp-keys") => vec![Plan::own("GET", "/v1/mcp-keys", None)],
+        ("delete", "/v1/mcp-keys/{mcp_key_id}") => vec![
+            Plan::own("DELETE", format!("/v1/mcp-keys/{}", own.mcp_key), None),
+            Plan::foreign("DELETE", format!("/v1/mcp-keys/{}", target.mcp_key), None),
+        ],
+        // A tool's foreign ID answers inside a `200`: `tests/mcp.rs` covers it.
+        ("post", "/mcp") => vec![Plan::own(
+            "POST",
+            "/mcp",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        )],
         ("get", "/v1/invitations") => vec![Plan::own("GET", "/v1/invitations", None)],
         ("post", "/v1/invitations") => {
             let mut plans: Vec<Plan> = foreign_memberships()
@@ -1636,6 +1662,17 @@ async fn run_case(
             // (spec §7.5, ADR 0007 §1): `403`, whatever ID the request names.
             let unmanaged = caller.role == ats_core::auth::OrgRole::Member
                 && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()));
+            // The MCP key routes check their permission before the lookup, too.
+            let holds_own_keys = caller.role != ats_core::auth::OrgRole::Member
+                || caller.memberships.iter().any(|(unit, role)| {
+                    use ats_core::auth::permissions::BusinessUnitRole::{HiringManager, Recruiter};
+                    matches!(role, Recruiter | HiringManager)
+                        && own.units.iter().any(|u| u.id == *unit && !u.archived)
+                });
+            let unmanaged = unmanaged
+                || (path == "/v1/me/mcp-keys/{mcp_key_id}" && !holds_own_keys)
+                || (path == "/v1/mcp-keys/{mcp_key_id}"
+                    && caller.role == ats_core::auth::OrgRole::Member);
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
@@ -1694,6 +1731,13 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
+            // MCP keys are managed by signed-in users only, and `/mcp` takes an MCP key or
+            // a session, never an organization key.
+            | ("get" | "post", "/v1/me/mcp-keys")
+            | ("delete", "/v1/me/mcp-keys/{mcp_key_id}")
+            | ("get", "/v1/mcp-keys")
+            | ("delete", "/v1/mcp-keys/{mcp_key_id}")
+            | ("post", "/mcp")
             // The live stream accepts cookie sessions only.
             | ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events")
             // The owner-only Enterprise configuration cannot be exercised by a key.
@@ -2474,6 +2518,7 @@ fn every_documented_operation_has_a_request_builder() {
             transition_id: uuid::Uuid::new_v4(),
         },
         api_key: ats_core::ids::ApiKeyId::new(),
+        mcp_key: ats_core::ids::ApiKeyId::new(),
     };
     let (own, target) = (tenant("own"), tenant("target"));
     let missing: Vec<_> = documented_operations()

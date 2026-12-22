@@ -57,7 +57,8 @@ FROM api_keys
     };
 }
 
-const GET: &str = select_key!("WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'");
+const GET: &str =
+    select_key!("WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'");
 
 const LOCK: &str = select_key!(
     "WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'organization'

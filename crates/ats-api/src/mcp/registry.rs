@@ -211,19 +211,14 @@ async fn create_job_draft(
                 "This value is missing or has the wrong type.",
             )])
         })?;
-    let scope =
-        BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
+    let scope = BusinessUnitScope::for_unit(ctx.clone(), BusinessUnitId::from_uuid(unit)).await?;
     let request: CreateJob = read(arguments)?;
     answer(jobs::create_draft(state, &scope, request, trace_id).await?)
 }
 
 /// The position after which a page starts: the `(opened_at, id)` of the last job returned. The
 /// order over every unit is total, so one position is each unit's keyset position.
-fn open_cursor(
-    state: &AppState,
-    context: &[u8],
-    cursor: &str,
-) -> Option<(Timestamp, JobId)> {
+fn open_cursor(state: &AppState, context: &[u8], cursor: &str) -> Option<(Timestamp, JobId)> {
     let bytes = state.live.cursor_keys().open_opaque(context, cursor)?;
     let (micros, id) = bytes.split_at_checked(8)?;
     Some((
@@ -258,7 +253,11 @@ async fn list_open_jobs(
     // A cursor belongs to its organization and its unit filter.
     let mut context = CURSOR_CONTEXT.to_vec();
     context.extend_from_slice(ctx.organization_id.as_uuid().as_bytes());
-    context.extend_from_slice(requested.map_or(Uuid::nil(), BusinessUnitId::as_uuid).as_bytes());
+    context.extend_from_slice(
+        requested
+            .map_or(Uuid::nil(), BusinessUnitId::as_uuid)
+            .as_bytes(),
+    );
     let after = args
         .cursor
         .as_deref()

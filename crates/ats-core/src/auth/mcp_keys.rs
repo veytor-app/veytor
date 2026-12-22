@@ -325,7 +325,9 @@ pub async fn revoke_any(
 ) -> Result<(), McpKeyError> {
     let mut tx = TenantTx::begin_guarded(pool, caller.scope(), guard.lock_timeout).await?;
     // Which user's lock comes first. A key never changes its user.
-    let owner = repo::mcp_keys::get(&mut tx, id).await?.map(|key| key.user_id);
+    let owner = repo::mcp_keys::get(&mut tx, id)
+        .await?
+        .map(|key| key.user_id);
     if let Some(owner) = owner {
         repo::authorization::lock_user(&mut tx, owner).await?;
     }
@@ -334,15 +336,7 @@ pub async fn revoke_any(
     let now = api_keys::recheck_caller(&mut tx, caller, guard.clock).await?;
     let target = target.ok_or(McpKeyError::NotFound)?;
     if repo::mcp_keys::revoke(&mut tx, id, now).await? {
-        audit_revocation(
-            &mut tx,
-            target.user_id,
-            id,
-            caller.user_id(),
-            trace_id,
-            now,
-        )
-        .await?;
+        audit_revocation(&mut tx, target.user_id, id, caller.user_id(), trace_id, now).await?;
     }
     tx.commit().await?;
     Ok(())

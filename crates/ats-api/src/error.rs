@@ -376,7 +376,11 @@ impl ApiError {
 
     /// The Problem Details object of this error, built as the response body is: a tool error of
     /// `/mcp` carries it.
-    pub(crate) fn problem_value(&self, instance: &str, trace_id: Option<&str>) -> serde_json::Value {
+    pub(crate) fn problem_value(
+        &self,
+        instance: &str,
+        trace_id: Option<&str>,
+    ) -> serde_json::Value {
         serde_json::from_slice(&problem_bytes(self, Some(instance), trace_id))
             .expect("Problem Details always serialize")
     }

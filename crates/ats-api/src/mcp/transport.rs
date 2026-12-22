@@ -237,12 +237,9 @@ pub async fn mcp(
             return Ok(StatusCode::ACCEPTED.into_response());
         }
         Err(refusal) => {
-            return Ok(Json(envelope::failure(
-                refusal.id.as_ref(),
-                refusal.code,
-                None,
-            ))
-            .into_response());
+            return Ok(
+                Json(envelope::failure(refusal.id.as_ref(), refusal.code, None)).into_response(),
+            );
         }
     };
 
@@ -282,7 +279,11 @@ pub async fn mcp(
     };
     tracing::info!(
         method = method_label(&method),
-        tool = tool.unwrap_or(if method == "tools/call" { "unknown" } else { "-" }),
+        tool = tool.unwrap_or(if method == "tools/call" {
+            "unknown"
+        } else {
+            "-"
+        }),
         api_key = principal.key_prefix.as_deref().unwrap_or("-"),
         outcome = label,
         duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -326,33 +327,29 @@ async fn call_tool(
         None => Map::new(),
         Some(Value::Object(arguments)) => arguments,
         Some(_) => {
-            return Err(Failure(
-                envelope::INVALID_PARAMS,
-                Some("/params/arguments"),
-            ));
+            return Err(Failure(envelope::INVALID_PARAMS, Some("/params/arguments")));
         }
     };
-    let (content, is_error) =
-        match registry::call(state, ctx, tool, arguments, trace_id).await {
-            Ok(content) => (content, false),
-            Err(error)
-                if error.status().is_client_error()
-                    || error.status() == StatusCode::SERVICE_UNAVAILABLE =>
-            {
-                (error.problem_value("/mcp", Some(trace_id)), true)
-            }
-            Err(error) => {
-                let cause = SafeCause::of(&error);
-                tracing::error!(
-                    trace_id,
-                    cause = %cause.summary,
-                    db_error = cause.db_error,
-                    sqlstate = cause.sqlstate.as_deref(),
-                    "tool call failed"
-                );
-                return Err(Failure(envelope::INTERNAL_ERROR, None));
-            }
-        };
+    let (content, is_error) = match registry::call(state, ctx, tool, arguments, trace_id).await {
+        Ok(content) => (content, false),
+        Err(error)
+            if error.status().is_client_error()
+                || error.status() == StatusCode::SERVICE_UNAVAILABLE =>
+        {
+            (error.problem_value("/mcp", Some(trace_id)), true)
+        }
+        Err(error) => {
+            let cause = SafeCause::of(&error);
+            tracing::error!(
+                trace_id,
+                cause = %cause.summary,
+                db_error = cause.db_error,
+                sqlstate = cause.sqlstate.as_deref(),
+                "tool call failed"
+            );
+            return Err(Failure(envelope::INTERNAL_ERROR, None));
+        }
+    };
     Ok(json!({
         "content": [{ "type": "text", "text": content.to_string() }],
         "structuredContent": content,

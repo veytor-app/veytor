@@ -180,12 +180,17 @@ pub struct Tenant {
     pub pending_approval: ats_core::ids::JobApprovalId,
     pub pipeline: testing::pipeline::PipelineApplicationFixture,
     pub api_key: ats_core::ids::ApiKeyId,
+    pub mcp_key: ats_core::ids::ApiKeyId,
 }
 
 impl Tenant {
     /// Every ID of this organization a response could carry.
     pub fn ids(&self) -> BTreeSet<String> {
-        let mut ids = BTreeSet::from([self.id.to_string(), self.api_key.to_string()]);
+        let mut ids = BTreeSet::from([
+            self.id.to_string(),
+            self.api_key.to_string(),
+            self.mcp_key.to_string(),
+        ]);
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
@@ -431,6 +436,18 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
     )
     .await
     .expect("seed API key");
+    let mcp_key = ats_core::ids::ApiKeyId::new();
+    ats_core::repo::mcp_keys::create(
+        &mut tx,
+        mcp_key,
+        &ats_core::auth::api_keys::ApiKeyToken::generate(),
+        "Isolation fixture",
+        users[0].id,
+        now,
+        now + jiff::SignedDuration::from_hours(24),
+    )
+    .await
+    .expect("seed MCP key");
     tx.commit().await.expect("commit API key");
     Tenant {
         id,
@@ -453,5 +470,6 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         pending_approval,
         pipeline,
         api_key,
+        mcp_key,
     }
 }

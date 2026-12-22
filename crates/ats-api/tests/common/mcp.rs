@@ -28,7 +28,10 @@ pub async fn with_key(app: &AuthApp, key: &str, body: &Value) -> TestResponse {
     send(
         &app.router,
         request(
-            &[("authorization", &bearer), ("content-type", "application/json")],
+            &[
+                ("authorization", &bearer),
+                ("content-type", "application/json"),
+            ],
             body.to_string(),
         ),
     )
@@ -54,7 +57,10 @@ pub async fn with_session(app: &AuthApp, token: &str, body: &Value) -> TestRespo
 
 /// The `tools/call` result of a `200`.
 pub async fn tool(app: &AuthApp, key: &str, name: &str, arguments: Value) -> Value {
-    let body = message("tools/call", json!({ "name": name, "arguments": arguments }));
+    let body = message(
+        "tools/call",
+        json!({ "name": name, "arguments": arguments }),
+    );
     let response = with_key(app, key, &body).await;
     assert_eq!(response.status, 200, "{}", response.text);
     response.json()["result"].clone()

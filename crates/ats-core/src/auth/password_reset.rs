@@ -24,15 +24,15 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::ai::clock;
-use crate::auth::mcp_keys;
-use crate::privacy::audit::Actor;
 use crate::auth::UserStatus;
 use crate::auth::link_token::LinkToken;
+use crate::auth::mcp_keys;
 use crate::auth::password::PasswordHasher;
 use crate::auth::throttle::ip_key;
 use crate::auth::validate::{self, Invalid, normalize_email, normalize_slug};
 use crate::db::DbError;
 use crate::ids::{OrganizationId, UserId};
+use crate::privacy::audit::Actor;
 use crate::repo;
 use crate::repo::micros;
 use crate::secret::Secret;

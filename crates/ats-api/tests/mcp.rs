@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use ats_core::auth::OrgRole;
@@ -14,6 +14,7 @@ use ats_core::testing;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+use common::held::HeldVerification;
 use common::mcp::{
     PASSWORD, create_key, in_days, message, new_key, request, tool, with_key, with_session,
 };
@@ -89,35 +90,72 @@ async fn a_key_is_shown_once_listed_by_prefix_and_told_by_email() {
     assert_eq!(listed.json()["items"].as_array().unwrap().len(), 1);
     assert!(!listed.text.contains(&key));
     let all = call(&app.router, "GET", "/v1/mcp-keys", &acme.session, None).await;
-    assert_eq!(all.json()["items"][0]["user"]["id"], json!(acme.owner.as_uuid()));
+    assert_eq!(
+        all.json()["items"][0]["user"]["id"],
+        json!(acme.owner.as_uuid())
+    );
     assert_eq!(all.json()["next_cursor"], Value::Null);
     // The two kinds never list together, and neither route reaches the other's keys.
     let organization = call(&app.router, "GET", "/v1/api-keys", &acme.session, None).await;
     assert_eq!(organization.json()["api_keys"], json!([]));
     let id = created["id"].as_str().unwrap();
-    let cross = call(&app.router, "DELETE", &format!("/v1/api-keys/{id}"), &acme.session, None).await;
+    let cross = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/api-keys/{id}"),
+        &acme.session,
+        None,
+    )
+    .await;
     assert_eq!(cross.status, 404, "{}", cross.text);
 
-    for row in rows(&app, "audit_logs").await.iter().chain(&rows(&app, "api_keys").await) {
+    for row in rows(&app, "audit_logs")
+        .await
+        .iter()
+        .chain(&rows(&app, "api_keys").await)
+    {
         assert!(!row.contains(&key[21..]), "{row}");
     }
-    assert!(rows(&app, "audit_logs").await.iter().any(|row| row.contains("mcp_key.created")));
+    assert!(
+        rows(&app, "audit_logs")
+            .await
+            .iter()
+            .any(|row| row.contains("mcp_key.created"))
+    );
 }
 
 #[tokio::test]
 async fn creating_a_key_needs_the_password_a_live_slot_and_a_near_expiry() {
     let app = AuthApp::new().await;
     let acme = org(&app, "acme-limits").await;
-    let create = |body: Value| call(&app.router, "POST", "/v1/me/mcp-keys", &acme.session, Some(body));
+    let create = |body: Value| {
+        call(
+            &app.router,
+            "POST",
+            "/v1/me/mcp-keys",
+            &acme.session,
+            Some(body),
+        )
+    };
 
     let wrong = create(json!({ "name": "a", "expires_at": in_days(&app, 1), "current_password": "not this one at all" })).await;
     assert_eq!(wrong.status, 401, "{}", wrong.text);
-    assert_eq!(wrong.json()["type"], "urn:talvoro:problem:invalid-credentials");
+    assert_eq!(
+        wrong.json()["type"],
+        "urn:talvoro:problem:invalid-credentials"
+    );
     assert_eq!(rows(&app, "api_keys").await.len(), 0);
-    assert_eq!(rows(&app, "login_throttle_windows").await.len(), 2, "the attempt is counted");
+    assert_eq!(
+        rows(&app, "login_throttle_windows").await.len(),
+        2,
+        "the attempt is counted"
+    );
 
     for (days, code) in [(91, "expires_at.too_far"), (-1, "expires_at.in_past")] {
-        let refused = create(json!({ "name": "a", "expires_at": in_days(&app, days), "current_password": PASSWORD })).await;
+        let refused = create(
+            json!({ "name": "a", "expires_at": in_days(&app, days), "current_password": PASSWORD }),
+        )
+        .await;
         assert_eq!(refused.status, 422, "{}", refused.text);
         assert_eq!(refused.json()["errors"][0]["code"], code);
     }
@@ -159,11 +197,30 @@ async fn only_recruiters_hiring_managers_admins_and_owners_manage_keys() {
     let all = call(&app.router, "GET", "/v1/mcp-keys", &recruiter, None).await;
     assert_eq!(all.status, 403);
     // Another user's key is not found on the own route; an administrator revokes it.
-    let other = call(&app.router, "DELETE", &format!("/v1/me/mcp-keys/{id}"), &acme.session, None).await;
+    let other = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/me/mcp-keys/{id}"),
+        &acme.session,
+        None,
+    )
+    .await;
     assert_eq!(other.status, 404, "{}", other.text);
-    let admin = call(&app.router, "DELETE", &format!("/v1/mcp-keys/{id}"), &acme.session, None).await;
+    let admin = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/mcp-keys/{id}"),
+        &acme.session,
+        None,
+    )
+    .await;
     assert_eq!(admin.status, 204, "{}", admin.text);
-    assert!(rows(&app, "audit_logs").await.iter().any(|row| row.contains("mcp_key.revoked") && row.contains("revoked_by")));
+    assert!(
+        rows(&app, "audit_logs")
+            .await
+            .iter()
+            .any(|row| row.contains("mcp_key.revoked") && row.contains("revoked_by"))
+    );
 
     // A recruiter of an archived unit only no longer holds the permission.
     testing::set_business_unit_state(&app.pool, acme.unit, true, false).await;
@@ -171,7 +228,8 @@ async fn only_recruiters_hiring_managers_admins_and_owners_manage_keys() {
     assert_eq!(archived.status, 403, "{}", archived.text);
 
     // A user who signs in without a password is told so, and nothing is counted.
-    let sso = testing::insert_user(&app.pool, acme.id, "sso@acme.example", OrgRole::Admin, None).await;
+    let sso =
+        testing::insert_user(&app.pool, acme.id, "sso@acme.example", OrgRole::Admin, None).await;
     let sso = session_for(&app.pool, acme.id, sso).await;
     let response = create_key(&app, &sso, "no").await;
     assert_eq!(response.status, 403, "{}", response.text);
@@ -194,8 +252,14 @@ async fn a_key_runs_as_its_user_with_the_permissions_of_the_request() {
         json!({ "kind": "user", "id": user_id.as_uuid() })
     );
     let audit = rows(&app, "audit_logs").await;
-    let created = audit.iter().find(|row| row.contains("job.created")).unwrap();
-    assert!(created.contains("\"via\": \"mcp\"") && created.contains("via_api_key_id"), "{created}");
+    let created = audit
+        .iter()
+        .find(|row| row.contains("job.created"))
+        .unwrap();
+    assert!(
+        created.contains("\"via\": \"mcp\"") && created.contains("via_api_key_id"),
+        "{created}"
+    );
 
     // The membership is read at each request.
     let response = call(
@@ -209,7 +273,10 @@ async fn a_key_runs_as_its_user_with_the_permissions_of_the_request() {
     assert_eq!(response.status, 200, "{}", response.text);
     let refused = tool(&app, &key, "ats_create_job_draft", arguments).await;
     assert_eq!(refused["isError"], true, "{refused}");
-    assert_eq!(refused["structuredContent"]["type"], "urn:talvoro:problem:forbidden");
+    assert_eq!(
+        refused["structuredContent"]["type"],
+        "urn:talvoro:problem:forbidden"
+    );
 }
 
 #[tokio::test]
@@ -221,43 +288,105 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
     let (_, live) = new_key(&app, &session).await;
     assert_eq!(ping(&app, &live).await, 200);
 
-    let response = call(&app.router, "DELETE", &format!("/v1/me/mcp-keys/{id}"), &session, None).await;
+    let response = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/me/mcp-keys/{id}"),
+        &session,
+        None,
+    )
+    .await;
     assert_eq!(response.status, 204, "{}", response.text);
     // Without an `Origin`, a key that does not authenticate is refused by the `Origin` check,
     // as on every route; with the public one, by authentication.
     assert_eq!(ping(&app, &revoked).await, 403);
     let bearer = format!("Bearer {revoked}");
-    let headers = [("authorization", bearer.as_str()), ("origin", ORIGIN), ("content-type", "application/json")];
-    let response = send(&app.router, request(&headers, message("ping", json!({})).to_string())).await;
+    let headers = [
+        ("authorization", bearer.as_str()),
+        ("origin", ORIGIN),
+        ("content-type", "application/json"),
+    ];
+    let response = send(
+        &app.router,
+        request(&headers, message("ping", json!({})).to_string()),
+    )
+    .await;
     assert_eq!(response.status, 401, "{}", response.text);
 
     let bearer = format!("Bearer {live}");
     let cookie = format!("__Host-talvoro_session={session}");
     let status = async |extra: (&str, &str)| {
-        let headers = [("authorization", bearer.as_str()), ("content-type", "application/json"), extra];
+        let headers = [
+            ("authorization", bearer.as_str()),
+            ("content-type", "application/json"),
+            extra,
+        ];
         let ping = message("ping", json!({})).to_string();
-        send(&app.router, request(&headers, ping)).await.status.as_u16()
+        send(&app.router, request(&headers, ping))
+            .await
+            .status
+            .as_u16()
     };
-    let with_cookie = [("authorization", bearer.as_str()), ("cookie", cookie.as_str()), ("origin", ORIGIN), ("content-type", "application/json")];
-    let response = send(&app.router, request(&with_cookie, message("ping", json!({})).to_string())).await;
+    let with_cookie = [
+        ("authorization", bearer.as_str()),
+        ("cookie", cookie.as_str()),
+        ("origin", ORIGIN),
+        ("content-type", "application/json"),
+    ];
+    let response = send(
+        &app.router,
+        request(&with_cookie, message("ping", json!({})).to_string()),
+    )
+    .await;
     assert_eq!(response.status, 401, "{}", response.text);
     assert_eq!(status(("origin", "https://rebound.example")).await, 403);
     assert_eq!(status(("origin", ORIGIN)).await, 200);
 
     // A session call needs the `Origin`.
-    let headers = [("cookie", cookie.as_str()), ("content-type", "application/json")];
-    let response = send(&app.router, request(&headers, message("ping", json!({})).to_string())).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let response = send(
+        &app.router,
+        request(&headers, message("ping", json!({})).to_string()),
+    )
+    .await;
     assert_eq!(response.status, 403, "{}", response.text);
-    assert_eq!(with_session(&app, &session, &message("ping", json!({}))).await.status, 200);
+    assert_eq!(
+        with_session(&app, &session, &message("ping", json!({})))
+            .await
+            .status,
+        200
+    );
 
     // An organization key has no `mcp:invoke`.
-    let organization = call(&app.router, "POST", "/v1/api-keys", &acme.session, Some(json!({ "name": "ci", "grant": { "role": "admin" } }))).await;
-    let response = with_key(&app, organization.json()["key"].as_str().unwrap(), &message("ping", json!({}))).await;
+    let organization = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &acme.session,
+        Some(json!({ "name": "ci", "grant": { "role": "admin" } })),
+    )
+    .await;
+    let response = with_key(
+        &app,
+        organization.json()["key"].as_str().unwrap(),
+        &message("ping", json!({})),
+    )
+    .await;
     assert_eq!(response.status, 403, "{}", response.text);
-    assert_eq!(response.json()["type"], "urn:talvoro:problem:scope-required");
+    assert_eq!(
+        response.json()["type"],
+        "urn:talvoro:problem:scope-required"
+    );
 
     // An MCP key on a REST route is no key.
-    for (method, uri) in [("GET", "/v1/api-keys"), ("GET", "/v1/me/mcp-keys"), ("GET", "/v1/auth/me")] {
+    for (method, uri) in [
+        ("GET", "/v1/api-keys"),
+        ("GET", "/v1/me/mcp-keys"),
+        ("GET", "/v1/auth/me"),
+    ] {
         let response = send(
             &app.router,
             axum::http::Request::builder()
@@ -360,7 +489,11 @@ async fn a_password_change_and_a_reset_revoke_every_key_even_one_about_to_expire
     )
     .await;
     assert_eq!(confirmed.status, 204, "{}", confirmed.text);
-    let unrevoked = rows(&app, "api_keys").await.iter().filter(|row| row.contains("\"revoked_at\": null")).count();
+    let unrevoked = rows(&app, "api_keys")
+        .await
+        .iter()
+        .filter(|row| row.contains("\"revoked_at\": null"))
+        .count();
     assert_eq!(unrevoked, 0);
     assert_eq!(ping(&app, &key).await, 403);
 }
@@ -399,7 +532,10 @@ async fn the_transport_answers_its_own_errors() {
         (vec![("content-type", "text/plain")], 415),
         (vec![json_type, ("accept", "text/event-stream")], 406),
         (vec![json_type, ("accept", "application/json;q=0")], 406),
-        (vec![json_type, ("accept", "application/json, text/event-stream")], 200),
+        (
+            vec![json_type, ("accept", "application/json, text/event-stream")],
+            200,
+        ),
         (vec![json_type, ("mcp-protocol-version", "2025-03-26")], 400),
         (vec![json_type, ("mcp-protocol-version", "2025-11-25")], 200),
         (vec![json_type, ("mcp-session-id", "ignored")], 200),
@@ -420,24 +556,59 @@ async fn the_transport_answers_its_own_errors() {
         assert!(response.text.is_empty());
     }
 
-    for (requested, answered) in [("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("2024-11-05", "2025-11-25")] {
-        let response = with_key(&app, &key, &message("initialize", json!({ "protocolVersion": requested }))).await;
+    for (requested, answered) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-11-25"),
+        ("2024-11-05", "2025-11-25"),
+    ] {
+        let response = with_key(
+            &app,
+            &key,
+            &message("initialize", json!({ "protocolVersion": requested })),
+        )
+        .await;
         let result = &response.json()["result"];
         assert_eq!(result["protocolVersion"], answered);
         assert_eq!(result["serverInfo"]["name"], "veytor");
-        assert_eq!(result["capabilities"], json!({ "tools": { "listChanged": false } }));
+        assert_eq!(
+            result["capabilities"],
+            json!({ "tools": { "listChanged": false } })
+        );
     }
 
     let listed = with_key(&app, &key, &message("tools/list", json!({}))).await;
-    let names: Vec<_> = listed.json()["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].clone()).collect();
-    assert_eq!(names, [json!("ats_list_open_jobs"), json!("ats_create_job_draft")]);
+    let names: Vec<_> = listed.json()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [json!("ats_list_open_jobs"), json!("ats_create_job_draft")]
+    );
 
     for (method, params, code, pointer) in [
         ("resources/list", json!({}), -32601, Value::Null),
-        ("initialize", json!({}), -32602, json!("/params/protocolVersion")),
+        (
+            "initialize",
+            json!({}),
+            -32602,
+            json!("/params/protocolVersion"),
+        ),
         ("tools/call", json!({}), -32602, json!("/params/name")),
-        ("tools/call", json!({ "name": "ats_drop_database" }), -32602, json!("/params/name")),
-        ("tools/call", json!({ "name": "ats_list_open_jobs", "arguments": [] }), -32602, json!("/params/arguments")),
+        (
+            "tools/call",
+            json!({ "name": "ats_drop_database" }),
+            -32602,
+            json!("/params/name"),
+        ),
+        (
+            "tools/call",
+            json!({ "name": "ats_list_open_jobs", "arguments": [] }),
+            -32602,
+            json!("/params/arguments"),
+        ),
     ] {
         let response = with_key(&app, &key, &message(method, params)).await;
         assert_eq!(response.status, 200, "{}", response.text);
@@ -455,14 +626,54 @@ async fn tool_errors_are_the_problem_details_of_the_rest_operation() {
     let (_, key) = new_key(&app, &acme.session).await;
 
     for (name, arguments, status, pointer) in [
-        ("ats_create_job_draft", json!({ "title": "x" }), 422, Some("/business_unit_id")),
-        ("ats_create_job_draft", json!({ "business_unit_id": acme.unit.as_uuid() }), 422, None),
-        ("ats_create_job_draft", json!({ "business_unit_id": acme.unit.as_uuid(), "title": "" }), 422, Some("/title")),
-        ("ats_create_job_draft", json!({ "business_unit_id": acme.unit.as_uuid(), "title": "x", "status": "open" }), 422, None),
-        ("ats_create_job_draft", json!({ "business_unit_id": other.unit.as_uuid(), "title": "x" }), 404, None),
-        ("ats_list_open_jobs", json!({ "business_unit_id": other.unit.as_uuid() }), 404, None),
-        ("ats_list_open_jobs", json!({ "limit": 51 }), 422, Some("/limit")),
-        ("ats_list_open_jobs", json!({ "cursor": "bm90IG91cnM" }), 400, None),
+        (
+            "ats_create_job_draft",
+            json!({ "title": "x" }),
+            422,
+            Some("/business_unit_id"),
+        ),
+        (
+            "ats_create_job_draft",
+            json!({ "business_unit_id": acme.unit.as_uuid() }),
+            422,
+            None,
+        ),
+        (
+            "ats_create_job_draft",
+            json!({ "business_unit_id": acme.unit.as_uuid(), "title": "" }),
+            422,
+            Some("/title"),
+        ),
+        (
+            "ats_create_job_draft",
+            json!({ "business_unit_id": acme.unit.as_uuid(), "title": "x", "status": "open" }),
+            422,
+            None,
+        ),
+        (
+            "ats_create_job_draft",
+            json!({ "business_unit_id": other.unit.as_uuid(), "title": "x" }),
+            404,
+            None,
+        ),
+        (
+            "ats_list_open_jobs",
+            json!({ "business_unit_id": other.unit.as_uuid() }),
+            404,
+            None,
+        ),
+        (
+            "ats_list_open_jobs",
+            json!({ "limit": 51 }),
+            422,
+            Some("/limit"),
+        ),
+        (
+            "ats_list_open_jobs",
+            json!({ "cursor": "bm90IG91cnM" }),
+            400,
+            None,
+        ),
     ] {
         let result = tool(&app, &key, name, arguments.clone()).await;
         assert_eq!(result["isError"], true, "{arguments} {result}");
@@ -512,13 +723,25 @@ async fn open_jobs_of_the_readable_units_are_paged_latest_opened_first() {
     let first = tool(&app, &owner, "ats_list_open_jobs", json!({ "limit": 2 })).await;
     assert_eq!(ids(&first), [newest.clone(), middle.clone()]);
     let cursor = first["structuredContent"]["next_cursor"].clone();
-    let second = tool(&app, &owner, "ats_list_open_jobs", json!({ "limit": 2, "cursor": cursor })).await;
+    let second = tool(
+        &app,
+        &owner,
+        "ats_list_open_jobs",
+        json!({ "limit": 2, "cursor": cursor }),
+    )
+    .await;
     assert_eq!(ids(&second), [oldest.clone()]);
     assert_eq!(second["structuredContent"]["next_cursor"], Value::Null);
     // A unit without `jobs.read` is skipped, and asked for by name is refused.
     let own = tool(&app, &recruiter, "ats_list_open_jobs", json!({})).await;
     assert_eq!(ids(&own), [newest, oldest]);
-    let other = tool(&app, &recruiter, "ats_list_open_jobs", json!({ "business_unit_id": acme.other_unit.as_uuid() })).await;
+    let other = tool(
+        &app,
+        &recruiter,
+        "ats_list_open_jobs",
+        json!({ "business_unit_id": acme.other_unit.as_uuid() }),
+    )
+    .await;
     assert_eq!(other["structuredContent"]["status"], 403, "{other}");
 }
 
@@ -548,8 +771,19 @@ async fn logs_name_only_known_methods_and_tools_and_never_a_secret() {
     let acme = org(&app, "acme-logs").await;
     let (_, key) = new_key(&app, &acme.session).await;
     with_key(&app, &key, &message("secret/method-zzz", json!({}))).await;
-    with_key(&app, &key, &message("tools/call", json!({ "name": "tool-zzz" }))).await;
-    tool(&app, &key, "ats_create_job_draft", json!({ "business_unit_id": acme.unit.as_uuid(), "title": "Title-zzz" })).await;
+    with_key(
+        &app,
+        &key,
+        &message("tools/call", json!({ "name": "tool-zzz" })),
+    )
+    .await;
+    tool(
+        &app,
+        &key,
+        "ats_create_job_draft",
+        json!({ "business_unit_id": acme.unit.as_uuid(), "title": "Title-zzz" }),
+    )
+    .await;
     let text = logs.contents();
     assert!(text.contains("unknown"));
     assert!(text.contains(&key[..20]));
@@ -566,13 +800,23 @@ fn any_json() -> impl Strategy<Value = Value> {
         any::<i64>().prop_map(Value::from),
         any::<f64>().prop_map(Value::from),
         ".{0,140}".prop_map(Value::from),
-        prop_oneof!["2.0", "ping", "tools/call", "initialize", "ats_list_open_jobs"].prop_map(Value::from),
+        prop_oneof![
+            "2.0",
+            "ping",
+            "tools/call",
+            "initialize",
+            "ats_list_open_jobs"
+        ]
+        .prop_map(Value::from),
     ];
     leaf.prop_recursive(3, 24, 4, |inner| {
         prop_oneof![
             proptest::collection::vec(inner.clone(), 0..4).prop_map(Value::from),
             proptest::collection::btree_map(
-                prop_oneof!["jsonrpc", "id", "method", "params", "result", "error", "name", "code", "message", ".{0,6}"],
+                prop_oneof![
+                    "jsonrpc", "id", "method", "params", "result", "error", "name", "code",
+                    "message", ".{0,6}"
+                ],
                 inner,
                 0..5
             )
@@ -622,11 +866,19 @@ fn every_body_gets_one_well_formed_answer() {
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(400));
     runner
         .run(&any_body(), |body| {
-            let headers = [("cookie", cookie.as_str()), ("origin", ORIGIN), ("content-type", "application/json")];
+            let headers = [
+                ("cookie", cookie.as_str()),
+                ("origin", ORIGIN),
+                ("content-type", "application/json"),
+            ];
             let response = runtime.block_on(send(&app.router, request(&headers, body.clone())));
             let status = response.status.as_u16();
             // The only HTTP error a body can cause is the limit on tool calls.
-            prop_assert!(matches!(status, 200 | 202 | 429), "{status} {}", response.text);
+            prop_assert!(
+                matches!(status, 200 | 202 | 429),
+                "{status} {}",
+                response.text
+            );
             if status == 202 {
                 prop_assert!(response.text.is_empty());
             }
@@ -639,7 +891,10 @@ fn every_body_gets_one_well_formed_answer() {
             prop_assert_ne!(answer.contains_key("result"), answer.contains_key("error"));
             let sent: Option<Value> = serde_json::from_slice(&body).ok();
             let id = &answer["id"];
-            prop_assert!(id.is_null() || sent.is_some_and(|sent| &sent["id"] == id), "{id}");
+            prop_assert!(
+                id.is_null() || sent.is_some_and(|sent| &sent["id"] == id),
+                "{id}"
+            );
             if let Some(error) = answer.get("error") {
                 let code = error["code"].as_i64().unwrap();
                 prop_assert!([-32700, -32600, -32601, -32602, -32603].contains(&code));
@@ -648,4 +903,135 @@ fn every_body_gets_one_well_formed_answer() {
             Ok(())
         })
         .unwrap();
+}
+
+/// A key creation that verified the password before a password change committed issues nothing:
+/// the write reads the session and the hash again, under the user's authorization lock.
+#[tokio::test]
+async fn a_password_change_between_verification_and_issue_refuses_the_key() {
+    // The session that changes the password stays; every other one is revoked.
+    for (same_session, problem) in [
+        (true, "urn:talvoro:problem:invalid-credentials"),
+        (false, "urn:talvoro:problem:unauthenticated"),
+    ] {
+        let app = AuthApp::new().await;
+        let acme = org(&app, "acme-race").await;
+        let creating = if same_session {
+            acme.session.clone()
+        } else {
+            session_for(&app.pool, acme.id, acme.owner).await
+        };
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let router = ats_api::app::router(
+            common::state(app.pool.clone())
+                .with_clock(app.clock.clone())
+                .with_auth(ats_api::app::AuthConfig {
+                    public_origin: Some(ORIGIN.to_owned()),
+                    ..ats_api::app::AuthConfig::default()
+                })
+                .with_passwords(Arc::new(HeldVerification::new(reached_tx, release_rx))),
+            ats_api::app::LayerConfig::default(),
+        );
+        let body = json!({
+            "name": "raced",
+            "expires_at": in_days(&app, 30),
+            "current_password": PASSWORD,
+        });
+        let task = tokio::spawn(async move {
+            call(&router, "POST", "/v1/me/mcp-keys", &creating, Some(body)).await
+        });
+        tokio::task::spawn_blocking(move || reached_rx.recv())
+            .await
+            .unwrap()
+            .expect("the creation verified the password");
+
+        let changed = call(
+            &app.router,
+            "POST",
+            "/v1/me/password",
+            &acme.session,
+            Some(
+                json!({ "current_password": PASSWORD, "new_password": "another long password 42" }),
+            ),
+        )
+        .await;
+        assert_eq!(changed.status, 204, "{}", changed.text);
+        release_tx.send(()).unwrap();
+
+        let response = task.await.unwrap();
+        assert_eq!(response.status, 401, "{}", response.text);
+        assert_eq!(response.json()["type"], problem);
+        assert!(rows(&app, "api_keys").await.is_empty());
+    }
+}
+
+/// Whatever another organization's ID or cursor a key sends, the tool answers an error and no
+/// row of either organization changes.
+#[test]
+fn no_mcp_key_reaches_another_organization() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (app, key, targets, cursor) = runtime.block_on(async {
+        let app = AuthApp::new().await;
+        let acme = org(&app, "acme-tenant").await;
+        let other = org(&app, "other-tenant").await;
+        open_job(&app, &other, other.unit, "2026-01-01T00:00:00Z").await;
+        open_job(&app, &other, other.unit, "2026-01-02T00:00:00Z").await;
+        let (_, key) = new_key(&app, &acme.session).await;
+        let (other_key_id, other_key) = new_key(&app, &other.session).await;
+        let page = tool(
+            &app,
+            &other_key,
+            "ats_list_open_jobs",
+            json!({ "limit": 1 }),
+        )
+        .await;
+        let cursor = page["structuredContent"]["next_cursor"]
+            .as_str()
+            .expect("a second page")
+            .to_owned();
+        for method in ["/v1/me/mcp-keys", "/v1/mcp-keys"] {
+            let uri = format!("{method}/{other_key_id}");
+            let response = call(&app.router, "DELETE", &uri, &acme.session, None).await;
+            assert_eq!(response.status, 404, "{uri} {}", response.text);
+        }
+        (app, key, [other.unit, other.other_unit], cursor)
+    });
+    // The first calls record the key's use and start the rate limit window.
+    runtime.block_on(tool(&app, &key, "ats_list_open_jobs", json!({})));
+    let tables = ["jobs", "job_openings", "audit_logs", "api_keys"];
+    let snapshot = || {
+        runtime.block_on(async {
+            let mut all = Vec::new();
+            for table in tables {
+                all.extend(rows(&app, table).await);
+            }
+            all
+        })
+    };
+    let before = snapshot();
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(64));
+    runner
+        .run(&(0..3usize, 0..2usize, ".{1,40}"), |(case, unit, title)| {
+            let unit = targets[unit].as_uuid();
+            let (name, arguments, status) = match case {
+                0 => (
+                    "ats_create_job_draft",
+                    json!({ "business_unit_id": unit, "title": title }),
+                    404,
+                ),
+                1 => (
+                    "ats_list_open_jobs",
+                    json!({ "business_unit_id": unit }),
+                    404,
+                ),
+                _ => ("ats_list_open_jobs", json!({ "cursor": cursor }), 400),
+            };
+            let result = runtime.block_on(tool(&app, &key, name, arguments));
+            prop_assert_eq!(&result["isError"], true, "{}", result);
+            prop_assert_eq!(&result["structuredContent"]["status"], status, "{}", result);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(snapshot(), before);
 }

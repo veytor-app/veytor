@@ -207,26 +207,77 @@ mod tests {
             ("[]", INVALID_REQUEST, false),
             ("1", INVALID_REQUEST, false),
             (r#"{"id":1,"method":"ping"}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, INVALID_REQUEST, false),
-            (r#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#, INVALID_REQUEST, false),
-            (r#"{"jsonrpc":"2.0","id":9223372036854775808,"method":"ping"}"#, INVALID_REQUEST, false),
-            (r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"#, INVALID_REQUEST, false),
-            (r#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":1,"method":7}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[]}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":1,"method":"ping","extra":0}"#, INVALID_REQUEST, true),
+            (
+                r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+                INVALID_REQUEST,
+                false,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+                INVALID_REQUEST,
+                false,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":9223372036854775808,"method":"ping"}"#,
+                INVALID_REQUEST,
+                false,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"#,
+                INVALID_REQUEST,
+                false,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":7}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[]}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping","extra":0}"#,
+                INVALID_REQUEST,
+                true,
+            ),
             (r#"{"jsonrpc":"2.0","id":1}"#, INVALID_REQUEST, true),
             (r#"{"jsonrpc":"2.0","result":1}"#, INVALID_REQUEST, false),
-            (r#"{"jsonrpc":"2.0","id":1,"result":1,"error":{"code":1,"message":"x"}}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":1,"error":{"code":1.5,"message":"x"}}"#, INVALID_REQUEST, true),
-            (r#"{"jsonrpc":"2.0","id":1,"result":1,"params":{}}"#, INVALID_REQUEST, true),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"result":1,"error":{"code":1,"message":"x"}}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":1.5,"message":"x"}}"#,
+                INVALID_REQUEST,
+                true,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"result":1,"params":{}}"#,
+                INVALID_REQUEST,
+                true,
+            ),
         ] {
             let refusal = parse(body.as_bytes()).expect_err(body);
             assert_eq!(refusal.code, code, "{body}");
             assert_eq!(refusal.id.is_some(), echoed, "{body}");
         }
-        let long = format!(r#"{{"jsonrpc":"2.0","id":"{}","method":"ping"}}"#, "a".repeat(129));
+        let long = format!(
+            r#"{{"jsonrpc":"2.0","id":"{}","method":"ping"}}"#,
+            "a".repeat(129)
+        );
         assert_eq!(parse(long.as_bytes()).expect_err("long id").id, None);
     }
 
