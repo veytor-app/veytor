@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { useMe } from "@/lib/access";
 import { isApiError } from "@/lib/api-client";
 import { FORBIDDEN_TYPE } from "@/lib/business-units";
+import { hasEnterpriseModule } from "@/lib/license";
 import { ENCRYPTION_NOT_CONFIGURED_TYPE } from "@/lib/llm-credentials";
 import { FALLBACK_FIELD_ERROR_KEY, fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
 import { settingsSave, submission } from "@/lib/settings-save";
@@ -52,8 +53,8 @@ type Outcome = "saved" | "removed" | null;
 /**
  * `/settings/sso` (spec §9.2, §11 S11b): the organization's OpenID Connect provider with save and
  * remove. The secret field is write-only: it starts empty, is never filled from the API, and is
- * emptied after every save. Needs `sso.manage` and the Enterprise build; the Community build shows
- * a notice and never calls the configuration API.
+ * emptied after every save. Needs `sso.manage` and the `sso_saml` license module; without it the page
+ * shows a notice and never calls the configuration API.
  */
 export function SsoSettingsPage() {
   const { t } = useTranslation();
@@ -62,7 +63,7 @@ export function SsoSettingsPage() {
   return (
     <div data-testid="page-settings-sso" className="flex flex-col">
       <PageHeader title={t("nav.settingsSso")} description={t("settings.sso.description")} />
-      {me?.edition === "enterprise" ? <SsoConfigurationPanel /> : <EnterpriseNotice />}
+      {hasEnterpriseModule(me, "sso_saml") ? <SsoConfigurationPanel /> : <EnterpriseNotice />}
     </div>
   );
 }
