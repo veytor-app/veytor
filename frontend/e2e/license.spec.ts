@@ -12,7 +12,6 @@
 
 import type { Page } from "@playwright/test";
 
-import { ENTERPRISE_MODULES } from "../src/lib/license";
 import { E2E_LICENSE_KEY } from "./fixtures/licenses";
 import { enterpriseAccountFor, expiredLicenseAccountFor, noWhiteLabelAccountFor } from "./support/accounts";
 import { type AppDriver, test as appTest, expect } from "./support/app-test";
@@ -20,6 +19,15 @@ import { useOwnClientAddress } from "./support/client-address";
 import { enterpriseAppOrigin } from "./support/editions";
 import { OwnerApi, signInAs } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+
+/** The modules in the order of spec §6.5. */
+const ENTERPRISE_MODULES = [
+  "sso_saml",
+  "white_label_rpo",
+  "outcome_ledger",
+  "enterprise_country_packs",
+  "advanced_compliance_exports",
+] as const;
 
 /** The tampered key is the last one configured; positions start at 1. */
 const TAMPERED_POSITION = E2E_LICENSE_KEY.split(",").length;

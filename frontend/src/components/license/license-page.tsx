@@ -80,7 +80,7 @@ function StatusBanner({ status }: { status: LicenseStatus }) {
         size={18}
         strokeWidth={1.75}
         aria-hidden="true"
-        className={cn("mt-0.5 shrink-0", needsAction ? "text-warning" : "text-muted-foreground")}
+        className={cn("mt-0.5 shrink-0", needsAction ? "text-foreground" : "text-muted-foreground")}
       />
       <div className="flex min-w-0 flex-col gap-1">
         <h2 id="license-status-title" className={HEADING_CLASSES}>
@@ -114,7 +114,7 @@ function RejectedKeys({ keys }: { keys: LicenseStatus["rejected_keys"] }) {
       aria-labelledby="license-rejected-title"
       className={cn(CARD_CLASSES, "bg-warning-subtle flex items-start gap-3")}
     >
-      <CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" className="text-warning mt-0.5 shrink-0" />
+      <CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" className="text-foreground mt-0.5 shrink-0" />
       <div className="flex flex-col gap-1">
         <h2 id="license-rejected-title" className={HEADING_CLASSES}>
           {t("settings.license.rejected.title", { count: keys.length })}
@@ -177,12 +177,12 @@ function LicenseFacts({ license, seatsUsed, overLimit }: { license: License; sea
           </Fact>
         </div>
         <Fact label={t("settings.license.details.issuedAt")} testId="license-issued-at">
-          <time dateTime={license.issued_at} className={MONO_CLASSES}>
+          <time dateTime={license.issued_at} className={MONO_CLASSES} {...USER_CONTENT}>
             {formatDateTime(license.issued_at)}
           </time>
         </Fact>
         <Fact label={t("settings.license.details.expiresAt")} testId="license-expires-at">
-          <time dateTime={license.expires_at} className={MONO_CLASSES}>
+          <time dateTime={license.expires_at} className={MONO_CLASSES} {...USER_CONTENT}>
             {formatDateTime(license.expires_at)}
           </time>
         </Fact>
@@ -197,7 +197,7 @@ function LicenseFacts({ license, seatsUsed, overLimit }: { license: License; sea
       </dl>
       {overLimit ? (
         <p data-testid="license-over-seat-limit" className="bg-warning-subtle mt-3 flex gap-2 rounded-md p-3 text-sm">
-          <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-warning mt-0.5 shrink-0" />
+          <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" className="text-foreground mt-0.5 shrink-0" />
           {t("settings.license.details.overSeatLimit")}
         </p>
       ) : null}
