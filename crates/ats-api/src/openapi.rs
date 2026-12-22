@@ -27,8 +27,8 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    license, llm_credentials, offers, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
+    license, llm_credentials, offers, organization, password_reset, phone_enrollment, pipeline,
+    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
 };
 
