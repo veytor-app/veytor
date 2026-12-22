@@ -273,7 +273,8 @@
     "settingsBusinessUnits": "Unidades de negócio",
     "settingsAi": "Provedor de IA",
     "settingsSso": "Login único",
-    "settingsPrivacy": "Privacidade"
+    "settingsPrivacy": "Privacidade",
+    "settingsLicense": "Licença"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -1191,7 +1192,9 @@
       "access": {
         "allUnits": "Todas as unidades de negócio",
         "noUnits": "Nenhuma unidade de negócio ainda",
-        "unavailableUnit": "Unidade de negócio indisponível"
+        "unavailableUnit": "Unidade de negócio indisponível",
+        "inactive": "Inativo",
+        "inactiveRole": "{{role}} (inativo)"
       },
       "status": {
         "active": "Ativo",
@@ -1284,9 +1287,7 @@
         "client_reviewer": "Revisor do cliente"
       },
       "enterprise": "Enterprise Edition",
-      "enterpriseUnavailable": "Somente Enterprise",
       "enterpriseNote": "Revisor do cliente é um papel da Enterprise Edition.",
-      "enterpriseUnavailableNote": "Revisor do cliente é um papel da Enterprise Edition. Esta instalação usa a Community Edition, então ele não pode ser atribuído.",
       "granted": "Concedida",
       "notGranted": "Não concedida",
       "permissions": {
@@ -1331,8 +1332,13 @@
           "feedback": {
             "write": "Registrar avaliação de entrevista"
           }
+        },
+        "license": {
+          "read": "Ver o status da licença"
         }
-      }
+      },
+      "inactive": "Inativo",
+      "inactiveNote": "Revisor do cliente é uma função da edição Enterprise. Ela fica inativa sem uma licença que inclua unidades de clientes externos (white label)."
     },
     "businessUnits": {
       "description": "Subsidiárias, escritórios em outros países e clientes externos. Cada unidade tem país, moeda e unidade de distância próprios.",
@@ -1602,7 +1608,7 @@
       "retry": "Tentar novamente",
       "enterprise": {
         "title": "Recurso Enterprise",
-        "description": "O login único faz parte da Edição Enterprise. Esta instalação usa a Edição Community, então não há nada para configurar aqui."
+        "description": "O login único exige uma licença Enterprise que o inclua. Sem ela, não há nada para configurar aqui."
       },
       "status": {
         "title": "Configuração atual",
@@ -1659,6 +1665,76 @@
         "failed": "Não funcionou. Tente novamente em instantes.",
         "forbidden": "Só um proprietário pode alterar o login único.",
         "encryptionNotConfigured": "Este servidor ainda não consegue guardar segredos: o administrador precisa configurar a criptografia de segredos antes. Nada foi salvo."
+      }
+    },
+    "license": {
+      "description": "O que a licença Enterprise da sua organização permite agora.",
+      "loading": "Carregando a licença",
+      "loadFailed": "Não foi possível carregar o status da licença.",
+      "retry": "Tentar novamente",
+      "guide": "Ler o guia de implantação",
+      "effectiveEdition": {
+        "community": "Edição em vigor: Community",
+        "enterprise": "Edição em vigor: Enterprise"
+      },
+      "status": {
+        "valid": {
+          "title": "Licença válida",
+          "description": "Os recursos Enterprise desta licença estão ativados."
+        },
+        "expiresSoon": {
+          "title": "A licença vence em breve",
+          "description": "Esta licença vence em {{date}}."
+        },
+        "expired": {
+          "title": "Licença vencida",
+          "description": "Os recursos Enterprise estão desativados desde {{date}}; todos os recursos da edição Community continuam funcionando."
+        },
+        "absent": {
+          "title": "Sem licença",
+          "description": "Para adicionar uma licença, defina VEYTOR_LICENSE_KEY no servidor e reinicie-o."
+        },
+        "community_build": {
+          "title": "Edição Community",
+          "description": "Este servidor é da edição Community. Os recursos Enterprise exigem a versão Enterprise e uma licença."
+        }
+      },
+      "rejected": {
+        "title_one": "{{count}} chave de licença foi rejeitada",
+        "title_other": "{{count}} chaves de licença foram rejeitadas",
+        "entry": "Chave {{position}}: {{reason}}",
+        "reasons": {
+          "malformed": "a chave está malformada",
+          "bad_signature": "a assinatura não é válida",
+          "invalid_payload": "o conteúdo da chave não é válido"
+        }
+      },
+      "details": {
+        "title": "Licença",
+        "testLicense": "Licença de teste",
+        "licensee": "Licenciado",
+        "tier": "Plano",
+        "licenseId": "ID da licença",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "issuedAt": "Emitida em",
+        "expiresAt": "Vence em",
+        "seats": "Assentos",
+        "seatsUsed": "{{used}} de {{max}} em uso",
+        "overSeatLimit": "Há mais usuários ativos do que esta licença cobre."
+      },
+      "modules": {
+        "title": "Módulos",
+        "on": "Ativado",
+        "off": "Desativado",
+        "unsupported": "Não compatível com esta versão",
+        "names": {
+          "sso_saml": "Login único",
+          "white_label_rpo": "Unidades de clientes externos (white label)",
+          "outcome_ledger": "Registro de resultados",
+          "enterprise_country_packs": "Pacotes de país Enterprise",
+          "advanced_compliance_exports": "Exportações avançadas de conformidade"
+        }
       }
     }
   },

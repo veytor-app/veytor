@@ -1,5 +1,6 @@
 import { canAccess, type PageAccess, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
+import { hasEnterpriseModule } from "@/lib/license";
 
 import type { NavItem } from "./nav-items";
 
@@ -13,14 +14,14 @@ export function useCanAccess(): (access: PageAccess | undefined) => boolean {
   return (access) => canAccess(me, unit?.id, access);
 }
 
-/** Whether the build of `me` offers a nav item: an Enterprise-only item is hidden in Community. */
-export function inEdition(me: ReturnType<typeof useMe>, item: Pick<NavItem, "edition">): boolean {
-  return item.edition === undefined || me?.edition === item.edition;
+/** Whether the license of `me` offers a nav item: an item of a module it lacks is hidden. */
+export function isLicensed(me: ReturnType<typeof useMe>, item: Pick<NavItem, "module">): boolean {
+  return item.module === undefined || hasEnterpriseModule(me, item.module);
 }
 
-/** Whether a nav item is shown: the user's permissions allow its page, in a build that has it. */
+/** Whether a nav item is shown: the user's permissions allow its page, and the license offers it. */
 export function useCanOpen(): (item: NavItem) => boolean {
   const me = useMe();
   const canAccessPage = useCanAccess();
-  return (item) => inEdition(me, item) && canAccessPage(item.access);
+  return (item) => isLicensed(me, item) && canAccessPage(item.access);
 }
