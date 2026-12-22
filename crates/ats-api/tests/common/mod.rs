@@ -108,7 +108,7 @@ pub fn lazy_pool(port: u16) -> PgPool {
 }
 
 pub fn state(pool: PgPool) -> AppState {
-    AppState::new(pool)
+    AppState::new(pool, ats_core::testing::digest_keys())
 }
 
 /// Captures formatted log output for assertions.
@@ -228,7 +228,7 @@ impl AuthApp {
         Self::build_on(TestDatabase::create().await, trusted_proxies, email).await
     }
 
-    /// An app on a database whose transactions default to repeatable read.
+    /// An app whose test role defaults to repeatable read only in its own database.
     pub async fn with_repeatable_read(email: Option<Arc<dyn EmailSender>>) -> Self {
         use sqlx::Connection;
         let test_db = TestDatabase::create().await;
@@ -237,7 +237,7 @@ impl AuthApp {
             .expect("connect to the test database");
         let name = test_db.name();
         sqlx::query(&format!(
-            r#"ALTER DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
+            r#"ALTER ROLE CURRENT_USER IN DATABASE "{name}" SET default_transaction_isolation TO 'repeatable read'"#
         ))
         .execute(&mut connection)
         .await
@@ -303,6 +303,53 @@ impl AuthApp {
         )
     }
 
+    /// A router on this app's database with `masker` as the build's PII masker, as the
+    /// Enterprise binary composes its own (spec §9.1).
+    pub fn router_with_masker(
+        &self,
+        masker: Arc<dyn ats_core::extensions::pii::PiiMasker>,
+    ) -> Router {
+        let mut extensions = ats_core::extensions::Extensions::community();
+        extensions.pii_masker = masker;
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(extensions);
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
+    /// A router on this app's database whose build sends one-time codes through `channel`.
+    pub fn router_with_code_channel(
+        &self,
+        channel: Arc<dyn ats_core::identity::CodeChannel>,
+    ) -> Router {
+        let mut extensions = ats_core::extensions::Extensions::community();
+        extensions.code_channel = channel;
+        let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
+            .with_clock(self.clock.clone())
+            .with_passwords(self.passwords.clone())
+            .with_auth(AuthConfig {
+                public_origin: Some(ORIGIN.to_owned()),
+                sessions: SessionSettings::default(),
+                trusted_proxies: Vec::new(),
+            })
+            .with_llm_gateway(default_test_gateway(&self.pool, self.clock.clone()))
+            .with_extensions(extensions);
+        state.email = self.email.clone();
+        state.background = self.background.clone();
+        state.secrets = Some(test_secret_keys());
+        ats_api::app::router(state, LayerConfig::default())
+    }
+
     /// A router on `pool` (a pool of another size, for admission) with this app's clock, email
     /// sender and background tasks.
     pub fn router_on(&self, pool: &PgPool) -> Router {
@@ -348,6 +395,30 @@ impl AuthApp {
         .await
         .expect("bootstrap")
     }
+}
+
+/// Asserts isolation in the same transaction as the corresponding API or sweep write.
+pub async fn assert_candidate_write_isolation(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION assert_candidate_write_isolation() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE actual text;
+         BEGIN
+             SHOW transaction_isolation INTO actual;
+             IF actual <> 'read committed' THEN
+                 RAISE EXCEPTION 'expected read committed for %, got %', NEW.action, actual;
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER candidate_write_isolation BEFORE INSERT ON audit_logs
+             FOR EACH ROW WHEN (NEW.action IN (
+                 'candidate.contact_key_changed', 'erasure.completed', 'retention.anonymized'
+             ))
+             EXECUTE FUNCTION assert_candidate_write_isolation();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 pub fn auth_router(
@@ -402,7 +473,7 @@ fn router_with_gateway(
     background: BackgroundTasks,
     gateway: Option<ats_core::ai::LlmGateway>,
 ) -> Router {
-    let mut state = AppState::new(pool.clone())
+    let mut state = AppState::new(pool.clone(), ats_core::testing::digest_keys())
         .with_clock(clock.clone())
         .with_passwords(passwords)
         .with_auth(AuthConfig {
@@ -574,4 +645,107 @@ pub async fn session_for(
         .await
         .cookie_value()
         .to_owned()
+}
+
+/// Inspect the entire outbox of a fixture job, including the schema of the
+/// stored rows. Every new column needs an explicit privacy decision.
+pub async fn assert_pipeline_events(
+    app: &AuthApp,
+    org: ats_core::ids::OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
+    job: uuid::Uuid,
+    session: &str,
+    expected: &[(&str, Value, Value)],
+) {
+    use ats_core::ids::JobId;
+    use ats_core::pipeline::events::{Poll, Position};
+    use serde_json::json;
+    let pool = &app.pool;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(e) FROM pipeline_events e WHERE organization_id = $1 AND job_id = $2 ORDER BY tx_id, id")
+        .bind(org.as_uuid()).bind(job).fetch_all(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(rows.len(), expected.len());
+    let state = state(pool.clone()).with_clock(app.clock.clone());
+    let hub = state.live.clone();
+    let horizon = rows.last().unwrap()["tx_id"].as_i64().unwrap() + 1;
+    hub.record_poll(Poll {
+        horizon,
+        ..Default::default()
+    });
+    let router = ats_api::app::router(state, Default::default());
+    let job_id = JobId::from_uuid(job);
+    let cursor = hub.seal(org, job_id, Position::at_horizon(0));
+    let uri = format!("/v1/business-units/{unit}/jobs/{job}/pipeline/events?after={cursor}");
+    let response = router
+        .oneshot(session_request("GET", &uri, Some(session), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body();
+    for (row, (kind, stages, applications)) in rows.into_iter().zip(expected) {
+        let fields: std::collections::BTreeSet<_> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            fields,
+            std::collections::BTreeSet::from([
+                "id",
+                "tx_id",
+                "organization_id",
+                "business_unit_id",
+                "job_id",
+                "kind",
+                "stage_ids",
+                "application_ids",
+                "created_at"
+            ])
+        );
+        for field in ["stage_ids", "application_ids"] {
+            for value in row[field].as_array().unwrap() {
+                uuid::Uuid::parse_str(value.as_str().unwrap()).unwrap();
+            }
+        }
+        assert_eq!(row["kind"], *kind);
+        assert_eq!(row["business_unit_id"], json!(unit));
+        assert_eq!(&row["stage_ids"], stages);
+        assert_eq!(&row["application_ids"], applications);
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        let text = std::str::from_utf8(&frame).unwrap();
+        let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        let field = |prefix: &str| {
+            lines
+                .iter()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+        };
+        assert_eq!(field("event: "), *kind);
+        assert_eq!(
+            hub.open(org, job_id, field("id: ")),
+            Some(Position {
+                tx_id: row["tx_id"].as_i64().unwrap(),
+                id: row["id"].as_i64().unwrap()
+            })
+        );
+        let data: Value = serde_json::from_str(field("data: ")).unwrap();
+        assert_eq!(
+            data,
+            json!({"job_id":job,"stage_ids":stages,"application_ids":applications})
+        );
+    }
 }

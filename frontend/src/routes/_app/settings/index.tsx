@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ForbiddenContent } from "@/components/shell/forbidden-page";
 import { SETTINGS_SUB_NAV } from "@/components/shell/nav-items";
+import { inEdition } from "@/components/shell/use-nav-access";
 import { canAccess } from "@/lib/access";
 import { loadSession } from "@/lib/session";
 
@@ -13,7 +14,7 @@ export const Route = createFileRoute("/_app/settings/")({
   beforeLoad: async ({ context }) => {
     // The `_app` guard has just loaded the session, so this reads the cache.
     const me = await loadSession(context.queryClient).catch(() => null);
-    const first = SETTINGS_SUB_NAV.find((item) => canAccess(me, null, item.access));
+    const first = SETTINGS_SUB_NAV.find((item) => inEdition(me ?? undefined, item) && canAccess(me, null, item.access));
     if (first) {
       throw redirect({ to: first.to, replace: true });
     }

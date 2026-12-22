@@ -39,10 +39,17 @@ export type FieldError = components["schemas"]["FieldError"];
  * The Problem Details members an `ApiError` keeps, typed by the generated schema. `detail`,
  * `instance`, `trace_id`, and `errors` are optional because a network failure or a response that
  * is not Problem Details has none of them. `status` is the HTTP status, or 0 when no response
- * arrived. Other extension members, such as `checks`, are dropped.
+ * arrived. Recognized, validated candidate and pipeline conflict members are retained.
  */
 export type ProblemDetails = Pick<GeneratedProblemDetails, "type" | "title" | "status"> &
-  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors">>;
+  Partial<Pick<GeneratedProblemDetails, "detail" | "instance" | "trace_id" | "errors" | "conflicts">>;
+
+type PipelineConflict = Pick<
+  components["schemas"]["PipelineMoveConflict"] &
+    components["schemas"]["BulkPipelineMoveConflict"] &
+    components["schemas"]["PipelineIntakeConflict"],
+  "current_stage_id" | "items" | "application_id"
+>;
 
 export class ApiError extends Error implements ProblemDetails {
   override readonly name = "ApiError";
@@ -55,10 +62,16 @@ export class ApiError extends Error implements ProblemDetails {
   readonly trace_id?: string;
   /** The invalid fields of a `validation-failed` problem, each with its JSON Pointer and `code`. */
   readonly errors?: FieldError[];
+  readonly conflicts?: GeneratedProblemDetails["conflicts"];
   /** How long to wait before trying again, from the response's `Retry-After` header. */
   readonly retryAfterSeconds?: number;
 
-  constructor(problem: ProblemDetails, options?: { cause?: unknown; retryAfterSeconds?: number }) {
+  readonly pipelineConflict?: PipelineConflict;
+
+  constructor(
+    problem: ProblemDetails,
+    options?: { cause?: unknown; retryAfterSeconds?: number; pipelineConflict?: PipelineConflict },
+  ) {
     // The message carries the status and title only, never a body or a URL with query data.
     super(problem.status > 0 ? `${problem.status} ${problem.title}` : problem.title, options);
     this.type = problem.type;
@@ -76,6 +89,10 @@ export class ApiError extends Error implements ProblemDetails {
     if (problem.errors !== undefined) {
       this.errors = problem.errors;
     }
+    if (problem.conflicts !== undefined) {
+      this.conflicts = problem.conflicts;
+    }
+    if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
     }
@@ -92,9 +109,13 @@ type MediaType = `${string}/${string}`;
 /** A generated `paths` interface, or a test's stand-in for one. */
 type PathsObject = object;
 
-/** The paths of `Paths` that document `Method`. */
+/** The documented endpoints with a successful fetch response for this method. */
 type PathsWithMethod<Paths, Method extends HttpMethod> = {
-  [Path in keyof Paths]: Paths[Path] extends { [M in Method]: unknown } ? Path : never;
+  [Path in keyof Paths]: Paths[Path] extends Record<Method, { responses: infer Responses }>
+    ? Extract<`${Extract<keyof Responses, string | number>}`, `2${string}`> extends never
+      ? never
+      : Path
+    : never;
 }[keyof Paths];
 
 /** Required when the operation has required parameters or a required body, optional otherwise. */
@@ -202,6 +223,46 @@ function fieldErrors(value: unknown): FieldError[] | undefined {
   });
 }
 
+function conflictId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
+}
+
+function readPipelineConflict(status: number, body: Record<string, unknown>): PipelineConflict | undefined {
+  if (status !== 409) return;
+  if (body.type === "urn:talvoro:problem:application-exists") {
+    const application_id = conflictId(body.application_id);
+    return application_id ? { application_id } : undefined;
+  }
+  if (body.type !== "urn:talvoro:problem:stage-conflict") return;
+  const current_stage_id = conflictId(body.current_stage_id);
+  if (current_stage_id) return { current_stage_id };
+  if (Array.isArray(body.items) && body.items.length <= 100) {
+    const items = body.items.flatMap((item: unknown) => {
+      if (!item || typeof item !== "object") return [];
+      const entry = item as Record<string, unknown>;
+      const application_id = conflictId(entry.application_id);
+      const current_stage_id = conflictId(entry.current_stage_id);
+      return application_id && current_stage_id ? [{ application_id, current_stage_id }] : [];
+    });
+    if (items.length) return { items };
+  }
+}
+
+function candidateConflicts(value: unknown): GeneratedProblemDetails["conflicts"] {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    const { key, candidate_id } = item as Record<string, unknown>;
+    return typeof key === "string" && typeof candidate_id === "string" && candidate_id.length > 0
+      ? [{ key, candidate_id }]
+      : [];
+  });
+}
+
 /** Reads the documented Problem Details members of an error response. Anything else in the body is ignored. */
 async function toApiError(response: Response): Promise<ApiError> {
   const generic: ProblemDetails = { type: HTTP_ERROR_TYPE, title: statusTitle(response), status: response.status };
@@ -224,6 +285,8 @@ async function toApiError(response: Response): Promise<ApiError> {
   const instance = optionalString(problem.instance);
   const traceId = optionalString(problem.trace_id);
   const errors = fieldErrors(problem.errors);
+  const pipelineConflict = readPipelineConflict(response.status, problem);
+  const conflicts = candidateConflicts(problem.conflicts);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -234,8 +297,9 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...(instance === undefined ? {} : { instance }),
       ...(traceId === undefined ? {} : { trace_id: traceId }),
       ...(errors === undefined ? {} : { errors }),
+      ...(conflicts === undefined ? {} : { conflicts }),
     },
-    options,
+    pipelineConflict ? { ...options, pipelineConflict } : options,
   );
 }
 

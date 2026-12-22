@@ -10,10 +10,17 @@
  */
 import { type APIRequestContext, type Page, request } from "@playwright/test";
 
-import { otherAccountFor } from "./support/accounts";
-import { type AppDriver, expect, test } from "./support/app-test";
+import { llmCredentialsAccountFor, otherAccountFor } from "./support/accounts";
+import { type AppDriver, test as appTest, expect } from "./support/app-test";
 import { signInThroughApi } from "./support/session";
 import { randomUUID } from "node:crypto";
+
+const test = appTest.extend({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture parameter.
+  account: async ({}, use, testInfo) => {
+    await use(llmCredentialsAccountFor(testInfo.project.name));
+  },
+});
 
 const BASE_URL = "https://llm.example.com/v1";
 const OTHER_BASE_URL = "https://other.example.com/v1";
@@ -319,7 +326,7 @@ test.describe("AI provider settings", () => {
       model: "model-e2e-first",
       embedding_model: null,
       api_key_set: true,
-      updated_at: "2026-12-01T10:00:00Z",
+      updated_at: "2020-01-02T10:00:00Z",
       updated_by: "00000000-0000-0000-0000-000000000001",
     };
 
@@ -368,13 +375,19 @@ test.describe("AI provider settings", () => {
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
       await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
       await expect(page.getByTestId("field-base-url")).toHaveValue(OTHER_BASE_URL);
+      // The status card renders the cached record itself, unlike the fields, which are seeded once.
+      const updatedAt = page.getByTestId("ai-settings-updated-at");
+      const secondUpdatedAt = (await updatedAt.textContent()) ?? "";
+      expect(secondUpdatedAt).not.toContain("2020");
 
       // The first organization's answer arrives now. It must not replace the second's.
       release();
-      await answered;
+      // The body has arrived; two frames later the save has settled and React has rendered.
+      await (await answered).finished();
       await page.evaluate(
         () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
       );
+      await expect(updatedAt).toHaveText(secondUpdatedAt);
       await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
       await expect(page.getByTestId("field-base-url")).toHaveValue(OTHER_BASE_URL);
       await page.reload();

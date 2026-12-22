@@ -408,6 +408,7 @@ async fn not_configured_is_409_ai_not_configured_and_still_writes_its_audit_row(
     assert_problem(&response, 409, "ai-not-configured");
     let rows = org.architect_audit(&job).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_generation(&org, &job, "not_configured").await;
     assert_eq!(rows[0]["details"]["outcome"], "not_configured");
     assert_eq!(rows[0]["details"]["provider"], Value::Null);
     assert!(fake.requests().is_empty());
@@ -460,6 +461,10 @@ async fn the_rate_limit_and_the_budget_are_429_with_retry_after() {
     let limited = org.architect(&job, "brief").await;
     assert_problem(&limited, 429, "rate-limited");
     assert!(limited.headers.get("retry-after").is_some());
+    for _ in 0..5 {
+        assert_problem(&org.architect(&job, "brief").await, 429, "rate-limited");
+    }
+    assert_generation(&org, &job, "success").await;
 
     // Budget: one token a month cannot cover any call.
     let fake = Arc::new(FakeProvider::new());
@@ -545,6 +550,8 @@ async fn a_real_provider_server_never_returns_the_fixture() {
     let mut app = AuthApp::new().await;
     let database_url = app.test_db.url();
     let lookup = |name: &str| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(database_url.clone()),
         "LLM_PROVIDER" => Some("openai-compatible".to_owned()),
         "LLM_BASE_URL" => Some("http://127.0.0.1:9/v1".to_owned()),
@@ -580,6 +587,12 @@ async fn org_from_env(env: &'static [(&'static str, &'static str)]) -> Org {
     let lookup = |name: &str| {
         if name == "DATABASE_URL" {
             return Some(database_url.clone());
+        }
+        if name == "IDENTITY_DIGEST_KEY" {
+            return Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned());
+        }
+        if name == "PIPELINE_CURSOR_KEY" {
+            return Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned());
         }
         env.iter()
             .find(|(key, _)| *key == name)
@@ -643,6 +656,7 @@ async fn a_real_provider_kind_without_a_key_is_409_ai_not_configured_never_the_f
 
 /// Answers like the wrapped fake provider but reports another model name.
 struct RenamingProvider {
+    pause: Option<Arc<DispatchPause>>,
     inner: Arc<FakeProvider>,
 }
 
@@ -661,6 +675,10 @@ impl ats_core::ai::LlmProvider for RenamingProvider {
     > {
         Box::pin(async move {
             let mut response = self.inner.complete(config, request).await?;
+            if let Some(pause) = &self.pause {
+                pause.dispatched.notify_one();
+                pause.release.notified().await;
+            }
             response.model = "provider-reported-model-2026".to_owned();
             Ok(response)
         })
@@ -689,7 +707,10 @@ async fn the_audit_row_records_the_configured_model_not_the_reported_one() {
         Arc::new(InMemoryUsageStore::default()),
         clock,
     )
-    .with_provider(Arc::new(RenamingProvider { inner: fake }));
+    .with_provider(Arc::new(RenamingProvider {
+        inner: fake,
+        pause: None,
+    }));
     let org = Org::with_gateway(gateway).await;
     let job = org
         .create_job(json!({ "title": "Platform Engineer" }))
@@ -708,4 +729,241 @@ async fn the_audit_row_records_the_configured_model_not_the_reported_one() {
             .unwrap()
             .contains("provider-reported-model-2026")
     );
+}
+
+#[tokio::test]
+async fn default_gateway_denies_a_stored_loopback_endpoint_before_connecting() {
+    assert_loopback_denied("http").await;
+}
+
+#[tokio::test]
+async fn default_gateway_denies_stored_https_loopback_before_connecting() {
+    assert_loopback_denied("https").await;
+}
+
+async fn assert_loopback_denied(scheme: &str) {
+    let org = org_from_env(&[]).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let saved = org
+        .call(
+            &org.owner,
+            "PUT",
+            "/v1/llm-credentials",
+            Some(json!({
+                "provider": "ollama",
+                "model": "fixture",
+                "base_url": format!("{scheme}://{}", listener.local_addr().unwrap()),
+            })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    let job = org.create_job(json!({"title":"Platform Engineer"})).await;
+    tokio::select! {
+        biased;
+        result = listener.accept() => panic!("unexpected connection: {result:?}"),
+        response = org.architect(&job, "synthetic brief") => assert_problem(&response, 502, "upstream-failed"),
+    }
+    let listener = listener.into_std().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
+async fn reservation_failure_prevents_dispatch_and_generation_audit() {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let org = Org::with_gateway(fake_gateway(
+        &fake,
+        fake_resolver(),
+        GatewaySettings::default(),
+    ))
+    .await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    sqlx::query("ALTER TABLE llm_usage_records ADD CHECK (outcome <> 'pending')")
+        .execute(&org.app.pool)
+        .await
+        .unwrap();
+    let response = org.architect(&job, "Canary brief").await;
+    assert_problem(&response, 503, "service-unavailable");
+    assert!(fake.requests().is_empty());
+    assert!(org.architect_audit(&job).await.is_empty());
+}
+
+#[derive(Default)]
+struct DispatchPause {
+    dispatched: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+async fn assert_generation(org: &Org, job: &Value, expected: &str) {
+    let audits = org.architect_audit(job).await;
+    assert_eq!(audits.len(), 1);
+    let usage: Vec<Value> =
+        sqlx::query_scalar("SELECT to_jsonb(u) FROM llm_usage_records u WHERE organization_id=$1")
+            .bind(org.id.as_uuid())
+            .fetch_all(&org.app.pool)
+            .await
+            .unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0]["id"], audits[0]["details"]["usage_record_id"]);
+    assert_eq!(usage[0]["outcome"], expected);
+    assert_eq!(audits[0]["details"]["outcome"], expected);
+    assert!(!format!("{usage:?}{audits:?}").contains("Canary brief"));
+}
+
+#[tokio::test]
+async fn client_cancellation_after_dispatch_still_commits_usage_and_audit() {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let pause = Arc::new(DispatchPause::default());
+    // ManualClock advances through the provider timeout as soon as the provider yields.
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(fake_resolver()),
+        Arc::new(InMemoryUsageStore::default()),
+        Arc::new(ats_core::ai::SystemClock),
+    )
+    .with_provider(Arc::new(RenamingProvider {
+        inner: fake.clone(),
+        pause: Some(pause.clone()),
+    }));
+    let org = Org::with_gateway(gateway).await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    sqlx::raw_sql("CREATE FUNCTION notify_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_notify('generation_done',NEW.id::text); RETURN NEW; END $$;
+        CREATE TRIGGER completion AFTER UPDATE ON llm_usage_records FOR EACH ROW EXECUTE FUNCTION notify_completion();")
+        .execute(&org.app.pool).await.unwrap();
+    let mut listener = sqlx::postgres::PgListener::connect_with(&org.app.pool)
+        .await
+        .unwrap();
+    listener.listen("generation_done").await.unwrap();
+    let bound = std::time::Duration::from_secs(15);
+    tokio::select! {
+        sent = tokio::time::timeout(bound, pause.dispatched.notified()) => sent.unwrap(),
+        _ = org.architect(&job,"Canary brief") => panic!("request finished before dispatch"),
+    }
+    let pending: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM llm_usage_records WHERE organization_id=$1 AND outcome='pending'",
+    )
+    .bind(org.id.as_uuid())
+    .fetch_one(&org.app.pool)
+    .await
+    .unwrap();
+    pause.release.notify_one();
+    let done = tokio::time::timeout(bound, listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.payload(), pending.to_string());
+    assert_generation(&org, &job, "success").await;
+    assert_eq!(fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn failed_audit_rolls_back_usage_and_retries_only_persistence() {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let org = Org::with_gateway(fake_gateway(
+        &fake,
+        fake_resolver(),
+        GatewaySettings::default(),
+    ))
+    .await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    sqlx::raw_sql("CREATE SEQUENCE audit_attempt;
+        CREATE FUNCTION fail_first_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF nextval('audit_attempt')=1 THEN RAISE EXCEPTION 'test failure'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER fail_first BEFORE INSERT ON audit_logs FOR EACH ROW
+        WHEN (NEW.action='job.ai_draft_generated') EXECUTE FUNCTION fail_first_audit();")
+        .execute(&org.app.pool).await.unwrap();
+    let response = org.architect(&job, "Canary brief").await;
+    assert_problem(&response, 503, "service-unavailable");
+    assert_generation(&org, &job, "success").await;
+    assert_eq!(fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn lost_reservation_ack_confirms_the_original_id_before_dispatch() {
+    check_commit_fault("INSERT INTO llm_usage_records", false, 200).await;
+}
+
+#[tokio::test]
+async fn lost_reservation_commit_without_a_visible_row_fails_closed() {
+    check_commit_fault("INSERT INTO llm_usage_records", true, 503).await;
+}
+
+#[tokio::test]
+async fn lost_finalization_ack_replays_only_persistence() {
+    check_commit_fault("UPDATE llm_usage_records", false, 503).await;
+}
+
+async fn check_commit_fault(statement: &'static str, disconnect_before_commit: bool, status: u16) {
+    let fake = Arc::new(FakeProvider::new());
+    ats_core::jobs::architect::register_fixtures(&fake);
+    let mut org = Org::new().await;
+    let job = org.create_job(json!({"title":"Engineer"})).await;
+    // A statement trigger also fires on the replay's zero-row UPDATE. Its insert
+    // survives only if the already-finalized branch returns successfully.
+    sqlx::raw_sql(
+        "CREATE TABLE updates_seen (attempt serial, pending_id uuid);
+        CREATE FUNCTION note_update() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO updates_seen (pending_id)
+            VALUES ((SELECT id FROM prior WHERE outcome='pending'));
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER note_update AFTER UPDATE ON llm_usage_records
+        REFERENCING OLD TABLE AS prior FOR EACH STATEMENT EXECUTE FUNCTION note_update();",
+    )
+    .execute(&org.app.pool)
+    .await
+    .unwrap();
+    let gateway = fake_gateway(&fake, fake_resolver(), GatewaySettings::default());
+    let fault = common::team::CommitFault::targeted(
+        &org.app,
+        statement,
+        disconnect_before_commit,
+        Some(gateway),
+    )
+    .await;
+    org.app.router = fault.router.clone();
+    fault.arm();
+    let response = org.architect(&job, "Canary brief").await;
+    assert!(fault.spent());
+    assert_eq!(response.status, status, "{}", response.text);
+    if status == 503 {
+        assert_problem(&response, 503, "service-unavailable");
+    }
+    let ids: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM llm_usage_records WHERE organization_id=$1")
+            .bind(org.id.as_uuid())
+            .fetch_all(&org.app.pool)
+            .await
+            .unwrap();
+    if disconnect_before_commit {
+        assert!(ids.is_empty());
+        assert!(fake.requests().is_empty());
+        assert!(org.architect_audit(&job).await.is_empty());
+        return;
+    }
+    assert_generation(&org, &job, "success").await;
+    assert_eq!(fake.requests().len(), 1);
+    if status == 200 {
+        assert_eq!(
+            response.json()["generation"]["usage_record_id"],
+            json!(ids[0])
+        );
+    }
+    let updates: Vec<Option<uuid::Uuid>> =
+        sqlx::query_scalar("SELECT pending_id FROM updates_seen ORDER BY attempt")
+            .fetch_all(&org.app.pool)
+            .await
+            .unwrap();
+    if status == 200 {
+        assert_eq!(updates, [Some(ids[0])]);
+    } else {
+        assert_eq!(updates, [Some(ids[0]), None]);
+    }
 }

@@ -178,7 +178,7 @@ async fn a_text_only_message_arrives_and_every_message_id_is_unique() {
 /// AC 4: with nothing listening on the SMTP port, `send` returns `Unavailable`. The port is
 /// bound but not listening for the whole test, so no other process can take it.
 #[tokio::test]
-async fn an_unreachable_smtp_server_is_unavailable() {
+async fn an_unreachable_smtp_server_definitively_rejects_the_send() {
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let port = reserved.local_addr().unwrap().port();
@@ -200,7 +200,7 @@ async fn an_unreachable_smtp_server_is_unavailable() {
 
     assert_eq!(
         sender.send(email).await.unwrap_err(),
-        EmailError::Unavailable
+        EmailError::Rejected { permanent: false }
     );
     drop(reserved);
 }

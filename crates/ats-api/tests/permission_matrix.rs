@@ -3,7 +3,7 @@
 //!
 //! The expected answer comes from the spec's table as written in
 //! `ats_core::testing::spec_matrix`, independently of the matrix the API uses. Every operation of
-//! the OpenAPI document needs an entry in [`requirement`], so a new route cannot skip this.
+//! the router's OpenAPI metadata needs an entry in [`requirement`], so every new route is checked.
 //! Each generated organization stores an LLM configuration first (ATS-001 S9a), so reading it
 //! succeeds whenever the role may.
 
@@ -29,14 +29,31 @@ enum Requirement {
     Nothing,
     /// An organization permission.
     Organization(OrgPermission),
+    /// An organization permission on an Enterprise-only route: a caller who holds it gets
+    /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
+    EnterpriseOrganization(OrgPermission),
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// Archived or unreadable units are hidden even from stream subscribers.
+    LiveBoard,
+    /// A permission in the unit of the path whose operation changes a job's status (job
+    /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
+    /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
+    /// workflow tests cover. Each request gets a fresh draft job.
+    UnitTransition(UnitPermission),
+    /// A caller on no panel: read-all users see the template, client reviewers are forbidden,
+    /// and other interviewers see no resource.
+    ScorecardRead,
+    /// The matrix fixture has no requested row for the caller.
+    ScorecardSubmit,
     /// An organization permission behind the business unit scope.
     StaffExport,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
     /// caller who may erase.
     StaffErasure,
+    /// The Community fixture authenticates the caller before rejecting an Enterprise route.
+    EnterpriseFeature,
 }
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
@@ -53,6 +70,30 @@ fn requirement(
         ("get", "/readyz") => (Nothing, "GET", "/readyz", None),
         ("get", "/openapi.json") => (Nothing, "GET", "/openapi.json", None),
         ("get", "/v1/countries") => (Nothing, "GET", "/v1/countries", None),
+        ("get", "/v1/edition") => (Nothing, "GET", "/v1/edition", None),
+        ("get", "/v1/auth/sso/callback") => {
+            (EnterpriseFeature, "GET", "/v1/auth/sso/callback", None)
+        }
+        ("get", "/v1/sso/oidc") => (EnterpriseFeature, "GET", "/v1/sso/oidc", None),
+        ("post", "/v1/auth/sso/start") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/auth/sso/start",
+            Some(json!({ "organization_slug": "nobody", "email": "x@example.com" })),
+        ),
+        ("put", "/v1/sso/oidc") => (
+            EnterpriseFeature,
+            "PUT",
+            "/v1/sso/oidc",
+            Some(json!({
+                "issuer": "https://identity.example.com/",
+                "client_id": "test-client",
+                "client_secret": "test-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        ),
+        ("delete", "/v1/sso/oidc") => (EnterpriseFeature, "DELETE", "/v1/sso/oidc", None),
         ("get", "/v1/countries/{country_code}/privacy-profile") => {
             (Nothing, "GET", "/v1/countries/BR/privacy-profile", None)
         }
@@ -156,6 +197,15 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}",
             Some(json!({ "full_name": "Renamed {k}" })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+        ) => (
+            Unit(UnitPermission::CandidatesManage),
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-notice",
+            Some(json!({ "received_via": "letter", "given_on": "2026-11-30" })),
+        ),
         // Job requisitions spec §7.1, on a draft job `{j}` of the caller's unit.
         ("get", "/v1/business-units/{business_unit_id}/jobs") => (
             Unit(UnitPermission::JobsRead),
@@ -193,6 +243,224 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
+        ),
+        // Job requisitions spec §7.4 and §7.5, on a fresh draft job `{jx}` with its opening `{ox}`.
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/submit",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/withdraw",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/approve",
+            Some(json!({ "approval_id": "00000000-0000-4000-8000-000000000000" })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject") => (
+            UnitTransition(UnitPermission::JobsApprove),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/reject",
+            Some(json!({
+                "approval_id": "00000000-0000-4000-8000-000000000000",
+                "comment": "Not now."
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/unpublish",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/close") => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/close",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/approvals",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/fill",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/cancel",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{jx}/openings/{ox}/reopen",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
+            Unit(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages",
+            Some(json!({"name":"Phone review"})),
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}") => (
+            Unit(UnitPermission::JobsManage),
+            "PATCH",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{ps}",
+            Some(json!({"name":"Review"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive",
+        ) => (
+            UnitTransition(UnitPermission::JobsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pterminal}/archive",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
+        ) => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{pj}/stages/{pt}/scorecard-template",
+            Some(json!({"attributes":[{"name":"Communication"}]})),
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel",
+        ) => (
+            Unit(UnitPermission::ApplicationsManage),
+            "PUT",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/panel",
+            Some(json!({"user_ids":[]})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
+        ) => (
+            ScorecardRead,
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/scorecards",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
+        ) => (
+            ScorecardSubmit,
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/stages/{pt}/scorecard",
+            Some(json!({"ratings":[],"recommendation":"yes"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/scorecard-requests") => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            "GET",
+            "/v1/business-units/{u}/scorecard-requests",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            LiveBoard,
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline/events",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/applications?stage_id={pt}",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{pj}/applications",
+            Some(json!({"candidate_id":"{c}"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}") => (
+            Unit(UnitPermission::ApplicationsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications") => {
+            (
+                Unit(UnitPermission::ApplicationsRead),
+                "GET",
+                "/v1/business-units/{u}/candidates/{c}/applications",
+                None,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage",
+        ) => (
+            UnitTransition(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/move-stage",
+            Some(json!({"from_stage_id":"{ps}","to_stage_id":"{pt}"})),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
+            (
+                UnitTransition(UnitPermission::ApplicationsManage),
+                "POST",
+                "/v1/business-units/{u}/jobs/{pj}/applications/move-stage",
+                Some(
+                    json!({"to_stage_id":"{pt}","items":[{"application_id":"{pa}","from_stage_id":"{ps}"}]}),
+                ),
+            )
+        }
+        // Job requisitions spec §7.6: public, no credential.
+        ("get", "/v1/public/organizations/{organization_slug}/jobs") => {
+            (Nothing, "GET", "/v1/public/organizations/nobody/jobs", None)
+        }
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}",
+            None,
         ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
@@ -300,6 +568,37 @@ fn requirement(
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
+        // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/portal/codes") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": "nobody", "phone": "+14155550100" })),
+        ),
+        ("post", "/v1/portal/codes/verify") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/recover") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/select") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": "unknown" })),
+        ),
+        ("get", "/v1/portal/capabilities") => (
+            Nothing,
+            "GET",
+            "/v1/portal/capabilities?organization_slug=nobody",
+            None,
+        ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,
@@ -331,6 +630,18 @@ fn requirement(
             "POST",
             "/v1/ai-audit-logs/verify",
             None,
+        ),
+        // The `dpo` pack needs `privacy.read`; the `eu_ai_act` pack `privacy.manage` (its own
+        // tests). The Community build refuses a caller who holds the permission.
+        ("post", "/v1/compliance-exports") => (
+            EnterpriseOrganization(OrgPermission::PrivacyRead),
+            "POST",
+            "/v1/compliance-exports",
+            Some(json!({
+                "pack": "dpo",
+                "from": "2026-01-01T00:00:00Z",
+                "to": "2026-02-01T00:00:00Z",
+            })),
         ),
         ("get", "/v1/llm-credentials") => (
             Organization(OrgPermission::LlmCredentialsManage),
@@ -399,6 +710,84 @@ fn requirement(
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/recovery-code",
+            Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/phone-enrollment",
+            Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/code-channel",
+            None,
+        ),
+        ("put", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("put", "/v1/privacy/code-channel/today") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/privacy-requests/{review}/identity-check",
+            Some(json!({ "identity_checked": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-requests",
+            Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/portal/requests/{id}/confirm") => (
+            Nothing,
+            "POST",
+            "/v1/portal/requests/{review}/confirm",
+            Some(json!({ "confirm": true })),
+        ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
             "GET",
@@ -422,7 +811,7 @@ fn requirement(
 }
 
 fn documented_operations() -> Vec<(&'static str, String)> {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut operations = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -497,6 +886,39 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
+    let pipeline = ats_core::testing::pipeline::insert_application(
+        &app.pool,
+        tenant.id,
+        unit.id,
+        candidate,
+        tenant.users[0].id,
+        common::start_time(),
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        &app.pool,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::jobs::JobStatus::Open,
+        common::start_time(),
+    )
+    .await;
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit.id,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        ats_core::ids::PipelineStageId::from_uuid(pipeline.interview_stage_id),
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        common::start_time(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let mut invitations = Vec::new();
     for kind in ["resent", "revoked"] {
         let (invitation, _) = ats_core::testing::insert_invitation(
@@ -511,7 +933,7 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         .await;
         invitations.push(invitation.to_string());
     }
-    let (_, portal) = ats_core::testing::insert_portal_session(
+    let (_, portal) = common::portal::insert_portal_session(
         &app.pool,
         tenant.id,
         unit.id,
@@ -539,6 +961,22 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     })
     .expect("a valid configuration");
     let mut tx = ats_core::testing::tenant_tx(&app.pool, tenant.id).await;
+    ats_core::privacy::notice::on_created(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit.id,
+        candidate,
+        None,
+        false,
+        None,
+        &ats_core::privacy::notice::AuditContext {
+            actor: ats_core::privacy::audit::Actor::System,
+            trace_id: None,
+        },
+        common::start_time(),
+    )
+    .await
+    .expect("store an outstanding notice for the matrix");
     ats_core::llm_credentials::save(
         &mut tx,
         None,
@@ -550,26 +988,84 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("store LLM credentials");
     tx.commit().await.expect("commit");
 
+    let pipeline_placeholders = |text: &str| {
+        text.replace("{pj}", &pipeline.job_id.to_string())
+            .replace("{pa}", &pipeline.application_id.to_string())
+            .replace("{ps}", &pipeline.applied_stage_id.to_string())
+            .replace("{pt}", &pipeline.interview_stage_id.to_string())
+            .replace("{pterminal}", &pipeline.applied_stage_id.to_string())
+            .replace("{c}", &candidate.to_string())
+    };
+
     for (i, (method, path)) in documented_operations().into_iter().enumerate() {
         let (needs, verb, uri, body) = requirement(method, &path).expect("a requirement");
-        let uri = uri
+        // An operation that changes a job's status gets a fresh draft job of its own.
+        let (fresh_job, fresh_opening) = if uri.contains("{jx}") {
+            let (job, opening) = ats_core::jobs::testing::insert_job(
+                &app.pool,
+                tenant.id,
+                unit.id,
+                tenant.users[0].id,
+                "Matrix Transition Job",
+                common::start_time(),
+            )
+            .await;
+            (job.to_string(), opening.to_string())
+        } else {
+            (String::new(), String::new())
+        };
+        let uri = pipeline_placeholders(uri)
+            .replace("{jx}", &fresh_job)
+            .replace("{ox}", &fresh_opening)
             .replace("{u}", &unit.id.to_string())
             .replace("{j}", &job.to_string())
-            .replace("{c}", &candidate.to_string())
             .replace("{target}", &target.to_string())
             .replace("{inv}", &invitations[0])
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string());
         let body = body.map(|body| {
-            let text = body
-                .to_string()
+            let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
                 .replace("{k}", &format!("k{n}x{i}"));
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
-        let response = common::call(&app.router, verb, &uri, &token, body).await;
+        // An authorized stream never finishes. Inspect its handshake and first frame.
+        let response = if matches!(needs, Requirement::LiveBoard) {
+            use http_body_util::BodyExt;
+            use tower::ServiceExt;
+            let request = common::session_request(verb, &uri, Some(&token), None);
+            let mut stream = app.router.clone().oneshot(request).await.unwrap();
+            let bytes = if stream.status().is_success() {
+                assert_eq!(stream.headers()["content-type"], "text/event-stream");
+                let frame = tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    stream.body_mut().frame(),
+                )
+                .await
+                .expect("initial event")
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+                assert!(
+                    std::str::from_utf8(&frame)
+                        .unwrap()
+                        .contains("event: resync")
+                );
+                frame
+            } else {
+                stream.body_mut().collect().await.unwrap().to_bytes()
+            };
+            common::TestResponse {
+                status: stream.status(),
+                headers: stream.headers().clone(),
+                text: String::from_utf8(bytes.to_vec()).unwrap(),
+            }
+        } else {
+            common::call(&app.router, verb, &uri, &token, body).await
+        };
         let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
             "[creation response redacted]"
         } else {
@@ -581,12 +1077,34 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         );
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
+            Requirement::EnterpriseFeature => assert_eq!(response.status, 403, "{what}"),
             // Every check passed: the operation itself succeeds.
             Requirement::Organization(permission) if holds(permission) => {
                 assert!(response.status.is_success(), "{what}");
             }
             Requirement::Organization(permission) => {
                 assert_eq!(response.status == 403, !holds(permission), "{what}");
+            }
+            Requirement::EnterpriseOrganization(permission) => {
+                assert_eq!(response.status, 403, "{what}");
+                let expected = if holds(permission) {
+                    "urn:talvoro:problem:enterprise-feature"
+                } else {
+                    "urn:talvoro:problem:forbidden"
+                };
+                assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::LiveBoard => {
+                let allowed =
+                    |permission| spec_matrix::user_holds_in(user.role, membership, permission);
+                let expected = if archived || !allowed(UnitPermission::BusinessUnitRead) {
+                    404
+                } else if !allowed(UnitPermission::ApplicationsRead) {
+                    403
+                } else {
+                    200
+                };
+                assert_eq!(response.status, expected, "{what}");
             }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {
@@ -607,11 +1125,64 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect",
                             ) => 200,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
+                            ) => 200,
                             ("POST", _) => 201,
                             _ => 200,
                         };
                         assert_eq!(response.status, expected, "{what}");
                     }
+                }
+            }
+            Requirement::UnitTransition(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
+                }
+            }
+            Requirement::ScorecardRead => {
+                let expected = if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    404
+                } else if spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ScorecardsReadAll,
+                ) {
+                    200
+                } else if !spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::BusinessUnitRead,
+                ) || spec_matrix::user_holds_in(
+                    user.role,
+                    membership,
+                    UnitPermission::ApplicationsRead,
+                ) {
+                    403
+                } else {
+                    404
+                };
+                assert_eq!(response.status, expected, "{what}");
+            }
+            Requirement::ScorecardSubmit => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    assert_eq!(response.status, 403, "{what}");
+                    let expected = if spec_matrix::user_holds_in(
+                        user.role,
+                        membership,
+                        UnitPermission::InterviewsFeedbackWrite,
+                    ) {
+                        "urn:talvoro:problem:not-a-panelist"
+                    } else {
+                        "urn:talvoro:problem:forbidden"
+                    };
+                    assert_eq!(response.json()["type"], expected, "{what}");
                 }
             }
             Requirement::StaffErasure => {
@@ -635,18 +1206,27 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 assert_eq!(response.status, expected, "{what}");
             }
         }
-        if response.status == 403 {
+        if response.status == 403
+            && !matches!(
+                needs,
+                Requirement::EnterpriseOrganization(_) | Requirement::ScorecardSubmit
+            )
+        {
             assert_eq!(
                 response.json()["type"],
-                "urn:talvoro:problem:forbidden",
+                match needs {
+                    Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
+                    _ => "urn:talvoro:problem:forbidden",
+                },
                 "{what}"
             );
         }
-        if response.status == 200 && uri.ends_with("/archive") {
-            archived = true;
-        }
-        if response.status == 200 && uri.ends_with("/unarchive") {
-            archived = false;
+        if response.status == 200 {
+            match (method, path.as_str()) {
+                ("post", "/v1/business-units/{business_unit_id}/archive") => archived = true,
+                ("post", "/v1/business-units/{business_unit_id}/unarchive") => archived = false,
+                _ => {}
+            }
         }
     }
 }

@@ -7,9 +7,12 @@
 //! queue once a minute in case it missed a notification, and a scheduler loop per queue enqueues
 //! cron-scheduled tasks; Veytor adds no polling loop of its own.
 
+pub mod stage_entry;
+
 use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
+use ats_core::candidates::identity::{DigestKeys, KeyError};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
     self as privacy_jobs, DEFAULT_RETENTION_SWEEP_SCHEDULE, DELETE_DUE_OBJECTS_JOB,
@@ -18,6 +21,7 @@ use ats_core::privacy::jobs::{
     RETENTION_SWEEP_JOB, RetentionSweep, RetentionSweepJob, SWEEP_ORGANIZATION_JOB,
     SweepOrganizationJob,
 };
+use ats_core::privacy::notice::Dispatcher;
 use ats_core::repo::object_deletions::DueClock;
 use ats_core::storage::ObjectStore;
 use serde::{Deserialize, Serialize};
@@ -55,8 +59,12 @@ pub type PurgeRateWindowsJob = Job<PurgeRateWindows, ()>;
 /// The step error of [`PURGE_RATE_WINDOWS_JOB`]: which purge failed. Underway logs a step error
 /// with its `Display`, so the text is fixed (never SQL or driver text) and names every purge
 /// that failed. The task is retried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PurgeExpiredFailed {
+    #[error("recovering abandoned Job Architect attempts failed")]
+    Recovery,
+    #[error("{0}; recovering abandoned Job Architect attempts failed")]
+    PurgeAndRecovery(Box<PurgeExpiredFailed>),
     #[error("purging expired LLM rate windows failed")]
     RateWindows,
     #[error("purging expired sessions and login throttling windows failed")]
@@ -82,11 +90,21 @@ pub async fn purge_expired(pool: &PgPool, clock: &dyn Clock) -> Result<(), Purge
     let auth = ats_core::auth::cleanup::purge_expired(pool, now)
         .await
         .is_ok();
-    match (rate_windows, auth) {
+    let purges = match (rate_windows, auth) {
         (true, true) => Ok(()),
         (false, true) => Err(PurgeExpiredFailed::RateWindows),
         (true, false) => Err(PurgeExpiredFailed::AuthExpiry),
         (false, false) => Err(PurgeExpiredFailed::Both),
+    };
+    match PgUsageStore::new(pool.clone())
+        .recover_abandoned_architect()
+        .await
+    {
+        Ok(()) => purges,
+        Err(_) => Err(match purges {
+            Ok(()) => PurgeExpiredFailed::Recovery,
+            Err(error) => PurgeExpiredFailed::PurgeAndRecovery(Box::new(error)),
+        }),
     }
 }
 
@@ -116,11 +134,38 @@ pub async fn purge_rate_windows_job(
 /// `source()` for the server log.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
+    #[error("worker identity digest key check failed: {0}")]
+    IdentityKey(#[from] KeyError),
     #[error("the job queue failed")]
     Queue(#[from] underway::job::Error),
+    /// Protected startup was refused: readiness did not hold or a queue could not be registered.
+    #[error("the protected queue runtime is not ready")]
+    ProtectedStartup(#[source] ats_core::db::DbError),
     /// A job schedule in this crate does not parse.
     #[error("a job schedule is invalid")]
     Schedule,
+    /// The consent notice minimums of the Country Packs could not be installed.
+    #[error("the consent notice minimums could not be installed")]
+    NoticeMinimums(#[source] ats_core::db::DbError),
+}
+
+/// Protected startup: connects the fixed queue runtime for `installation` on the authenticated
+/// serving `pool`, then registers every ordinary queue. It refuses, registering nothing, unless
+/// the installation, its independent approval and the committed cutover all verify.
+pub async fn start_protected(
+    pool: PgPool,
+    installation: uuid::Uuid,
+) -> Result<ats_core::queue::ProtectedQueueRuntime, WorkerError> {
+    let runtime = ats_core::queue::ProtectedQueueRuntime::connect(pool, installation)
+        .await
+        .map_err(WorkerError::ProtectedStartup)?;
+    for queue in ats_core::queue::OrdinaryQueue::ALL {
+        runtime
+            .register(queue)
+            .await
+            .map_err(WorkerError::ProtectedStartup)?;
+    }
+    Ok(runtime)
 }
 
 /// Builds [`NOOP_JOB`] on `pool`. Registers the queue in the database if it is not there yet.
@@ -145,8 +190,52 @@ pub fn retention_sweep_schedule(cron: &str) -> Result<ZonedSchedule, WorkerError
         .map_err(|_| WorkerError::Schedule)
 }
 
+/// Queue name of the job that sweeps the live pipeline event outbox (ADR 0009 §2).
+pub const PIPELINE_EVENTS_SWEEP_JOB: &str = "pipeline.events_sweep";
+
+/// When [`PIPELINE_EVENTS_SWEEP_JOB`] runs: every minute, in UTC. The horizon samples it
+/// writes decide how far the stored sweep frontier may advance.
+pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
+
+/// Input of [`PIPELINE_EVENTS_SWEEP_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepPipelineEvents {}
+
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
+
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+pub async fn sweep_pipeline_events_job(
+    pool: PgPool,
+) -> Result<SweepPipelineEventsJob, WorkerError> {
+    let sweep_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, SweepPipelineEvents {}| {
+            let pool = sweep_pool.clone();
+            async move {
+                ats_core::pipeline::events::sweep(&pool)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "sweeping pipeline events failed".to_owned(),
+                        )
+                    })?;
+                To::done()
+            }
+        })
+        .name(PIPELINE_EVENTS_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
+    /// The identity digest keys, loaded and checked against the database by
+    /// [`DigestKeys::load`] before the workers start (ADR 0010 section 2): the erasure and
+    /// purge jobs compute phone digests, and a key that is not the one that made the stored
+    /// digests would hide a number from them.
+    pub digest_keys: DigestKeys,
     /// Decides what has expired, and when consent expiry, scheduled erasures, and retention are
     /// due.
     pub clock: Arc<dyn Clock>,
@@ -157,6 +246,11 @@ pub struct WorkerSettings {
     pub deletions_due: DueClock,
     /// When [`RETENTION_SWEEP_JOB`] runs.
     pub retention_sweep: ZonedSchedule,
+    /// Email delivery and recovery for candidate privacy notices.
+    pub notice_dispatcher: Option<Dispatcher>,
+    /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
+    pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
+    pub stage_entry: Option<stage_entry::StageEntrySettings>,
 }
 
 impl std::fmt::Debug for WorkerSettings {
@@ -172,26 +266,24 @@ impl std::fmt::Debug for WorkerSettings {
 impl WorkerSettings {
     /// The system clock, no object storage, the default retention sweep schedule, and due
     /// deletions on the database clock.
-    pub fn new() -> Self {
+    pub fn new(digest_keys: DigestKeys) -> Self {
         Self {
+            digest_keys,
             clock: Arc::new(SystemClock),
             storage: None,
             deletions_due: DueClock::Database,
+            notice_dispatcher: None,
+            phone_notices: None,
+            stage_entry: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
         }
     }
 }
 
-impl Default for WorkerSettings {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (7 jobs), and an advisory lock and a listener per scheduler of a scheduled job (3).
-pub const IDLE_CONNECTIONS: u32 = 2 * 7 + 2 * 3;
+/// worker (up to 12 jobs), and an advisory lock and a listener per scheduler of a scheduled job (5).
+pub const IDLE_CONNECTIONS: u32 = 2 * 12 + 2 * 5;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -208,6 +300,9 @@ pub struct Workers {
     retention_sweep: RetentionSweepJob,
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
+    pipeline_events_sweep: SweepPipelineEventsJob,
+    deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
+    stage_entry: Option<stage_entry::StageEntryJob>,
     handles: Vec<JobHandle>,
 }
 
@@ -222,8 +317,10 @@ impl std::fmt::Debug for Workers {
                     DELETE_OBJECTS_JOB,
                     SWEEP_ORGANIZATION_JOB,
                     RETENTION_SWEEP_JOB,
+                    privacy_jobs::RECOVER_KEY_NOTICES_JOB,
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
+                    PIPELINE_EVENTS_SWEEP_JOB,
                 ],
             )
             .field("running", &self.handles.len())
@@ -234,20 +331,21 @@ impl std::fmt::Debug for Workers {
 impl Workers {
     /// Builds every job, records each job's schedule, and starts its worker (and, for a
     /// scheduled job, its scheduler) on `pool`. The database must be migrated.
-    pub async fn start(pool: PgPool) -> Result<Self, WorkerError> {
-        Self::start_with(pool, WorkerSettings::new()).await
+    pub async fn start(pool: PgPool, digest_keys: DigestKeys) -> Result<Self, WorkerError> {
+        Self::start_with(pool, WorkerSettings::new(digest_keys)).await
     }
 
     /// [`Self::start`] with an injectable clock, for tests.
     pub async fn start_with_clock(
         pool: PgPool,
+        digest_keys: DigestKeys,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, WorkerError> {
         Self::start_with(
             pool,
             WorkerSettings {
                 clock,
-                ..WorkerSettings::new()
+                ..WorkerSettings::new(digest_keys)
             },
         )
         .await
@@ -257,10 +355,20 @@ impl Workers {
     /// [`POOL_CONNECTIONS`], with `pool`'s connection options and acquire timeout; it opens
     /// connections on first use and closes on [`Self::shutdown`].
     pub async fn start_with(pool: PgPool, settings: WorkerSettings) -> Result<Self, WorkerError> {
+        // Before a worker serves: its Country Pack's consent notice minimums (ADR 0012
+        // section 5). The merge only raises a minimum, so the API and the worker may run it in
+        // either order.
+        ats_core::privacy::notice_minimums::install_country_pack_minimums(&pool)
+            .await
+            .map_err(WorkerError::NoticeMinimums)?;
         let pool = PgPoolOptions::new()
             .max_connections(POOL_CONNECTIONS)
             .acquire_timeout(pool.options().get_acquire_timeout())
             .connect_lazy_with((*pool.connect_options()).clone());
+        settings.digest_keys.check_database(&pool).await?;
+        if let Some(dispatcher) = &settings.notice_dispatcher {
+            dispatcher.keys.check_database(&pool).await?;
+        }
         let workers_pool = pool.clone();
         let noop = noop_job(pool.clone()).await?;
         let purge_rate_windows =
@@ -270,6 +378,13 @@ impl Workers {
             .map_err(|_| WorkerError::Schedule)?;
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
+            .await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        pipeline_events_sweep
+            .schedule(&every_minute, &SweepPipelineEvents {})
             .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
@@ -291,26 +406,64 @@ impl Workers {
         enqueue_due_deletions
             .schedule(&every_five_minutes, &EnqueueDueDeletions {})
             .await?;
+        let dispatcher = settings.notice_dispatcher.map(|mut dispatcher| {
+            dispatcher.pool = pool.clone();
+            dispatcher
+        });
+        let deliver_notice = match dispatcher.clone() {
+            Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
+            None => None,
+        };
         let sweep_organization = privacy_jobs::sweep_organization_job(
-            Erasure::new(pool.clone()),
+            Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
+            dispatcher,
+            settings.phone_notices,
         )
         .await?;
-        let retention_sweep =
-            privacy_jobs::retention_sweep_job(pool, sweep_organization.clone(), settings.clock)
-                .await?;
+        let recover_key_notices =
+            privacy_jobs::recover_key_notices_job(pool.clone(), settings.clock.clone()).await?;
+        let retention_sweep = privacy_jobs::retention_sweep_job(
+            pool,
+            sweep_organization.clone(),
+            recover_key_notices.clone(),
+            settings.clock,
+        )
+        .await?;
         retention_sweep
             .schedule(&settings.retention_sweep, &RetentionSweep {})
             .await?;
-        let handles = vec![
+        let stage_entry = match settings.stage_entry {
+            Some(settings) => {
+                let queue =
+                    stage_entry::StageEntryJob::build(workers_pool.clone(), settings.clone())
+                        .await?;
+                let recovery =
+                    stage_entry::start_recovery(workers_pool.clone(), queue.clone(), settings)
+                        .await?;
+                Some((queue, recovery))
+            }
+            None => None,
+        };
+        let mut handles = vec![
             noop.start(),
             purge_rate_windows.start(),
             delete_objects.start(),
             sweep_organization.start(),
+            recover_key_notices.start(),
             retention_sweep.start(),
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
+            pipeline_events_sweep.start(),
         ];
+        if let Some(job) = &deliver_notice {
+            handles.push(job.start());
+        }
+        let stage_entry = stage_entry.map(|(queue, recovery)| {
+            handles.push(queue.start());
+            handles.push(recovery);
+            queue
+        });
         Ok(Self {
             pool: workers_pool,
             noop,
@@ -320,6 +473,9 @@ impl Workers {
             retention_sweep,
             delete_due_objects,
             enqueue_due_deletions,
+            pipeline_events_sweep,
+            deliver_notice,
+            stage_entry,
             handles,
         })
     }
@@ -349,6 +505,11 @@ impl Workers {
         &self.retention_sweep
     }
 
+    /// The [`PIPELINE_EVENTS_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn pipeline_events_sweep(&self) -> &SweepPipelineEventsJob {
+        &self.pipeline_events_sweep
+    }
+
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.
     pub fn delete_due_objects(&self) -> &DeleteDueObjectsJob {
         &self.delete_due_objects
@@ -357,6 +518,15 @@ impl Workers {
     /// The [`ENQUEUE_DUE_DELETIONS_JOB`] job, for enqueueing a run outside its schedule.
     pub fn enqueue_due_deletions(&self) -> &EnqueueDueDeletionsJob {
         &self.enqueue_due_deletions
+    }
+
+    /// The queue for an attempt created by a candidate write.
+    pub fn deliver_notice(&self) -> Option<&privacy_jobs::DeliverNoticeJob> {
+        self.deliver_notice.as_ref()
+    }
+
+    pub fn stage_entry(&self) -> Option<&stage_entry::StageEntryJob> {
+        self.stage_entry.as_ref()
     }
 
     /// Stops every worker. Each one finishes the tasks it is running (up to the task timeout),

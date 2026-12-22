@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -43,6 +43,7 @@ import { fieldErrorKey } from "@/lib/server-errors";
 import { cn } from "@/lib/utils";
 
 import { EditorSection, EmptyList, ListError, useErrorText } from "./form-controls";
+import { JobArchitectPanel } from "./job-architect-panel";
 import {
   type JobFormValues,
   jobFormSchema,
@@ -64,6 +65,8 @@ export type JobEditorProps = {
   job: Job;
   /** The active unit's currency: the job's currency while it has no salary. */
   unitCurrency: string;
+  transitioning: boolean;
+  workflow: (draftLocked: boolean) => ReactNode;
 };
 
 /**
@@ -71,7 +74,7 @@ export type JobEditorProps = {
  * `PATCH` and, when they changed, the openings with `PUT …/openings`. Server validation errors show
  * on their fields, translated from their code.
  */
-export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps) {
+export function JobEditor({ businessUnitId, job, unitCurrency, transitioning, workflow }: JobEditorProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const form = useForm<JobFormValues>({
@@ -79,6 +82,8 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
     defaultValues: jobFormValues(job, unitCurrency),
   });
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  // Set when parts of an AI proposal went into the form; cleared by the next save.
+  const [aiApplied, setAiApplied] = useState(false);
 
   const mutation = useMutation({
     mutationFn: (values: JobFormValues) =>
@@ -87,6 +92,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
       // Without a salary the job body states no currency: keep the one the person chose.
       form.reset(jobFormValues(saved, saved.salary ? unitCurrency : values.currency));
       setSavedAt(saved.updated_at);
+      setAiApplied(false);
     },
     onError: (error) => {
       if (!(error instanceof JobSaveError) || !isApiError(error.cause)) {
@@ -120,8 +126,10 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
 
   const onSubmit = form.handleSubmit(
     (values) => {
-      setSavedAt(null);
-      mutation.mutate(values);
+      if (!transitioning && !mutation.isPending) {
+        setSavedAt(null);
+        mutation.mutate(values);
+      }
     },
     () => setSavedAt(null),
   );
@@ -129,14 +137,34 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
   return (
     <FormProvider {...form}>
       <form noValidate onSubmit={onSubmit} data-testid="job-editor" className="flex flex-col gap-6">
-        <BasicsSection />
-        <LocationSection />
-        <SalarySection />
-        <DescriptionSection />
-        <OpeningsSection />
-        <CriteriaSection />
-        <KnockoutSection />
-        <ScorecardSection />
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <JobArchitectPanel
+            businessUnitId={businessUnitId}
+            jobId={job.id}
+            onApplied={() => {
+              setSavedAt(null);
+              setAiApplied(true);
+            }}
+          />
+        </div>
+        <p
+          role="status"
+          data-testid={aiApplied ? "job-ai-drafted-notice" : undefined}
+          className={aiApplied ? "bg-muted text-muted-foreground rounded-md border p-3 text-sm" : "sr-only"}
+        >
+          {aiApplied ? t("jobs.architect.applied") : ""}
+        </p>
+        {workflow(mutation.isPending || form.formState.isDirty)}
+        <fieldset disabled={transitioning} className="flex min-w-0 flex-col gap-6">
+          <BasicsSection />
+          <LocationSection />
+          <SalarySection />
+          <DescriptionSection />
+          <OpeningsSection />
+          <CriteriaSection />
+          <KnockoutSection />
+          <ScorecardSection />
+        </fieldset>
 
         <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t py-4">
           {generalError ? (
@@ -154,7 +182,7 @@ export function JobEditor({ businessUnitId, job, unitCurrency }: JobEditorProps)
               {t("jobs.editor.saved")}
             </p>
           ) : null}
-          <Button type="submit" disabled={mutation.isPending} data-testid="job-save">
+          <Button type="submit" disabled={mutation.isPending || transitioning} data-testid="job-save">
             {mutation.isPending ? t("jobs.editor.saving") : t("jobs.editor.save")}
           </Button>
         </div>

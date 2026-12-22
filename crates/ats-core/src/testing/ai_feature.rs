@@ -3,11 +3,11 @@
 //! features will. No production code calls it.
 //!
 //! Also the fixtures its tests share: ledger rows written as the portal writes them (candidate
-//! row locked first), a raised minimum notice version, a raw audit row insert that skips the
-//! guard, and a way to change stored chain rows as a table owner could.
+//! row locked first), a raw audit row insert that skips the guard, and a way to change stored
+//! chain rows as a table owner could. A raised minimum notice version is
+//! [`super::notice_minimums::raised_min_notice_version`].
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use sqlx::PgPool;
 
 use crate::ai::{
     AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, GatewaySettings,
-    InMemoryUsageStore, JsonSchema, LlmGateway, ProviderConfig, ProviderKind,
+    InMemoryUsageStore, JsonSchema, LlmGateway, NoFurtherCheck, ProviderConfig, ProviderKind,
     StaticCredentialResolver,
 };
 use crate::country_packs::{NoticeLocale, Purpose};
@@ -135,6 +135,7 @@ pub struct ScoringFeature {
 
 impl ScoringFeature {
     pub fn new(pool: PgPool, gateway: LlmGateway, clock: Arc<dyn Clock>) -> Self {
+        let gateway = gateway.with_authorization_pool(pool.clone());
         Self {
             pool,
             gateway,
@@ -189,6 +190,7 @@ impl ScoringFeature {
                     schema: schema(),
                     max_output_tokens: 300,
                 },
+                &NoFurtherCheck,
             )
             .await?;
 
@@ -216,31 +218,6 @@ impl ScoringFeature {
             Committed::Discarded => ScoreOutcome::Discarded,
         })
     }
-}
-
-static RAISED_MIN_NOTICE_VERSIONS: Mutex<BTreeMap<(OrganizationId, Purpose), u32>> =
-    Mutex::new(BTreeMap::new());
-
-/// Raises the minimum notice version the consent guard accepts for `purpose` in `organization`
-/// to `version`, as a Country Pack release that raises it would. Grants for older notices stop
-/// being active. Affects only that organization.
-pub fn raise_min_notice_version(organization: OrganizationId, purpose: Purpose, version: u32) {
-    RAISED_MIN_NOTICE_VERSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert((organization, purpose), version);
-}
-
-/// The minimum a test raised for `organization` and `purpose`, if any.
-pub(crate) fn raised_min_notice_version(
-    organization: OrganizationId,
-    purpose: Purpose,
-) -> Option<u32> {
-    RAISED_MIN_NOTICE_VERSIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&(organization, purpose))
-        .copied()
 }
 
 /// Appends a ledger row for the candidate of `unit` as the portal and the sweeper do: the

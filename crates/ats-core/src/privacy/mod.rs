@@ -12,6 +12,7 @@
 //! - [`registry`]: the candidate data providers and the export (§7.5, §7.6).
 //! - [`erasure`]: right-to-erasure anonymization, with legal holds and the object outbox (§7.6).
 //! - [`sweep`] and [`jobs`]: the retention sweeper and the privacy jobs (§7.8).
+//! - [`reports`]: the data of the compliance export packs (§7.9).
 //!
 //! Neither table holds personal data: rows carry IDs, closed-set values, timestamps, hashes, and
 //! values Veytor generates (a Message-ID, a request ID). The repository functions that read and
@@ -25,6 +26,17 @@ pub mod consents;
 pub mod erasure;
 pub mod guard;
 pub mod jobs;
+pub mod key_notices;
+pub mod notice;
+pub mod notice_minimums;
 pub mod registry;
+pub mod reports;
 pub mod requests;
 pub mod sweep;
+
+/// The authenticated recipient of a candidate export. Providers which carry blinded content
+/// resolve visibility from this credential; other providers ignore the audience.
+pub enum ExportAudience {
+    Candidate(crate::portal::PortalPrincipal),
+    Staff(crate::auth::sessions::StaffPrincipal),
+}

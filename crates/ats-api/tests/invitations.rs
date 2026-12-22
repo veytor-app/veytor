@@ -90,14 +90,15 @@ async fn an_invitation_email_arrives_and_accepting_it_signs_the_new_member_in() 
     assert_eq!(message.to[0].address, "rita.recruiter@example.com");
     assert_eq!(message.subject, "Join acme Inc. on Veytor");
     let token = link_token(&message.text, ACCEPT_PATH);
-    assert_eq!(
-        message.header("X-Talvoro-Idempotency-Key")[0],
-        format!(
-            "invitation.{}.{}",
-            invitation["id"].as_str().unwrap(),
-            common::start_time().as_microsecond()
-        )
+    // One key per issuance: the invitation, its send time, and a random issuance ID.
+    let key = &message.header("X-Talvoro-Idempotency-Key")[0];
+    let prefix = format!(
+        "invitation.{}.{}.",
+        invitation["id"].as_str().unwrap(),
+        common::start_time().as_microsecond()
     );
+    assert!(key.starts_with(&prefix), "{key}");
+    assert!(uuid::Uuid::parse_str(&key[prefix.len()..]).is_ok(), "{key}");
 
     // Only the token's SHA-256 is stored: no column of any table holds the token.
     let rows = testing::snapshot(&app.pool, "invitations").await;
@@ -451,8 +452,9 @@ async fn inviting_follows_the_role_rules_and_reports_every_error() {
         403,
         "forbidden",
     );
-    // A unit of another organization is not found, whoever asks.
-    for token in [&acme.owner_token, &recruiter_token] {
+    // A unit of another organization is not found for whoever may invite: a caller without
+    // `users.manage` gets `403` before any lookup (ADR 0007 §1).
+    for token in [&acme.owner_token] {
         assert_problem(
             &invite(
                 &app,
@@ -608,8 +610,7 @@ async fn client_reviewer_is_an_enterprise_feature_in_the_community_build() {
             .is_empty()
     );
 
-    // An invitation that names the role (stored directly, as no route creates one) creates
-    // the account without the membership.
+    // A reviewer invitation issued before a switch to Community must stay unused (ADR 0003 A4).
     let (_, token) = testing::insert_invitation(
         &app.pool,
         acme.id,
@@ -620,8 +621,17 @@ async fn client_reviewer_is_an_enterprise_feature_in_the_community_build() {
         common::start_time(),
     )
     .await;
+    let users = testing::snapshot(&app.pool, "users").await;
+    let sessions = testing::snapshot(&app.pool, "sessions").await;
+    let invitations = testing::snapshot(&app.pool, "invitations").await;
     let accepted = accept(&app, token.expose(), "Client", "client long password").await;
-    assert_eq!(accepted.status, 200, "{}", accepted.text);
+    assert_problem(&accepted, 403, "enterprise-feature");
+    assert_eq!(testing::snapshot(&app.pool, "users").await, users);
+    assert_eq!(testing::snapshot(&app.pool, "sessions").await, sessions);
+    assert_eq!(
+        testing::snapshot(&app.pool, "invitations").await,
+        invitations
+    );
     assert!(
         testing::snapshot(&app.pool, "business_unit_memberships")
             .await

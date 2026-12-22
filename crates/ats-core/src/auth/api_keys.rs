@@ -323,8 +323,8 @@ async fn recheck_caller(
     caller: &SessionPrincipal,
     clock: &dyn Clock,
 ) -> Result<Timestamp, KeyWriteError> {
-    let standing = repo::users::share_standing(tx, caller.user_id).await?;
-    let session = repo::sessions::share_times(tx, caller.session_id).await?;
+    let standing = repo::users::share_standing(tx, caller.user_id()).await?;
+    let session = repo::sessions::share_times(tx, caller.session_id()).await?;
     let now = clock.now();
     let Some(standing) = standing else {
         return Err(KeyWriteError::Unauthenticated);
@@ -335,7 +335,7 @@ async fn recheck_caller(
     let Some(session) = session else {
         return Err(KeyWriteError::Unauthenticated);
     };
-    if session.user_id != caller.user_id || session.revoked_or_expired(now) {
+    if session.user_id != caller.user_id() || session.revoked_or_expired(now) {
         return Err(KeyWriteError::Unauthenticated);
     }
     let role = standing.org_role.ok_or(KeyWriteError::Unauthenticated)?;
@@ -475,7 +475,7 @@ pub async fn issue(
     request: IssueRequest<'_>,
     guard: Guard<'_>,
 ) -> Result<Issued, KeyWriteError> {
-    let mut tx = TenantTx::begin_guarded(pool, &caller.scope, guard.lock_timeout).await?;
+    let mut tx = TenantTx::begin_guarded(pool, caller.scope(), guard.lock_timeout).await?;
     repo::organizations::lock(&mut tx).await?;
     let now = recheck_caller(&mut tx, caller, guard.clock).await?;
     if let ApiKeyGrant::BusinessUnit {
@@ -510,7 +510,7 @@ pub async fn issue(
             token: &token,
             name: request.name,
             grant: request.grant,
-            created_by: caller.user_id,
+            created_by: caller.user_id(),
             now,
             expires_at: request.expires_at,
         },
@@ -536,7 +536,7 @@ pub async fn revoke(
     id: ApiKeyId,
     guard: Guard<'_>,
 ) -> Result<Revocation, KeyWriteError> {
-    let mut tx = TenantTx::begin_guarded(pool, &caller.scope, guard.lock_timeout).await?;
+    let mut tx = TenantTx::begin_guarded(pool, caller.scope(), guard.lock_timeout).await?;
     repo::organizations::lock(&mut tx).await?;
     // The target before the caller's rows, so no row of the caller's account is held while the
     // request waits for it. A key that is not there is answered after the caller is checked.

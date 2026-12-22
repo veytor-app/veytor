@@ -168,6 +168,12 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
     let dump = dump_database(pool).await;
     let logs = harness.logs.contents();
     let mut exports = String::new();
+    let token = testing::insert_session(pool, world.org, world.owner, after_hold).await;
+    let (_, staff) = ats_core::auth::sessions::resolve(pool, &token, after_hold)
+        .await
+        .unwrap()
+        .unwrap();
+    let audience = ats_core::privacy::ExportAudience::Staff(staff.unwrap());
     for (candidate, plan) in &seeded {
         if plan.erase.is_some() {
             continue;
@@ -180,8 +186,10 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 candidate_id: candidate.id,
                 at: after_hold,
             },
+            &audience,
             RequestedBy::Staff,
             Actor::User(world.owner),
+            ats_core::privacy::registry::ExportFor::NewRequest,
             None,
         )
         .await
@@ -197,10 +205,18 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
                 dump.contains(&candidate.canary),
                 "a kept candidate keeps their data"
             );
+            assert!(
+                dump.contains(&candidate.tax_id_digest_hex),
+                "a kept candidate keeps their tax ID digest (the dump shows it as hex)"
+            );
             assert!(world.stored_bytes_contain(&candidate.canary));
             continue;
         }
-        for needle in [candidate.canary.as_str(), phone.as_str()] {
+        for needle in [
+            candidate.canary.as_str(),
+            phone.as_str(),
+            candidate.tax_id_digest_hex.as_str(),
+        ] {
             assert!(!dump.contains(needle), "a table holds an erased canary");
             assert!(!logs.contains(needle), "a log line holds an erased canary");
             assert!(

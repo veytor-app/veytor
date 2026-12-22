@@ -56,11 +56,11 @@ pub enum EmailError {
     /// A header value contains CR, LF, or another control character, or is too long.
     #[error("an email header value is invalid")]
     InvalidHeader,
-    /// The server or provider refused the message. `permanent` is false when the same message
-    /// may succeed later.
+    /// The message was definitively not accepted, for example after a provider rejection or a
+    /// failed connection. `permanent` is false when a later attempt may succeed.
     #[error("the email was rejected")]
     Rejected { permanent: bool },
-    /// The server or provider is unreachable or failed on its side (transient).
+    /// No reliable acceptance or rejection was received. The message may have been accepted.
     #[error("the email service is unavailable")]
     Unavailable,
     /// The sender is not configured, or the provider rejected its credentials.
@@ -246,6 +246,7 @@ pub struct OutboundEmail {
     idempotency_key: IdempotencyKey,
     tags: Vec<EmailTag>,
     message_id: Option<String>,
+    log_delivery_ids: bool,
 }
 
 impl OutboundEmail {
@@ -274,6 +275,7 @@ impl OutboundEmail {
             idempotency_key,
             tags: Vec::new(),
             message_id: None,
+            log_delivery_ids: true,
         })
     }
 
@@ -289,6 +291,12 @@ impl OutboundEmail {
         }
         self.message_id = Some(message_id);
         Ok(self)
+    }
+
+    /// Keeps the delivery identifiers out of send logs and debug output.
+    pub(crate) fn without_delivery_id_logs(mut self) -> Self {
+        self.log_delivery_ids = false;
+        self
     }
 
     /// The `Message-ID` set by [`OutboundEmail::with_message_id`], if any.
@@ -340,7 +348,7 @@ impl OutboundEmail {
     }
 }
 
-/// Shows counts and the idempotency key only.
+/// Shows counts and any identifiers permitted in logs.
 impl fmt::Debug for OutboundEmail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const REDACTED: &str = "[REDACTED]";
@@ -350,9 +358,15 @@ impl fmt::Debug for OutboundEmail {
             .field("subject", &format_args!("{REDACTED}"))
             .field("text_body", &format_args!("{REDACTED}"))
             .field("html_body", &self.html_body.as_ref().map(|_| REDACTED))
-            .field("idempotency_key", &self.idempotency_key.as_str())
+            .field(
+                "idempotency_key",
+                &self.log_delivery_ids.then(|| self.idempotency_key.as_str()),
+            )
             .field("tags", &self.tags.len())
-            .field("message_id", &self.message_id)
+            .field(
+                "message_id",
+                &self.log_delivery_ids.then(|| self.message_id()).flatten(),
+            )
             .finish()
     }
 }
@@ -365,8 +379,8 @@ pub struct SentEmail {
     pub message_id: String,
 }
 
-/// Sends transactional email. Implementations never retry: a caller (usually a durable job)
-/// retries `Unavailable` and `Rejected { permanent: false }` with the same idempotency key.
+/// Sends transactional email. Callers can retry `Rejected { permanent: false }` with the same
+/// idempotency key. Retrying `Unavailable` requires a policy for uncertain delivery.
 pub trait EmailSender: Send + Sync {
     fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>>;
 }
@@ -406,20 +420,25 @@ pub(crate) fn log_send(
     result: &Result<SentEmail, EmailError>,
 ) {
     let recipients = email.to().len();
-    let idempotency_key = email.idempotency_key().as_str();
+    let message_id = email
+        .log_delivery_ids
+        .then(|| tracing::field::display(message_id));
+    let idempotency_key = email
+        .log_delivery_ids
+        .then(|| tracing::field::display(email.idempotency_key().as_str()));
     match result {
         Ok(_) => tracing::info!(
             backend,
-            %message_id,
-            %idempotency_key,
+            message_id,
+            idempotency_key,
             recipients,
             outcome = "sent",
             "email send finished"
         ),
         Err(err) => tracing::warn!(
             backend,
-            %message_id,
-            %idempotency_key,
+            message_id,
+            idempotency_key,
             recipients,
             outcome = err.kind(),
             "email send finished"

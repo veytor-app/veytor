@@ -13,11 +13,14 @@
 pub mod architect;
 pub mod drafts;
 pub mod guardrail;
+pub mod public;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod weights;
+pub mod workflow;
 
 pub use weights::normalize_weights;
+pub use workflow::openings;
 
 use std::fmt;
 
@@ -66,6 +69,15 @@ closed_set! {
         Open = "open",
         Closed = "closed",
         Filled = "filled",
+    }
+}
+
+closed_set! {
+    /// How a submission of a job for approval ended (spec §5.4). A pending one has none.
+    ApprovalDecision {
+        Approved = "approved",
+        Rejected = "rejected",
+        Withdrawn = "withdrawn",
     }
 }
 
@@ -119,6 +131,13 @@ closed_set! {
     AutopilotMode {
         Off = "off",
     }
+}
+
+/// Whether a job accepts applications: exactly when it is `open` (spec §7.6, ADR 0005 §1).
+/// Every path that accepts an application calls it on a status read under the job row's
+/// `FOR SHARE` lock, in the transaction that stores the application.
+pub fn accepts_applications(job: &crate::repo::jobs::Job) -> bool {
+    job.status == JobStatus::Open
 }
 
 /// The longest title, in characters, after trimming.
@@ -186,8 +205,9 @@ pub struct ScorecardTemplate {
 }
 
 /// One attribute of a scorecard template.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ScorecardAttribute {
+    #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     /// 1 to 120 characters, trimmed.
     pub name: String,
@@ -196,6 +216,7 @@ pub struct ScorecardAttribute {
     pub description: String,
     /// The criterion of the same job it rates, if any.
     #[serde(default)]
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
     pub criterion_id: Option<Uuid>,
 }
 
@@ -289,6 +310,36 @@ mod tests {
         assert_eq!(JobLanguage::parse("pt-br"), None);
         assert_eq!(AutopilotMode::ALL, [AutopilotMode::Off]);
         assert_eq!(SalaryPeriod::ALL.len(), 5);
+    }
+
+    #[test]
+    fn only_an_open_job_accepts_applications() {
+        let content = drafts::validate(drafts::ContentInput::new(
+            "Engineer".to_owned(),
+            CountryCode::parse("BR").unwrap(),
+            Currency::parse("BRL").unwrap(),
+        ))
+        .unwrap();
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        for status in JobStatus::ALL {
+            let job = crate::repo::jobs::Job {
+                id: crate::ids::JobId::new(),
+                business_unit_id: crate::ids::BusinessUnitId::new(),
+                status: *status,
+                content: content.clone(),
+                created_by: crate::repo::candidates::CreatedBy::User(crate::ids::UserId::new()),
+                created_at: now,
+                updated_at: now,
+                opened_at: None,
+                closed_at: None,
+                filled_at: None,
+            };
+            assert_eq!(
+                accepts_applications(&job),
+                *status == JobStatus::Open,
+                "{status}"
+            );
+        }
     }
 
     #[test]

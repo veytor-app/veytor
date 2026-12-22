@@ -270,7 +270,7 @@ pub async fn insert_payload(
     Ok(())
 }
 
-fn read_row(row: &PgRow) -> Result<ChainRow, DbError> {
+pub(crate) fn read_row(row: &PgRow) -> Result<ChainRow, DbError> {
     Ok(ChainRow {
         id: row.try_get("id")?,
         organization_id: row.try_get("organization_id")?,

@@ -71,7 +71,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Tenant transaction (`TenantTx`)**: a database transaction bound to one organization. It sets the transaction-local `talvoro.organization_id` setting that row-level security policies read.
 - **System scope (`SystemTx`)**: a transaction that may cross tenants, used only by named functions in `ats-core` (credential lookups, organization bootstrap, cleanup jobs).
 - **Row-level security (RLS)**: the PostgreSQL policies that hide every row of another organization, a backstop for a missing `organization_id` filter.
-- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `veytor-ee`.
+- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`, `LicenseGate`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `veytor-ee`.
 - **Enterprise binary (`veytor-ee`)**: the Enterprise Edition server, a binary target of `crates/ats-ee` that runs `ats-api` with the Enterprise `Extensions`. No Community crate depends on it.
 - **Business unit**: a part of an organization with its own country, currency, distance unit, and optional tax ID: a subsidiary, a country office, or an RPO agency's external client.
 - **External client business unit**: a business unit with `is_external_client = true`, run by an RPO agency for another company.
@@ -89,7 +89,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Grant**: what an API key may do: organization-wide `admin`, or one business unit role in one unit.
 - **Organization lock**: the row lock on the caller's organization that team writes take so that a role or pending-invitation check and the write it guards are atomic. No email is sent while it is held.
 - **Login throttling**: the per-(slug, email) and per-IP limits on failed sign-in attempts.
-- **Edition**: Community (the `ats-api` binary) or Enterprise (the `veytor-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`.
+- **Edition**: Community (the `ats-api` binary) or Enterprise (the `veytor-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`. Since ATS-022, `Me.edition` reports the organization's effective edition (see Enterprise licensing).
 - **Invitation**: a single-use, 7-day link that lets a person create their account with a preset role and memberships.
 - **Password reset link**: a single-use, 1-hour link that sets a new password and ends every session.
 - **Bootstrap command**: `ats-api bootstrap`, the operator command that creates an organization, its first business unit, and its owner; with `--if-absent` it is safe to re-run.
@@ -212,6 +212,58 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Autopilot calibration**: the bounded change of a job's match settings weights that a rejection's feedback causes.
 - **Outcome Ledger**: the Enterprise, hash-chained record of shortlists delivered, final interviews scheduled and booked, hires, and estimated recruiter minutes saved.
 - **White-label Shortlist Room**: the Shortlist Room as an external client's reviewers see it, in their unit's brand, with masked PII.
+
+## Interviews
+
+- **AI interviewer**: the EE public room where a candidate answers resume-anchored STAR questions by voice, evaluated on content only.
+- **Candidate-only citation**: a citation whose segment exists in the interview and was said by the candidate; any other is rejected.
+- **Content-only evaluation**: evaluation of what a candidate said, never of their face, video, voice, tone, or accent.
+- **Copilot synthesis**: the AI draft of a scorecard, per attribute, in which every evidence item cites candidate segments; a draft, never a submission.
+- **Human Interview Copilot**: the CE tool that indexes a human interview's transcript and drafts a cited scorecard for the interviewer.
+- **Interview (recorded)**: one interview of an application with a transcript in Veytor, either an uploaded human interview (`human_with_ai_copilot`) or an AI interview invitation with its attempts (`ai_autonomous_voice`).
+- **Official attempt**: one of at most two attempts of an AI interview whose transcript can become the interview's.
+- **Practice attempt**: a 2-minute attempt in the AI interview room that never counts as official and is never seen by staff.
+- **Speaker role**: `candidate`, `interviewer`, `interviewer_ai`, or `other`; staff assign it to each speaker label of an uploaded transcript.
+- **Transcript segment**: one timed piece of a transcript with its `segment_id`, speaker role, `start_ms`, `end_ms`, and text.
+
+## Analytics and spam clusters
+
+- **Dashboard**: one of the six analytics pages (Executive; Jobs & Funnel Conversion; Sourcing & Channel Attribution; Interviews & SLA; Offers; Talent Pool & Privacy Health), computed from live data for a period and a set of business units.
+- **Widget**: one typed block of a dashboard (a KPI, a duration, a funnel, a breakdown, or a series), identified by a stable key.
+- **Period**: the inclusive UTC date range a dashboard covers, at most 366 days.
+- **Cohort**: the applications created in a period, over which funnels and source conversion are counted.
+- **Hire time**: when an application first entered a `hired`-category stage.
+- **Time to hire**: from an application's creation to its hire time, in days.
+- **Time to fill**: from the later of an opening's creation and its job's first approval to the opening's fill, in days.
+- **Furthest position**: the latest stage, in current board order, that an application ever entered; a hire is past every stage.
+- **Stage passthrough rate**: the share of the applications that reached a stage that also reached the next one.
+- **Offer acceptance rate**: accepted offers as a share of offers accepted, declined, or expired in the period.
+- **Drill-down**: the list of applications behind a funnel bar or a drillable number.
+- **Reference analytics fold** (`ReferenceNaiveAnalyticsFold`): the plain Rust computation of every metric that the differential test compares with PostgreSQL.
+- **Synthetic detector**: the module that fingerprints resumes and finds near-duplicates and bursts to form suspected spam clusters; it never rejects.
+- **Resume fingerprint**: the 64-bit SimHash of a resume's normalized source text.
+- **Near-duplicate resume**: two resumes of different candidates whose fingerprints differ in at most 3 bits.
+- **Network bucket**: a keyed, per-day digest of the network prefix a public submission came from, kept 72 hours.
+- **Network burst**: at least 5 candidates applying from one network bucket within 10 minutes.
+- **Application burst**: one candidate applying to at least 10 jobs of a unit within 60 minutes.
+- **Suspected spam cluster**: a group of applications linked by near-duplicate resumes or bursts, waiting for a person's review.
+- **Spam review**: a person's one decision on a cluster: reject the selected members as spam through the bulk move, or dismiss it as not spam.
+
+## MCP server and webhooks
+
+- **MCP (Model Context Protocol)**: the open protocol external AI agents use to call tools. Veytor serves it at `/mcp` over Streamable HTTP with JSON-RPC 2.0.
+- **MCP key**: a personal API key with the single scope `mcp:invoke`, accepted only on `/mcp`, that acts as the user who created it with that user's current permissions. Expires within 90 days, and stops when the user recovers the account with a password change or reset.
+- **Organization key**: an API key with a grant (ATS-001), as opposed to an MCP key.
+- **Tool**: one operation an MCP client can call (`tools/call`), mirroring one REST operation.
+- **Tool error**: a failed tool call reported as a result with `isError: true` and the operation's Problem Details, as opposed to a JSON-RPC error.
+- **MCP playground**: the settings page section that runs tools through `/mcp` with the signed-in person's session.
+- **Candidate dossier**: what `ats_get_candidate_dossier` returns: the candidate's record, their applications in the unit, and their shortlist dossiers, each as its REST read returns it.
+- **Human gate**: a decision only a person may make: approving a job, deciding a shortlist finalist, or approving an offer.
+- **Gate decision proposal**: a decision an MCP tool records for a person, which changes nothing until that person confirms it in Veytor with their own session. Expires after 1 hour.
+- **Webhook endpoint**: an organization's HTTPS URL that receives signed gate events.
+- **Webhook event**: one gate occurrence sent to endpoints, with IDs only.
+- **Webhook delivery**: one event's sending to one endpoint, with up to 8 attempts.
+- **Webhook signature**: `X-Veytor-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the endpoint's secret.
 
 ## Messaging and screening
 
@@ -389,3 +441,40 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Outreach opt-out**: the record, kept after erasure, that an address asked the organization to stop recruiting outreach. On a live candidate the stop is also kept on the candidate itself, so a later change of their email or phone never lifts it; erasure deletes that part.
 - **Hard bounce**: a permanent rejection of an email by the recipient's server, at send or in a delivery status notification; it ends the enrollment as `bounced`.
 - **Notice gate**: the one check that says whether a person has had the privacy notice before a WhatsApp step or a candidate-facing stage email goes to them: given, pending, or not given.
+
+## Enterprise licensing
+
+- **License key**: the signed, offline-verifiable `vtylic1.<payload>.<signature>` string an operator sets in `VEYTOR_LICENSE_KEY` (several keys are comma-separated). It needs no network call.
+- **License**: the verified payload of a license key: `license_id`, `licensee`, `org_id`, `tier`, `max_seats`, `enabled_modules`, `issued_at`, `expires_at`. It applies to its `org_id` only.
+- **Rejected key**: a configured license key that fails verification (`malformed`, `bad_signature`, or `invalid_payload`). It changes nothing and is reported by position only.
+- **License state**: an organization's `community_build`, `absent`, `valid`, or `expired`, computed on every request from the injectable clock.
+- **Effective edition**: `enterprise` for an organization whose license state is `valid`, `community` otherwise. A `community` organization behaves exactly as on the Community binary.
+- **Enterprise module**: one of `sso_saml`, `white_label_rpo`, `outcome_ledger`, `enterprise_country_packs`, `advanced_compliance_exports`; a license's `enabled_modules` unlock them. Every Enterprise feature belongs to one module or to the base, which needs only a valid license.
+- **Inert membership**: a `client_reviewer` membership kept in the database while `white_label_rpo` is not allowed. It gives no role and no access, and becomes active again with a valid license.
+- **Trusted keys**: the Ed25519 public keys a build accepts license signatures from: the production list in `veytor-ee`, the committed test key in `veytor-ee-test`. Never configurable at run time.
+- **Test license**: a license signed with the committed test key; only `veytor-ee-test` accepts it, and the License Status page marks it.
+
+## Migration importer
+
+- **Import batch**: one uploaded CSV or JSON file and everything done with it, from inspection through mapping, preview, and commit.
+- **Inspection**: the reading of an uploaded file that detects its format, encoding, delimiter, columns, and row count, and suggests a mapping.
+- **Column mapping**: the choice of the Talvoro field each column of a file fills.
+- **Value mapping**: the choice of the job, or the stage of a job, that each distinct value of the job or stage column stands for.
+- **Header synonym**: a column header that a Country Pack recognizes as a Talvoro field, used to suggest a column mapping.
+- **Import planner**: the pure function that decides, for each row and against the unit's existing records, whether the row creates, merges, skips, or is refused.
+- **Dry-run preview**: the planner's result for every row of a batch, with counts and line-level errors, computed before anything is written.
+- **Merge (import)**: an application or missing identity key added to one candidate when the import row shares a non-phone identity key with that candidate, contradicts none of their keys, and independently verified evidence binds the exact source record to that candidate as its subject. Historical attribution must establish who the record described at collection. Current-intake attribution applies even when the merge adds only an application and reserves no contact.
+- **Contact binding (import)**: current, independently verified evidence that an email address or phone number belongs to the subject of the exact source record. Historical and current intake need this evidence for each email address or phone number reserved for a creation or missing-key addition. For current intake it is separate from verification of the intake event. Eligibility to use a historical contact ends at the key’s effective historical deadline, including for proofs and sessions issued earlier.
+- **Tax ID and profile attribution (import)**: independently verified evidence that a normalized person tax ID or LinkedIn profile URL reserved by a creation or missing-key addition belongs to the subject of the exact source record. The approved preview binds the verification revision for each key.
+- **Unconfirmed phone match (import)**: a row whose only shared identity key with a candidate is their phone number. The import reports a line-level error and leaves both candidate keys and applications untouched.
+- **Key mismatch (import)**: a row whose keys point to one candidate but disagree with one of that candidate's stored keys; it is refused, never merged.
+- **Commit (import)**: the background run that writes a previewed batch, row by row, through the same core functions as the REST API, deciding each row again.
+- **Changed since preview**: a processed row whose outcome differs from its preview, including a row withheld because its subject or write effects changed.
+- **Unchanged replay (import)**: re-importing the same bytes in the same business unit with the same effective parsing and mapping. While its original evidence remains eligible, it skips previously applied rows and preserves specified identity refusals.
+- **Import purge**: clearing stored source and row data and queuing permanent file deletion after access has been revoked. Non-PII history remains.
+- **Staging reservation (import)**: durable organization and deployment capacity charged by object count and bytes before an upload accepts file bytes. Admission reserves peak simultaneous staging and destination capacity when promotion makes a physical copy. In-place promotion transfers the existing charge to retained source ownership. Copy-based promotion uses the pre-reserved destination capacity and keeps the staging charge until permanent absence. The charge follows ownership through revocation and deletion work and is released once permanent absence is confirmed. Workflow slots can be reclaimed independently.
+
+- **Source reconciliation (import)**: the source custodian verifies that an exact, minimized export reflects completed erasures before an authorized user approves it for upload. An approval binds the file and source snapshot, verified effective parser configuration and covered record inventory to the unit and its current erasure checkpoint. The importer checks the staged source before it retains an approved version. A different effective interpretation needs renewed approval.
+- **Mixed-age record (import)**: a source record with both independently verified current intake fields and historical-only fields. Current-intake writes use only the verified current fields. Retained historical-only data in import artifacts keeps its historical deadline.
+- **Verified new collection (import)**: independently checked evidence that data was collected for the subject after erasure. It binds the exact parsed source record, its permitted fields, and the approved purpose and any destination. Withdrawing the verification revokes approvals derived from it.
+- **Replay evidence (import)**: eligible, retained evidence of applied effects tied to a verified source record in the same unit and generation. It suppresses duplicate effects across mapping edits and verified parser interpretations of the same source snapshot. A regenerated export requires independently verified record lineage and prior-write coverage to reconcile its effects with an earlier import. Unchanged parsing and mapping also preserve specified refusals from completed, unstopped batches. Applied outcomes from user-stopped batches stay eligible through the original expiry or revocation. Once source access ends, a replacement requires independently verified reconciliation of any prior effects that may have been applied. Unprocessed rows supply no replay evidence.

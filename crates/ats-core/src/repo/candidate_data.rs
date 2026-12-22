@@ -1,11 +1,52 @@
 //! Candidate data changes made by the privacy registry.
 
 use jiff::Timestamp;
+use uuid::Uuid;
 
+use crate::candidates::identity::Digest;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
-use crate::repo::{micros, tenant_sql};
+use crate::repo::{micros, phone_state, tenant_sql};
 use crate::tenancy::TenantTx;
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct ApplicationHistoryRow {
+    pub id: Uuid,
+    pub job_title: String,
+    pub from_stage: Option<String>,
+    pub to_stage: Option<String>,
+    pub moved_at_micros: Option<i64>,
+}
+
+/// Reads the candidate's applications with complete stage history, including archived stages.
+/// The caller holds the candidate lock for the export transaction.
+pub(crate) async fn application_history(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+) -> Result<Vec<ApplicationHistoryRow>, DbError> {
+    const HISTORY: &str = "SELECT a.id, j.title AS job_title,
+    COALESCE(src.name, initcap(src.default_key COLLATE \"C\")) AS from_stage,
+    COALESCE(dst.name, initcap(dst.default_key COLLATE \"C\")) AS to_stage,
+    (EXTRACT(EPOCH FROM t.moved_at) * 1000000)::bigint AS moved_at_micros
+FROM applications a
+JOIN jobs j ON (j.organization_id, j.business_unit_id, j.id) =
+    (a.organization_id, a.business_unit_id, a.job_id)
+LEFT JOIN stage_transitions t ON (t.organization_id, t.business_unit_id, t.job_id, t.application_id) =
+    (a.organization_id, a.business_unit_id, a.job_id, a.id)
+LEFT JOIN pipeline_stages src ON (src.organization_id, src.business_unit_id, src.job_id, src.id) =
+    (t.organization_id, t.business_unit_id, t.job_id, t.from_stage_id)
+LEFT JOIN pipeline_stages dst ON (dst.organization_id, dst.business_unit_id, dst.job_id, dst.id) =
+    (t.organization_id, t.business_unit_id, t.job_id, t.to_stage_id)
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
+ORDER BY a.created_at, a.id, t.moved_at, t.id";
+    Ok(sqlx::query_as(&tenant_sql(HISTORY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
 
 /// Clears the identifying fields, keeping the candidate for funnel counts. The caller holds the
 /// candidate lock and has checked whether erasure already took place.
@@ -16,9 +57,27 @@ pub(crate) async fn anonymize(
     now: Timestamp,
 ) -> Result<(), DbError> {
     const ANONYMIZE: &str = "UPDATE candidates
-SET full_name = NULL, email = NULL, phone = NULL, country_code = NULL, locale = DEFAULT,
+SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
+    phone_revision = phone_revision + (phone IS NOT NULL)::int,
+    phone_enrolled_at = NULL, phone_enrollment_seq = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
+    linkedin_url = NULL, country_code = NULL, locale = DEFAULT,
+    privacy_notice_status = NULL, privacy_notice_outcome = NULL, privacy_notice_due_at = NULL,
+    privacy_notice_at = NULL, privacy_notice_address_kind = NULL,
+    privacy_notice_address_digest = NULL, privacy_notice_reopened_at = NULL,
+    privacy_notice_attempt_id = NULL, privacy_notice_attempt_digest = NULL,
+    privacy_notice_attempt_origin = NULL, privacy_notice_legacy_redelivery = false,
+    privacy_notice_claim_id = NULL, privacy_notice_claimed_at = NULL,
+    privacy_notice_last_rejected_at_micros = NULL,
     anonymized_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
+    const DIGEST: &str = "SELECT phone_digest FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
+    let held: Option<Option<Vec<u8>>> = sqlx::query_scalar(&tenant_sql(DIGEST))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
     sqlx::query(&tenant_sql(ANONYMIZE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -26,7 +85,29 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND a
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
+    // The erasure deletes the candidate's phone notice rows (ADR 0010 section 7): a notice queued
+    // for the number is never sent after it, and a late provider outcome finds no row.
+    phone_state::delete_notice_rows(tx, unit, candidate).await?;
+    if let Some(digest) = held.flatten().and_then(|bytes| Digest::from_bytes(&bytes)) {
+        phone_state::lost(tx, unit, candidate, &digest, now).await?;
+        phone_state::delete_sign_in_challenges_if_unheld(tx, &digest).await?;
+    }
     Ok(())
+}
+
+/// The phone numbers the given candidates of the transaction's organization hold, for the number
+/// locks of a batch. The caller holds the candidates' locks.
+pub(crate) async fn phones(
+    tx: &mut TenantTx,
+    candidates: &[CandidateId],
+) -> Result<Vec<String>, DbError> {
+    const PHONES: &str = "SELECT phone FROM candidates
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2) AND phone IS NOT NULL";
+    Ok(sqlx::query_scalar(&tenant_sql(PHONES))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidates.iter().map(|id| id.as_uuid()).collect::<Vec<_>>())
+        .fetch_all(tx.conn())
+        .await?)
 }
 
 /// Which candidates a sweeper step works on (consent and privacy spec §7.8).

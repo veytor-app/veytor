@@ -174,6 +174,7 @@ pub async fn request_password_reset(
             organization_name: &link.organization_name,
             link: &url,
             sent_at: now,
+            issuance_id: uuid::Uuid::new_v4(),
         }) {
             Ok(email) => sender.send(email).await.map(|_| ()),
             Err(err) => Err(err),
@@ -289,15 +290,15 @@ pub async fn change_password(
     let trace_id = trace_id(&request_id);
     // Self-service writes need a user session (§7.3): an API key gets `403` and changes
     // nothing, whoever created it.
-    let session = *ctx.session().ok_or(ApiError::Forbidden)?;
+    let session = ctx.session().ok_or(ApiError::Forbidden)?.clone();
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let user = repo::users::get(&mut tx, session.user_id)
+    let user = repo::users::get(&mut tx, session.user_id())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let stored = repo::users::password_hash(&mut tx, session.user_id)
+    let stored = repo::users::password_hash(&mut tx, session.user_id())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;
@@ -320,7 +321,7 @@ pub async fn change_password(
                 outcome = "rate_limited",
                 limit = throttled.limit.as_str(),
                 organization_id = %session.organization_id(),
-                user_id = %session.user_id,
+                user_id = %session.user_id(),
                 trace_id,
                 "security event"
             );
@@ -348,7 +349,7 @@ pub async fn change_password(
             event = "auth.password.changed",
             outcome = "failure",
             organization_id = %session.organization_id(),
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             trace_id,
             "security event"
         );
@@ -367,10 +368,10 @@ pub async fn change_password(
     // The authorization lock is the first lock of this writer (ADR 0014 A1).
     // Two sessions changing the password concurrently: the second waits here,
     // then its rechecks below refuse it.
-    repo::authorization::lock_user(&mut tx, session.user_id).await?;
-    let locked = repo::users::lock_for_sign_in(&mut tx, session.user_id).await?;
+    repo::authorization::lock_user(&mut tx, session.user_id()).await?;
+    let locked = repo::users::lock_for_sign_in(&mut tx, session.user_id()).await?;
     let may_write = repo::users::may_change_password(stored.as_deref(), locked.as_ref())
-        && repo::sessions::lock_times(&mut tx, session.session_id)
+        && repo::sessions::lock_times(&mut tx, session.session_id())
             .await?
             .is_some_and(|times| times.revoked_at.is_none());
     if !may_write {
@@ -378,17 +379,17 @@ pub async fn change_password(
             event = "auth.password.changed",
             outcome = "failure",
             organization_id = %session.organization_id(),
-            user_id = %session.user_id,
+            user_id = %session.user_id(),
             trace_id,
             "security event"
         );
         return Err(ApiError::InvalidCredentials);
     }
-    repo::users::set_password_hash(&mut tx, session.user_id, &hash).await?;
+    repo::users::set_password_hash(&mut tx, session.user_id(), &hash).await?;
     let sessions_ended = repo::sessions::revoke_for_user(
         &mut tx,
-        session.user_id,
-        Some(session.session_id),
+        session.user_id(),
+        Some(session.session_id()),
         state.clock.now(),
     )
     .await?;
@@ -398,7 +399,7 @@ pub async fn change_password(
         event = "auth.password.changed",
         outcome = "success",
         organization_id = %session.organization_id(),
-        user_id = %session.user_id,
+        user_id = %session.user_id(),
         sessions_ended,
         trace_id,
         "security event"

@@ -600,7 +600,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 18);
+    assert_eq!(permissions.len(), 23);
     assert_eq!(
         permissions[0],
         json!({
@@ -619,6 +619,31 @@ async fn the_role_matrix_is_published_read_only() {
         pii["business_unit_roles"],
         json!(["recruiter", "hiring_manager"])
     );
+    for (id, roles) in [
+        (
+            "applications.read",
+            json!(["recruiter", "hiring_manager", "client_reviewer"]),
+        ),
+        (
+            "applications.manage",
+            json!(["recruiter", "hiring_manager"]),
+        ),
+    ] {
+        let permission = permissions
+            .iter()
+            .find(|permission| permission["id"] == id)
+            .unwrap();
+        assert_eq!(
+            permission,
+            &json!({
+                "id": id,
+                "scope": "business_unit",
+                "organization_roles": ["owner", "admin"],
+                "business_unit_roles": roles,
+                "api_key_grants": ["admin", "recruiter", "hiring_manager"],
+            })
+        );
+    }
     // Consent and privacy spec §7.10: owners and admins; never an API key for `privacy.manage`.
     let privacy = |id: &str| permissions.iter().find(|p| p["id"] == id).unwrap().clone();
     assert_eq!(
@@ -634,6 +659,18 @@ async fn the_role_matrix_is_published_read_only() {
         json!(["owner", "admin"])
     );
     assert_eq!(privacy("privacy.manage")["api_key_grants"], json!([]));
+    let sso = permissions
+        .iter()
+        .find(|p| p["id"] == "sso.manage")
+        .unwrap();
+    assert_eq!(
+        *sso,
+        json!({
+            "id": "sso.manage", "scope": "organization",
+            "organization_roles": ["owner"], "business_unit_roles": [],
+            "api_key_grants": [],
+        })
+    );
 
     // A member who is only a client reviewer may not read it; one with no membership may.
     let (reviewer, reviewer_token) = org.user("reviewer@example.com", OrgRole::Member).await;

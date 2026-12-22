@@ -55,7 +55,7 @@ async fn signed_in(pool: &PgPool) -> SignedIn {
     )
     .await;
     let clock = ManualClock::new(now());
-    let principal = sessions::authenticate(pool, &token, &clock)
+    let principal = sessions::authenticate(pool, &ats_core::testing::digest_keys(), &token, &clock)
         .await
         .expect("authenticate")
         .expect("a current session");

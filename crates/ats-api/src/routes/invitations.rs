@@ -3,19 +3,28 @@
 //!
 //! An invitation link is `{PUBLIC_ORIGIN}/auth/accept-invitation#token=…`. Only the SHA-256 of
 //! its token is stored, and the public routes take the token in the request body, never in a
-//! query string (ADR 0003 §3). The email is sent while the invitation's transaction is open, so
-//! an invitation exists exactly when its email was accepted by the sender; a durable job would
-//! have to store the token itself.
+//! query string (ADR 0003 §3).
+//!
+//! Creating, replacing, and resending an invitation run in three steps (ADR 0007 §2): a first
+//! guarded transaction takes the organization lock, re-reads the caller's credential, runs every
+//! guard, and stores nothing; the email is then sent with no transaction and no lock; a second
+//! guarded transaction takes the lock again, re-reads the caller, compares the state the guards
+//! saw, and writes. A failed send therefore changes nothing, and a slow provider holds up no
+//! other team write.
 //!
 //! Security events (spec §4) are logged at `info` with IDs only: never an email or a token.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::invitations::{self, ACCEPT_PATH, AcceptError, AcceptField, Acceptance};
 use ats_core::auth::link_token::LinkToken;
-use ats_core::auth::permissions::OrgPermission;
+use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
+use ats_core::auth::team::{self, Standing};
 use ats_core::auth::validate;
-use ats_core::email::EmailSender;
-use ats_core::ids::InvitationId;
+use ats_core::email::{EmailError, EmailSender, OutboundEmail};
+use ats_core::ids::{BusinessUnitId, InvitationId};
 use ats_core::repo;
 use ats_core::repo::invitations::{Invitation, NewInvitation};
 use ats_core::secret::Secret;
@@ -31,14 +40,16 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, NoBearer, session_cookie};
+use crate::auth::{AuthContext, DeferredSession, NoBearer, session_cookie};
 use crate::emails;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::{OrgRoleName, load_me, trace_id};
 use crate::routes::roles::{org_role, org_role_name};
 use crate::routes::team::{
-    MembershipBody, invalid_field, membership_bodies, path_id, resolve_memberships,
+    MembershipBody, OVERLAP, actor_fields, caller_error, check_membership_list,
+    credential_accepted, database_error, invalid_field, membership_bodies, path_id,
+    resolve_memberships,
 };
 
 const EMAIL_IN_USE: &str = "A user of this organization already has this email address.";
@@ -95,6 +106,7 @@ pub struct CreateInvitation {
     pub org_role: OrgRoleName,
     /// For `member` invitations: the business unit roles the person gets. Default none.
     #[serde(default)]
+    #[schema(max_items = 100)]
     pub memberships: Vec<MembershipBody>,
 }
 
@@ -164,12 +176,6 @@ fn body(invitation: Invitation, now: Timestamp) -> InvitationBody {
     }
 }
 
-fn caller_id(ctx: &AuthContext) -> ats_core::ids::UserId {
-    // A signed-in user, or — unreachable while team writes are closed to keys until
-    // S8a3 — an API key's creator, as audit metadata only (§7.5).
-    ctx.responsible_user()
-}
-
 /// The sender and the public origin an invitation email needs. Without either, nothing can be
 /// sent: `503`.
 fn mail_setup(state: &AppState) -> Result<(&dyn EmailSender, &str), ApiError> {
@@ -184,97 +190,153 @@ fn mail_setup(state: &AppState) -> Result<(&dyn EmailSender, &str), ApiError> {
     Ok((sender, origin))
 }
 
-/// Sends the email of `invitation` with `token`, inside the transaction that stored it.
-async fn send_invitation(
-    state: &AppState,
-    ctx: &AuthContext,
-    tx: &mut TenantTx,
-    invitation: &Invitation,
-    token: &LinkToken,
+/// Sends `email` with no transaction open and no lock held, under one end-to-end deadline.
+async fn send(
+    sender: &dyn EmailSender,
+    deadline: Duration,
+    email: OutboundEmail,
 ) -> Result<(), ApiError> {
-    let (sender, origin) = mail_setup(state)?;
-    let organization = repo::organizations::current(tx)
-        .await?
-        .ok_or(ApiError::Unauthenticated)?;
-    let inviter = repo::users::get(tx, caller_id(ctx))
-        .await?
-        .ok_or(ApiError::Unauthenticated)?;
-    let link = token.link(origin, ACCEPT_PATH);
-    let email = emails::invitation(&emails::Invitation {
-        id: invitation.id,
-        to: &invitation.email,
-        organization_name: &organization.name,
-        inviter_name: &inviter.display_name,
-        link: &link,
-        sent_at: invitation.sent_at,
-        expires_at: invitation.expires_at,
-    })
-    .map_err(emails::send_error)?;
-    sender.send(email).await.map_err(emails::send_error)?;
+    match tokio::time::timeout(deadline, sender.send(email)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(emails::send_error(error)),
+        Err(_) => Err(emails::send_error(EmailError::Unavailable)),
+    }
+}
+
+/// What the caller may do with an invitation of this role, on the rows read under the lock (spec
+/// §6.2, P16): `users.manage`, `owners.manage` for an owner invitation, and an API key acts on
+/// `member` invitations only. The role is the requested one for a creation, the stored one of a
+/// pending invitation for a replacement, a resend, and a revocation.
+fn permit(standing: &Standing, role: OrgRole) -> Result<(), ApiError> {
+    if !standing.has(OrgPermission::UsersManage) {
+        return Err(ApiError::Forbidden);
+    }
+    if role == OrgRole::Owner && !standing.has(OrgPermission::OwnersManage) {
+        return Err(ApiError::Forbidden);
+    }
+    if standing.is_api_key() && role != OrgRole::Member {
+        return Err(ApiError::Forbidden);
+    }
     Ok(())
 }
 
-/// Loads a pending invitation of the caller's organization (`404` otherwise), then checks
-/// `users.manage`, and `owners.manage` for an owner invitation (`403`).
-async fn managed_invitation(
-    ctx: &AuthContext,
-    tx: &mut TenantTx,
-    raw_id: &str,
-) -> Result<Invitation, ApiError> {
-    let id = InvitationId::from_uuid(path_id(raw_id)?);
-    let invitation = repo::invitations::get(tx, id)
-        .await?
-        .filter(Invitation::is_pending)
-        .ok_or(ApiError::NotFound)?;
-    ctx.require(OrgPermission::UsersManage)?;
-    if invitation.org_role == OrgRole::Owner {
-        ctx.require(OrgPermission::OwnersManage)?;
-    }
-    Ok(invitation)
+/// The state a guard saw (ADR 0007 §2): the newest invitation row of the address in any status,
+/// and, when it is pending, its ID and token hash (the invitation's version).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Observed {
+    newest: Option<InvitationId>,
+    pending: Option<(InvitationId, [u8; 32])>,
 }
 
-/// Invite a person.
-///
-/// Sends an email with a link that is valid for 7 days. A pending invitation to the same address
-/// is replaced. Needs `users.manage`, and `owners.manage` to invite an owner or to replace an
-/// owner's invitation. Every business unit
-/// is looked up in the caller's organization first: a unit of another organization is `404`.
-#[utoipa::path(
-    post,
-    path = "/v1/invitations",
-    tag = "team",
-    operation_id = "createInvitation",
-    request_body = CreateInvitation,
-    responses(
-        (status = 201, description = "The invitation; its email was sent.", body = InvitationBody),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not Found: a business unit of a membership is not in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Conflict: a user of this organization already has this email address.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `email.invalid`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 502, description = "Upstream Failed: the email service failed. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: email sending is not configured. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-pub async fn create_invitation(
-    State(state): State<AppState>,
-    request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
-    ApiJson(request): ApiJson<CreateInvitation>,
-) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
-    // Team operations stay closed to API keys until S8a3 (S8a2 rule 2): `403`, nothing
-    // changes, before any lookup or lock.
-    ctx.require_user_session()?;
-    let mut tx = ctx.tenant_tx().await?;
-    let memberships = resolve_memberships(&mut tx, &request.memberships).await?;
-    let role = org_role(request.org_role);
-    ctx.require(OrgPermission::UsersManage)?;
-    if role == OrgRole::Owner {
-        ctx.require(OrgPermission::OwnersManage)?;
+impl Observed {
+    fn of(newest: Option<&Invitation>) -> Self {
+        Self {
+            newest: newest.map(|invitation| invitation.id),
+            pending: newest
+                .filter(|invitation| invitation.is_pending())
+                .map(|invitation| (invitation.id, invitation.token_hash)),
+        }
     }
-    memberships.check_edition(state.extensions.edition)?;
+}
+
+/// `now` truncated to the microsecond the repository stores, raised to one microsecond after
+/// `after` when there is one: a row's time is strictly later than every earlier row of its
+/// address, whatever the clock does (spec §7.5).
+fn later_than(now: Timestamp, after: Option<Timestamp>) -> Timestamp {
+    let mut micros = now.as_microsecond();
+    if let Some(after) = after {
+        micros = micros.max(after.as_microsecond().saturating_add(1));
+    }
+    Timestamp::from_microsecond(micros).unwrap_or(now)
+}
+
+/// The caller's display name for an email that names its sender: a user session's. An API key's
+/// email names the organization and no person (spec §7.5).
+async fn inviter_name(tx: &mut TenantTx, standing: &Standing) -> Result<Option<String>, ApiError> {
+    if standing.is_api_key() {
+        return Ok(None);
+    }
+    let user = repo::users::get(tx, standing.responsible_user)
+        .await?
+        .ok_or(ApiError::Unauthenticated)?;
+    Ok(Some(user.display_name))
+}
+
+/// What the first guarded transaction of an issuance decides, and the second one writes.
+struct Prepared {
+    observed: Observed,
+    id: InvitationId,
+    email: String,
+    sent_at: Timestamp,
+    expires_at: Timestamp,
+    organization_name: String,
+    inviter_name: Option<String>,
+}
+
+async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Standing), ApiError> {
+    let mut tx = ctx.guarded_tx(state.lock_timeout).await?;
+    repo::organizations::lock(&mut tx)
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    let standing = team::recheck(&mut tx, &ctx.caller(), state.clock.as_ref())
+        .await
+        .map_err(|error| caller_error(error, state.lock_timeout))?;
+    Ok((tx, standing))
+}
+
+/// Every guard of a creation or a replacement. In the first transaction (`observed` is `None`)
+/// the units come before the permissions, as everywhere (`routes/team.rs`); in the second, the
+/// checks that depend only on the caller come first, then the comparison with the observed state,
+/// so a caller who lost a permission never learns that someone else changed the address
+/// (ADR 0007 §2 step 3).
+async fn create_guards(
+    state: &AppState,
+    tx: &mut TenantTx,
+    standing: &Standing,
+    request: &CreateInvitation,
+    observed: Option<Observed>,
+) -> Result<
+    (
+        String,
+        BTreeMap<BusinessUnitId, BusinessUnitRole>,
+        Option<Invitation>,
+    ),
+    ApiError,
+> {
+    let role = org_role(request.org_role);
+    let resolved = if observed.is_none() {
+        let resolved = resolve_memberships(tx, &request.memberships).await?;
+        permit(standing, role)?;
+        Some(resolved)
+    } else {
+        permit(standing, role)?;
+        None
+    };
+    // The address is normalized before it is looked up. An invalid one is a `422` below, so a
+    // lookup of the raw text would only find nothing.
+    let email = validate::email(&request.email);
+    let newest = match &email {
+        Ok(email) => repo::invitations::newest_for_address(tx, email).await?,
+        Err(_) => None,
+    };
+    if let Some(observed) = observed
+        && observed != Observed::of(newest.as_ref())
+    {
+        return Err(ApiError::Conflict { detail: OVERLAP });
+    }
+    // The invitation this one replaces is revoked by the request, so replacing a privileged one
+    // needs what managing it needs, and an API key never replaces one (P16). This runs before
+    // the validation below: a key gets `403` there, whatever else is wrong with its request.
+    if let Some(pending) = newest.as_ref().filter(|invitation| invitation.is_pending()) {
+        permit(standing, pending.org_role)?;
+    }
+    let resolved = match resolved {
+        Some(resolved) => resolved,
+        None => resolve_memberships(tx, &request.memberships).await?,
+    };
+    resolved.check_edition(state.extensions.edition)?;
     let mut errors = Vec::new();
-    let email = validate::email(&request.email)
+    let email = email
         .map_err(|reason| {
             errors.push(invalid_field(
                 "/email",
@@ -284,65 +346,306 @@ pub async fn create_invitation(
             ));
         })
         .ok();
-    let memberships = memberships
+    let memberships = resolved
         .validate(role, state.extensions.edition, "/memberships")
         .map_err(|issues| errors.extend(issues))
         .ok();
     let (Some(email), Some(memberships)) = (email, memberships) else {
         return Err(ApiError::Validation(errors));
     };
-    mail_setup(&state)?;
-
-    repo::organizations::lock(&mut tx).await?;
-    // The new invitation replaces a pending one to the same address, which is a revocation:
-    // replacing an owner invitation needs `owners.manage`, whatever the new role.
-    let replaces_owner = repo::invitations::list_pending(&mut tx)
-        .await?
-        .iter()
-        .any(|pending| pending.email == email && pending.org_role == OrgRole::Owner);
-    if replaces_owner {
-        ctx.require(OrgPermission::OwnersManage)?;
-    }
-    if repo::users::email_taken(&mut tx, &email).await? {
+    if repo::users::email_taken(tx, &email).await? {
         return Err(ApiError::Conflict {
             detail: EMAIL_IN_USE,
         });
     }
-    let now = state.clock.now();
+    Ok((email, memberships, newest))
+}
+
+async fn create(
+    state: &AppState,
+    ctx: &AuthContext,
+    request: CreateInvitation,
+    trace_id: &str,
+) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
+    let role = org_role(request.org_role);
+    // Filters before any lock (ADR 0007 §1): the permission, the role a key may invite, and the
+    // size and shape of the membership list (§2 step 1). The checks under the lock decide.
+    ctx.require(OrgPermission::UsersManage)?;
+    if role == OrgRole::Owner {
+        ctx.require(OrgPermission::OwnersManage)?;
+    }
+    if ctx.is_api_key() && role != OrgRole::Member {
+        return Err(ApiError::Forbidden);
+    }
+    check_membership_list(&request.memberships, "/memberships")?;
+
+    // Step 1: guard, store nothing.
+    let prepared = {
+        let (mut tx, standing) = guarded(state, ctx).await?;
+        let (email, _memberships, newest) =
+            create_guards(state, &mut tx, &standing, &request, None).await?;
+        mail_setup(state)?;
+        let organization = repo::organizations::current(&mut tx)
+            .await?
+            .ok_or(ApiError::Unauthenticated)?;
+        let inviter_name = inviter_name(&mut tx, &standing).await?;
+        let sent_at = later_than(standing.now, newest.as_ref().map(|n| n.created_at));
+        let prepared = Prepared {
+            observed: Observed::of(newest.as_ref()),
+            id: InvitationId::new(),
+            email,
+            sent_at,
+            expires_at: invitations::expiry(sent_at),
+            organization_name: organization.name,
+            inviter_name,
+        };
+        tx.commit()
+            .await
+            .map_err(|error| database_error(error, state.lock_timeout))?;
+        prepared
+    };
+
+    // Step 2: send, with nothing stored and no lock.
     let token = LinkToken::generate();
-    let invitation = repo::invitations::create(
+    deliver(state, &prepared, &token).await?;
+
+    // Step 3: write, after the caller and every guard are checked again.
+    let (mut tx, standing) = guarded(state, ctx).await?;
+    let (email, memberships, newest) =
+        create_guards(state, &mut tx, &standing, &request, Some(prepared.observed)).await?;
+    let replaced = match newest.as_ref().filter(|invitation| invitation.is_pending()) {
+        Some(pending) => {
+            if !repo::invitations::revoke_observed(
+                &mut tx,
+                pending.id,
+                pending.token_hash,
+                standing.now,
+            )
+            .await?
+            {
+                return Err(ApiError::Conflict { detail: OVERLAP });
+            }
+            Some(pending.id)
+        }
+        None => None,
+    };
+    let invitation = repo::invitations::insert(
         &mut tx,
         &NewInvitation {
-            id: InvitationId::new(),
+            id: prepared.id,
             email: &email,
             org_role: role,
             memberships: &memberships,
-            invited_by: caller_id(&ctx),
+            invited_by: standing.responsible_user,
             token_hash: token.hash(),
-            now,
-            expires_at: invitations::expiry(now),
+            now: prepared.sent_at,
+            expires_at: prepared.expires_at,
         },
     )
     .await?;
-    send_invitation(&state, &ctx, &mut tx, &invitation, &token).await?;
-    tx.commit().await?;
+    tx.commit()
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    let actor = actor_fields(standing.actor);
     tracing::info!(
         event = "team.invitation.sent",
         outcome = "success",
         organization_id = %ctx.organization_id,
-        user_id = %caller_id(&ctx),
+        user_id = actor.user_id,
+        api_key_id = actor.api_key_id,
         invitation_id = %invitation.id,
+        replaced_invitation_id = replaced.map(tracing::field::display),
         org_role = role.as_str(),
-        trace_id = trace_id(&request_id),
+        trace_id,
         "security event"
     );
-    Ok((StatusCode::CREATED, Json(body(invitation, now))))
+    Ok((
+        StatusCode::CREATED,
+        Json(body(invitation, state.clock.now())),
+    ))
+}
+
+/// Step 2 of an issuance: builds the email of `prepared` with `token` and sends it. Each call is
+/// its own issuance, with its own idempotency key.
+async fn deliver(state: &AppState, prepared: &Prepared, token: &LinkToken) -> Result<(), ApiError> {
+    let (sender, origin) = mail_setup(state)?;
+    let link = token.link(origin, ACCEPT_PATH);
+    let email = emails::invitation(&emails::Invitation {
+        id: prepared.id,
+        to: &prepared.email,
+        organization_name: &prepared.organization_name,
+        inviter_name: prepared.inviter_name.as_deref(),
+        link: &link,
+        sent_at: prepared.sent_at,
+        expires_at: prepared.expires_at,
+        issuance_id: Uuid::new_v4(),
+    })
+    .map_err(emails::send_error)?;
+    send(sender, state.email_send_deadline, email).await
+}
+
+/// The caller's own invitation by ID, pending, in the caller's organization (`404` otherwise).
+async fn pending_invitation(tx: &mut TenantTx, raw_id: &str) -> Result<Invitation, ApiError> {
+    let id = InvitationId::from_uuid(path_id(raw_id)?);
+    repo::invitations::get(tx, id)
+        .await?
+        .filter(Invitation::is_pending)
+        .ok_or(ApiError::NotFound)
+}
+
+async fn resend(
+    state: &AppState,
+    ctx: &AuthContext,
+    raw_id: &str,
+    trace_id: &str,
+) -> Result<Json<InvitationBody>, ApiError> {
+    path_id(raw_id)?;
+    ctx.require(OrgPermission::UsersManage)?;
+
+    // Step 1: guard, store nothing.
+    let (target, prepared) = {
+        let (mut tx, standing) = guarded(state, ctx).await?;
+        let target = pending_invitation(&mut tx, raw_id).await?;
+        permit(&standing, target.org_role)?;
+        mail_setup(state)?;
+        let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
+        let organization = repo::organizations::current(&mut tx)
+            .await?
+            .ok_or(ApiError::Unauthenticated)?;
+        let inviter_name = inviter_name(&mut tx, &standing).await?;
+        let sent_at = later_than(standing.now, Some(target.sent_at));
+        let prepared = Prepared {
+            observed: Observed::of(newest.as_ref()),
+            id: target.id,
+            email: target.email.clone(),
+            sent_at,
+            expires_at: invitations::expiry(sent_at),
+            organization_name: organization.name,
+            inviter_name,
+        };
+        tx.commit()
+            .await
+            .map_err(|error| database_error(error, state.lock_timeout))?;
+        (target, prepared)
+    };
+
+    // Step 2: send.
+    let token = LinkToken::generate();
+    deliver(state, &prepared, &token).await?;
+
+    // Step 3: write. The caller's permissions come first, on the role the invitation has (it
+    // never changes); then the comparison; the statement carries the observed token hash.
+    let (mut tx, standing) = guarded(state, ctx).await?;
+    permit(&standing, target.org_role)?;
+    let newest = repo::invitations::newest_for_address(&mut tx, &target.email).await?;
+    if Observed::of(newest.as_ref()) != prepared.observed {
+        return Err(ApiError::Conflict { detail: OVERLAP });
+    }
+    let (_, observed_hash) = prepared.observed.pending.ok_or(ApiError::NotFound)?;
+    let invitation = repo::invitations::resend_observed(
+        &mut tx,
+        target.id,
+        observed_hash,
+        token.hash(),
+        prepared.sent_at,
+        prepared.expires_at,
+    )
+    .await?
+    .ok_or(ApiError::Conflict { detail: OVERLAP })?;
+    tx.commit()
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    let actor = actor_fields(standing.actor);
+    tracing::info!(
+        event = "team.invitation.resent",
+        outcome = "success",
+        organization_id = %ctx.organization_id,
+        user_id = actor.user_id,
+        api_key_id = actor.api_key_id,
+        invitation_id = %invitation.id,
+        trace_id,
+        "security event"
+    );
+    Ok(Json(body(invitation, state.clock.now())))
+}
+
+async fn revoke(
+    state: &AppState,
+    ctx: &AuthContext,
+    raw_id: &str,
+    trace_id: &str,
+) -> Result<StatusCode, ApiError> {
+    path_id(raw_id)?;
+    ctx.require(OrgPermission::UsersManage)?;
+    // One guarded transaction: the lock, the caller, the target, and the revocation. It stays
+    // bound to the ID in the path and never follows the address (ADR 0007 §2).
+    let (mut tx, standing) = guarded(state, ctx).await?;
+    let invitation = pending_invitation(&mut tx, raw_id).await?;
+    permit(&standing, invitation.org_role)?;
+    if !repo::invitations::revoke(&mut tx, invitation.id, standing.now).await? {
+        return Err(ApiError::NotFound);
+    }
+    tx.commit()
+        .await
+        .map_err(|error| database_error(error, state.lock_timeout))?;
+    let actor = actor_fields(standing.actor);
+    tracing::info!(
+        event = "team.invitation.revoked",
+        outcome = "success",
+        organization_id = %ctx.organization_id,
+        user_id = actor.user_id,
+        api_key_id = actor.api_key_id,
+        invitation_id = %invitation.id,
+        trace_id,
+        "security event"
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Invite a person.
+///
+/// Sends an email with a link that is valid for 7 days. A pending invitation to the same address
+/// is replaced once the email is sent: nothing is stored before it, so a failed send leaves
+/// every invitation as it was. Needs `users.manage`, and `owners.manage` to invite an owner or to
+/// replace an owner's invitation. Every business unit is looked up in the caller's organization
+/// first: a unit of another organization is `404`. At most 100 business unit roles, one per unit.
+///
+/// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
+#[utoipa::path(
+    post,
+    path = "/v1/invitations",
+    tag = "team",
+    operation_id = "createInvitation",
+    request_body = CreateInvitation,
+    responses(
+        (status = 201, description = "The invitation; its email was sent.", body = InvitationBody),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; an API key invites a `member` only and never replaces a pending `owner` or `admin` invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found: a business unit of a membership is not in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: a user of this organization already has this email address, or an overlapping request for the same address committed first. Repeat the operation.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `email.invalid`, `memberships.too_many`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 502, description = "Upstream Failed: the email service failed. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn create_invitation(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    caller: DeferredSession,
+    ApiJson(request): ApiJson<CreateInvitation>,
+) -> Result<(StatusCode, Json<InvitationBody>), ApiError> {
+    let result = create(&state, &caller.0, request, trace_id(&request_id)).await;
+    // Recorded only after the final credential check passed: a `401` there records nothing.
+    if credential_accepted(&result) {
+        caller.record_accepted(&state).await;
+    }
+    result
 }
 
 /// List pending invitations.
 ///
 /// Invitations that are neither accepted nor revoked, newest first, including expired ones.
-/// Needs `users.manage`.
+/// Needs `users.manage`, which an organization-wide `admin` API key holds.
 #[utoipa::path(
     get,
     path = "/v1/invitations",
@@ -350,7 +653,7 @@ pub async fn create_invitation(
     operation_id = "listInvitations",
     responses(
         (status = 200, description = "The pending invitations.", body = InvitationList),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `users.manage`.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -358,7 +661,6 @@ pub async fn list_invitations(
     State(state): State<AppState>,
     ctx: AuthContext,
 ) -> Result<Json<InvitationList>, ApiError> {
-    ctx.require_user_session()?;
     ctx.require(OrgPermission::UsersManage)?;
     let mut tx = ctx.tenant_tx().await?;
     let invitations = repo::invitations::list_pending(&mut tx).await?;
@@ -371,8 +673,11 @@ pub async fn list_invitations(
 
 /// Resend an invitation.
 ///
-/// Sends a new link, valid for 7 days from now; the previous link stops working. Needs
-/// `users.manage`, and `owners.manage` for an owner invitation.
+/// Sends a new link, valid for 7 days from now; the previous link stops working once the new one
+/// is stored, and keeps working if the send fails. Needs `users.manage`, and `owners.manage` for
+/// an owner invitation.
+///
+/// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
     post,
     path = "/v1/invitations/{invitation_id}/resend",
@@ -381,52 +686,33 @@ pub async fn list_invitations(
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
     responses(
         (status = 200, description = "The invitation with its new expiry; the email was sent.", body = InvitationBody),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 502, description = "Upstream Failed: the email service failed. The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Service Unavailable: email sending is not configured. The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn resend_invitation(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    caller: DeferredSession,
     Path(raw_id): Path<String>,
 ) -> Result<Json<InvitationBody>, ApiError> {
-    ctx.require_user_session()?;
-    let mut tx = ctx.tenant_tx().await?;
-    let current = managed_invitation(&ctx, &mut tx, &raw_id).await?;
-    mail_setup(&state)?;
-    let now = state.clock.now();
-    let token = LinkToken::generate();
-    let invitation = repo::invitations::resend(
-        &mut tx,
-        current.id,
-        token.hash(),
-        now,
-        invitations::expiry(now),
-    )
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    send_invitation(&state, &ctx, &mut tx, &invitation, &token).await?;
-    tx.commit().await?;
-    tracing::info!(
-        event = "team.invitation.resent",
-        outcome = "success",
-        organization_id = %ctx.organization_id,
-        user_id = %caller_id(&ctx),
-        invitation_id = %invitation.id,
-        trace_id = trace_id(&request_id),
-        "security event"
-    );
-    Ok(Json(body(invitation, now)))
+    let result = resend(&state, &caller.0, &raw_id, trace_id(&request_id)).await;
+    if credential_accepted(&result) {
+        caller.record_accepted(&state).await;
+    }
+    result
 }
 
 /// Revoke an invitation.
 ///
 /// Its link stops working at once. Needs `users.manage`, and `owners.manage` for an owner
 /// invitation.
+///
+/// Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
 #[utoipa::path(
     delete,
     path = "/v1/invitations/{invitation_id}",
@@ -435,34 +721,23 @@ pub async fn resend_invitation(
     params(("invitation_id" = String, Path, format = "uuid", description = "The invitation's ID.")),
     responses(
         (status = 204, description = "Revoked."),
-        (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated: no session or API key, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no pending invitation with this ID in the caller's organization.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn revoke_invitation(
     State(state): State<AppState>,
     request_id: Option<Extension<RequestId>>,
-    ctx: AuthContext,
+    caller: DeferredSession,
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    ctx.require_user_session()?;
-    let mut tx = ctx.tenant_tx().await?;
-    let invitation = managed_invitation(&ctx, &mut tx, &raw_id).await?;
-    if !repo::invitations::revoke(&mut tx, invitation.id, state.clock.now()).await? {
-        return Err(ApiError::NotFound);
+    let result = revoke(&state, &caller.0, &raw_id, trace_id(&request_id)).await;
+    if credential_accepted(&result) {
+        caller.record_accepted(&state).await;
     }
-    tx.commit().await?;
-    tracing::info!(
-        event = "team.invitation.revoked",
-        outcome = "success",
-        organization_id = %ctx.organization_id,
-        user_id = %caller_id(&ctx),
-        invitation_id = %invitation.id,
-        trace_id = trace_id(&request_id),
-        "security event"
-    );
-    Ok(StatusCode::NO_CONTENT)
+    result
 }
 
 /// Look up an invitation.
@@ -523,9 +798,10 @@ pub async fn look_up_invitation(
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The invitation requires an Enterprise feature, or `Origin` is missing or not the public origin. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: a user of this organization has had this email address since the invitation was sent.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`, `memberships.archived_unit` (no grant remains for a reviewer); or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn accept_invitation(
@@ -546,7 +822,8 @@ pub async fn accept_invitation(
             display_name: request.display_name,
             password: Secret::new(request.password),
         },
-        state.clock.now(),
+        state.clock.as_ref(),
+        state.lock_timeout,
     )
     .await
     .map_err(|err| match err {
@@ -576,25 +853,70 @@ pub async fn accept_invitation(
                 detail: EMAIL_TAKEN_SINCE,
             }
         }
+        AcceptError::EnterpriseFeature => ApiError::EnterpriseFeature,
+        AcceptError::ReviewerGrantLost => ApiError::Validation(vec![FieldError::with_code(
+            "/memberships",
+            "memberships.archived_unit",
+            "A reviewer membership of this invitation can no longer be granted; ask for a new invitation.",
+        )]),
         AcceptError::Hashing => ApiError::internal(AcceptError::Hashing),
-        AcceptError::Database(err) => err.into(),
+        AcceptError::Database(err) => database_error(err, state.lock_timeout),
     })?;
     let principal = accepted.principal;
     tracing::info!(
         event = "team.invitation.accepted",
         outcome = "success",
         organization_id = %principal.organization_id(),
-        user_id = %principal.user_id,
+        user_id = %principal.user_id(),
         invitation_id = %accepted.invitation_id,
-        session_id = %principal.session_id,
+        session_id = %principal.session_id(),
         trace_id,
         "security event"
     );
-    let ctx = AuthContext::for_session(principal, state.pool.clone()).await?;
+    let ctx =
+        AuthContext::for_session(principal, accepted.staff_principal, state.pool.clone()).await?;
     let me = load_me(&ctx, state.extensions.edition).await?;
     let mut response = Json(me).into_response();
     let headers = response.headers_mut();
     headers.insert(SET_COOKIE, session_cookie(&accepted.token));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        /// A new row's time is strictly later than every earlier row of its address and never
+        /// earlier than the clock, whatever the clock does (spec §7.5).
+        #[test]
+        fn a_new_rows_time_is_strictly_later_than_the_newest(
+            now in 0i64..4_000_000_000_000_000,
+            newest in proptest::option::of(0i64..4_000_000_000_000_000),
+        ) {
+            let now = Timestamp::from_microsecond(now).unwrap();
+            let newest = newest.map(|at| Timestamp::from_microsecond(at).unwrap());
+            let chosen = later_than(now, newest);
+            prop_assert!(chosen.as_microsecond() >= now.as_microsecond());
+            if let Some(newest) = newest {
+                prop_assert!(chosen > newest);
+            }
+            // Whole microseconds: what the repository stores.
+            prop_assert_eq!(chosen.subsec_nanosecond() % 1_000, 0);
+        }
+    }
+
+    #[test]
+    fn a_held_clock_still_moves_each_time_forward_by_a_microsecond() {
+        let now: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+        let first = later_than(now, None);
+        let second = later_than(now, Some(first));
+        let third = later_than(now, Some(second));
+        assert_eq!(first, now);
+        assert_eq!(second.as_microsecond(), first.as_microsecond() + 1);
+        assert_eq!(third.as_microsecond(), first.as_microsecond() + 2);
+    }
 }

@@ -249,4 +249,25 @@ describe("the LLM credentials calls", () => {
     expect(queryClient.getQueryData(LLM_CREDENTIALS_QUERY_KEY)).toEqual(organizationB);
     stop();
   });
+
+  it("discards a save that resolves after the identity changed through the signed-out state", async () => {
+    const queryClient = new QueryClient();
+    const session = (organizationId: string): Session =>
+      ({ organization: { id: organizationId }, user: { id: "user" } }) as Session;
+    queryClient.setQueryData(SESSION_QUERY_KEY, session("org-a"));
+    const stop = watchSessionIdentity(queryClient);
+    let release: (value: LlmCredentials) => void = () => undefined;
+    const { client } = fakeClient(() => new Promise<LlmCredentials>((resolve) => (release = resolve)));
+
+    const pending = saveLlmCredentials(queryClient, { provider: "openai-compatible", model: "model-a" }, client);
+    queryClient.setQueryData(SESSION_QUERY_KEY, null);
+    queryClient.setQueryData(SESSION_QUERY_KEY, session("org-b"));
+    const organizationB = stored({ model: "model-b" });
+    queryClient.setQueryData(LLM_CREDENTIALS_QUERY_KEY, organizationB);
+    release(stored({ model: "model-a" }));
+
+    await expect(pending).resolves.toMatchObject({ model: "model-a" });
+    expect(queryClient.getQueryData(LLM_CREDENTIALS_QUERY_KEY)).toEqual(organizationB);
+    stop();
+  });
 });

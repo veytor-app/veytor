@@ -34,7 +34,7 @@ use common::portal::{
     create_candidate, open_path, portal_call, portal_request, redeem, request_link,
 };
 use common::team::{MAIL_WAIT, MailpitSender, Org, link_token, org};
-use common::{AuthApp, CapturedLogs, TestResponse};
+use common::{AuthApp, CapturedLogs, TestResponse, call};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
 
@@ -70,6 +70,26 @@ async fn candidate(
 /// The link token of the last message a recording sender stored.
 fn last_token(sender: &RecordingEmailSender, slug: &str) -> String {
     common::team::recorded_token(sender, &open_path(slug))
+}
+
+/// Corrections also send key-change notices, so select the recipient's latest actual link.
+fn last_token_to(sender: &RecordingEmailSender, slug: &str, recipient: &str) -> String {
+    let path = open_path(slug);
+    let prefix = format!("{}{path}#token=", common::ORIGIN);
+    let sent = sender.sent();
+    let latest = sent
+        .iter()
+        .rev()
+        .find(|message| {
+            message
+                .email
+                .to()
+                .iter()
+                .any(|mailbox| mailbox.address() == recipient)
+                && message.email.text_body().contains(&prefix)
+        })
+        .expect("a portal link was sent to this recipient");
+    link_token(latest.email.text_body(), &path)
 }
 
 #[tokio::test]
@@ -128,6 +148,10 @@ async fn a_link_arrives_by_its_message_id_and_opens_one_session_once() {
     let read = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
     assert_eq!(read.status, 200, "{}", read.text);
     assert_eq!(read.json()["candidate"]["email"], email);
+    let reference = me["session_reference"].as_str().expect("session reference");
+    assert!(!reference.is_empty());
+    assert_ne!(reference, cookie);
+    assert_eq!(read.json()["session_reference"], reference);
 
     // Single use.
     let again = redeem(&app.router, &token).await;
@@ -374,7 +398,7 @@ async fn assert_email_corrections(
 ) {
     let original = unique_email("original");
     let id = candidate(app, acme, acme.unit, &original).await;
-    let notice = last_token(sender, "acme");
+    let notice = last_token_to(sender, "acme", &original);
     let opened = redeem(&app.router, &notice).await;
     assert_eq!(opened.status, 200, "{}", opened.text);
     let cookie = opened.portal_cookie();
@@ -384,7 +408,8 @@ async fn assert_email_corrections(
             .status,
         202
     );
-    let unused = last_token(sender, "acme");
+    let unused = last_token_to(sender, "acme", &original);
+    assert_ne!(unused, notice, "the unused link is newly issued");
 
     let path = format!("/v1/business-units/{}/candidates/{id}", acme.unit);
     let unchanged = common::call(
@@ -422,7 +447,7 @@ async fn assert_email_corrections(
             request_link(app, "acme", &email, &next_peer()).await.status,
             202
         );
-        let fresh = redeem(&app.router, &last_token(sender, "acme")).await;
+        let fresh = redeem(&app.router, &last_token_to(sender, "acme", &email)).await;
         assert_eq!(fresh.status, 200, "{}", fresh.text);
         assert_eq!(fresh.json()["candidate"]["email"], email.as_str());
     }
@@ -1141,7 +1166,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 26] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
@@ -1152,17 +1177,30 @@ const PUBLIC: [(&str, &str); 16] = [
     ("post", "/v1/auth/password-reset/confirm"),
     ("post", "/v1/invitations/lookup"),
     ("post", "/v1/invitations/accept"),
+    ("get", "/v1/edition"),
+    ("post", "/v1/auth/sso/start"),
+    ("get", "/v1/auth/sso/callback"),
     ("get", "/v1/countries"),
     ("get", "/v1/countries/{country_code}/privacy-profile"),
     ("get", "/v1/countries/{country_code}/job-profile"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
+    ("get", "/v1/portal/capabilities"),
+    ("post", "/v1/portal/codes"),
+    ("post", "/v1/portal/codes/verify"),
+    ("post", "/v1/portal/codes/recover"),
+    ("post", "/v1/portal/codes/select"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-/// AC 6, over every operation of the OpenAPI document.
+/// AC 6, over every operation registered on the router.
 #[tokio::test]
 async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let app = AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await;
@@ -1171,7 +1209,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
         uuid::Uuid::parse_str(&candidate(&app, &acme, acme.unit, &unique_email("sep")).await)
             .unwrap(),
     );
-    let (_, portal) = testing::insert_portal_session(
+    let (_, portal) = common::portal::insert_portal_session(
         &app.pool,
         acme.id,
         acme.unit,
@@ -1183,7 +1221,7 @@ async fn portal_and_staff_sessions_never_open_each_others_routes() {
     let portal = portal.cookie_value().to_owned();
     let staff = acme.owner_token.clone();
 
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut checked = 0;
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -1346,4 +1384,54 @@ fn every_portal_session_operation_documents_the_retryable_503() {
             "{id} documents 503 as Problem Details: {response}"
         );
     }
+}
+
+#[tokio::test]
+async fn key_change_notices_reach_the_other_email_without_values_or_tokens() {
+    let sender = MailpitSender::new();
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let old_email = unique_email("old-key");
+    let new_email = unique_email("new-key");
+    let created = create_candidate(
+        &app,
+        &acme.owner_token,
+        acme.unit,
+        json!({ "full_name": "Ana Souza", "email": old_email, "phone": "+5511987654321" }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let path = format!("/v1/business-units/{}/candidates/{id}", acme.unit);
+    let updated = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &acme.owner_token,
+        Some(json!({ "email": new_email, "phone": "+5511987654322" })),
+    )
+    .await;
+    assert_eq!(updated.status, 200, "{}", updated.text);
+    app.background.idle().await;
+
+    let mut changed = Vec::new();
+    for (message_id, to) in sender.sent() {
+        let message = sender
+            .mailpit
+            .find_by_message_id(&message_id, MAIL_WAIT)
+            .await;
+        if !message.subject.contains("contact key changed") {
+            continue;
+        }
+        assert!(!message.text.contains(old_email.as_str()));
+        assert!(!message.text.contains(new_email.as_str()));
+        assert!(!message.text.contains("+5511987654322"));
+        assert!(!message.text.contains("#token"));
+        assert!(message.text.contains("/privacy/acme"));
+        changed.push(to);
+    }
+    changed.sort();
+    let mut expected = vec![old_email, new_email];
+    expected.sort();
+    assert_eq!(changed, expected);
 }

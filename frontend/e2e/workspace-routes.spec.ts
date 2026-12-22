@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { focusRingUsesRingToken } from "./support/audits";
 import { candidatesListRequests } from "./support/candidates";
+import { interviewsListRequests } from "./support/interviews-list";
 import { jobsListRequests } from "./support/jobs-list";
 import { type AppLocale, translate } from "./support/locale-bundles";
 
@@ -56,7 +57,7 @@ const SETTINGS_PAGES = [
  * and candidates (none for the owner's default unit), so every audit declares them.
  */
 function listRequests(monitor: AppDriver["monitor"]): string[] {
-  return [...jobsListRequests(monitor), ...candidatesListRequests(monitor)];
+  return [...jobsListRequests(monitor), ...candidatesListRequests(monitor), ...interviewsListRequests(monitor)];
 }
 
 /** `GET /v1/roles`, which the Roles page calls. */
@@ -89,12 +90,15 @@ async function expectRouteShell(app: AppDriver, route: RouteCase): Promise<void>
   const root = page.getByTestId(route.testId);
   await expect(root).toBeVisible();
   await expect(root.getByRole("heading", { level: 1 })).toHaveText(app.t(route.headingKey));
-  const emptyState = page.getByTestId("empty-state");
-  await expect(emptyState).toHaveCount(1);
-  await expect(root.getByTestId("empty-state")).toBeVisible();
-  await expect(emptyState.locator("svg")).toBeVisible();
-  await expect(emptyState.getByRole("heading")).toHaveText(app.t(`${route.emptyPrefix}.empty.title`));
-  await expect(emptyState.getByText(app.t(`${route.emptyPrefix}.empty.description`))).toBeVisible();
+  if (route.key === "pipeline") {
+    await expect(root.getByTestId("pipeline-no-jobs")).toHaveText(app.t("pipeline.noJobs"));
+  } else {
+    const emptyState = root.getByTestId("empty-state");
+    await expect(emptyState).toHaveCount(1);
+    await expect(emptyState.locator("svg")).toBeVisible();
+    await expect(emptyState.getByRole("heading")).toHaveText(app.t(`${route.emptyPrefix}.empty.title`));
+    await expect(emptyState.getByText(app.t(`${route.emptyPrefix}.empty.description`))).toBeVisible();
+  }
 
   await expect(page.getByTestId("breadcrumb")).toHaveText(
     new RegExp(`${app.t(route.breadcrumbGroupKey)}\\s*${app.t(route.headingKey)}`),
@@ -178,14 +182,12 @@ test.describe("Workspace and settings routes", () => {
     await app.expectGlobalCriteria("nav.settingsTeam", { apiRequests: [rolesUrl(app), ...teamUrls(app)] });
   });
 
-  test("/pipeline and /interviews say the feature is coming, with no date", async ({ app, page }) => {
-    for (const key of ["pipeline", "interviews"]) {
-      await app.open(`/${key}`);
-      const emptyState = page.getByTestId("empty-state");
-      await expect(emptyState.getByRole("heading")).toHaveText(app.t(`${key}.empty.title`));
-      await expect(emptyState).toContainText(app.t(`${key}.empty.description`));
-      expect((await emptyState.textContent()) ?? "").not.toMatch(/\d/);
-    }
+  test("/interviews says no scorecard is waiting, with no date", async ({ app, page }) => {
+    await app.open("/interviews");
+    const emptyState = page.getByTestId("empty-state");
+    await expect(emptyState.getByRole("heading")).toHaveText(app.t("interviews.empty.title"));
+    await expect(emptyState).toContainText(app.t("interviews.empty.description"));
+    expect((await emptyState.textContent()) ?? "").not.toMatch(/\d/);
   });
 });
 

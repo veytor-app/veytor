@@ -163,11 +163,11 @@ impl UsageOutcome {
     }
 }
 
-/// One gateway call, successful or not. It never contains prompt text, output text, or
-/// candidate data: only IDs, names, counts, and the duration.
+/// One dispatched candidate attempt or an aggregate of a non-candidate call. It contains
+/// only IDs, names, counts, and the duration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageRecord {
-    /// The record's ID; an AI audit row names the record of its call.
+    /// The record ID. A candidate AI audit row links the attempt that returned the result.
     pub id: Uuid,
     pub organization_id: Uuid,
     pub purpose: &'static str,
@@ -175,7 +175,7 @@ pub struct UsageRecord {
     /// `None` when the call failed before a provider was resolved.
     pub provider: Option<ProviderKind>,
     pub model: Option<String>,
-    /// Summed over every provider attempt of the call.
+    /// Tokens for the attempt, or the sum across attempts for an aggregate record.
     pub input_tokens: u64,
     pub output_tokens: u64,
     /// Provider requests made, including transient retries and the repair attempt.

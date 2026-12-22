@@ -1,7 +1,7 @@
 //! Job drafts (job requisitions spec §7.1): create, list, read, and edit the jobs of one business
 //! unit, and replace a draft's openings. A job is created as a `draft`; its content and openings
 //! change only while it is one (`409 job-state-conflict` otherwise). Submission, approval, and
-//! the other transitions come with S3.
+//! the other transitions are in [`crate::routes::job_workflow`].
 //!
 //! Every route runs under `/v1/business-units/{business_unit_id}/jobs/…` through
 //! [`BusinessUnitScope`]: a unit of another organization is `404`, a unit the caller may not read
@@ -25,12 +25,13 @@ use ats_core::jobs::drafts::{
 };
 use ats_core::jobs::guardrail::{ComplianceReport, Finding, JobGuardrail};
 use ats_core::jobs::{
-    DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus, SalaryPeriod,
-    WorkplaceType,
+    ApprovalDecision, DisqualifyingAnswer, JobContent, JobLanguage, JobStatus, OpeningStatus,
+    SalaryPeriod, WorkplaceType,
 };
 use ats_core::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
+use ats_core::repo::job_workflow::JobApproval;
 use ats_core::repo::jobs::{Job, Opening};
 use ats_core::tenancy::TenantTx;
 use axum::extract::{Path, Query, State};
@@ -90,6 +91,15 @@ api_enum! {
         Open = "open",
         Closed = "closed",
         Filled = "filled",
+    }
+}
+
+api_enum! {
+    /// How a submission ended: `approved`, `rejected`, or `withdrawn`.
+    ApprovalDecisionName <=> ApprovalDecision {
+        Approved = "approved",
+        Rejected = "rejected",
+        Withdrawn = "withdrawn",
     }
 }
 
@@ -767,24 +777,24 @@ async fn add_openings(
 }
 
 /// A path ID that is not a UUID names no job: `404`.
-fn job_id(raw: &str) -> Result<JobId, ApiError> {
+pub(crate) fn job_id(raw: &str) -> Result<JobId, ApiError> {
     Uuid::parse_str(raw)
         .map(JobId::from_uuid)
         .map_err(|_| ApiError::NotFound)
 }
 
-fn created_by(ctx: &AuthContext) -> CreatedBy {
+pub(crate) fn created_by(ctx: &AuthContext) -> CreatedBy {
     ctx.created_by()
 }
 
-fn actor(ctx: &AuthContext) -> Actor {
+pub(crate) fn actor(ctx: &AuthContext) -> Actor {
     ctx.actor()
 }
 
 /// Before a change locks job `id`: the job is in the unit (`404` otherwise, like a job that does
 /// not exist) and the caller has `jobs.manage` there (`403`). A caller who may not change the job
 /// is refused without waiting for its row lock.
-async fn require_manage(
+pub(crate) async fn require_manage(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     id: JobId,
@@ -807,7 +817,7 @@ fn require_draft(job: &Job) -> Result<(), ApiError> {
     }
 }
 
-fn created_by_body(created_by: CreatedBy) -> CreatedByBody {
+pub(crate) fn created_by_body(created_by: CreatedBy) -> CreatedByBody {
     match created_by {
         CreatedBy::User(id) => CreatedByBody {
             kind: PrincipalKind::User,
@@ -844,7 +854,7 @@ fn headcount(openings: &[Opening]) -> HeadcountBody {
 }
 
 /// The response for `job` with its `openings`.
-fn body(job: Job, openings: &[Opening]) -> JobBody {
+pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>) -> JobBody {
     let compliance = JobGuardrail::check(&job.content).into();
     let JobContent {
         title,
@@ -916,7 +926,11 @@ fn body(job: Job, openings: &[Opening]) -> JobBody {
         autopilot_mode: autopilot_mode.as_str().to_owned(),
         openings: openings.iter().map(opening_body).collect(),
         headcount: headcount(openings),
-        pending_approval: None,
+        pending_approval: pending.map(|approval| PendingApprovalBody {
+            id: approval.id.as_uuid(),
+            submitted_by: created_by_body(approval.submitted_by),
+            submitted_at: approval.submitted_at.to_string(),
+        }),
         created_by: created_by_body(job.created_by),
         created_at: job.created_at.to_string(),
         updated_at: job.updated_at.to_string(),
@@ -928,13 +942,15 @@ fn body(job: Job, openings: &[Opening]) -> JobBody {
 }
 
 /// `job` with its openings, read in `tx`.
-async fn with_openings(
+pub(crate) async fn with_openings(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     job: Job,
 ) -> Result<JobBody, ApiError> {
-    let openings = repo::jobs::openings(tx, scope.business_unit.id, &[job.id]).await?;
-    Ok(body(job, &openings))
+    let unit = scope.business_unit.id;
+    let openings = repo::jobs::openings(tx, unit, &[job.id]).await?;
+    let pending = repo::job_workflow::pending_of(tx, unit, &[job.id]).await?;
+    Ok(body(job, &openings, pending.first()))
 }
 
 /// Create a draft job.
@@ -1089,7 +1105,7 @@ pub async fn list_jobs(
         .as_deref()
         .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()?;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     // One more than the page, to know whether another page follows.
     let mut found = repo::jobs::list(
         &mut tx,
@@ -1103,6 +1119,7 @@ pub async fn list_jobs(
     found.truncate(limit as usize);
     let ids: Vec<JobId> = found.iter().map(|job| job.id).collect();
     let openings = repo::jobs::openings(&mut tx, unit, &ids).await?;
+    let pending = repo::job_workflow::pending_of(&mut tx, unit, &ids).await?;
     tx.commit().await?;
     let next_cursor = found
         .last()
@@ -1117,7 +1134,8 @@ pub async fn list_jobs(
             .into_iter()
             .map(|job| {
                 let openings = by_job.remove(&job.id).unwrap_or_default();
-                body(job, &openings)
+                let pending = pending.iter().find(|approval| approval.job_id == job.id);
+                body(job, &openings, pending)
             })
             .collect(),
         next_cursor,
@@ -1149,7 +1167,7 @@ pub async fn get_job(
 ) -> Result<Json<JobBody>, ApiError> {
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.tenant_tx().await?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
     let job = repo::jobs::get(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1403,42 +1421,13 @@ fn require_valid_brief(brief: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Appends the one `audit_logs` row of an AI Job Architect call the gateway was reached for
-/// (ADR 0005 §3): the call's IDs and outcome and the guardrail rule IDs, never the brief or
-/// the proposal.
-#[allow(clippy::too_many_arguments)]
-async fn record_architect_call(
-    state: &AppState,
+async fn persist_architect(
     scope: &BusinessUnitScope,
-    request_id: &Option<Extension<RequestId>>,
-    unit: ats_core::ids::BusinessUnitId,
-    job: JobId,
-    provider: Option<&'static str>,
-    model: Option<String>,
-    usage_record_id: Uuid,
-    outcome: &'static str,
-    finding_rule_ids: Vec<String>,
+    record: &ats_core::ai::UsageRecord,
+    entry: &NewAuditEntry,
 ) -> Result<(), ApiError> {
     let mut tx = scope.ctx.tenant_tx().await?;
-    repo::audit_logs::append(
-        &mut tx,
-        &NewAuditEntry {
-            business_unit_id: Some(unit),
-            actor: actor(&scope.ctx),
-            subject: Subject::Job(job),
-            event: AuditEvent::JobAiDraftGenerated {
-                provider,
-                model,
-                prompt_version: ats_core::jobs::architect::PROMPT_VERSION,
-                usage_record_id,
-                outcome,
-                finding_rule_ids,
-            },
-            trace_id: TraceId::parse(trace_id(request_id)),
-            occurred_at: state.clock.now(),
-        },
-    )
-    .await?;
+    ats_core::ai::PgUsageStore::finalize_architect(&mut tx, record, entry).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1469,6 +1458,7 @@ async fn record_architect_call(
         (status = 413, description = "Payload Too Large: the rendered prompt exceeds the configured input limit.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Code: `brief.invalid_length`; or the brief is missing, unknown members are present, or a field has the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 429, description = "Rate Limited or Budget Exhausted: the gateway's rate limit or token budget is reached. `Retry-After` says when to retry.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service Unavailable: generation accounting could not be confirmed.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 502, description = "Upstream Failed: the provider failed, or its answer still violated the output schema after the repair attempt.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -1480,7 +1470,7 @@ pub async fn architect_job(
     ApiJson(request): ApiJson<ArchitectRequest>,
 ) -> Result<Json<ArchitectBody>, ApiError> {
     use ats_core::ai::{AiCallContext, LlmError};
-    use ats_core::jobs::architect::{DraftError, draft};
+    use ats_core::jobs::architect::{DraftError, draft_reserved};
 
     let id = job_id(&raw_id)?;
     let unit = scope.business_unit.id;
@@ -1506,101 +1496,116 @@ pub async fn architect_job(
         purpose: ats_core::jobs::architect::PURPOSE,
         request_id: trace_id(&request_id).to_owned(),
     };
-    match draft(gateway, &ctx, &content, &request.brief).await {
-        Ok(drafted) => {
-            let mut finding_rule_ids: Vec<String> = Vec::new();
-            for finding in &drafted.compliance.findings {
-                if !finding_rule_ids.iter().any(|id| id == finding.rule_id) {
-                    finding_rule_ids.push(finding.rule_id.to_owned());
+    gateway.admit_architect(ctx.organization_id, actor(&scope.ctx))?;
+    let gateway = gateway.clone();
+    // Dropping the HTTP future detaches this task. No transaction spans provider I/O.
+    tokio::spawn(async move {
+        let actor = actor(&scope.ctx);
+        let usage_record_id = ats_core::ai::PgUsageStore::new(state.pool.clone())
+            .reserve_architect(&ctx, unit, id, actor, gateway.settings())
+            .await
+            .map_err(ApiError::service_unavailable)?;
+        let (result, record) =
+            draft_reserved(&gateway, &ctx, &content, &request.brief, usage_record_id).await;
+        let (outcome, finding_rule_ids) = match &result {
+            Ok(drafted) => {
+                let mut finding_rule_ids: Vec<String> = Vec::new();
+                for finding in &drafted.compliance.findings {
+                    if !finding_rule_ids.iter().any(|id| id == finding.rule_id) {
+                        finding_rule_ids.push(finding.rule_id.to_owned());
+                    }
                 }
+                ("success", finding_rule_ids)
             }
-            record_architect_call(
-                &state,
-                &scope,
-                &request_id,
-                unit,
-                id,
-                Some(drafted.generation.provider.as_str()),
-                Some(drafted.generation.configured_model.clone()),
-                drafted.generation.usage_record_id,
-                "success",
+            Err(error) => (error.outcome(), Vec::new()),
+        };
+        let entry = NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor,
+            subject: Subject::Job(id),
+            event: AuditEvent::JobAiDraftGenerated {
+                provider: record.provider.map(|p| p.as_str()),
+                model: record.model.clone(),
+                prompt_version: ats_core::jobs::architect::PROMPT_VERSION.to_owned(),
+                usage_record_id,
+                outcome,
                 finding_rule_ids,
-            )
-            .await?;
-            let content = drafted.content;
-            Ok(Json(ArchitectBody {
-                proposal: ProposalBody {
-                    title: content.title,
-                    description: content.description,
-                    criteria: content
-                        .requirements
-                        .criteria
-                        .into_iter()
-                        .map(|c| CriterionBody {
-                            id: c.id,
-                            name: c.name,
-                            description: c.description,
-                            weight: c.weight,
-                            must_have: c.must_have,
-                        })
-                        .collect(),
-                    knockout_questions: content
-                        .knockout_questions
-                        .into_iter()
-                        .map(|q| KnockoutQuestionBody {
-                            id: q.id,
-                            question: q.question,
-                            disqualifying_answer: q.disqualifying_answer.into(),
-                        })
-                        .collect(),
-                    scorecard_template: ScorecardTemplateBody {
-                        attributes: content
-                            .scorecard_template
-                            .attributes
+            },
+            trace_id: TraceId::parse(&ctx.request_id),
+            occurred_at: state.clock.now(),
+        };
+        if persist_architect(&scope, &record, &entry).await.is_err() {
+            // Retry only the guarded transaction. Recovery handles prolonged outages.
+            if persist_architect(&scope, &record, &entry).await.is_err() {
+                tracing::error!(%usage_record_id, "generation accounting awaits recovery");
+            }
+            return Err(ApiError::service_unavailable(
+                "generation accounting failed",
+            ));
+        }
+        match result {
+            Ok(drafted) => {
+                let content = drafted.content;
+                Ok(Json(ArchitectBody {
+                    proposal: ProposalBody {
+                        title: content.title,
+                        description: content.description,
+                        criteria: content
+                            .requirements
+                            .criteria
                             .into_iter()
-                            .map(|a| ScorecardAttributeBody {
-                                id: a.id,
-                                name: a.name,
-                                description: a.description,
-                                criterion_id: a.criterion_id,
+                            .map(|c| CriterionBody {
+                                id: c.id,
+                                name: c.name,
+                                description: c.description,
+                                weight: c.weight,
+                                must_have: c.must_have,
                             })
                             .collect(),
+                        knockout_questions: content
+                            .knockout_questions
+                            .into_iter()
+                            .map(|q| KnockoutQuestionBody {
+                                id: q.id,
+                                question: q.question,
+                                disqualifying_answer: q.disqualifying_answer.into(),
+                            })
+                            .collect(),
+                        scorecard_template: ScorecardTemplateBody {
+                            attributes: content
+                                .scorecard_template
+                                .attributes
+                                .into_iter()
+                                .map(|a| ScorecardAttributeBody {
+                                    id: a.id,
+                                    name: a.name,
+                                    description: a.description,
+                                    criterion_id: a.criterion_id,
+                                })
+                                .collect(),
+                        },
                     },
-                },
-                compliance: drafted.compliance.into(),
-                generation: GenerationBody {
-                    provider: drafted.generation.provider.as_str().to_owned(),
-                    model: drafted.generation.model,
-                    prompt_version: drafted.generation.prompt_version.to_owned(),
-                    usage_record_id: drafted.generation.usage_record_id,
-                },
-            }))
-        }
-        Err(error) => {
-            let tracked = error.tracked();
-            record_architect_call(
-                &state,
-                &scope,
-                &request_id,
-                unit,
-                id,
-                tracked.provider.map(|kind| kind.as_str()),
-                tracked.model.clone(),
-                tracked.usage_record_id,
-                error.outcome(),
-                Vec::new(),
-            )
-            .await?;
-            Err(match error {
+                    compliance: drafted.compliance.into(),
+                    generation: GenerationBody {
+                        provider: drafted.generation.provider.as_str().to_owned(),
+                        model: drafted.generation.model,
+                        prompt_version: drafted.generation.prompt_version.to_owned(),
+                        usage_record_id: drafted.generation.usage_record_id,
+                    },
+                }))
+            }
+            Err(error) => Err(match error {
                 DraftError::Gateway {
                     error: LlmError::NotConfigured,
                     ..
                 } => ApiError::AiNotConfigured,
                 DraftError::Gateway { error, .. } => ApiError::from(error),
                 DraftError::InvalidProposal { .. } => ApiError::from(LlmError::SchemaViolation),
-            })
+            }),
         }
-    }
+    })
+    .await
+    .map_err(ApiError::service_unavailable)?
 }
 
 #[cfg(test)]

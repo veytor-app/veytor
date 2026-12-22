@@ -81,7 +81,7 @@ fn france(national: &str) -> Result<bool, TaxIdError> {
 
 /// Luhn over a string of digits, the check digit last.
 pub(super) fn luhn_is_valid(digits: &str) -> bool {
-    luhn_sum(digits) % 10 == 0
+    luhn_sum(digits).is_multiple_of(10)
 }
 
 /// The Luhn check digit that completes `digits`.

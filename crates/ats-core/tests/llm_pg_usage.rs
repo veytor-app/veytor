@@ -467,7 +467,13 @@ async fn usage_records_are_stored_with_ids_names_and_counts_only() {
             "duration_ms",
             "outcome",
             "request_id",
-            "occurred_at"
+            "occurred_at",
+            "pending_job_id",
+            "pending_unit_id",
+            "pending_actor_kind",
+            "pending_actor_id",
+            "pending_until",
+            "pending_prompt_version"
         ]
     );
 
@@ -552,18 +558,44 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let hashes = [
         "api_keys.secret_hash",
         "login_throttle_windows.key_hash",
+        // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
+        "portal_links.proof_key_digest",
+        "portal_sessions.proof_key_digest",
         "password_reset_windows.key_hash",
         "sessions.token_hash",
+        // ATS-001 S11a: the domain-separated hash of an OIDC sign-in cookie, which finds a
+        // single-use flow without storing the cookie.
+        "sso_sign_in_flows.lookup_key",
         "users.password_hash",
     ];
     // ATS-001 S9a stores each organization's provider key only as AES-256-GCM ciphertext, bound
     // to its organization, table, and column (ADR 0003 §6): one binary column, never text.
-    let encrypted = ["llm_credentials.api_key_ciphertext"];
+    // ATS-001 S11a stores an organization's OIDC client secret the same way.
+    let encrypted = [
+        "llm_credentials.api_key_ciphertext",
+        "sso_oidc_configurations.client_secret_ciphertext",
+    ];
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.
     let object_keys = ["object_deletions.object_key"];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";
+    // The pipeline migration restricts this localization key to the six default stages.
+    let default_stage_key = "pipeline_stages.default_key";
+    // The notice outbox's key kind is restricted to a contact channel.
+    let notice_key_kind = "key_notice_outcomes.key_kind";
+    let allowed_notice_kinds: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'key_notice_outcomes'::regclass
+           AND conname = 'key_notice_outcomes_key_kind_check' AND convalidated",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        allowed_notice_kinds,
+        "CHECK ((key_kind = ANY (ARRAY['email'::text, 'phone'::text])))"
+    );
     let key_columns: Vec<&String> = key_columns
         .iter()
         .filter(|column| {
@@ -571,6 +603,8 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
                 && !encrypted.contains(&column.as_str())
                 && !object_keys.contains(&column.as_str())
                 && column.as_str() != public_key_id
+                && column.as_str() != default_stage_key
+                && column.as_str() != notice_key_kind
         })
         .collect();
     assert!(key_columns.is_empty(), "{key_columns:?}");
@@ -599,5 +633,123 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
             ("secret_hash".to_owned(), "bytea".to_owned())
         ],
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn architect_reservation_is_committed_with_only_recovery_metadata() {
+    use ats_core::ids::{BusinessUnitId, JobId, UserId};
+    use ats_core::privacy::audit::Actor;
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let org = new_org(&pool).await;
+    let ctx = AiCallContext {
+        organization_id: org,
+        purpose: ats_core::jobs::architect::PURPOSE,
+        request_id: "request-1".into(),
+    };
+    let (unit, job, user) = (BusinessUnitId::new(), JobId::new(), UserId::new());
+    let store = PgUsageStore::new(pool.clone());
+    let id = store
+        .reserve_architect(&ctx, unit, job, Actor::User(user), &Default::default())
+        .await
+        .unwrap();
+    let reader = db::connect(&test_db.settings()).await.unwrap();
+    let row: (Uuid, Uuid, Uuid, String) = sqlx::query_as(
+        "SELECT pending_unit_id, pending_job_id, pending_actor_id, pending_actor_kind
+         FROM llm_usage_records WHERE organization_id = $1 AND id = $2
+         AND outcome = 'pending' AND request_id = 'request-1' AND attempts = 0",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_one(&reader)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (unit.as_uuid(), job.as_uuid(), user.as_uuid(), "user".into())
+    );
+    assert!(
+        store
+            .reserve_architect(&ctx, unit, job, Actor::System, &Default::default())
+            .await
+            .is_err()
+    );
+    reader.close().await;
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn competing_recovery_transactions_interrupt_only_stale_tenant_attempts_once() {
+    use ats_core::{
+        ids::{JobId, UserId},
+        privacy::audit::Actor,
+        testing,
+    };
+    let db = TestDatabase::create().await;
+    let pool = migrated(&db).await;
+    let org = testing::any_organization(&pool).await;
+    let unit = testing::create_business_unit(&pool, org, "Architect").await;
+    let job = JobId::new();
+    let user = UserId::new();
+    let ctx = AiCallContext {
+        organization_id: org.as_uuid(),
+        purpose: ats_core::jobs::architect::PURPOSE,
+        request_id: "recovery".into(),
+    };
+    let store = PgUsageStore::new(pool.clone());
+    let id = store
+        .reserve_architect(&ctx, unit, job, Actor::User(user), &Default::default())
+        .await
+        .unwrap();
+    let recover = || async {
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let count = PgUsageStore::recover_architect(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        count
+    };
+    assert_eq!(recover().await, 0);
+    sqlx::query("UPDATE llm_usage_records SET occurred_at = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
+        .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
+    assert_eq!(
+        recover().await,
+        0,
+        "the reservation deadline is still in the future"
+    );
+    sqlx::query("UPDATE llm_usage_records SET pending_until = now() - interval '1 second', pending_prompt_version = 'previous-version' WHERE organization_id = $1 AND id = $2")
+        .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
+    let other = testing::any_organization(&pool).await;
+    let mut foreign = testing::tenant_tx(&pool, other).await;
+    assert_eq!(
+        PgUsageStore::recover_architect(&mut foreign).await.unwrap(),
+        0
+    );
+    foreign.commit().await.unwrap();
+    let (a, b) = tokio::join!(recover(), recover());
+    assert_eq!(a + b, 1);
+    assert_eq!(recover().await, 0);
+    let mut read = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *read)
+        .await
+        .unwrap();
+    let rows: Vec<(Value, Value, Value)> = sqlx::query_as(
+        "SELECT a.actor,a.subject,a.details FROM audit_logs a JOIN llm_usage_records u
+         ON a.organization_id=u.organization_id AND a.details->>'usage_record_id'=u.id::text
+         WHERE u.organization_id=$1 AND u.id=$2 AND u.outcome='interrupted'
+         AND u.attempts=0 AND u.provider IS NULL AND a.action='job.ai_draft_generated'",
+    )
+    .bind(org.as_uuid())
+    .bind(id)
+    .fetch_all(&mut *read)
+    .await
+    .unwrap();
+    read.commit().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0["id"], user.as_uuid().to_string());
+    assert_eq!(rows[0].1["id"], job.as_uuid().to_string());
+    assert_eq!(rows[0].2["outcome"], "interrupted");
+    assert_eq!(rows[0].2["prompt_version"], "previous-version");
     pool.close().await;
 }

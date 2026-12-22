@@ -13,22 +13,24 @@
 //!    provider reported, failed requests included (zero when it never answered). Reported usage
 //!    is capped at [`GatewaySettings::MAX_REPORTED_TOKENS`] per request and field first;
 //!    a reservation whose call is dropped before it settles is released (see [`Reservation`]);
-//! 5. validate the answer against the schema; on failure, make one repair attempt with the
-//!    violations added to the instructions (`SchemaViolation` when that fails too).
+//! 5. validate every answer as JSON, against the schema and as the expected Rust type; on
+//!    failure, make one repair attempt with the violations added to the instructions.
 //!
-//! Every call, successful or not, writes one usage record and one log line, with IDs, names,
-//! counts, and the duration only.
+//! A candidate call records each dispatched attempt, including its validation outcome, before
+//! proceeding. Other calls write one aggregate usage record. Records and logs contain IDs,
+//! names, counts, and the duration only.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::ai::candidate::{
-    CandidateCallError, CandidateCompletion, CandidateRequest, CanonicalInputs,
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
+    CanonicalInputs, RefusalReason,
 };
 use crate::ai::clock::{self, Clock};
 use crate::ai::credentials::{CredentialResolver, ProviderConfig};
@@ -38,13 +40,14 @@ use crate::ai::provider::{
 use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
-    AiCallContext, EmbedRequest, Embeddings, LlmError, StructuredRequest, StructuredResponse,
-    TokenUsage, UntrustedInput,
+    AiCallContext, EmbedRequest, Embeddings, JsonSchema, LlmError, StructuredRequest,
+    StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
 use crate::db::DbError;
 use crate::privacy::ai_audit::canonical_inputs;
-use crate::privacy::guard::ConsentTicket;
+use crate::privacy::guard::{ConsentError, ConsentTicket, require_active_consent_at};
+use crate::tenancy::{TenantScope, TenantTx};
 
 /// Gateway limits, read once at startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +66,9 @@ pub struct GatewaySettings {
     pub request_timeout: Duration,
     /// The first retry delay; each retry doubles it, plus up to the same again as jitter.
     pub backoff_base: Duration,
+    /// How long the authorization of one outbound attempt of a candidate call waits for a lock
+    /// (ADR 0004 §2). Default 5 s.
+    pub authorization_lock_timeout: Duration,
 }
 
 impl Default for GatewaySettings {
@@ -74,6 +80,7 @@ impl Default for GatewaySettings {
             max_untrusted_input_chars: 200_000,
             request_timeout: Duration::from_secs(60),
             backoff_base: Duration::from_millis(500),
+            authorization_lock_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -134,18 +141,69 @@ impl GatewaySettings {
             })?,
             request_timeout: Duration::from_secs(positive("LLM_REQUEST_TIMEOUT_SECS", timeout)?),
             backoff_base: defaults.backoff_base,
+            authorization_lock_timeout: defaults.authorization_lock_timeout,
         })
+    }
+}
+
+/// Local pre-admission bounds writes even when the shared gateway refuses every call.
+/// The database still enforces the shared provider rate and budget across replicas.
+#[derive(Default)]
+struct ArchitectAdmission {
+    window: Option<Timestamp>,
+    organizations: std::collections::HashMap<Uuid, ArchitectCounts>,
+}
+
+#[derive(Default)]
+struct ArchitectCounts {
+    total: u32,
+    principals: std::collections::HashMap<(&'static str, Option<Uuid>), u32>,
+}
+
+impl LlmGateway {
+    /// Admit only after job authorization, before creating any usage or audit record.
+    pub fn admit_architect(
+        &self,
+        organization: Uuid,
+        actor: crate::privacy::audit::Actor,
+    ) -> Result<(), LlmError> {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.clock.now();
+        let (start, next) = usage::rate_window(now);
+        if admission.window != Some(start) {
+            admission.organizations.clear();
+            admission.window = Some(start);
+        }
+        let counts = admission.organizations.entry(organization).or_default();
+        let limit = self.settings.rate_per_minute;
+        let key = (actor.kind(), actor.id());
+        if counts.total >= limit
+            || counts.principals.get(&key).copied().unwrap_or_default() >= limit.min(10)
+        {
+            return Err(LlmError::RateLimited {
+                retry_after: clock::until(now, next),
+            });
+        }
+        counts.total += 1;
+        *counts.principals.entry(key).or_default() += 1;
+        Ok(())
     }
 }
 
 /// The only way Veytor code calls an LLM. Cheap to clone.
 #[derive(Clone)]
 pub struct LlmGateway {
+    admission: Arc<std::sync::Mutex<ArchitectAdmission>>,
     settings: GatewaySettings,
     credentials: Arc<dyn CredentialResolver>,
     store: Arc<dyn UsageStore>,
     clock: Arc<dyn Clock>,
     providers: Vec<Arc<dyn LlmProvider>>,
+    /// The pool the authorization of every outbound attempt of a candidate call runs on.
+    authorization: Option<PgPool>,
 }
 
 impl std::fmt::Debug for LlmGateway {
@@ -169,6 +227,7 @@ struct Tally {
     attempts: u32,
     truncated_inputs: u32,
     record_id: Uuid,
+    sent: Vec<Uuid>,
 }
 
 /// What a structured call recorded, success or failure: the usage record's ID and the provider
@@ -192,8 +251,6 @@ struct Reservation {
     organization_id: Uuid,
     window_start: Timestamp,
     tokens: u64,
-    /// What the provider has billed so far; a dropped call settles this, not zero.
-    billed: u64,
     pending: bool,
 }
 
@@ -228,7 +285,7 @@ impl Drop for Reservation {
             self.organization_id,
             self.window_start,
             self.tokens,
-            self.billed,
+            0,
         );
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
@@ -275,10 +332,50 @@ fn clamp(usage: TokenUsage) -> TokenUsage {
     }
 }
 
-/// The outcome of one attempt with its retries, and the usage every request of it reported.
-struct Attempt<R> {
-    result: Result<R, LlmError>,
-    billed: TokenUsage,
+fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Result<T, Vec<String>> {
+    let value = serde_json::from_str(output)
+        .map_err(|_| vec!["- the answer is not valid JSON".to_owned()])?;
+    let violations = schema.violations(&value);
+    if !violations.is_empty() {
+        return Err(violations);
+    }
+    serde_json::from_value(value)
+        .map_err(|_| vec!["- the answer satisfies the schema but not the expected type".to_owned()])
+}
+
+/// Why a run ended before it had an answer.
+enum Stop {
+    Llm(LlmError),
+    /// The authorization of an outbound attempt refused it.
+    Refused(RefusalReason),
+    /// The authorization of an outbound attempt could not be decided.
+    Unavailable(DbError),
+    AccountingUnavailable,
+}
+
+impl From<LlmError> for Stop {
+    fn from(err: LlmError) -> Self {
+        Self::Llm(err)
+    }
+}
+
+impl Stop {
+    /// The error of a run that has no authorization gate. Such a run never stops for an
+    /// authorization; the mapping fails closed all the same.
+    fn without_gate(self) -> LlmError {
+        match self {
+            Self::Llm(err) => err,
+            Self::Refused(_) | Self::AccountingUnavailable => LlmError::NotConfigured,
+            Self::Unavailable(err) => LlmError::Storage(err),
+        }
+    }
+}
+
+/// What authorizes every outbound attempt of one candidate call.
+struct Gate<'a> {
+    pool: &'a PgPool,
+    ticket: &'a ConsentTicket,
+    check: &'a dyn AttemptCheck,
 }
 
 impl LlmGateway {
@@ -289,12 +386,21 @@ impl LlmGateway {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            admission: Default::default(),
             settings,
             credentials,
             store,
             clock,
             providers: Vec::new(),
+            authorization: None,
         }
+    }
+
+    /// Gives the gateway the database it authorizes every outbound attempt of a candidate call
+    /// on (ADR 0004 §2). Without it, [`Self::complete_for_candidate`] sends nothing.
+    pub fn with_authorization_pool(mut self, pool: PgPool) -> Self {
+        self.authorization = Some(pool);
+        self
     }
 
     /// Installs an adapter. It serves every organization whose configuration names its kind.
@@ -326,30 +432,60 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: StructuredRequest,
     ) -> (Result<StructuredResponse<T>, LlmError>, TrackedCall) {
+        let (result, tracked, record) = self.meter_completion(ctx, request, Uuid::new_v4()).await;
+        let _ = self.write_usage(&record).await;
+        (result, tracked)
+    }
+
+    /// For reserved calls the tenant transaction persists this tally with its audit.
+    pub(crate) async fn meter_completion<T: DeserializeOwned>(
+        &self,
+        ctx: &AiCallContext,
+        request: StructuredRequest,
+        id: Uuid,
+    ) -> (
+        Result<StructuredResponse<T>, LlmError>,
+        TrackedCall,
+        UsageRecord,
+    ) {
         let mut tally = self.tally(Operation::Structured);
-        let result = self.run_complete(ctx, &request, &mut tally).await;
+        tally.record_id = id;
+        let result = self
+            .run_complete(ctx, &request, &mut tally, None)
+            .await
+            .map_err(Stop::without_gate);
         let tracked = TrackedCall {
             usage_record_id: tally.record_id,
             provider: tally.config.as_ref().map(|config| config.provider),
             model: tally.config.as_ref().map(|config| config.model.clone()),
         };
-        let recorded = self.finish(ctx, tally, result.as_ref().err()).await;
-        debug_assert_eq!(recorded, tracked.usage_record_id);
-        (result, tracked)
+        let outcome = result
+            .as_ref()
+            .err()
+            .map_or(UsageOutcome::Success, LlmError::outcome);
+        (result, tracked, self.usage_record(ctx, tally, outcome))
     }
 
     /// A structured completion over candidate data: the only way candidate data reaches a
     /// provider (consent and privacy spec §7.2). `ticket` is the consent that covered the read of
     /// every input. A ticket of another organization than `ctx`, or an input read for another
     /// candidate or organization than the ticket's, is refused before anything is sent
-    /// ([`CandidateCallError::TicketMismatch`]). Otherwise the call runs exactly as
-    /// [`Self::complete`], and the answer carries the ticket, the usage record's ID, and the
-    /// canonical inputs the commit needs.
+    /// ([`CandidateCallError::TicketMismatch`]). A successful answer carries the ticket, the
+    /// final attempt's usage ID, and the canonical inputs the commit needs. Success and
+    /// post-dispatch failures both carry the committed usage IDs in dispatch order.
+    ///
+    /// Before every outbound attempt (the first request, each transport retry, the schema repair
+    /// attempt and each of its retries) the gateway authorizes the attempt again, from its own
+    /// ticket, in one short transaction that commits before the request is handed to the adapter
+    /// (ADR 0004 §2): the consent must still be the ticket's, and `check` must let the attempt
+    /// continue. A refusal sends nothing ([`CandidateCallError::AttemptRefused`]). No lock and
+    /// no connection is held while the provider works.
     pub async fn complete_for_candidate<T: DeserializeOwned>(
         &self,
         ctx: &AiCallContext,
         ticket: &ConsentTicket,
         request: CandidateRequest,
+        check: &dyn AttemptCheck,
     ) -> Result<CandidateCompletion<T>, CandidateCallError> {
         let organization = ticket.organization_id();
         let covered = ctx.organization_id == organization.as_uuid()
@@ -360,6 +496,15 @@ impl LlmGateway {
         if !covered {
             return Err(CandidateCallError::TicketMismatch);
         }
+        let Some(pool) = self.authorization.as_ref() else {
+            // No database to authorize on: nothing may be sent.
+            return Err(LlmError::NotConfigured.into());
+        };
+        let gate = Gate {
+            pool,
+            ticket,
+            check,
+        };
         let inputs = CanonicalInputs(canonical_inputs(
             request
                 .inputs
@@ -377,15 +522,36 @@ impl LlmGateway {
             max_output_tokens: request.max_output_tokens,
         };
         let mut tally = self.tally(Operation::Structured);
-        let result = self.run_complete(ctx, &structured, &mut tally).await;
-        let usage_record_id = self.finish(ctx, tally, result.as_ref().err()).await;
-        let response: StructuredResponse<T> = result?;
+        let result = self
+            .run_complete(ctx, &structured, &mut tally, Some(&gate))
+            .await;
+        let sent = tally.sent;
+        let response: StructuredResponse<T> = match result {
+            Ok(response) => response,
+            Err(Stop::Llm(err)) if sent.is_empty() => return Err(err.into()),
+            Err(Stop::Llm(cause)) => {
+                return Err(CandidateCallError::AfterDispatch { cause, sent });
+            }
+            Err(Stop::Refused(reason)) => {
+                return Err(CandidateCallError::AttemptRefused { reason, sent });
+            }
+            Err(Stop::Unavailable(err)) if sent.is_empty() => {
+                return Err(LlmError::Storage(err).into());
+            }
+            Err(Stop::Unavailable(_)) => {
+                return Err(CandidateCallError::AuthorizationUnavailable { sent });
+            }
+            Err(Stop::AccountingUnavailable) => {
+                return Err(CandidateCallError::AccountingUnavailable { sent });
+            }
+        };
         Ok(CandidateCompletion {
             value: response.value,
             usage: response.usage,
             model: response.model,
             provider: response.provider,
-            usage_record_id,
+            usage_record_id: response.usage_record_id,
+            sent,
             ticket: ticket.clone(),
             llm_purpose: ctx.purpose,
             request_id: ctx.request_id.clone(),
@@ -402,7 +568,11 @@ impl LlmGateway {
     ) -> Result<Embeddings, LlmError> {
         let mut tally = self.tally(Operation::Embed);
         let result = self.run_embed(ctx, &request, &mut tally).await;
-        self.finish(ctx, tally, result.as_ref().err()).await;
+        let outcome = result
+            .as_ref()
+            .err()
+            .map_or(UsageOutcome::Success, LlmError::outcome);
+        self.finish(ctx, tally, outcome).await;
         result
     }
 
@@ -415,6 +585,7 @@ impl LlmGateway {
             attempts: 0,
             truncated_inputs: 0,
             record_id: Uuid::new_v4(),
+            sent: Vec::new(),
         }
     }
 
@@ -423,7 +594,8 @@ impl LlmGateway {
         ctx: &AiCallContext,
         request: &StructuredRequest,
         tally: &mut Tally,
-    ) -> Result<StructuredResponse<T>, LlmError> {
+        gate: Option<&Gate<'_>>,
+    ) -> Result<StructuredResponse<T>, Stop> {
         let (config, provider) = self.resolve(ctx, tally).await?;
         let nonce = Nonce::random();
         let max_chars = self.settings.max_untrusted_input_chars;
@@ -453,46 +625,39 @@ impl LlmGateway {
                     + provider_request.content.chars().count(),
             )
             .saturating_add(u64::from(request.max_output_tokens));
-            let mut held = self.reserve(ctx, estimate).await?;
-            let attempt = self
+            let (decoded, model) = self
                 .with_retries(
+                    ctx,
                     tally,
-                    &mut held,
+                    gate,
+                    estimate,
                     || provider.complete(&config, &provider_request),
-                    |answer| answer.usage,
+                    |answer| {
+                        let decoded = decode_answer::<T>(&answer.output, &request.schema);
+                        let outcome = if decoded.is_ok() {
+                            UsageOutcome::Success
+                        } else {
+                            UsageOutcome::SchemaViolation
+                        };
+                        ((decoded, answer.model), answer.usage, outcome)
+                    },
                 )
-                .await;
-            tally.usage.add(attempt.billed);
-            held.settle(attempt.billed.total()).await?;
-            let answer = attempt.result?;
+                .await?;
 
-            let violations = match serde_json::from_str::<Value>(&answer.output) {
-                Err(_) => vec!["- the answer is not valid JSON".to_owned()],
+            let violations = match decoded {
                 Ok(value) => {
-                    let violations = request.schema.violations(&value);
-                    if violations.is_empty() {
-                        match serde_json::from_value::<T>(value) {
-                            Ok(value) => {
-                                return Ok(StructuredResponse {
-                                    value,
-                                    usage: tally.usage,
-                                    model: answer.model,
-                                    provider: config.provider,
-                                    usage_record_id: tally.record_id,
-                                });
-                            }
-                            Err(_) => vec![
-                                "- the answer satisfies the schema but not the expected type"
-                                    .to_owned(),
-                            ],
-                        }
-                    } else {
-                        violations
-                    }
+                    return Ok(StructuredResponse {
+                        value,
+                        usage: tally.usage,
+                        model,
+                        provider: config.provider,
+                        usage_record_id: tally.record_id,
+                    });
                 }
+                Err(violations) => violations,
             };
             if repaired {
-                return Err(LlmError::SchemaViolation);
+                return Err(LlmError::SchemaViolation.into());
             }
             repaired = true;
             let notes = format!(
@@ -551,18 +716,20 @@ impl LlmGateway {
             model,
             inputs,
         };
-        let mut held = self.reserve(ctx, estimate).await?;
-        let attempt = self
+        let answer = self
             .with_retries(
+                ctx,
                 tally,
-                &mut held,
+                None,
+                estimate,
                 || provider.embed(&config, &provider_request),
-                |answer| answer.usage,
+                |answer| {
+                    let usage = answer.usage;
+                    (answer, usage, UsageOutcome::Success)
+                },
             )
-            .await;
-        tally.usage.add(attempt.billed);
-        held.settle(attempt.billed.total()).await?;
-        let answer = attempt.result?;
+            .await
+            .map_err(Stop::without_gate)?;
 
         let well_formed = answer.vectors.len() == provider_request.inputs.len()
             && answer.vectors.iter().all(|v| v.len() == answer.dimensions);
@@ -645,7 +812,6 @@ impl LlmGateway {
                 organization_id: ctx.organization_id,
                 window_start,
                 tokens,
-                billed: 0,
                 pending: true,
             }),
             None => Err(LlmError::BudgetExhausted {
@@ -656,24 +822,34 @@ impl LlmGateway {
     }
 
     /// One provider request, bounded by the request timeout, with transient failures retried at
-    /// most [`GatewaySettings::MAX_TRANSIENT_RETRIES`] times. `billed` sums the (capped) usage
-    /// reported by every request, failed ones included.
-    /// Runs `call` with bounded retries. After each attempt, `held` learns what has been billed
-    /// so far, so a call dropped mid-retry settles that usage.
-    async fn with_retries<'a, R, F, U>(
+    /// most [`GatewaySettings::MAX_TRANSIENT_RETRIES`] times.
+    ///
+    /// Every request, the first and each retry, goes through the same steps (ADR 0004 §2): it
+    /// reserves its own tokens, is authorized by `gate` when there is one, and only then is
+    /// handed to the adapter, with nothing awaited in between. Its reservation is settled to the
+    /// usage it reported, failed requests included; a refused or failed authorization releases
+    /// it. `inspect` processes each provider answer so its validation outcome can be recorded
+    /// before returning it. `tally.usage` accumulates the capped reported usage.
+    async fn with_retries<'a, R, A>(
         &'a self,
+        ctx: &AiCallContext,
         tally: &mut Tally,
-        held: &mut Reservation,
-        call: F,
-        usage: U,
-    ) -> Attempt<R>
-    where
-        F: Fn() -> crate::ai::BoxFuture<'a, Result<R, ProviderError>>,
-        U: Fn(&R) -> TokenUsage,
-    {
-        let mut billed = TokenUsage::default();
+        gate: Option<&Gate<'_>>,
+        estimate: u64,
+        call: impl Fn() -> crate::ai::BoxFuture<'a, Result<R, ProviderError>>,
+        inspect: impl Fn(R) -> (A, TokenUsage, UsageOutcome),
+    ) -> Result<A, Stop> {
         let mut retry = 0;
         loop {
+            let held = self.reserve(ctx, estimate).await?;
+            if let Some(gate) = gate
+                && let Err(stop) = self.authorize(gate).await
+            {
+                // Settlement reports its own failure. Preserve the authorization decision.
+                let _ = held.settle(0).await;
+                return Err(stop);
+            }
+            let started = self.clock.now();
             tally.attempts += 1;
             let outcome = tokio::select! {
                 biased;
@@ -682,19 +858,37 @@ impl LlmGateway {
                     Err(ProviderError::from(LlmError::Timeout))
                 }
             };
+            let outcome = outcome.map(&inspect);
+            let (billed, usage_outcome) = match &outcome {
+                Ok((_, usage, outcome)) => (clamp(*usage), *outcome),
+                Err(failure) => (clamp(failure.billed), failure.error.outcome()),
+            };
+            tally.usage.add(billed);
+            let settled = held.settle(billed.total()).await;
+            if gate.is_some() {
+                let attempt = Tally {
+                    operation: tally.operation,
+                    started,
+                    config: tally.config.clone(),
+                    usage: billed,
+                    attempts: 1,
+                    truncated_inputs: tally.truncated_inputs,
+                    record_id: Uuid::new_v4(),
+                    sent: Vec::new(),
+                };
+                let id = self
+                    .record_usage(ctx, attempt, usage_outcome)
+                    .await
+                    .map_err(|_| Stop::AccountingUnavailable)?;
+                tally.sent.push(id);
+                tally.record_id = id;
+                settled.map_err(|_| Stop::AccountingUnavailable)?;
+            } else {
+                settled?;
+            }
             let err = match outcome {
-                Ok(answer) => {
-                    billed.add(clamp(usage(&answer)));
-                    return Attempt {
-                        result: Ok(answer),
-                        billed,
-                    };
-                }
-                Err(failure) => {
-                    billed.add(clamp(failure.billed));
-                    held.billed = billed.total();
-                    failure.error
-                }
+                Ok((answer, _, _)) => return Ok(answer),
+                Err(failure) => failure.error,
             };
             let waits_too_long = matches!(
                 err,
@@ -705,14 +899,72 @@ impl LlmGateway {
                 || waits_too_long
                 || retry >= GatewaySettings::MAX_TRANSIENT_RETRIES
             {
-                return Attempt {
-                    result: Err(err),
-                    billed,
-                };
+                return Err(err.into());
             }
             self.clock.sleep(self.backoff(retry, &err)).await;
             retry += 1;
         }
+    }
+
+    /// Decides whether one outbound attempt may be sent, in one short transaction that commits
+    /// before it returns (ADR 0004 §2): the candidate row is locked first, the consent must be
+    /// active and still the ticket's, then the caller's `check` runs on the same transaction,
+    /// and the expiry is judged once more after its locks, immediately before the commit.
+    async fn authorize(&self, gate: &Gate<'_>) -> Result<(), Stop> {
+        let ticket = gate.ticket;
+        let scope = TenantScope::new(ticket.organization_id());
+        let mut tx =
+            TenantTx::begin_guarded(gate.pool, &scope, self.settings.authorization_lock_timeout)
+                .await
+                .map_err(Stop::Unavailable)?;
+        let clock = || self.clock.now();
+        let decide = |result| match result {
+            Ok(proof) => Ok(proof),
+            Err(
+                ConsentError::NoActiveConsent { .. }
+                | ConsentError::CandidateAnonymized
+                | ConsentError::NotFound,
+            ) => Err(Stop::Refused(RefusalReason::Consent)),
+            Err(ConsentError::Database(err)) => Err(Stop::Unavailable(err)),
+            Err(ConsentError::ProofFromAnotherTransaction) => {
+                Err(Stop::Refused(RefusalReason::Consent))
+            }
+        };
+        let proof = decide(
+            require_active_consent_at(
+                &mut tx,
+                ticket.business_unit_id(),
+                ticket.candidate_id(),
+                ticket.purpose(),
+                &clock,
+            )
+            .await,
+        )?;
+        if proof.consent_id() != ticket.consent_id() {
+            return Err(Stop::Refused(RefusalReason::Consent));
+        }
+        match gate.check.check(&mut tx, &proof).await {
+            Ok(()) => {}
+            Err(AttemptRefusal::Refused(reason)) => {
+                return Err(Stop::Refused(RefusalReason::Feature(reason)));
+            }
+            Err(AttemptRefusal::Unavailable(err)) => return Err(Stop::Unavailable(err)),
+        }
+        // Every lock of the authorization is held now: judge the grant at this moment.
+        let last = decide(
+            require_active_consent_at(
+                &mut tx,
+                ticket.business_unit_id(),
+                ticket.candidate_id(),
+                ticket.purpose(),
+                &clock,
+            )
+            .await,
+        )?;
+        if last.consent_id() != ticket.consent_id() {
+            return Err(Stop::Refused(RefusalReason::Consent));
+        }
+        tx.commit().await.map_err(Stop::Unavailable)
     }
 
     /// `base * 2^retry` plus a random jitter of up to the same amount, and never less than the
@@ -733,9 +985,30 @@ impl LlmGateway {
     }
 
     /// Writes the call's usage record and log line. Returns the record's ID.
-    async fn finish(&self, ctx: &AiCallContext, tally: Tally, error: Option<&LlmError>) -> Uuid {
+    async fn finish(&self, ctx: &AiCallContext, tally: Tally, outcome: UsageOutcome) -> Uuid {
+        let id = tally.record_id;
+        // Other calls keep best-effort accounting even if the answer was already paid for.
+        let _ = self.record_usage(ctx, tally, outcome).await;
+        id
+    }
+
+    async fn record_usage(
+        &self,
+        ctx: &AiCallContext,
+        tally: Tally,
+        outcome: UsageOutcome,
+    ) -> Result<Uuid, DbError> {
+        self.write_usage(&self.usage_record(ctx, tally, outcome))
+            .await
+    }
+
+    fn usage_record(
+        &self,
+        ctx: &AiCallContext,
+        tally: Tally,
+        outcome: UsageOutcome,
+    ) -> UsageRecord {
         let now = self.clock.now();
-        let outcome = error.map_or(UsageOutcome::Success, LlmError::outcome);
         let record = UsageRecord {
             id: tally.record_id,
             organization_id: ctx.organization_id,
@@ -770,16 +1043,20 @@ impl LlmGateway {
             request_id = record.request_id.as_str(),
             "llm call finished"
         );
-        if let Err(err) = self.store.record(&record).await {
-            // The answer is already paid for; a lost record must not turn it into a failure.
+        record
+    }
+
+    async fn write_usage(&self, record: &UsageRecord) -> Result<Uuid, DbError> {
+        if let Err(err) = self.store.record(record).await {
             tracing::error!(
                 organization_id = %record.organization_id,
                 request_id = record.request_id.as_str(),
                 error = %err,
                 "llm usage record could not be written"
             );
+            return Err(err);
         }
-        record.id
+        Ok(record.id)
     }
 }
 

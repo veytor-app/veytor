@@ -40,6 +40,15 @@ impl Binary {
             .env("DATABASE_URL", &self.database_url)
             .env("VEYTOR_LISTEN_ADDR", "127.0.0.1:0")
             .env("PUBLIC_ORIGIN", ORIGIN)
+            .env(
+                "PIPELINE_CURSOR_KEY",
+                "ERERERERERERERERERERERERERERERERERERERERERE",
+            )
+            // 32 bytes, base64: the key of ADR 0010 section 2, the same for both editions.
+            .env(
+                "IDENTITY_DIGEST_KEY",
+                "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
+            )
             .env("RUST_LOG", "info")
             .env("NO_COLOR", "1");
         if let Some(base_url) = email_api {

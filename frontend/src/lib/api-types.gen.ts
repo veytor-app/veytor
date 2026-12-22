@@ -264,6 +264,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete a browser OIDC flow and redirect to the application. */
+        get: operations["finishSso"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/sso/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin an OIDC sign-in for an organization and allowed email domain. */
+        post: operations["startSso"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units": {
         parameters: {
             query?: never;
@@ -318,6 +352,88 @@ export interface paths {
         patch: operations["updateBusinessUnit"];
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read an application and its history. Requires applications.read. */
+        get: operations["getPipelineApplication"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/move-stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Move one application. Requires applications.manage. */
+        post: operations["movePipelineApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getApplicationScorecards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setScorecardPanel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submitScorecard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/archive": {
         parameters: {
             query?: never;
@@ -356,8 +472,10 @@ export interface paths {
         put?: never;
         /**
          * Create a candidate.
-         * @description Needs `candidates.manage` in the unit. `retention_until` comes from the effective privacy
-         *     profile of the unit's country and the candidate's `country_code`.
+         * @description Needs `candidates.manage` in the unit. A candidate has a name and at least one of four keys:
+         *     `email`, `phone`, `tax_id` or `linkedin_url`. Each key is unique in the unit among candidates
+         *     who are not anonymized. `retention_until` comes from the effective privacy profile of the
+         *     unit's country and the candidate's `country_code`.
          */
         post: operations["createCandidate"];
         delete?: never;
@@ -391,6 +509,46 @@ export interface paths {
          *     (`410`).
          */
         patch: operations["updateCandidate"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read a candidate's applications. Requires applications.read. */
+        get: operations["listCandidateApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a consent withdrawal that arrived outside the portal.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity. The
+         *     withdrawal writes a `withdrawn` row with `source: staff_recorded` under the candidate's lock,
+         *     so every consent guard refuses the purpose at once; withdrawing a purpose that is not active
+         *     changes nothing and returns its state. There is no staff-recorded grant.
+         */
+        post: operations["recordCandidateConsentWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
@@ -434,6 +592,184 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enroll a candidate's phone.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity and that the
+         *     person holds the candidate's current phone, and names the `phone_revision` they saw: a revision
+         *     that is no longer current answers `409 candidate.phone_changed` and records nothing. Otherwise
+         *     the phone is enrolled, which lets a phone session opened after this point grant consent (a
+         *     session opened before never does). The statement is recorded in the audit trail by user and
+         *     `received_via`, never as text and never with the number.
+         */
+        post: operations["enrollCandidatePhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record an outstanding privacy notice. Requires `candidates.manage` in the unit. */
+        post: operations["recordCandidatePrivacyNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a privacy request that arrived by phone, in person, or by letter.
+         * @description Requires `privacy.manage`. The user states that they checked the person's identity; with
+         *     `phone_checked` the phone is enrolled too (`409 candidate.phone_changed` when the revision is
+         *     stale, nothing recorded). The request is `open`, `requested_by: staff`, and its deadline counts
+         *     from `received_on`.
+         */
+        post: operations["recordCandidatePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a recovery code to a candidate's phone, so the candidate can sign in again.
+         * @description Requires `privacy.manage`. The request is the identity check: the user states that they checked
+         *     the person and that the person holds the candidate's current phone, and names the
+         *     `phone_revision` they saw. A revision that is no longer current answers
+         *     `409 candidate.phone_changed` and nothing is recorded or sent. Otherwise the phone is enrolled,
+         *     a code is created, and a message with the code and a link to the recovery page is sent after
+         *     the response. The candidate's earlier recovery codes end only when this one is recorded as
+         *     sent. It spends the recovery lane only. To exercise a right instead, record a request.
+         */
+        post: operations["sendCandidateRecoveryCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        patch: operations["updateCareerSiteSettings"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["listCareerSiteRevisions"];
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["saveCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["generateCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["publishCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -453,6 +789,8 @@ export interface paths {
          * @description Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the
          *     unit's country and the currency to the unit's; the job gets one opening unless `openings`
          *     says otherwise. Records `job.created` in the audit trail, with the job's ID only.
+         *
+         *     The live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.
          */
         post: operations["createJob"];
         delete?: never;
@@ -482,8 +820,89 @@ export interface paths {
          * Update a draft job.
          * @description Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
+         *
+         *     The live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.
          */
         patch: operations["updateJob"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read a stage's next page. Requires applications.read. */
+        get: operations["listPipelineApplications"];
+        put?: never;
+        /** @description Create a staff application. Requires applications.manage. */
+        post: operations["createPipelineApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Move applications in one transaction. Requires applications.manage. */
+        post: operations["movePipelineApplications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a job's approvals.
+         * @description Needs `jobs.read` in the unit. Every submission of the job, newest first, with who asked, who
+         *     decided, and the approver's comment.
+         */
+        get: operations["listJobApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a submission.
+         * @description Needs `jobs.approve` in the unit; an API key never holds it. Runs the readiness check and the
+         *     guardrail again, then opens the job. The user who submitted the job gets `403
+         *     self-approval-not-allowed`, except an organization owner, whose own approval is recorded as
+         *     `self_approved`. Of two concurrent decisions exactly one succeeds; the other gets `409`.
+         */
+        post: operations["approveJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/architect": {
@@ -510,6 +929,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a job.
+         * @description Needs `jobs.manage` in the unit. Moves a `draft` or `open` job to `closed`, which is final;
+         *     every `open` opening becomes `cancelled`.
+         */
+        post: operations["closeJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
         parameters: {
             query?: never;
@@ -527,6 +967,265 @@ export interface paths {
          */
         put: operations["replaceJobOpenings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an opening.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` opening to `cancelled`, only while the job is
+         *     `open`. A job left without an open opening becomes `filled` when another opening is filled,
+         *     else `closed`.
+         */
+        post: operations["cancelJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill an opening.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` opening to `filled`, only while the job is
+         *     `open`. When it was the job's last open opening, the job becomes `filled`.
+         */
+        post: operations["fillJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings/{opening_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a filled opening.
+         * @description Needs `jobs.manage` in the unit. Moves a `filled` opening back to `open` (a hire that fell
+         *     through), while the job is `open` or `filled`. A `filled` job becomes `open` again; its
+         *     headcount was already approved.
+         */
+        post: operations["reopenJobOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the live board. Requires applications.read. */
+        get: operations["getPipelineBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The board's live stream of `text/event-stream` frames (spec §7.10,
+         *     ADR 0009). It is authorized like the board read, accepts cookie sessions
+         *     only, and re-checks its authorization every check interval without touching
+         *     the session.
+         * @description Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.
+         */
+        get: operations["getPipelineEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a submission.
+         * @description Needs `jobs.approve` in the unit; an API key never holds it. Returns the `pending_approval`
+         *     job to `draft`. The comment is required, and it is visible in the approvals list.
+         */
+        post: operations["rejectJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List a job's pipeline stages in board order. Requires jobs.read. */
+        get: operations["listPipelineStages"];
+        put?: never;
+        /** @description Create a pipeline stage. Requires jobs.manage. */
+        post: operations["createPipelineStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Update a pipeline stage. Requires jobs.manage. */
+        patch: operations["updatePipelineStage"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Archive an empty pipeline stage. Requires jobs.manage. */
+        post: operations["archivePipelineStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getScorecardTemplate"];
+        put: operations["putScorecardTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a job for approval.
+         * @description Needs `jobs.manage` in the unit. Moves a ready `draft` to `pending_approval` and records the
+         *     submission: the headcount, the pay, the guardrail rule set version, and the `warn` rule IDs the
+         *     approver sees. `422 job-not-ready` lists everything that is missing at once.
+         */
+        post: operations["submitJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/unpublish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unpublish an open job.
+         * @description Needs `jobs.manage` in the unit. Moves an `open` job back to `draft`, which hides it from the
+         *     public until it is approved again.
+         */
+        post: operations["unpublishJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a submission.
+         * @description Needs `jobs.manage` in the unit. Moves a `pending_approval` job back to `draft` and marks the
+         *     pending approval `withdrawn`. A JSON body selects the expected pending approval. If the
+         *     request has no body, the current approval is withdrawn.
+         */
+        post: operations["withdrawJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -572,6 +1271,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the identity check of a request filed in a phone session.
+         * @description Requires `privacy.manage`. The request becomes `open` and completes as a recorded request
+         *     does: staff hand the export to the person, or run the erasure. With `phone_checked` the phone
+         *     is enrolled too; a `phone_revision` that is no longer current answers `409
+         *     candidate.phone_changed`, and the request stays waiting.
+         */
+        post: operations["recordPrivacyRequestIdentityCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve": {
         parameters: {
             query?: never;
@@ -583,6 +1305,22 @@ export interface paths {
         put?: never;
         /** Resolve an open review request and make the response available in the privacy portal. */
         post: operations["resolvePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/scorecard-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listScorecardRequests"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -603,6 +1341,42 @@ export interface paths {
          * @description Needs `business_units.manage`. Unarchiving an active unit changes nothing.
          */
         post: operations["unarchiveBusinessUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/compliance-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export a compliance pack.
+         * @description Needs `privacy.read` for `dpo` and `privacy.manage` for `eu_ai_act`. Only owner and admin
+         *     users can export `eu_ai_act`. Returns a JSON document with the keys `pack`, `period`, `generated_at`,
+         *     `notes`, and the sections of the pack. It holds no candidate PII: candidates appear by ID only.
+         *
+         *     - `dpo`: the privacy request register with deadline adherence, the consent ledger totals per
+         *       purpose and notice version, the erasures and retention anonymizations, and the retention
+         *       setting of every unit.
+         *     - `eu_ai_act`: the AI audit log of the period with a verification of the whole chain and its
+         *       head, the inventory of features, providers, and models, the share of AI evaluations with a
+         *       human review request and their outcomes, and the AI notice versions shown. It runs a chain
+         *       verification and counts toward the same limit as `POST /v1/ai-audit-logs/verify`: at most 5
+         *       runs per organization per hour. The `input_digest` of an entry is comparison only.
+         *
+         *     The response has a fixed download deadline. A download interrupted by the deadline is
+         *     incomplete. Retry the request to obtain a complete document.
+         *
+         *     Enterprise only: the Community build answers `403` with the `enterprise-feature` type.
+         */
+        post: operations["createComplianceExport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -673,6 +1447,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/edition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report the build's edition without requiring credentials. */
+        get: operations["getEdition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/{token}": {
         parameters: {
             query?: never;
@@ -703,16 +1494,19 @@ export interface paths {
         /**
          * List pending invitations.
          * @description Invitations that are neither accepted nor revoked, newest first, including expired ones.
-         *     Needs `users.manage`.
+         *     Needs `users.manage`, which an organization-wide `admin` API key holds.
          */
         get: operations["listInvitations"];
         put?: never;
         /**
          * Invite a person.
          * @description Sends an email with a link that is valid for 7 days. A pending invitation to the same address
-         *     is replaced. Needs `users.manage`, and `owners.manage` to invite an owner or to replace an
-         *     owner's invitation. Every business unit
-         *     is looked up in the caller's organization first: a unit of another organization is `404`.
+         *     is replaced once the email is sent: nothing is stored before it, so a failed send leaves
+         *     every invitation as it was. Needs `users.manage`, and `owners.manage` to invite an owner or to
+         *     replace an owner's invitation. Every business unit is looked up in the caller's organization
+         *     first: a unit of another organization is `404`. At most 100 business unit roles, one per unit.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["createInvitation"];
         delete?: never;
@@ -779,6 +1573,8 @@ export interface paths {
          * Revoke an invitation.
          * @description Its link stops working at once. Needs `users.manage`, and `owners.manage` for an owner
          *     invitation.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         delete: operations["revokeInvitation"];
         options?: never;
@@ -797,8 +1593,11 @@ export interface paths {
         put?: never;
         /**
          * Resend an invitation.
-         * @description Sends a new link, valid for 7 days from now; the previous link stops working. Needs
-         *     `users.manage`, and `owners.manage` for an owner invitation.
+         * @description Sends a new link, valid for 7 days from now; the previous link stops working once the new one
+         *     is stored, and keeps working if the send fails. Needs `users.manage`, and `owners.manage` for
+         *     an owner invitation.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["resendInvitation"];
         delete?: never;
@@ -910,6 +1709,114 @@ export interface paths {
          * @description Needs `organization.manage`. The slug cannot change.
          */
         patch: operations["updateOrganization"];
+        trace?: never;
+    };
+    "/v1/portal/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which public portal flags an organization has. An unknown slug answers both `false`.
+         * @description Both flags are `true` exactly when the organization has a code channel. They read no counter,
+         *     so a spent allowance never changes them and they cannot tell anyone whether a number is held.
+         */
+        get: operations["getPortalCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a one-time sign-in code for a phone number.
+         * @description Always the same `202` with a `challenge_token` of the same shape: for an unknown organization,
+         *     a number nobody holds, a number held in several units, and a request over a limit. The code is
+         *     sent after the response, once, to a number that a candidate of the organization holds. The
+         *     request must carry `Origin` equal to the public origin.
+         */
+        post: operations["requestPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a recovery code.
+         * @description The handle comes from the link of the recovery message (its fragment, never a query) and the
+         *     code from the same message. A correct pair opens a portal session on the one candidate the user
+         *     sent it for and sets the `__Host-talvoro_portal` cookie; the number is never matched to other
+         *     units. Every failure is the same `422 code.invalid`, including an unknown handle, which charges
+         *     nothing.
+         */
+        post: operations["recoverPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem the selection token of one unit. */
+        post: operations["selectPortalCodeUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/codes/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a sign-in code.
+         * @description A correct code for a number that one candidate holds opens a portal session and sets the
+         *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
+         *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
+         *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
+         */
+        post: operations["verifyPortalCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/portal/consents/receipts/{consent_id}": {
@@ -1084,6 +1991,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/portal/requests/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a request that was filed in a phone session.
+         * @description Needs a portal session opened by an email link of the same candidate. An export downloads in
+         *     this session as `GET /v1/portal/export` does; an erasure runs under the 15-minute rule of
+         *     `POST /v1/portal/erasure` and answers its receipt. Writes `privacy_request.identity_checked`
+         *     with `identity_confirmed_via: email_link`.
+         */
+        post: operations["confirmPortalPrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/portal/sessions": {
         parameters: {
             query?: never;
@@ -1146,6 +2076,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/privacy/code-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The code channel's status and the four lanes of the day.
+         * @description Requires `privacy.read`. The counters are the reservations of the delivery claim; the
+         *     allowances split the daily ceiling (a recovery reserve of 10% at least 10, a quarter each for
+         *     confirmations and notices, the rest for public sign-in) plus today's raise.
+         */
+        get: operations["getCodeChannel"];
+        /**
+         * Change the daily code send ceiling.
+         * @description Requires `privacy.manage`. From 40 to 10,000; it takes effect from the next UTC day (today's
+         *     raise is kept). Writes `code_channel.ceiling_changed` with the user and both values.
+         */
+        put: operations["putCodeChannelCeiling"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/code-channel/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Raise today's code send ceiling.
+         * @description Requires `privacy.manage`. Above today's ceiling and at most 10,000; the difference adds to
+         *     the recovery lane only and never to the public allowance. The next UTC day starts from
+         *     `daily_ceiling` again. Writes `code_channel.ceiling_raised_today` with the user and both
+         *     values.
+         */
+        put: operations["raiseCodeChannelToday"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/career-sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPublicCareerSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPublicCareerSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An organization's open jobs.
+         * @description Public: no credential. Only `open` jobs exist here. An unknown organization, an organization
+         *     with no open job, and anything else without a job to show all get the same `404`.
+         *
+         *     The career site filters and facets are a contract preview.
+         */
+        get: operations["listPublicJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An open job.
+         * @description Public: no credential. A job in any status but `open`, another organization's job, an unknown
+         *     job, and an unknown organization all get the same `404`.
+         */
+        get: operations["getPublicJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -1163,6 +2219,28 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sso/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the organization's OIDC configuration. Requires the Enterprise edition and an owner. */
+        get: operations["getSsoConfiguration"];
+        /**
+         * Save the organization's OIDC configuration. A new issuer or client ID requires a client
+         *     secret, even when a secret is already stored for the previous provider identity.
+         */
+        put: operations["putSsoConfiguration"];
+        post?: never;
+        /** Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner. */
+        delete: operations["deleteSsoConfiguration"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1207,6 +2285,8 @@ export interface paths {
          * @description The display name and the organization role. Needs `users.manage`, and `owners.manage` when
          *     the user is or becomes an owner. Promoting a member to `admin` or `owner` removes their
          *     memberships; demoting to `member` leaves them with none until they are set.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -1225,6 +2305,8 @@ export interface paths {
          * @description The user can no longer sign in, and every session of theirs ends before the response is
          *     sent. Needs `users.manage`, and `owners.manage` for an owner. Nobody deactivates themselves,
          *     and the last active owner stays.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["deactivateUser"];
         delete?: never;
@@ -1245,7 +2327,9 @@ export interface paths {
          * Replace a user's memberships.
          * @description The body is the complete new set: one role per business unit. Only `member` users have
          *     memberships. Needs `users.manage`. Every business unit is looked up in the caller's
-         *     organization first: a unit of another organization is `404`.
+         *     organization first: a unit of another organization is `404`. At most 100 entries, one per unit.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         put: operations["replaceUserMemberships"];
         post?: never;
@@ -1268,6 +2352,8 @@ export interface paths {
          * Reactivate a user.
          * @description The user can sign in again with their password. Needs `users.manage`, and `owners.manage`
          *     for an owner.
+         *
+         *     Only a user session issues or manages an `owner` or `admin` invitation, or changes or ends an owner or an admin: an API key acts on `member` users and `member` invitations only (spec §6.2).
          */
         post: operations["reactivateUser"];
         delete?: never;
@@ -1310,6 +2396,10 @@ export interface components {
             head: components["schemas"]["ChainHeadBody"];
             /** @description `true` when every entry and the head check out. */
             verified: boolean;
+        };
+        AiAuditLog: {
+            entries: components["schemas"]["ComplianceAiAuditEntry"][];
+            entries_total: number;
         };
         /**
          * @description One entry of the AI audit log. It holds no personal data: the evaluation itself is kept apart
@@ -1430,6 +2520,69 @@ export interface components {
          * @enum {string}
          */
         ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        ApplicationScorecards: {
+            /** Format: uuid */
+            application_id: string;
+            candidate: components["schemas"]["ScorecardCandidate"];
+            job: components["schemas"]["ScorecardJob"];
+            stages: components["schemas"]["StageScorecards"][];
+        };
+        /** @description One submission of a job for approval, and how it ended. */
+        ApprovalBody: {
+            /** @description The approver's reason; required to reject. */
+            comment?: string | null;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: null | components["schemas"]["CreatedByBody"];
+            decision?: null | components["schemas"]["ApprovalDecisionName"];
+            /**
+             * Format: int32
+             * @description The openings that were not cancelled at submission.
+             */
+            headcount: number;
+            /** Format: uuid */
+            id: string;
+            /** @description The guardrail rule set version at submission. */
+            rules_version: string;
+            salary?: null | components["schemas"]["ApprovalSalaryBody"];
+            /** @description An organization owner approved their own submission. */
+            self_approved: boolean;
+            /** Format: date-time */
+            submitted_at: string;
+            submitted_by: components["schemas"]["CreatedByBody"];
+            /** @description The `warn` findings the approver saw. */
+            warning_rule_ids: string[];
+        };
+        /**
+         * @description How a submission ended: `approved`, `rejected`, or `withdrawn`.
+         * @enum {string}
+         */
+        ApprovalDecisionName: "approved" | "rejected" | "withdrawn";
+        /** @description A job's approvals. */
+        ApprovalList: {
+            /** @description Newest first. */
+            items: components["schemas"]["ApprovalBody"][];
+        };
+        /** @description The pay that was submitted for approval. */
+        ApprovalSalaryBody: {
+            /** @description ISO 4217, such as `BRL`. */
+            currency: string;
+            /** Format: int64 */
+            max_cents: number;
+            /** Format: int64 */
+            min_cents: number;
+            period: components["schemas"]["SalaryPeriodName"];
+        };
+        /** @description The decision on a pending submission. */
+        ApproveRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
+            /** @description The approver's reason, at most 1,000 characters. */
+            comment?: string | null;
+        };
         /** @description The answer of the AI Job Architect operation (spec §7.7). */
         ArchitectBody: {
             /** @description The legal guardrail's findings on the proposal, as if it were the job's content. */
@@ -1498,6 +2651,22 @@ export interface components {
          * @enum {string}
          */
         BrokenReasonBody: "sequence_gap" | "prev_hash_mismatch" | "row_hash_mismatch" | "payload_mismatch" | "payload_missing" | "head_mismatch";
+        /** @description A bulk move can return a stage or pipeline conflict. */
+        BulkPipelineMoveConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description Present for a stage conflict, with an entry for each stale application. */
+            items?: components["schemas"]["StalePipelineApplication"][];
+        };
+        BulkStageMove: {
+            /** Format: uuid */
+            bulk_move_id: string;
+            items: components["schemas"]["PipelineApplication"][];
+        };
+        BulkStageMoveItem: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            from_stage_id: string;
+        };
         /** @description A business unit. */
         BusinessUnitBody: {
             archived: boolean;
@@ -1549,6 +2718,9 @@ export interface components {
          * @enum {string}
          */
         BusinessUnitRoleName: "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        CandidateApplications: {
+            items: components["schemas"]["PipelineApplicationCard"][];
+        };
         /** @description A candidate. */
         CandidateBody: {
             /**
@@ -1567,7 +2739,10 @@ export interface components {
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description `null` once anonymized, or when masked for the caller (listed in `masked_fields`). */
+            /**
+             * @description `null` when not given, once anonymized, or when masked for the caller (listed in
+             *     `masked_fields`).
+             */
             email?: string | null;
             /**
              * @description `null` once anonymized. Shortened to the given name and the last name's initial for a
@@ -1581,12 +2756,18 @@ export interface components {
              * @description Set at creation and by every change to the record by staff.
              */
             last_activity_at: string;
+            /**
+             * @description The canonical form `https://www.linkedin.com/in/<slug>`. `null` when not given, once
+             *     anonymized, or when masked for the caller (listed in `masked_fields`). Veytor never
+             *     requests it.
+             */
+            linkedin_url?: string | null;
             locale: components["schemas"]["CandidateLocale"];
             /**
              * @description The fields masked for the caller, written as `null`. Always empty in the Community
              *     Edition; in the Enterprise Edition a `client_reviewer` of an external-client unit gets
-             *     `email` and `phone` here and a `full_name` shortened to the given name and the last
-             *     name's initial.
+             *     `email`, `phone`, `tax_id` and `linkedin_url` here and a `full_name` shortened to the
+             *     given name and the last name's initial.
              */
             masked_fields: string[];
             /**
@@ -1596,14 +2777,29 @@ export interface components {
             phone?: string | null;
             /**
              * Format: date-time
+             * @description When the phone was enrolled or last used to sign in. `null` for a phone that nobody proved
+             *     or checked, and without a phone. A number staff typed is not enrolled.
+             */
+            phone_enrolled_at?: string | null;
+            /**
+             * Format: int32
+             * @description Incremented by every write that changes or clears the phone. A staff statement that names
+             *     the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
+             */
+            phone_revision: number;
+            privacy_notice?: null | components["schemas"]["PrivacyNoticeBody"];
+            /**
+             * Format: date-time
              * @description When the candidate's data is due for anonymization: the effective privacy profile's
              *     retention after the last activity, or its legal hold when that is longer.
              */
             retention_until: string;
+            tax_id?: null | components["schemas"]["TaxIdOnFile"];
         };
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
+            applications: components["schemas"]["ExportApplication"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
             controller: components["schemas"]["PortalController"];
@@ -1613,6 +2809,7 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             requests: components["schemas"]["ExportRequest"][];
+            scorecards: components["schemas"]["ScorecardExport"];
             /** Format: int32 */
             version: number;
         };
@@ -1628,6 +2825,182 @@ export interface components {
          * @enum {string}
          */
         CandidateLocale: "en-US" | "pt-BR";
+        CareerSiteBlock: {
+            cta_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            subheadline: string;
+            /** @enum {string} */
+            type: "hero";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteStat"][];
+            /** @enum {string} */
+            type: "stats_strip";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "culture_values";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "benefits_grid";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteTestimonial"][];
+            title: string;
+            /** @enum {string} */
+            type: "team_testimonials";
+        } | {
+            filters: components["schemas"]["CareerSiteRoleFilters"];
+            /** Format: uuid */
+            id?: string;
+            title: string;
+            /** @enum {string} */
+            type: "open_roles_board";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteQuestion"][];
+            title: string;
+            /** @enum {string} */
+            type: "faq_accordion";
+        } | {
+            button_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type: "cta_banner";
+        };
+        CareerSiteDocument: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            theme: components["schemas"]["CareerSiteTheme"];
+            /** Format: int32 */
+            version: number;
+        };
+        CareerSiteFeature: {
+            description: string;
+            icon: components["schemas"]["CareerSiteIcon"];
+            title: string;
+        };
+        /** @enum {string} */
+        CareerSiteFontPair: "veytor" | "system_sans" | "system_serif";
+        /** @enum {string} */
+        CareerSiteIcon: "award" | "book_open" | "briefcase" | "calendar" | "clock" | "coffee" | "compass" | "globe" | "graduation_cap" | "handshake" | "heart" | "heart_pulse" | "house" | "laptop" | "leaf" | "lightbulb" | "map_pin" | "rocket" | "shield" | "sparkles" | "star" | "target" | "users" | "wallet";
+        CareerSiteJobFacets: {
+            countries: string[];
+            departments: string[];
+        };
+        CareerSitePalette: {
+            adjusted: boolean;
+            on_primary: string;
+            primary: string;
+        };
+        CareerSitePromptEntry: {
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            author_user_id: string;
+            kind: components["schemas"]["CareerSitePromptKind"];
+            prompt: string;
+        };
+        /** @enum {string} */
+        CareerSitePromptKind: "generate" | "refine";
+        CareerSitePublishConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present for a stale publication expectation. Null means no publication exists.
+             */
+            current_published_revision_id?: string | null;
+        };
+        CareerSiteQuestion: {
+            answer: string;
+            question: string;
+        };
+        CareerSiteRevision: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            document: components["schemas"]["CareerSiteDocument"];
+            prompt_history: components["schemas"]["CareerSitePromptEntry"][];
+        };
+        CareerSiteRevisionListItem: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            /** @description The prompt that produced this revision. Manual saves have no prompt. */
+            prompt: string | null;
+        };
+        CareerSiteRevisionMetadata: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by: string;
+            /** Format: uuid */
+            id: string;
+            language: components["schemas"]["JobLanguageName"];
+            palette: components["schemas"]["CareerSitePalette"];
+            /** Format: uuid */
+            parent_revision_id: string | null;
+            /** Format: date-time */
+            published_at: string | null;
+            status: components["schemas"]["CareerSiteRevisionStatus"];
+        };
+        CareerSiteRevisionPage: {
+            items: components["schemas"]["CareerSiteRevisionListItem"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        CareerSiteRevisionStatus: "draft" | "published" | "archived";
+        CareerSiteRoleFilters: {
+            country: boolean;
+            department: boolean;
+        };
+        CareerSiteSettings: {
+            career_site_slug: string | null;
+            /** Format: uuid */
+            latest_revision_id: string | null;
+            /** Format: uri */
+            public_url: string | null;
+            /** Format: uuid */
+            published_revision_id: string | null;
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+        };
+        CareerSiteStat: {
+            label: string;
+            value: string;
+        };
+        CareerSiteSurface: {
+            body_text: string;
+            surface: string;
+        };
+        CareerSiteSurfaces: {
+            dark: components["schemas"]["CareerSiteSurface"];
+            light: components["schemas"]["CareerSiteSurface"];
+        };
+        CareerSiteTestimonial: {
+            author_name: string;
+            author_role: string;
+            quote: string;
+        };
+        CareerSiteTheme: {
+            brand_primary_color: string;
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /** Format: uri */
+            logo_url: string | null;
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        /** @enum {string} */
+        CareerSiteThemeMode: "light" | "dark";
+        ChainHead: {
+            /** Format: int64 */
+            chain_seq: number;
+            row_hash: string;
+        };
         /** @description The chain head: the organization's last entry. */
         ChainHeadBody: {
             /**
@@ -1638,6 +3011,17 @@ export interface components {
             /** @description 64 lowercase hex digits; 32 zero bytes before the first entry. */
             row_hash: string;
         };
+        ChainVerification: {
+            broken_reason: string | null;
+            /** Format: int64 */
+            entries: number;
+            /** Format: int64 */
+            erased_entries: number;
+            /** Format: uuid */
+            first_broken_entry_id: string | null;
+            head: components["schemas"]["ChainHead"];
+            verified: boolean;
+        };
         /** @description One readiness check result. It never carries the failure's cause. */
         Check: {
             /** @description The dependency checked: `database`, `migrations`, or `storage` (when configured). */
@@ -1646,6 +3030,72 @@ export interface components {
         };
         /** @enum {string} */
         CheckStatus: "pass" | "fail";
+        /** @description The four lanes of the day. */
+        CodeChannelLanes: {
+            confirm: components["schemas"]["LaneUsage"];
+            notice: components["schemas"]["LaneUsage"];
+            public: components["schemas"]["LaneUsage"];
+            recovery: components["schemas"]["LaneUsage"];
+        };
+        /** @description The code channel as staff see it: configuration, the day, and the four lanes. */
+        CodeChannelStatus: {
+            /** @description The organization has a messaging account for the code channel. */
+            channel_configured: boolean;
+            /** Format: int64 */
+            daily_ceiling: number;
+            /**
+             * Format: date
+             * @description The UTC day the counters and the raise belong to.
+             */
+            day: string;
+            /**
+             * Format: int64
+             * @description Unclaimed pending privacy notices still within their delivery window across all units.
+             */
+            deferred_privacy_notices: number;
+            lanes: components["schemas"]["CodeChannelLanes"];
+            /** @description The career form offers the phone as a key (the channel; it reads no counter). */
+            phone_form: boolean;
+            /** @description The portal offers phone sign-in (the channel; it reads no counter). */
+            phone_sign_in: boolean;
+            /**
+             * Format: int64
+             * @description `daily_ceiling` plus today's staff raise.
+             */
+            today_ceiling: number;
+        };
+        ComplianceAiAuditEntry: {
+            /** Format: uuid */
+            business_unit_id: string;
+            /** Format: uuid */
+            candidate_id: string;
+            /** Format: int64 */
+            chain_seq: number;
+            /** Format: int32 */
+            chain_version: number;
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** @description A keyed digest for comparison only. The verifier cannot recompute it from stored data. */
+            input_digest_comparison_only: string;
+            llm_purpose: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            payload_digest: string;
+            payload_erased: boolean;
+            prev_hash: string;
+            prompt_version: string;
+            provider: string;
+            purpose: string | null;
+            request_id: string | null;
+            row_hash: string;
+            /** Format: uuid */
+            usage_record_id: string;
+            weights: components["schemas"]["CriterionWeight"][];
+        };
         /**
          * @description The legal guardrail's findings on the job's current content, computed on every read with the
          *     rules of the running build.
@@ -1660,6 +3110,38 @@ export interface components {
             findings: components["schemas"]["FindingBody"][];
             /** @description The guardrail rule set the findings come from, such as `jr1-0123456789abcdef`. */
             rules_version: string;
+        };
+        /** @description What to export. */
+        ComplianceExportBody: {
+            /**
+             * Format: uuid
+             * @description Only this business unit. Absent: the whole organization.
+             */
+            business_unit_id?: string | null;
+            /**
+             * Format: date-time
+             * @description The start of the period, inclusive (RFC 3339).
+             */
+            from: string;
+            /** @description `dpo` or `eu_ai_act`. Any other value, `fcra` included, is `422`. */
+            pack: string;
+            /**
+             * Format: date-time
+             * @description The end of the period, exclusive (RFC 3339). Must be after `from`.
+             */
+            to: string;
+        };
+        /** @description A complete compliance pack. The `pack` field identifies the document shape. */
+        ComplianceExportDocument: components["schemas"]["DpoDocument"] | components["schemas"]["EuAiActDocument"];
+        /**
+         * @description The candidate confirms a request that waits for an identity check, after signing in with an
+         *     email link.
+         */
+        ConfirmRequest: {
+            /** @description Must be `true`. */
+            confirm: boolean;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /**
          * @description What the candidate did, as the ledger recorded it.
@@ -1676,6 +3158,8 @@ export interface components {
              * @description The `version` of the purpose's notice the candidate read.
              */
             notice_version: number;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /**
          * @description Grant or withdraw.
@@ -1730,6 +3214,18 @@ export interface components {
             ai_scoring: components["schemas"]["ConsentStateBody"];
             interview_recording: components["schemas"]["ConsentStateBody"];
             talent_pool: components["schemas"]["ConsentStateBody"];
+        };
+        ConsentTotals: {
+            /** Format: int64 */
+            expired: number;
+            /** Format: int64 */
+            granted: number;
+            notice_pack_id: string;
+            /** Format: int32 */
+            notice_version: number;
+            purpose: string;
+            /** Format: int64 */
+            withdrawn: number;
         };
         /** @description A contract type of a country pack. */
         ContractTypeInfo: {
@@ -1850,14 +3346,27 @@ export interface components {
             country_code?: string | null;
             /**
              * @description A valid address; stored lowercased. Unique in the business unit among candidates who are
-             *     not anonymized.
+             *     not anonymized. A candidate has at least one of `email`, `phone`, `tax_id` and
+             *     `linkedin_url`; with none the request is `422 candidate.identity_required`.
              */
-            email: string;
+            email?: string | null;
             /** @description 1 to 200 characters after trimming. */
             full_name: string;
+            /**
+             * @description A LinkedIn profile URL, such as `https://www.linkedin.com/in/name`. Stored in its
+             *     canonical form and unique in the business unit among candidates who are not anonymized.
+             */
+            linkedin_url?: string | null;
             locale?: null | components["schemas"]["CandidateLocale"];
-            /** @description E.164, such as `+14155550123`. */
+            /**
+             * @description A phone number. Stored in E.164, such as `+14155550123`; a national number is read in
+             *     `phone_country_code`, else `country_code`, else the unit's country. Unique in the
+             *     business unit among candidates who are not anonymized.
+             */
             phone?: string | null;
+            /** @description The country a national `phone` is read in, ISO 3166-1 alpha-2, uppercase. Not stored. */
+            phone_country_code?: string | null;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
         /** @description A new invitation. */
         CreateInvitation: {
@@ -1906,6 +3415,60 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        CreateJobCareerSitePreview: {
+            /** @description Only `off` exists. */
+            autopilot_mode?: string | null;
+            /** @description A contract type ID of the pack of `location_country_code`. */
+            contract_type?: string | null;
+            /** @description ISO 4217. Default: the business unit's currency. */
+            currency?: string | null;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
+            /** @description Plain text, at most 20,000 characters. */
+            description?: string | null;
+            /** @description At most 10. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][] | null;
+            language?: null | components["schemas"]["JobLanguageName"];
+            /** @description 1 to 120 characters after trimming. */
+            location_city?: string | null;
+            /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
+            location_country_code?: string | null;
+            /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
+            location_subdivision_code?: string | null;
+            /** @description 1 to 100 openings. Default: one opening without a target start date. */
+            openings?: components["schemas"]["OpeningRequest"][] | null;
+            requirements_json?: null | components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
+            /** @description 1 to 200 characters after trimming. */
+            title: string;
+            workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
+        };
+        CreatePipelineApplication: {
+            /** Format: uuid */
+            candidate_id: string;
+        };
+        CreatePipelineStage: {
+            /**
+             * Format: uuid
+             * @description Place the stage first when omitted or null.
+             */
+            after_stage_id?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Reuse this key to recover the stage from the same create attempt.
+             */
+            request_key?: string | null;
+        };
         CreateReviewRequest: {
             /**
              * Format: uuid
@@ -1913,7 +3476,10 @@ export interface components {
              */
             ai_audit_entry_id?: string | null;
             kind: components["schemas"]["ReviewKind"];
-            message: string;
+            /** @description Required for a review or a dispute; absent for an export or an erasure. */
+            message?: string | null;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /** @description A created API key and the full key, shown this once. */
         CreatedApiKey: {
@@ -1964,6 +3530,24 @@ export interface components {
              */
             weight: number;
         };
+        CriterionWeight: {
+            name: string;
+            /** Format: int32 */
+            weight: number;
+        };
+        DeadlineAdherence: {
+            kind: string;
+            /** Format: int64 */
+            resolved_late: number;
+            /** Format: int64 */
+            resolved_on_time: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unresolved_overdue: number;
+            /** Format: int64 */
+            unresolved_within_deadline: number;
+        };
         /**
          * @description The answer to a knockout question that does not meet the requirement.
          * @enum {string}
@@ -1974,11 +3558,46 @@ export interface components {
          * @enum {string}
          */
         DistanceUnitName: "km" | "mi";
+        DpoDocument: components["schemas"]["ExportMetadata"] & {
+            consent_ledger: components["schemas"]["ConsentTotals"][];
+            erasures: components["schemas"]["ErasureReport"];
+            pack: components["schemas"]["DpoPack"];
+            privacy_requests: components["schemas"]["PrivacyRequestReport"];
+            retention_settings: components["schemas"]["RetentionSetting"][];
+        };
+        /** @enum {string} */
+        DpoPack: "dpo";
+        /** @description The edition shown before sign-in. */
+        EditionInfo: {
+            edition: components["schemas"]["EditionName"];
+        };
         /**
          * @description The build's edition.
          * @enum {string}
          */
         EditionName: "community" | "enterprise";
+        /** @description The identity statement of a user who checked the person and their phone. */
+        EnrollPhone: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description Must be `true`: the user checked that the person holds the candidate's current phone. */
+            phone_checked: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw on the candidate page.
+             */
+            phone_revision: number;
+            /**
+             * Format: date
+             * @description The day the person was checked, from the candidate's creation through today.
+             */
+            received_on: string;
+            /**
+             * @description `in_person`, `phone_call`, `letter`, or `other`.
+             * @example in_person
+             */
+            received_via: string;
+        };
         /** @description The erasure receipt. Erasing again returns the same receipt. */
         ErasureBody: {
             /**
@@ -1998,6 +3617,30 @@ export interface components {
             request_id: string;
             status: components["schemas"]["ErasureStatusBody"];
         };
+        ErasureCount: {
+            action: string;
+            /** Format: int64 */
+            total: number;
+        };
+        ErasureEvent: {
+            action: string;
+            /** Format: uuid */
+            audit_entry_id: string;
+            /** Format: uuid */
+            business_unit_id: string | null;
+            /** Format: uuid */
+            candidate_id: string | null;
+            /** Format: int64 */
+            objects: number;
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: uuid */
+            request_id: string | null;
+        };
+        ErasureReport: {
+            counts: components["schemas"]["ErasureCount"][];
+            events: components["schemas"]["ErasureEvent"][];
+        };
         /** @description The confirmation every erasure needs: erasure cannot be undone. */
         ErasureRequest: {
             /** @description Must be `true`. */
@@ -2008,22 +3651,40 @@ export interface components {
          * @enum {string}
          */
         ErasureStatusBody: "completed" | "scheduled";
+        EuAiActDocument: components["schemas"]["ExportMetadata"] & {
+            ai_audit_log: components["schemas"]["AiAuditLog"];
+            ai_notice_versions: components["schemas"]["ConsentTotals"][];
+            chain_verification: components["schemas"]["ChainVerification"];
+            human_review: components["schemas"]["HumanReviewReport"];
+            inventory: components["schemas"]["InventoryItem"][];
+            pack: components["schemas"]["EuAiActPack"];
+        };
+        /** @enum {string} */
+        EuAiActPack: "eu_ai_act";
+        ExportApplication: {
+            job_title: string;
+            stage_history: components["schemas"]["ExportStageTransition"][];
+        };
         ExportCandidate: {
             /** Format: uuid */
             business_unit_id: string;
             country_code?: string | null;
             /** Format: date-time */
             created_at: string;
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_activity_at: string;
+            /** @description The canonical profile URL, or `null`. */
+            linkedin_url?: string | null;
             locale: string;
             phone?: string | null;
             /** Format: date-time */
             retention_until: string;
+            tax_id?: null | components["schemas"]["ExportTaxId"];
         };
         ExportConsent: {
             action: string;
@@ -2063,12 +3724,28 @@ export interface components {
             /** @description Signed URL valid for one hour. */
             url: string;
         };
+        ExportMetadata: {
+            /** Format: int32 */
+            format_version: number;
+            /** Format: date-time */
+            generated_at: string;
+            notes: string[];
+            period: components["schemas"]["ExportPeriod"];
+        };
         ExportNoticeIdentity: {
             locale: string;
             pack: string;
             sha256: string;
             /** Format: int32 */
             version: number;
+        };
+        ExportPeriod: {
+            /** Format: uuid */
+            business_unit_id: string | null;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
         };
         ExportRequest: {
             /** Format: uuid */
@@ -2089,6 +3766,33 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        ExportStageTransition: {
+            /** @description Null on the initial transition, which has no source stage. */
+            from_stage: string | null;
+            /** Format: date-time */
+            moved_at: string;
+            to_stage: string;
+        };
+        ExportTaxId: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`: the value is never stored. */
+            on_file: boolean;
+        };
+        /** @description A submitted scorecard in the candidate's export, without interviewer identity. */
+        ExportedSubmission: {
+            /** Format: uuid */
+            application_id: string;
+            job_title: string;
+            notes: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
+            stage: string;
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            submitted_at: string;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -2135,6 +3839,12 @@ export interface components {
              */
             start?: number;
         };
+        GenerateCareerSiteRevision: {
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+            prompt: string;
+        };
         /** @description How one AI Job Architect call was answered. */
         GenerationBody: {
             model: string;
@@ -2158,6 +3868,42 @@ export interface components {
              * @description Every opening, whatever its status.
              */
             total: number;
+        };
+        HumanReviewReport: {
+            /** Format: int64 */
+            evaluations: number;
+            outcomes: components["schemas"]["ReviewOutcome"][];
+            /** Format: int32 */
+            share_basis_points: number;
+            /** Format: int64 */
+            with_review_request: number;
+        };
+        /** @description The identity statement of a user who released a waiting request. */
+        IdentityCheck: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description `true` when the user also checked that the person holds the candidate's current phone. */
+            phone_checked?: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw; required with `phone_checked`.
+             */
+            phone_revision?: number | null;
+            /** @description How the person was checked: `in_person`, `phone_call`, `letter`, or `other` (default). */
+            received_via?: string | null;
+        };
+        InventoryItem: {
+            /** Format: int64 */
+            evaluations: number;
+            feature: string;
+            /** Format: date-time */
+            first_used: string;
+            /** Format: date-time */
+            last_used: string;
+            llm_purpose: string;
+            model: string;
+            prompt_version: string;
+            provider: string;
         };
         /** @description An invitation to join the caller's organization. Never the token. */
         InvitationBody: {
@@ -2220,6 +3966,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: components["schemas"]["CreatedByBody"];
+            department?: string | null;
             /**
              * @description Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
              *     Never HTML.
@@ -2267,6 +4014,16 @@ export interface components {
          * @enum {string}
          */
         JobStatusName: "draft" | "pending_approval" | "open" | "closed" | "filled";
+        /** @description One key of a write that another candidate holds (ADR 0010 section 3). */
+        KeyConflict: {
+            /**
+             * Format: uuid
+             * @description The candidate that holds the key.
+             */
+            candidate_id: string;
+            /** @description `email`, `phone`, `tax_id` or `linkedin_url`. */
+            key: string;
+        };
         /** @description A yes-or-no question asked when a candidate applies. */
         KnockoutQuestionBody: {
             disqualifying_answer: components["schemas"]["DisqualifyingAnswerName"];
@@ -2284,6 +4041,13 @@ export interface components {
             id?: string;
             /** @description 1 to 300 characters after trimming. */
             question: string;
+        };
+        /** @description One lane's sends of the day against its allowance. */
+        LaneUsage: {
+            /** Format: int64 */
+            allowance: number;
+            /** Format: int64 */
+            sent: number;
         };
         /** @enum {string} */
         LiveStatus: "ok";
@@ -2419,6 +4183,17 @@ export interface components {
              */
             role: components["schemas"]["BusinessUnitRoleName"];
         };
+        MovePipelineApplication: {
+            /** Format: uuid */
+            from_stage_id: string;
+            /** Format: uuid */
+            to_stage_id: string;
+        };
+        MovePipelineApplications: {
+            items: components["schemas"]["BulkStageMoveItem"][];
+            /** Format: uuid */
+            to_stage_id: string;
+        };
         /** @description A notice in the candidate's locale. */
         NoticeBody: {
             /** @description SHA-256 of the notice template, 64 lowercase hex digits. A grant names it. */
@@ -2517,6 +4292,25 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
+        PanelInput: {
+            user_ids: string[];
+        };
+        PanelMember: {
+            /** Format: date-time */
+            requested_at: string;
+            status: components["schemas"]["ScorecardStatus"];
+            /** Format: date-time */
+            submitted_at: string | null;
+            user: components["schemas"]["PanelUser"];
+        };
+        PanelResponse: {
+            panel: components["schemas"]["PanelMember"][];
+        };
+        PanelUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description A password change by the signed-in user. */
         PasswordChange: {
             current_password: string;
@@ -2580,6 +4374,172 @@ export interface components {
          * @enum {string}
          */
         PermissionScope: "organization" | "business_unit";
+        /**
+         * @description A request as a phone session reads it (ADR 0010 section 5): its ID, kind, status, how it
+         *     arrived, and the dates it was created and completed. Never the message, the evaluation, the
+         *     answer, who filed it, a deadline or a date the staff set.
+         */
+        PhoneRequestEntry: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description Always `null`: a date computed from the unit's profile alone would differ from the date
+             *     the organization works to.
+             */
+            due_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Export, erasure, human review, or dispute. */
+            kind: string;
+            /** @description How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
+            status: string;
+        };
+        PipelineApplication: components["schemas"]["PipelineApplicationCard"] & {
+            automation_runs: components["schemas"]["PipelineAutomationRun"][];
+            /** @description Most recent transition first. */
+            history: components["schemas"]["PipelineTransition"][];
+        };
+        PipelineApplicationCard: {
+            candidate: components["schemas"]["PipelineCandidate"];
+            confirmed_after_move: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            scorecards: components["schemas"]["PipelineScorecardCounts"];
+            /** Format: date-time */
+            stage_entered_at: string;
+            /** Format: uuid */
+            stage_id: string;
+            unconfirmed: boolean;
+        };
+        PipelineApplicationPage: {
+            items: components["schemas"]["PipelineApplicationCard"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "send_failed";
+        PipelineAutomationRun: {
+            /** Format: uuid */
+            automation_id: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: uuid */
+            id: string;
+            outcome_code: null | components["schemas"]["PipelineAutomationOutcome"];
+            status: components["schemas"]["PipelineAutomationStatus"];
+            /** Format: uuid */
+            transition_id: string;
+            type: components["schemas"]["PipelineAutomationType"];
+        };
+        /** @enum {string} */
+        PipelineAutomationStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
+        /** @enum {string} */
+        PipelineAutomationType: "send_candidate_email" | "notify_users";
+        PipelineBoard: {
+            /**
+             * @description The live-event position this read covers (spec §7.10): pass it as `after` when
+             *     opening the board's stream. Opaque; compare it for equality only.
+             */
+            events_position: string;
+            job: components["schemas"]["PipelineBoardJob"];
+            stages: components["schemas"]["PipelineBoardColumn"][];
+        };
+        PipelineBoardColumn: components["schemas"]["PipelineApplicationPage"] & {
+            /** Format: int64 */
+            application_count: number;
+            /** Format: int64 */
+            matched_count?: number;
+            stage: components["schemas"]["PipelineStage"];
+        };
+        PipelineBoardJob: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["JobStatusName"];
+            title: string;
+        };
+        PipelineCandidate: {
+            anonymized: boolean;
+            email: string | null;
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description An application intake can return a duplicate application, job state, or pipeline conflict. */
+        PipelineIntakeConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description The existing application ID, present for application-exists.
+             */
+            application_id?: string;
+        };
+        /** @description An application move can return a stage or pipeline conflict. */
+        PipelineMoveConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present for a stage conflict.
+             */
+            current_stage_id?: string;
+        };
+        PipelinePrincipal: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PipelinePrincipalKind"];
+        };
+        /** @enum {string} */
+        PipelinePrincipalKind: "user" | "api_key";
+        PipelineScorecardCounts: {
+            /** Format: int32 */
+            requested: number;
+            /** Format: int32 */
+            submitted: number;
+        };
+        /** @enum {string} */
+        PipelineScorecardFilter: "pending" | "complete" | "none";
+        PipelineStage: {
+            /** Format: date-time */
+            archived_at: string | null;
+            category: components["schemas"]["PipelineStageCategory"];
+            /** Format: date-time */
+            created_at: string;
+            default_key: null | components["schemas"]["PipelineStageDefaultKey"];
+            entry_automations: components["schemas"]["StageEntryAutomation"][];
+            has_scorecard_template: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            name: string | null;
+            position: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        PipelineStageCategory: "active" | "hired" | "rejected";
+        /** @enum {string} */
+        PipelineStageDefaultKey: "applied" | "screening" | "interview" | "offer" | "hired" | "rejected";
+        PipelineStages: {
+            items: components["schemas"]["PipelineStage"][];
+        };
+        PipelineTransition: {
+            /** Format: uuid */
+            bulk_move_id: string | null;
+            /** Format: uuid */
+            from_stage_id: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            moved_at: string;
+            moved_by: components["schemas"]["PipelinePrincipal"];
+            /** Format: uuid */
+            to_stage_id: string;
+        };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
         PortalAiEvaluation: {
             feature: string;
@@ -2593,10 +4553,67 @@ export interface components {
         };
         /** @description The candidate's own record. */
         PortalCandidateBody: {
-            email: string;
+            /** @description `null` for a candidate who holds no email. */
+            email?: string | null;
             full_name: string;
             locale: components["schemas"]["CandidateLocale"];
+            /** @description `null` for a candidate who holds no phone. */
+            phone?: string | null;
         };
+        /**
+         * @description What the portal may offer without signing in. Organization-level facts, never data about
+         *     anyone: they read configuration only, no counter and no lane.
+         */
+        PortalCapabilities: {
+            /** @description The organization has a code channel: the career site's form offers the phone as a key. */
+            phone_form: boolean;
+            /** @description The organization has a code channel: the portal offers "Text me a code". */
+            phone_sign_in: boolean;
+        };
+        /** @description The answer to a code request: the same shape for every request. */
+        PortalCodeAccepted: {
+            /** @description 32 random bytes, base64url. Send it with the code to `POST /v1/portal/codes/verify`. */
+            challenge_token: string;
+        };
+        /** @description The handle of a recovery link and the code of the same message. */
+        PortalCodeRecoverRequest: {
+            /** @description The 6 digits that were sent with the link. */
+            code: string;
+            /** @description The handle in the fragment of the recovery link. */
+            handle: string;
+        };
+        /** @description A request for a sign-in code. */
+        PortalCodeRequest: {
+            /** @description The language of the message: `en-US` (default) or `pt-BR`. */
+            locale?: string | null;
+            /** @description The organization's slug, from the portal's address. */
+            organization_slug: string;
+            /**
+             * @description The number, in international form (`+`, country code, number) or national form with
+             *     `phone_country_code`.
+             */
+            phone: string;
+            /** @description The ISO 3166-1 alpha-2 country of a national number. */
+            phone_country_code?: string | null;
+        };
+        /** @description A selection token to redeem. */
+        PortalCodeSelectRequest: {
+            selection_token: string;
+        };
+        /** @description The units that hold a verified number; no session is open yet. */
+        PortalCodeUnits: {
+            units: components["schemas"]["PortalUnitChoice"][];
+        };
+        /** @description What a verified code answers. */
+        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"];
+        /** @description A code to check. */
+        PortalCodeVerifyRequest: {
+            challenge_token: string;
+            /** @description The 6 digits that were sent. */
+            code: string;
+        };
+        /** @description Confirmation returns the requested export attachment or the erasure receipt. */
+        PortalConfirmation: components["schemas"]["CandidateExport"] | components["schemas"]["ErasureBody"];
         /** @description The state of one purpose, as the candidate sees it. */
         PortalConsentState: {
             /** Format: date-time */
@@ -2626,24 +4643,43 @@ export interface components {
             /** @description `null` when the unit has none; the notices then point to the portal. */
             privacy_contact_email?: string | null;
         };
+        /** @description The candidate confirms erasure using the reference of the overview they saw. */
+        PortalErasureRequest: {
+            /** @description Must be `true`. */
+            confirm: boolean;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
+        };
         /** @description A magic link request. */
         PortalLinkRequest: {
-            /** @description Compared case-insensitively after trimming. */
-            email: string;
+            /**
+             * @description Compared case-insensitively after trimming. A magic link goes to an email address, so a
+             *     request without one is answered like an address no candidate holds: `202`, nothing sent.
+             *     A candidate without an email signs in with a one-time code to their phone instead.
+             */
+            email?: string | null;
             /** @description The organization's slug, from the portal's address. */
             organization_slug: string;
         };
         /** @description What the privacy portal shows the signed-in candidate. */
         PortalMe: {
-            /** @description The AI evaluations of the candidate's data, newest first. */
-            ai_evaluations: components["schemas"]["PortalAiEvaluation"][];
-            candidate: components["schemas"]["PortalCandidateBody"];
+            /** @description The AI evaluations of the candidate's data, newest first. `null` in a phone session. */
+            ai_evaluations?: components["schemas"]["PortalAiEvaluation"][] | null;
+            /** @description Whether the portal should offer the consent grant now. */
+            can_grant_consent: boolean;
+            candidate?: null | components["schemas"]["PortalCandidateBody"];
             consents: components["schemas"]["PortalConsents"];
             controller: components["schemas"]["PortalController"];
+            /** @description Why not: `not_enrolled`, `sign_in_again`, or `shared_number`. `null` when it can. */
+            grant_blocked_reason?: string | null;
             notices: components["schemas"]["PortalNotices"];
             profile: components["schemas"]["PortalProfile"];
             /** @description Privacy requests of the signed-in candidate. */
             requests: components["schemas"]["PortalPrivacyRequest"][];
+            /** @description Opaque, non-secret reference to the session that supplied this overview. */
+            session_reference: string;
+            /** @description `email_link`, `phone_code`, or `recovery_code`; the last two are phone sessions. */
+            signed_in_with: string;
         };
         /** @description The privacy notice and one notice per purpose. */
         PortalNotices: {
@@ -2658,32 +4694,44 @@ export interface components {
             completed_at?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** Format: date-time */
-            due_at: string;
-            has_response: boolean;
+            /**
+             * Format: date-time
+             * @description `null` in a phone session, at every tier.
+             */
+            due_at?: string | null;
+            /** @description Absent in a phone session, which never learns whether an answer exists. */
+            has_response?: boolean | null;
             /** Format: uuid */
             id: string;
             /** @description `export`, `erasure`, `human_review`, or `dispute`. */
             kind: string;
-            /** @description `open`, `scheduled`, `completed`, or `rejected`. */
+            /** @description How the request arrived: `portal`, `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+            /** @description `awaiting_identity_check`, `open`, `scheduled`, `completed`, or `rejected`. */
             status: string;
         };
         /** @description The effective privacy profile's deadlines and the candidate's dates. */
         PortalProfile: {
             /**
              * Format: date-time
-             * @description The end of the legal hold after the last activity. `null` without a legal hold.
+             * @description The end of the legal hold after the last activity. `null` without a legal hold, and in a
+             *     phone session.
              */
             legal_hold_until?: string | null;
             response_days: components["schemas"]["ResponseDays"];
             /**
              * Format: date-time
-             * @description When the candidate's data is due for anonymization.
+             * @description When the candidate's data is due for anonymization. `null` in a phone session.
              */
-            retention_until: string;
+            retention_until?: string | null;
         };
-        PortalRequestDetail: components["schemas"]["RequestEntry"] & {
-            /** @description The answer, when staff resolved the request. Only the signed-in candidate can read it. */
+        /**
+         * @description The body of a request a portal session reads: the full entry in a link session, the status-only
+         *     projection in a phone session.
+         */
+        PortalRequestBody: components["schemas"]["RequestEntry"] | components["schemas"]["PhoneRequestEntry"];
+        PortalRequestDetail: components["schemas"]["PortalRequestBody"] & {
+            /** @description The answer, when staff resolved the request. Only a signed-in link session can read it. */
             response?: string | null;
         };
         /** @description A magic link to redeem. */
@@ -2691,11 +4739,72 @@ export interface components {
             /** @description From the link's fragment. */
             token: string;
         };
+        /** @description One unit that holds the number. */
+        PortalUnitChoice: {
+            business_unit_name: string;
+            /** @description Single use, valid for 10 minutes. */
+            selection_token: string;
+        };
         /**
          * @description Who created a job.
          * @enum {string}
          */
         PrincipalKind: "user" | "api_key";
+        /** @description The privacy notice of a candidate: whether it was given, and whether it is overdue. */
+        PrivacyNoticeBody: {
+            /**
+             * Format: date-time
+             * @description When the notice was sent, or the date staff recorded that it was given.
+             */
+            at?: string | null;
+            /**
+             * Format: date-time
+             * @description The legal deadline: the candidate's creation plus 30 days. A correction never moves it.
+             */
+            due_at?: string | null;
+            /**
+             * @description For `sent`: `email`. For `ambiguous`: `email`. For `undelivered`: `no_address` or
+             *     `channel_unavailable`. For `recorded`: `in_person`, `phone_call`, `letter`, or `other`.
+             */
+            outcome?: string | null;
+            /**
+             * @description Whether the person is still owed the notice and its deadline has come. A notice reopened
+             *     after its deadline is overdue at once and stays overdue until the replacement is accepted.
+             */
+            overdue: boolean;
+            /**
+             * @description `pending` (an email not yet accepted by the provider, or a notice reopened by a correction
+             *     of the address it went to), `sent`, `ambiguous` (a send that may or may not have reached
+             *     the person: give the notice another way), `undelivered`, or `recorded` (staff gave it
+             *     outside Veytor).
+             */
+            status: string;
+        };
+        PrivacyRequest: {
+            /** Format: uuid */
+            ai_audit_entry_id: string | null;
+            /** Format: uuid */
+            business_unit_id: string;
+            /** Format: uuid */
+            candidate_id: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            deadline_status: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            requested_by: string;
+            resolution: string | null;
+            status: string;
+        };
+        PrivacyRequestReport: {
+            deadline_adherence: components["schemas"]["DeadlineAdherence"][];
+            register: components["schemas"]["PrivacyRequest"][];
+        };
         /**
          * @description An RFC 7807 Problem Details body: the body of every error response
          *     (`application/problem+json`).
@@ -2703,6 +4812,11 @@ export interface components {
         ProblemDetails: {
             /** @description The readiness check results. Only on `not-ready`. */
             checks?: components["schemas"]["Check"][];
+            /**
+             * @description The keys of the request that another candidate holds, each with that candidate, for the
+             *     keys the caller may see; empty when it may see none. Only on `candidate-key-held`.
+             */
+            conflicts?: components["schemas"]["KeyConflict"][];
             /** @description An `en-US` explanation that is safe to show to an end user. */
             detail: string;
             /** @description The invalid fields. Only on `validation-failed`. */
@@ -2733,6 +4847,99 @@ export interface components {
             scorecard_template: components["schemas"]["ScorecardTemplateBody"];
             title: string;
         };
+        /** @description The business unit that opens a job, by its public display name only. */
+        PublicBusinessUnitBody: {
+            /** @description The unit's `branding_config.display_name`, else the organization's name. */
+            display_name: string;
+        };
+        PublicCareerSite: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            career_site_slug: string;
+            display_name: string;
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: date-time */
+            published_at: string;
+            theme: components["schemas"]["PublicCareerSiteTheme"];
+        };
+        PublicCareerSiteListing: {
+            career_site_slug: string;
+            display_name: string;
+        };
+        PublicCareerSiteTheme: {
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /**
+             * Format: uri
+             * @description External image URL supplied by staff. Render only as an image with no-referrer.
+             */
+            logo_url: string | null;
+            palette: components["schemas"]["CareerSitePalette"];
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        PublicCareerSites: {
+            items: components["schemas"]["PublicCareerSiteListing"][];
+        };
+        /** @description A contract type of the job's pack. */
+        PublicContractTypeBody: {
+            id: string;
+            /** @description The `en-US` label. */
+            label: string;
+        };
+        /** @description A job's public page. */
+        PublicJobBody: components["schemas"]["PublicJobSummaryBody"] & {
+            /**
+             * @description Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
+             *     Never HTML.
+             */
+            description: string;
+            requirements: components["schemas"]["PublicRequirementBody"][];
+        };
+        /** @description A page of an organization's open jobs. */
+        PublicJobListBody: {
+            facets?: components["schemas"]["CareerSiteJobFacets"];
+            /** @description Newest `opened_at` first. */
+            items: components["schemas"]["PublicJobSummaryBody"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor?: string | null;
+            organization: components["schemas"]["PublicOrganizationBody"];
+        };
+        /** @description A job in the public list. */
+        PublicJobSummaryBody: {
+            business_unit: components["schemas"]["PublicBusinessUnitBody"];
+            /** @description The unit's slug if it has a published career site. */
+            career_site_slug?: string | null;
+            contract_type?: null | components["schemas"]["PublicContractTypeBody"];
+            department?: string | null;
+            /** Format: uuid */
+            id: string;
+            language: components["schemas"]["JobLanguageName"];
+            location: components["schemas"]["LocationBody"];
+            /**
+             * Format: date-time
+             * @description When the job was approved.
+             */
+            opened_at: string;
+            salary?: null | components["schemas"]["SalaryBody"];
+            title: string;
+            workplace_type: components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description The organization a public page belongs to. */
+        PublicOrganizationBody: {
+            name: string;
+        };
+        /** @description A requirement of a job: no ID and no weight. */
+        PublicRequirementBody: {
+            description: string;
+            must_have: boolean;
+            name: string;
+        };
+        PublishCareerSiteRevision: {
+            /**
+             * Format: uuid
+             * @description Required. Use null before the first publication.
+             */
+            expected_published_revision_id: string | null;
+        };
         /**
          * @description A consent purpose.
          * @enum {string}
@@ -2757,6 +4964,25 @@ export interface components {
             /** @description 1 to 200 characters. */
             model: string;
             provider: components["schemas"]["LlmProviderName"];
+        };
+        /**
+         * @description A complete OIDC provider configuration. A secret is required on the first save or when the
+         *     issuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.
+         */
+        PutSsoConfiguration: {
+            allowed_email_domains: string[];
+            client_id: string;
+            client_secret?: string | null;
+            enabled: boolean;
+            issuer: string;
+        };
+        /** @description A new ceiling for today. */
+        RaiseToday: {
+            /**
+             * Format: int64
+             * @description Above today's ceiling and at most 10,000: the difference adds to the recovery lane only.
+             */
+            today_ceiling: number;
         };
         /**
          * @description When a salary range is required.
@@ -2784,6 +5010,63 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
+        RecordPrivacyNotice: {
+            /** Format: date */
+            given_on: string;
+            /** @example letter */
+            received_via: string;
+        };
+        /** @description A request that arrived outside the portal. */
+        RecordRequest: {
+            /**
+             * Format: uuid
+             * @description Only for a human review.
+             */
+            ai_audit_entry_id?: string | null;
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description `export`, `erasure`, `human_review`, or `dispute`. */
+            kind: string;
+            /** @description An optional summary by staff, erased by anonymization. */
+            message?: string | null;
+            /** @description `true` when the user also checked that the person holds the candidate's current phone. */
+            phone_checked?: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw; required with `phone_checked`.
+             */
+            phone_revision?: number | null;
+            /**
+             * Format: date
+             * @description The day the request arrived, from the candidate's creation through today.
+             */
+            received_on: string;
+            /** @description `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+        };
+        /** @description A withdrawal the person asked for outside the portal. */
+        RecordWithdrawal: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /**
+             * Format: date
+             * @description The day the person asked, from the candidate's creation through today.
+             */
+            received_on: string;
+            /** @description `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via: string;
+        };
+        /** @description The rejection of a pending submission. */
+        RejectRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
+            /** @description Why the job is rejected: 1 to 1,000 characters, visible in the approvals list. */
+            comment: string;
+        };
         RequestEntry: {
             /** Format: uuid */
             ai_audit_entry_id?: string | null;
@@ -2801,21 +5084,34 @@ export interface components {
             execute_after?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description For a request that left `awaiting_identity_check` or that staff recorded: `staff_check` or
+             *     `email_link`.
+             */
+            identity_confirmed_via?: string | null;
             /** @description Export, erasure, human review, or dispute. */
             kind: string;
             message?: string | null;
             /** @description An open or scheduled request whose deadline has passed. */
             overdue: boolean;
+            /** @description For a request staff recorded: `in_person`, `phone_call`, `letter`, or `other`. */
+            received_via?: string | null;
             /** @description Candidate or staff. */
             requested_by: string;
             resolution?: null | components["schemas"]["ReviewResolution"];
             /** Format: uuid */
             resolved_by?: string | null;
-            /** @description Open, scheduled, completed, or rejected. */
+            /** @description Awaiting identity check, open, scheduled, completed, or rejected. */
             status: string;
         };
         RequestList: {
             items: components["schemas"]["RequestEntry"][];
+        };
+        RequestStage: {
+            default_key: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string | null;
         };
         /** @description The job's weighted criteria. */
         RequirementsBody: {
@@ -2856,8 +5152,32 @@ export interface components {
              */
             min_days: number;
         };
+        RetentionSetting: {
+            archived: boolean;
+            /** Format: uuid */
+            business_unit_id: string;
+            country_code: string;
+            /** Format: int32 */
+            effective_days: number;
+            /** Format: int32 */
+            legal_hold_days: number;
+            /** Format: int32 */
+            own_days: number | null;
+            /** Format: int32 */
+            pack_default_days: number;
+            /** Format: int32 */
+            pack_max_days: number;
+            /** Format: int32 */
+            pack_min_days: number;
+        };
         /** @enum {string} */
-        ReviewKind: "human_review" | "dispute";
+        ReviewKind: "human_review" | "dispute" | "export" | "erasure";
+        ReviewOutcome: {
+            resolution: string | null;
+            status: string;
+            /** Format: int64 */
+            total: number;
+        };
         /** @enum {string} */
         ReviewResolution: "confirmed" | "changed" | "not_applicable";
         /** @description Response deadlines per right, in calendar days. */
@@ -2904,6 +5224,26 @@ export interface components {
          * @enum {string}
          */
         SalaryPeriodName: "year" | "month" | "week" | "day" | "hour";
+        SaveCareerSiteRevision: {
+            document: components["schemas"]["CareerSiteDocument"];
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+        };
+        /** @description One attribute of a scorecard template. */
+        ScorecardAttribute: {
+            /**
+             * Format: uuid
+             * @description The criterion of the same job it rates, if any.
+             */
+            criterion_id: string | null;
+            /** @description At most 500 characters. */
+            description?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 1 to 120 characters, trimmed. */
+            name: string;
+        };
         /** @description An attribute interviewers rate. */
         ScorecardAttributeBody: {
             /**
@@ -2933,6 +5273,55 @@ export interface components {
             /** @description 1 to 120 characters after trimming. */
             name: string;
         };
+        ScorecardCandidate: {
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Submitted content is projected for its authenticated export audience. */
+        ScorecardExport: {
+            omitted_stages: components["schemas"]["ScorecardOmission"][];
+            submissions: components["schemas"]["ScorecardExportItem"][];
+        };
+        ScorecardExportItem: components["schemas"]["VisibleSubmission"] | components["schemas"]["ExportedSubmission"];
+        ScorecardJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        ScorecardOmission: {
+            reason: string;
+            /** Format: uuid */
+            stage_id: string;
+        };
+        ScorecardRating: {
+            /** Format: uuid */
+            attribute_id: string;
+            note?: string | null;
+            rating?: null | components["schemas"]["ScorecardRecommendation"];
+        };
+        /** @enum {string} */
+        ScorecardRecommendation: "strong_no" | "no" | "yes" | "strong_yes";
+        ScorecardRequest: {
+            /** Format: uuid */
+            application_id: string;
+            candidate: components["schemas"]["ScorecardCandidate"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["ScorecardJob"];
+            /** Format: date-time */
+            requested_at: string;
+            stage: components["schemas"]["RequestStage"];
+            status: components["schemas"]["ScorecardStatus"];
+            /** Format: date-time */
+            submitted_at: string | null;
+        };
+        ScorecardRequestPage: {
+            items: components["schemas"]["ScorecardRequest"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        ScorecardStatus: "requested" | "submitted";
         /** @description The attributes interviewers rate. */
         ScorecardTemplateBody: {
             attributes: components["schemas"]["ScorecardAttributeBody"][];
@@ -2940,6 +5329,36 @@ export interface components {
         /** @description The scorecard template: at most 20 attributes. */
         ScorecardTemplateRequest: {
             attributes?: components["schemas"]["ScorecardAttributeRequest"][];
+        };
+        /** @description The identity statement of the user who checked the person and their phone. */
+        SendRecoveryCode: {
+            /** @description Must be `true`: the user checked the person's identity. */
+            identity_checked: boolean;
+            /** @description Must be `true`: the user checked that the person holds the candidate's current phone. */
+            phone_checked: boolean;
+            /**
+             * Format: int32
+             * @description The `phone_revision` the user saw on the candidate page.
+             */
+            phone_revision: number;
+            /**
+             * Format: date
+             * @description The day the person was checked, from the candidate's creation through today.
+             */
+            received_on: string;
+            /**
+             * @description `in_person`, `phone_call`, `letter`, or `other`.
+             * @example phone_call
+             */
+            received_via: string;
+        };
+        /** @description A new daily ceiling. */
+        SetDailyCeiling: {
+            /**
+             * Format: int64
+             * @description 40 to 10,000 billable messages per UTC day.
+             */
+            daily_ceiling: number;
         };
         /**
          * @description How serious a finding is: `block` stops submission and approval; `warn` is shown to the
@@ -2956,12 +5375,127 @@ export interface components {
             /** @description Not trimmed. */
             password: string;
         };
+        SsoAuthorization: {
+            authorization_url: string;
+        };
+        /** @description An organization's OIDC provider configuration without its client secret. */
+        SsoConfiguration: {
+            allowed_email_domains: string[];
+            client_id: string;
+            client_secret_set: boolean;
+            enabled: boolean;
+            issuer: string;
+            redirect_uri: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            updated_by: string;
+        };
+        /** @description Names the open export request this export completes. */
+        StaffExportRequest: {
+            /**
+             * Format: uuid
+             * @description A request of this candidate that is `open`: staff recorded it, or an identity check
+             *     released it. Without it, the export is stored as a new completed request.
+             */
+            privacy_request_id: string;
+        };
+        StageEntryAutomation: {
+            body: string;
+            /** Format: uuid */
+            id: string;
+            subject: string;
+            /** @enum {string} */
+            type: "send_candidate_email";
+        } | {
+            /** Format: uuid */
+            id: string;
+            message?: string;
+            /** @enum {string} */
+            type: "notify_users";
+            user_ids: string[];
+        };
+        /** @description Omit the ID to let the server allocate it. */
+        StageEntryAutomationInput: {
+            body: string;
+            /** Format: uuid */
+            id?: string;
+            subject: string;
+            /** @enum {string} */
+            type: "send_candidate_email";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            message?: string;
+            /** @enum {string} */
+            type: "notify_users";
+            user_ids: string[];
+        };
+        StageScorecardTemplate: {
+            attributes: components["schemas"]["ScorecardAttribute"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StageScorecards: {
+            locked: boolean;
+            panel: components["schemas"]["PanelMember"][];
+            /** Format: uuid */
+            stage_id: string;
+            submissions: components["schemas"]["VisibleSubmission"][];
+            template: null | components["schemas"]["StageScorecardTemplate"];
+        };
+        StageTemplateInput: {
+            attributes: components["schemas"]["ScorecardAttributeRequest"][];
+        };
+        StalePipelineApplication: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            current_stage_id: string;
+        };
+        StartSso: {
+            email: string;
+            organization_slug: string;
+            /** @description A path on this API's public origin. Defaults to `/`. */
+            redirect?: string | null;
+        };
+        SubmissionInput: {
+            notes?: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
+        };
         /** @description A kind of tax ID. */
         TaxIdKindInfo: {
             /** @description The stable ID: `ein`, `vat`, `cnpj`, or `tax_id`. */
             id: string;
             /** @description The `en-US` label, such as `EIN`, `VAT number`, or `CNPJ`. */
             label: string;
+        };
+        /** @description A person tax ID that is on file. The value itself is never stored. */
+        TaxIdOnFile: {
+            /** @description The kind of the country pack, such as `cpf`. */
+            kind: string;
+            /** @description Always `true`. */
+            on_file: boolean;
+        };
+        /** @description A tax ID to validate and keep as a keyed digest. */
+        TaxIdRequest: {
+            /**
+             * @description A person tax ID kind of the country pack of the candidate's country (else the unit's),
+             *     such as `cpf`.
+             */
+            kind: string;
+            /**
+             * @description The number, in any usual spelling. Validated by the pack, checksum included, and never
+             *     stored or returned.
+             */
+            value: string;
         };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
@@ -2990,15 +5524,28 @@ export interface components {
             /** @description `null` removes the tax ID. */
             tax_id?: string | null;
         };
-        /** @description Changes to a candidate. Every member is optional; a missing member keeps its value. */
+        /**
+         * @description Changes to a candidate. Every member is optional; a missing member keeps its value, and
+         *     `null` clears a key while another remains (`422 candidate.identity_required` otherwise).
+         */
         UpdateCandidate: {
             /** @description `null` removes the country of residence. */
             country_code?: string | null;
-            email?: string;
+            /** @description `null` removes the email. */
+            email?: string | null;
             full_name?: string;
+            /** @description `null` removes the profile URL. */
+            linkedin_url?: string | null;
             locale?: components["schemas"]["CandidateLocale"];
             /** @description `null` removes the phone. */
             phone?: string | null;
+            /** @description The country a national `phone` of this request is read in. Not stored. */
+            phone_country_code?: string;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
+        };
+        UpdateCareerSiteSettings: {
+            /** @description The slug is unique per organization. The value `jobs` is reserved. */
+            career_site_slug: string;
         };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
@@ -3035,10 +5582,56 @@ export interface components {
             title?: string;
             workplace_type?: components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        UpdateJobCareerSitePreview: {
+            autopilot_mode?: string;
+            /** @description `null` removes the contract type. */
+            contract_type?: string | null;
+            currency?: string;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
+            description?: string;
+            /** @description Replaces every question. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
+            language?: components["schemas"]["JobLanguageName"];
+            location_city?: string | null;
+            /**
+             * @description A change keeps the contract type and the subdivision only if they belong to the new
+             *     country, unless the same request changes them too.
+             */
+            location_country_code?: string;
+            location_subdivision_code?: string | null;
+            /** @description Replaces every criterion. */
+            requirements_json?: components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description `null` on both bounds (and the period) removes the salary.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            /** @description Replaces every attribute. */
+            scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
+            title?: string;
+            workplace_type?: components["schemas"]["WorkplaceTypeName"];
+        };
         /** @description The fields of the organization that may change. The slug never changes. */
         UpdateOrganization: {
             /** @description 1 to 120 characters after trimming. */
             name: string;
+        };
+        UpdatePipelineStage: {
+            /**
+             * Format: uuid
+             * @description Omit to keep the position. Null moves the stage first.
+             */
+            after_stage_id?: string | null;
+            entry_automations?: components["schemas"]["StageEntryAutomationInput"][];
+            /** @description Compare the saved automations under the stage-write lock before replacing them. */
+            expected_entry_automations?: components["schemas"]["StageEntryAutomation"][];
+            /** @description Omit to keep the name. Null restores the translated name of a default stage. */
+            name?: string | null;
         };
         /** @description Changes to a user. A missing member keeps its value. */
         UpdateUser: {
@@ -3078,6 +5671,22 @@ export interface components {
          * @enum {string}
          */
         UserStatusName: "active" | "deactivated";
+        /** @description Submitted content can be constructed only after the blind rule permits its reader. */
+        VisibleSubmission: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            id: string;
+            interviewer: components["schemas"]["PanelUser"];
+            notes: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            submitted_at: string;
+            template_snapshot: components["schemas"]["ScorecardAttribute"][];
+        };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
             name: string;
@@ -3087,6 +5696,14 @@ export interface components {
         /** @description The criteria and weights an evaluation used. They describe the job, not the person. */
         WeightsBody: {
             criteria: components["schemas"]["WeightedCriterionBody"][];
+        };
+        /** @description Withdraw the submission the caller saw. */
+        WithdrawRequest: {
+            /**
+             * Format: uuid
+             * @description The pending approval, as `pending_approval.id` of the job names it.
+             */
+            approval_id: string;
         };
         /**
          * @description Where the work happens.
@@ -3830,6 +6447,132 @@ export interface operations {
             };
         };
     };
+    finishSso: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie. */
+            303: {
+                headers: {
+                    /** @description A same-origin redirect path. */
+                    Location?: string;
+                    /** @description Clears the flow cookie and sets a session cookie on success. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Enterprise Feature: OIDC single sign-on requires Enterprise. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    startSso: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartSso"];
+            };
+        };
+        responses: {
+            /** @description The browser must visit the authorization URL. */
+            200: {
+                headers: {
+                    /** @description The short-lived OIDC flow cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoAuthorization"];
+                };
+            };
+            /** @description SSO Not Available for this organization and email domain. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The sign-in input is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many sign-in failures for this IP address. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description SSO Provider Unavailable. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listBusinessUnits: {
         parameters: {
             query?: {
@@ -4098,6 +6841,441 @@ export interface operations {
             };
         };
     };
+    getPipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    movePipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovePipelineApplication"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description stage-conflict with current_stage_id, or pipeline-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["PipelineMoveConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The target belongs to a different job or equals the source stage. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getApplicationScorecards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scorecards visible to the authenticated staff member under blind review. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationScorecards"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No scorecard read permission, or an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application is outside the scope or the interviewer is on no panel. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    setScorecardPanel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelInput"];
+            };
+        };
+        responses: {
+            /** @description The panel with status only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelResponse"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires applications.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application or stage is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No template, or a new panelist could already read a submitted scorecard. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid panel. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitScorecard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmissionInput"];
+            };
+        };
+        responses: {
+            /** @description The saved final scorecard and the unlocked stage. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationScorecards"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires a staff panelist with interviews.feedback.write. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A scorecard was already submitted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid ratings or notes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     archiveBusinessUnit: {
         parameters: {
             query?: never;
@@ -4293,7 +7471,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): another candidate of this unit who is not anonymized holds a key of the request. `conflicts` lists every colliding key the caller may see unmasked, with the holder's `candidate_id`; it is empty when the caller may see none. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4302,7 +7480,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `country_code.unknown`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `candidate.identity_required` (no email, phone, tax ID, or LinkedIn profile URL), `full_name.invalid_length`, `full_name.control_characters`, `email.invalid`, `phone.invalid_format`, `phone.country_required`, `phone_country_code.unknown`, `linkedin_url.invalid`, `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, `tax_id.invalid_value`, `country_code.unknown`, `locale.unsupported`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4313,6 +7491,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4437,7 +7624,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: another candidate of this unit who is not anonymized has this email. */
+            /** @description Candidate Key Held (`candidate-key-held`): see `createCandidate`. Nothing changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4466,6 +7653,168 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCandidateApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateApplications"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidateConsentWithdrawal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+                /** @description The consent purpose: `ai_scoring`, `interview_recording`, or `talent_pool`. */
+                purpose: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordWithdrawal"];
+            };
+        };
+        responses: {
+            /** @description The purpose's state after the withdrawal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentStateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit, or no such purpose. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The identity statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4556,6 +7905,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     exportCandidate: {
@@ -4570,7 +7928,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: the open request this export completes. */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["StaffExportRequest"];
+            };
+        };
         responses: {
             /** @description The JSON candidate export. */
             200: {
@@ -4610,6 +7973,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Conflict: the named request waits for an identity check or is not an open export of this candidate. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description The candidate's personal data has been erased. */
             410: {
                 headers: {
@@ -4621,6 +7993,963 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    enrollCandidatePhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollPhone"];
+            };
+        };
+        responses: {
+            /** @description The candidate, with the phone enrolled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: `phone_revision` is no longer the candidate's. Nothing was recorded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate holds no phone, a statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidatePrivacyNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordPrivacyNotice"];
+            };
+        };
+        responses: {
+            /** @description The candidate with the recorded notice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks candidates.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate already received the notice or is not owed one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid date or delivery method. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recordCandidatePrivacyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestEntry"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit, or the evaluation is not the candidate's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: nothing was recorded; or Conflict: the candidate already has an erasure request. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A statement, date, kind or text is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    sendCandidateRecoveryCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The candidate's ID. */
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendRecoveryCode"];
+            };
+        };
+        responses: {
+            /** @description Accepted: the code is queued for delivery. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such candidate in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed (`candidate.phone_changed`): `phone_revision` is no longer the candidate's; or Recovery Unavailable (`recovery-unavailable`): today's recovery allowance or the number's 3 recovery messages of the day are spent. Nothing was recorded. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate holds no phone, a statement is missing, or a date or delivery method is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: the user sent 20 recovery codes in the last hour. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCareerSiteSettings"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict or slug already in use. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCareerSiteRevisions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevisionPage"];
+                };
+            };
+            /** @description Malformed cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    saveCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    generateCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AI not configured. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The rendered prompt exceeds the input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The gateway rate limit or token budget is exhausted. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Provider or structured output failure. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    publishCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict, with the current revision if the expectation was stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["CareerSitePublishConflict"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4921,6 +9250,460 @@ export interface operations {
             };
         };
     };
+    listPipelineApplications: {
+        parameters: {
+            query: {
+                stage_id: string;
+                /** @description Opaque keyset cursor from the preceding page. */
+                cursor?: string;
+                limit?: number;
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
+                q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
+                entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
+                entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
+                scorecards?: components["schemas"]["PipelineScorecardFilter"];
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplicationPage"];
+                };
+            };
+            /** @description Malformed cursor or query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid limit or filters, search.too_short, or search.unavailable. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPipelineApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePipelineApplication"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineApplication"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description application-exists with the existing application_id, job-state-conflict, or pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["PipelineIntakeConflict"];
+                };
+            };
+            /** @description candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    movePipelineApplications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovePipelineApplications"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStageMove"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description stage-conflict with each stale application_id and current_stage_id, or pipeline-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["BulkPipelineMoveConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid or duplicate items, or a target or application from another job. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listJobApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's approvals, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.read` in it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    approveJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description The job after the change: `open`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or the approver is the user who submitted the job (`self-approval-not-allowed`); or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     architectJob: {
         parameters: {
             query?: never;
@@ -5029,6 +9812,85 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: generation accounting could not be confirmed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    closeJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     replaceJobOpenings: {
@@ -5095,6 +9957,1255 @@ export interface operations {
                 };
             };
             /** @description Validation Failed. Codes: `openings.count` (fewer than 1 or more than 100), `openings.filled_removed`, `opening.unknown_id`, `opening.duplicate_id`, `opening.target_start_date_invalid`; or a field is unknown or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    fillJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    reopenJobOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+                /** @description The opening's ID. */
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or no such opening in the job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPipelineBoard: {
+        parameters: {
+            query?: {
+                limit_per_stage?: number;
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
+                q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
+                entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
+                entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
+                scorecards?: components["schemas"]["PipelineScorecardFilter"];
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineBoard"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid limit or filters, search.too_short, or search.unavailable. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPipelineEvents: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Opaque cursor from the board read's `events_position` (or a frame's `id`). A
+                 *     `Last-Event-ID` header wins over it.
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, or an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-not-ready. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description too-many-streams, with Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    rejectJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description The job after the change: `draft`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.approve` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `comment` is missing (`comment.required`), too long, or holds control characters; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPipelineStages: {
+        parameters: {
+            query?: {
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pipeline stages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStages"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePipelineStage"];
+            };
+        };
+        responses: {
+            /** @description Replay of a stage creation with the same request key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid name or placement. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updatePipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePipelineStage"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid name, placement, or automation. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archivePipelineStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside the caller's scope or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description pipeline-conflict or job-state-conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getScorecardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stage's current scorecard template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageScorecardTemplate"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job or stage is outside the scope, or has no template. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putScorecardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageTemplateInput"];
+            };
+        };
+        responses: {
+            /** @description The saved template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageScorecardTemplate"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job or stage is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job is closed or filled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid attributes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job Not Ready: the job is incomplete or has a `block` finding. `errors` lists each problem with a `pointer` and a `code` (`job.<what>_required`, `contract_type.not_in_pack`, `requirements.weights_sum`, or `compliance.<rule_id>`); or Validation Failed: `comment` is too long. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    unpublishJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    withdrawJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional. Omit the body to withdraw the current pending submission. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawRequest"];
+            };
+        };
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobBody"];
+                };
+            };
+            /** @description Malformed JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job is not pending approval, or the supplied approval ID does not match. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type: a nonempty body must be JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: a supplied JSON body needs a valid approval ID. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5246,6 +11357,107 @@ export interface operations {
             };
         };
     };
+    recordPrivacyRequestIdentityCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The request ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityCheck"];
+            };
+        };
+        responses: {
+            /** @description The request, now `open`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestEntry"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such request in the business unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Phone Changed: `phone_revision` is no longer the candidate's, nothing was recorded; or Conflict: the request is not waiting for an identity check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A statement is missing, or a field is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     resolvePrivacyRequest: {
         parameters: {
             query?: never;
@@ -5338,6 +11550,86 @@ export interface operations {
             };
         };
     };
+    listScorecardRequests: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ScorecardStatus"];
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticated staff member's own scorecard requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScorecardRequestPage"];
+                };
+            };
+            /** @description Invalid cursor or query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires a staff session with interviews.feedback.write. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The business unit is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid page limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     unarchiveBusinessUnit: {
         parameters: {
             query?: never;
@@ -5397,6 +11689,95 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createComplianceExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceExportBody"];
+            };
+        };
+        responses: {
+            /** @description The pack as a JSON document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceExportDocument"];
+                };
+            };
+            /** @description Unauthenticated: no session, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `privacy.read` (`dpo`) or `privacy.manage` (`eu_ai_act`, every API key); Enterprise Feature: this is the Community build; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: `business_unit_id` is not a unit of the organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: an unknown `pack` (`fcra` too), or a `from` and `to` that are not a valid RFC 3339 period. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate Limited: an `eu_ai_act` pack verifies the chain, and the organization ran 5 verifications this hour. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: export admission or spool storage is unavailable. Retry later or request a smaller export. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5517,6 +11898,35 @@ export interface operations {
             };
         };
     };
+    getEdition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The build's edition. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionInfo"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     downloadFile: {
         parameters: {
             query?: never;
@@ -5591,7 +12001,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationList"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5642,7 +12052,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5651,7 +12061,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` to invite an owner or to replace an owner's pending invitation; an API key invites a `member` only and never replaces a pending `owner` or `admin` invitation; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5669,7 +12079,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: a user of this organization already has this email address. */
+            /** @description Conflict: a user of this organization already has this email address, or an overlapping request for the same address committed first. Repeat the operation. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5678,7 +12088,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `email.invalid`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `email.invalid`, `memberships.too_many`, `memberships.not_member`, `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5705,7 +12115,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: email sending is not configured. Nothing was stored. */
+            /** @description Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). Nothing was stored. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5758,7 +12168,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works. */
+            /** @description The invitation requires an Enterprise feature, or `Origin` is missing or not the public origin. Nothing changes and the invitation still works. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5776,7 +12186,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`; or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`, `memberships.archived_unit` (no grant remains for a reviewer); or a field is missing, unknown, or of the wrong type. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5787,6 +12197,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed and the invitation still works. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5875,7 +12294,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5884,7 +12303,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5904,6 +12323,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5934,7 +12362,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5943,7 +12371,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner invitation; an API key on a pending `owner` or `admin` invitation; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5954,6 +12382,15 @@ export interface operations {
             };
             /** @description Not Found: no pending invitation with this ID in the caller's organization. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: an overlapping request for the same invitation committed first, or a revocation committed during the send. Nothing changed. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5979,7 +12416,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Service Unavailable: email sending is not configured. The previous link still works. */
+            /** @description Service Unavailable: email sending is not configured, or a lock wait timed out (`Retry-After` says when to retry). The previous link still works. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -6374,6 +12811,328 @@ export interface operations {
             };
         };
     };
+    getPortalCapabilities: {
+        parameters: {
+            query: {
+                organization_slug: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCapabilities"];
+                };
+            };
+            /** @description Validation Failed: `organization_slug` is missing. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    requestPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The same shape whether or not a candidate holds the number. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCodeAccepted"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `phone.invalid_format`, `phone.country_required`, `locale.invalid`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: too many portal requests are in progress. Nothing was done; retry later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    recoverPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeRecoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in to the candidate's record, with the cookie. */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalMe"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `code.invalid`, for every pair that does not open a session. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; ask for a new code. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    selectPortalCodeUnit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeSelectRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in to that unit's record. */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalMe"];
+                };
+            };
+            /** @description Invalid Token: the token is unknown, expired or used, or its candidate no longer holds the number. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; request a new code. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    verifyPortalCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalCodeVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in (the overview, with the cookie), or the units to choose from (no cookie). */
+            200: {
+                headers: {
+                    /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalCodeVerified"];
+                };
+            };
+            /** @description Unauthenticated: the request carries an `Authorization` header, which no portal request may. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Code: `code.invalid`, for every code that does not open a session. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable. No cookie is set; request a new code. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getPortalConsentReceipt: {
         parameters: {
             query?: never;
@@ -6467,7 +13226,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description CSRF Rejected: `Origin` is missing or not the public origin. `consent.phone_not_enrolled`: a grant on the proof of a phone that is not enrolled for grants, has lapsed, or whose code was requested before the enrollment. `consent.phone_shared_number`: a grant on a number that another record of the organization holds. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6485,7 +13244,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6541,7 +13300,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ErasureRequest"];
+                "application/json": components["schemas"]["PortalErasureRequest"];
             };
         };
         responses: {
@@ -6563,7 +13322,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Identity Check Required: the session was opened by a phone code, which never erases directly. Recent Sign-In Required: the portal session was opened more than 15 minutes ago; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6572,7 +13331,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6604,7 +13372,10 @@ export interface operations {
     downloadPortalExport: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Reference from the displayed portal overview. */
+                "Talvoro-Portal-Session-Reference": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6613,6 +13384,8 @@ export interface operations {
             /** @description The JSON candidate export. */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description An attachment. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
@@ -6630,8 +13403,28 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`). */
+            /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`); or Identity Check Required: the session was opened by a phone code, which never exports directly. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the session reference header is missing or empty. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6739,7 +13532,13 @@ export interface operations {
     };
     getPortalMe: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description `en-US` or `pt-BR`. Only a phone session uses it: it renders the notices in that locale
+                 *     (`en-US` when absent). A link session ignores it. Any other value is `422`.
+                 */
+                locale?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6757,6 +13556,15 @@ export interface operations {
             };
             /** @description Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `locale` is not `en-US` or `pt-BR`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6845,7 +13653,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the `Idempotency-Key` was already used for a different request. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6915,6 +13723,96 @@ export interface operations {
             };
             /** @description The candidate has no such request. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    confirmPortalPrivacyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description An export: the candidate export JSON as an attachment; an erasure: the receipt (`ErasureBody`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalConfirmation"];
+                };
+            };
+            /** @description A valid portal session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Identity Check Required: the session was opened by a phone code. Recent Sign-In Required (erasure). CSRF Rejected. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate has no such request. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Portal Session Changed; or Conflict: the request is not waiting for an identity check. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `confirm` is not `true`, or `session_reference` is missing. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7143,6 +14041,384 @@ export interface operations {
             };
         };
     };
+    getCodeChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channel, the day, and the four lanes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: too many requests are in progress. Nothing was done; retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putCodeChannelCeiling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDailyCeiling"];
+            };
+        };
+        responses: {
+            /** @description The status after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage, or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `daily_ceiling` is outside 40 to 10,000 (`daily_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    raiseCodeChannelToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaiseToday"];
+            };
+        };
+        responses: {
+            /** @description The status after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChannelStatus"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller lacks privacy.manage, or failed the origin check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `today_ceiling` is not above today's ceiling or above 10,000 (`today_ceiling.out_of_range`), or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPublicCareerSites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCareerSites"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPublicCareerSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_slug: string;
+                career_site_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCareerSite"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listPublicJobs: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description 1 to 100. Default 50. */
+                limit?: number;
+                /** @description Published career site slug. When given, the response includes the site's facets. */
+                career_site?: string;
+                /** @description ISO 3166-1 alpha-2, uppercase. */
+                country_code?: string;
+                department?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the organization's open jobs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicJobListBody"];
+                };
+            };
+            /** @description Malformed Request: `limit` is outside 1 to 100, or `cursor` is not one this API returned. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: the same answer for an unknown organization and for an organization without an open job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPublicJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's slug. */
+                organization_slug: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicJobBody"];
+                };
+            };
+            /** @description Not Found: the same answer whatever the cause. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getRoleMatrix: {
         parameters: {
             query?: never;
@@ -7171,6 +14447,176 @@ export interface operations {
                 };
             };
             /** @description Forbidden: the role lacks `roles.read` (a member whose memberships are all `client_reviewer`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The OIDC configuration without the client secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoConfiguration"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No configuration exists for this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSsoConfiguration"];
+            };
+        };
+        responses: {
+            /** @description The saved configuration without the client secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoConfiguration"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, CSRF Rejected, or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The configuration or the issuer's discovery document is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization has no OIDC configuration. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, CSRF Rejected, or Enterprise Feature. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7220,7 +14666,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7274,7 +14720,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7283,7 +14729,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin, or promoting anyone to `admin` or `owner`; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7328,6 +14774,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     deactivateUser: {
@@ -7351,7 +14806,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7360,7 +14815,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7396,6 +14851,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     replaceUserMemberships: {
@@ -7423,7 +14887,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7432,7 +14896,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin (checked before the `422`); Enterprise Feature: `client_reviewer` in the Community Edition; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7450,7 +14914,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; or the body is not an array of memberships. */
+            /** @description Validation Failed. Codes: `memberships.not_member` (an owner or admin), `memberships.duplicate_unit`, `memberships.archived_unit`, `memberships.client_reviewer_not_external`; a list above 100 entries is `memberships.too_many`; or the body is not an array of memberships. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7461,6 +14925,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7491,7 +14964,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserBody"];
                 };
             };
-            /** @description Unauthenticated: no session, or it expired or ended. */
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -7500,7 +14973,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            /** @description Forbidden: the role lacks `users.manage`, or `owners.manage` for an owner; an API key on an owner or an admin; or CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7520,6 +14993,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

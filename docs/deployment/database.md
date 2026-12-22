@@ -33,8 +33,8 @@ records), and decision B5 of the consent and privacy spec (`docs/specs/consent-p
 | Revoked privileges in the migration | The migration that creates each table revokes `UPDATE`, `DELETE`, and `TRUNCATE` from `PUBLIC` and from every role other than the owner that holds a grant on it, including grants from `ALTER DEFAULT PRIVILEGES`. | Every role except the owner. |
 | A separate API role | The API connects as a role that does not own the tables, so it cannot disable the triggers or grant itself the privileges back. | The API, and anyone who takes over the API's connection. |
 
-**Without a separate API role, the consent ledger, the compliance audit trail, and the AI audit
-log are protected by the triggers only.** A table owner can disable a trigger (`ALTER TABLE … DISABLE TRIGGER`), so an
+**Without a separate API role, the consent ledger, the compliance audit trail, the AI audit
+log, and stage transitions are protected by the triggers only.** A table owner can disable a trigger (`ALTER TABLE … DISABLE TRIGGER`), so an
 API that connects as the owner could still change or delete their rows. The API detects this: at
 startup, it logs one warning naming every append-only table its role can still update, delete
 from, or truncate. A change to the AI audit log is still detected afterwards: it is hash-chained,
@@ -54,6 +54,27 @@ CREATE ROLE talvoro_api LOGIN PASSWORD 'change-me-too' NOSUPERUSER NOBYPASSRLS;
 
 CREATE DATABASE veytor OWNER talvoro_owner;
 ```
+
+The board search needs one more role (ADR 0003 §7). It owns a single function, cannot log in, and is
+the only role besides a superuser that bypasses row-level security; the migration gives it
+`SELECT` on five columns of `candidates` and nothing else, and lets only the roles that can read
+`candidates` call the function. The API's login role never becomes a member of it. Create it as a superuser, once per
+cluster, and let the owner hand the function over:
+
+```sql
+CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS;
+GRANT talvoro_search_owner TO talvoro_owner WITH INHERIT FALSE, SET TRUE;
+```
+
+Without this role the migrations still apply and a search returns the same, tenant-scoped results,
+but PostgreSQL cannot use the trigram index under the row-level security policy: a term reads
+every candidate of the business unit, and a search over a unit with 100,000 candidates misses its
+budget. Create the role before the first `ats-api migrate` that includes the board search; if the
+migration already ran without it, create the role, then run
+`ALTER FUNCTION public.talvoro_search_candidates(uuid, uuid, text) OWNER TO talvoro_search_owner` and
+`GRANT SELECT (id, organization_id, business_unit_id, full_name, email) ON candidates TO talvoro_search_owner`
+as `talvoro_owner` (the owner needs `CREATE` on the schema for the first statement: `GRANT CREATE ON
+SCHEMA public TO talvoro_search_owner`, then revoke it again).
 
 Then connect to the `veytor` database as `talvoro_owner` and run:
 
@@ -84,9 +105,18 @@ after that validation.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_api;
 
 -- The append-only tables: SELECT and INSERT only.
-REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs FROM talvoro_api;
-GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs TO talvoro_api;
+REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
+GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
 ```
+
+The pipeline migration backfills default stages while the application fleet is stopped.
+It also builds `candidates_search_idx` within its transaction, which blocks writes to
+`candidates` for the duration of the build. For a large installation, prepare the extensions
+and SQL functions using the definitions in the pipeline migration, then run its exact
+`CREATE INDEX` statement with `CONCURRENTLY IF NOT EXISTS` before deploying. Verify that the
+index is valid before starting the migration. Run `REINDEX INDEX candidates_search_idx` after
+updates to `unaccent.rules`, PostgreSQL major upgrades, operating system locale or C library
+updates, and any change to the database's `LC_CTYPE`.
 
 The migration login owns the Underway schema, tables, migration ledger, and
 queue routines. In the protected layout, the installer provisions fixed queue
@@ -233,6 +263,91 @@ Remove legacy access before serving traffic. Grant routine execution explicitly 
 and schedule removal with a separate maintenance identity. Recheck effective
 privileges, including inherited and default grants, whenever the queue schema
 or runtime role bindings change.
+
+#### Provision the ordinary queue authority, admission, and producer keys
+
+The ordinary queue uses three separately administered capabilities. Provision them
+before the protected API or worker starts, and keep the fleet fenced until they agree.
+
+1. **Independent approval authority.** Apply
+   `crates/ats-core/src/queue/authority.sql` as a dedicated owner login in a database
+   outside the served database's recovery domain. Create one read-only login per
+   installation and record it in `queue_approval.reader` with that installation's ID.
+   Grant it only `USAGE` on the schema, `SELECT` on `queue_approval.current_approval`,
+   and execution of `queue_approval.read_current()`. Serving logins and the migration
+   identity never receive access there. In the served database, map the read-only
+   login in an owner-only `postgres_fdw` user mapping; the mapping carries that
+   login's password and `password_required` stays true. In the served database, as the
+   owner, create the foreign objects the routines read:
+
+   ```sql
+   CREATE SERVER queue_authority FOREIGN DATA WRAPPER postgres_fdw
+       OPTIONS (host '…', port '…', dbname '…');
+   CREATE USER MAPPING FOR CURRENT_USER SERVER queue_authority
+       OPTIONS (user '<reader login>', password '…');
+   CREATE FOREIGN TABLE queue_runtime.current_approval (
+       installation_id uuid NOT NULL, login_name name NOT NULL, revision bigint NOT NULL,
+       digest bytea NOT NULL, admission_open boolean NOT NULL
+   ) SERVER queue_authority OPTIONS (schema_name 'queue_approval', table_name 'current_approval');
+   REVOKE ALL ON FOREIGN SERVER queue_authority FROM PUBLIC;
+   REVOKE ALL ON queue_runtime.current_approval FROM PUBLIC;
+   ```
+
+   Apply `crates/ats-core/src/queue/protected.sql` as the owner in one transaction first
+   (it creates the `queue_runtime` schema), then insert the installation row
+   `INSERT INTO queue_runtime.installation (installation_id, cutover_revision)
+   VALUES (…, 1)`. The routines refuse to run until that row and a matching authority
+   approval exist.
+
+2. **Admission.** The installation administrator approves one canonical baseline for
+   each serving login: the exact `queue_runtime` routine signatures it may execute,
+   its queue-operation bindings, and their organization scopes. Its digest is
+   `sha256(convert_to(queue_runtime.effective_baseline(login)::text, 'UTF8'))`.
+
+   *First publication of a login.* As the installation administrator, enroll the
+   login with `queue_runtime.enroll_login(installation, login)` (closed, revision 0),
+   grant its routines, and insert its bindings. Then run
+   `queue_runtime.publish_admission(installation, login, 1, digest)`. In the authority
+   database run `queue_approval.publish(installation, login, 1, digest)`, which
+   creates the first approval and its pending disposition, then
+   `queue_approval.reconcile(installation, login, 1, digest)`. Last, once the cutover
+   is complete, run `queue_runtime.reopen_admission(installation, login)`: it
+   re-reads the authority under the fence and reopens local admission only when the
+   authority is open at the local revision and digest and the actual grants of that
+   login still match. It must run as the login that owns the foreign table.
+
+   *A new revision.* Withdraw first: run `queue_runtime.close_admission`, which
+   takes the exclusive fence and drains in-flight readers, then
+   `queue_approval.withdraw` in the authority database. `queue_approval.publish`
+   refuses an open entry. Then publish the next revision locally and in the authority,
+   reconcile it, and reopen as above.
+
+   Admission stays closed across a failed publication. A restored or reconnected
+   database cannot make an older approval current: reconcile the exact revision and
+   digest again.
+
+3. **Producer keys and the stage-entry budget.** For each producer login, generate a
+   random 32-byte MAC key and a random key-generation UUID. Store them in the
+   application's secret configuration for that login, and insert only the verifier row
+   `INSERT INTO queue_runtime.producer_key (login_name, generation, mac_key) VALUES (…)`
+   as the migration identity. Serving SQL never reads the key material; the trusted
+   application mints the single-use proof with it. Rotate by inserting a new
+   generation for the same login, updating the application secret, and deleting the
+   old row after the in-flight transactions drain. Set the stage-entry execution
+   budget once with `SELECT queue_runtime.set_stage_entry_policy(interval '…')`, sized
+   as the application's `StageEntryPolicy` computes; enqueue fails until it is set.
+   Never log the key, the proof, or the password.
+
+4. **Legacy cutover.** While serving is closed, run as the owner
+   `SELECT * FROM queue_runtime.reconcile_legacy(installation)` (Rust:
+   `queue::cutover::reconcile_legacy`). It promotes the pending legacy tasks whose
+   envelope proves their identity and quarantines the rest. Retire each quarantined
+   task with `SELECT queue_runtime.retire_quarantined(installation, task)`. Repeat until
+   nothing is quarantined, then commit with
+   `SELECT queue_runtime.complete_cutover(installation, revision)`. It fails while a
+   quarantine, a running legacy task or an unverifiable pending task remains.
+   A deferral is not an attempt: it removes the attempt row, so a deferred task keeps no
+   attempt history.
 
 Run the API and the workers as `talvoro_api`, and let only the owner migrate:
 
@@ -2000,6 +2115,32 @@ existed at the backup, so candidates who signed in after the cutover request a n
 stay on the new schema, deploy a fixed forward release instead. Candidates request a new
 magic link either way; no credential issued before the cutover works after it.
 
+## Team writes and invitation email: supported deployment, lock timeout, and cutover
+
+API keys and invitations write under one lock per organization (`organizations` row, `FOR NO KEY
+UPDATE`). A write that takes it re-reads its caller, and an invitation email is sent between two
+short transactions, never while the lock is held (ADR 0007). Three rules follow for a deployment.
+
+- **Supported topology.** One PostgreSQL primary per Veytor deployment, and one database on it.
+  No writable clone of the primary exists; keeping it that way is your duty. The API connects to
+  PostgreSQL directly: no session-affine or transaction-pooling proxy sits between them, because
+  the guarded transactions rely on `SET TRANSACTION` and `SET LOCAL` of one connection.
+- **`VEYTOR_DB_LOCK_TIMEOUT_MS`** (default `2000`) bounds every lock wait of those writes. A
+  request that does not get a lock in time rolls back, stores nothing, and answers a retryable
+  `503` with a `Retry-After` of the timeout rounded up to whole seconds. Raise it only when the
+  team and key writes of one organization queue behind each other for longer than that.
+- **`VEYTOR_EMAIL_SEND_DEADLINE_SECS`** (default `30`, at least `1`) bounds the whole send of one
+  invitation email, retries included. The send runs with no transaction open and no lock held, so
+  this wait never blocks another team write. A send that is not done in time answers `502
+  upstream-failed` and stores nothing.
+- **Cutover: stop, then start.** A release that contains the invitation changes (ATS-001 S8a3)
+  is deployed stop-then-start: every old API process has exited before a process of the new
+  release accepts invitation writes. The previous release resent invitations without the
+  organization lock and without the version check of the new one, so an old and a new process
+  must never serve invitation writes together. A rolling deploy of this release is not supported.
+  The release adds one migration, a plain index on `invitations (organization_id, email,
+  created_at DESC)`; it stays applied if you roll back, and the previous binary does not embed it.
+
 ## Connections
 
 One API process opens two connection pools with the same `DATABASE_URL`: the API's own, of
@@ -2031,3 +2172,18 @@ WHERE grantee = current_user
 
 The API's startup log shows the same thing: with the roles above, it logs no warning about the
 append-only tables.
+
+### Stage-entry email delivery
+
+Application intake and stage moves store one automation run per email and enqueue the
+stage-entry task in the same transaction. The worker claims each run before sending and
+records its result using the claim token. Each run has at most five send attempts. Two live
+deliveries cannot send the same run concurrently. A periodic recovery job re-enqueues lost
+tasks when unfinished work is older than 15 minutes.
+
+Delivery is at least once for runs that can be sent and the provider accepts. If a claim
+expires before its result is written, a retry may repeat an email. The run ID is the
+idempotency key for every attempt, so providers that honor it can suppress duplicates.
+SMTP recipients may receive duplicates. Erasure skips pending and claimed runs. An email
+that has already been handed to a provider cannot be recalled, and the audit trail records
+both successful sends and potentially incomplete delivery during erasure.

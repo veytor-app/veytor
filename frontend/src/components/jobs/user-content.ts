@@ -4,3 +4,8 @@
  * them. The contrast audit still checks them.
  */
 export const USER_CONTENT = { "data-user-content": "", translate: "no" } as const;
+
+/** The newline convention used by textareas and displayed job text. */
+export function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}

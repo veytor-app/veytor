@@ -64,6 +64,11 @@ const LOCK: &str = select_key!(
 FOR UPDATE"
 );
 
+const SHARE: &str = select_key!(
+    "WHERE /*tenant*/organization_id = $1 AND id = $2
+FOR SHARE"
+);
+
 const LIST: &str = select_key!(
     "WHERE /*tenant*/organization_id = $1
 ORDER BY created_at DESC, id"
@@ -143,6 +148,14 @@ pub async fn get(tx: &mut TenantTx, id: ApiKeyId) -> Result<Option<ApiKey>, DbEr
 /// [`get`] with the key's row locked `FOR UPDATE` until the transaction ends (ADR 0007 §1).
 pub async fn lock(tx: &mut TenantTx, id: ApiKeyId) -> Result<Option<ApiKey>, DbError> {
     fetch_one(tx, LOCK, id).await
+}
+
+/// [`get`] with the key's row locked `FOR SHARE` until the transaction ends: the caller of a
+/// team write re-reads its own key this way (ADR 0007 §1). A revocation takes the row `FOR
+/// UPDATE`, so it either committed before this read or waits for the transaction to end; the
+/// usage write claims the row `SKIP LOCKED`, so it never waits for this lock.
+pub async fn share(tx: &mut TenantTx, id: ApiKeyId) -> Result<Option<ApiKey>, DbError> {
+    fetch_one(tx, SHARE, id).await
 }
 
 /// Every key of the transaction's organization, revoked ones too, newest first.

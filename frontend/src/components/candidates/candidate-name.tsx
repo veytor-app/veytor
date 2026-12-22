@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { USER_CONTENT } from "@/components/privacy/portal-format";
-import type { Candidate } from "@/lib/candidates";
+import type { Candidate, CandidateKey } from "@/lib/candidates";
 
 /**
  * The candidate's name as the API sends it: shortened for a masked viewer (EE `client_reviewer`),
@@ -25,7 +25,7 @@ export function CandidateName({ candidate, testId }: { candidate: Candidate; tes
 }
 
 /**
- * A contact field (email or phone): "Hidden" when masked for the viewer, "Not given" when empty,
+ * An identity key: "Hidden" when masked for the viewer, "Not given" when empty,
  * else the value.
  */
 export function CandidateContact({
@@ -34,7 +34,7 @@ export function CandidateContact({
   testId,
 }: {
   candidate: Candidate;
-  field: "email" | "phone";
+  field: CandidateKey;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -45,7 +45,7 @@ export function CandidateContact({
       </span>
     );
   }
-  const value = candidate[field];
+  const value = field === "tax_id" ? (candidate.tax_id?.on_file ? t("candidates.onFile") : null) : candidate[field];
   if (value == null) {
     return (
       <span className="text-muted-foreground" data-testid={testId}>
@@ -54,8 +54,15 @@ export function CandidateContact({
     );
   }
   return (
-    <span className="break-all" data-testid={testId} data-masked="false" {...USER_CONTENT}>
+    <span className="break-all" data-testid={testId} data-masked="false" {...(field === "tax_id" ? {} : USER_CONTENT)}>
       {value}
     </span>
+  );
+}
+
+export function visibleCandidateKey(candidate: Candidate, field: CandidateKey): boolean {
+  return (
+    candidate.masked_fields.includes(field) ||
+    (field === "tax_id" ? candidate.tax_id?.on_file === true : Boolean(candidate[field]))
   );
 }

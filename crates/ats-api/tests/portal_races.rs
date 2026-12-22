@@ -95,6 +95,39 @@ async fn an_email_correction_that_commits_while_a_redemption_waits_refuses_the_o
     assert_eq!(rows_of(&app, "portal_sessions", &id.to_string()).await, 0);
 }
 
+/// ADR 0010 section 6: the binding is checked again at the entry of the handler's transaction,
+/// under the candidate lock. A key changed after the session was extracted and before that
+/// transaction refuses the protected write, which writes nothing.
+#[tokio::test]
+async fn a_key_change_after_extraction_and_before_the_transaction_refuses_the_write() {
+    let sender = Arc::new(RecordingEmailSender::new());
+    let app = AuthApp::with_email(sender.clone()).await;
+    let acme = org(&app, "acme").await;
+    let id = candidate_in(&app, &acme, acme.unit, &unique_email("before")).await;
+    let opened = redeem(&app.router, &last_token(&sender, "acme")).await;
+    assert_eq!(opened.status, 200, "{}", opened.text);
+    let cookie = opened.portal_cookie();
+    let me = portal_call(&app.router, "GET", "/v1/portal/me", &cookie, None).await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    let me = me.json();
+    let notice = &me["notices"]["ai_scoring"];
+    let grant = portal_call(
+        &app.router,
+        "PUT",
+        "/v1/portal/consents/ai_scoring",
+        &cookie,
+        Some(json!({
+            "action": "grant",
+            "notice_version": notice["version"],
+            "notice_sha256": notice["sha256"],
+            "session_reference": me["session_reference"],
+        })),
+    );
+    let response = change_email_while_waiting(&app, &acme, id, &unique_email("after"), grant).await;
+    common::team::assert_problem(&response, 401, "unauthenticated");
+    assert_eq!(rows_of(&app, "privacy_consents", &id.to_string()).await, 0);
+}
+
 #[tokio::test]
 async fn an_email_correction_after_a_redemption_ends_the_new_session() {
     let sender = Arc::new(RecordingEmailSender::new());
@@ -467,7 +500,7 @@ impl http_body::Body for StalledBody {
 
 async fn session_in(app: &AuthApp, org: &Org, email: &str) -> String {
     let id = candidate_in(app, org, org.unit, email).await;
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,
@@ -560,7 +593,7 @@ async fn request_waiting_across(
 
 async fn session_for(app: &AuthApp, org: &Org) -> (String, CandidateId) {
     let id = candidate_in(app, org, org.unit, &unique_email("expiry")).await;
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,

@@ -33,10 +33,11 @@ const DELETE_FOR_USER: &str = "\
 DELETE FROM business_unit_memberships
 WHERE /*tenant*/organization_id = $1 AND user_id = $2";
 
-const INSERT: &str = "\
+const INSERT_MANY: &str = "\
 INSERT INTO business_unit_memberships
     (organization_id, user_id, business_unit_id, role, created_at)
-VALUES ($1, $2, $3, $4, to_timestamp($5::float8 / 1000000))";
+SELECT $1, $2, unit, role, to_timestamp($5::float8 / 1000000)
+FROM UNNEST($3::uuid[], $4::text[]) AS granted(unit, role)";
 
 /// The queries that address one unit by its ID (see [`crate::repo::business_units::UNIT_QUERIES`]).
 pub const UNIT_QUERIES: [&str; 1] = [COUNT_ROLE_IN_UNIT];
@@ -123,17 +124,21 @@ pub async fn replace_for_user(
     now: Timestamp,
 ) -> Result<(), DbError> {
     delete_for_user(tx, user_id).await?;
-    let organization_id = tx.organization_id();
-    for (unit, role) in memberships {
-        sqlx::query(INSERT)
-            .bind(organization_id.as_uuid())
-            .bind(user_id.as_uuid())
-            .bind(unit.as_uuid())
-            .bind(role.as_str())
-            .bind(micros(now))
-            .execute(tx.conn())
-            .await?;
+    if memberships.is_empty() {
+        return Ok(());
     }
+    let organization_id = tx.organization_id();
+    let units: Vec<uuid::Uuid> = memberships.keys().map(|unit| unit.as_uuid()).collect();
+    let roles: Vec<&str> = memberships.values().map(|role| role.as_str()).collect();
+    // One statement for the whole list (spec §7.5, bounded work under the locks).
+    sqlx::query(INSERT_MANY)
+        .bind(organization_id.as_uuid())
+        .bind(user_id.as_uuid())
+        .bind(&units)
+        .bind(&roles)
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
     Ok(())
 }
 
