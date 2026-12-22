@@ -131,6 +131,9 @@ pub struct PublicJobBody {
     /// Never HTML.
     pub description: String,
     pub requirements: Vec<PublicRequirementBody>,
+    /// The `form_revision` of the application form.
+    #[schema(required = false)]
+    pub form_revision: String,
 }
 
 /// A page of an organization's open jobs.
@@ -198,6 +201,7 @@ fn job_body(job: PublicJob) -> PublicJobBody {
     PublicJobBody {
         summary: summary_body(job.summary),
         description: job.description,
+        form_revision: job.form_revision,
         requirements: job
             .requirements
             .into_iter()
@@ -284,6 +288,6 @@ pub async fn get_public_job(
     let id = Uuid::parse_str(&raw_id)
         .map(JobId::from_uuid)
         .map_err(|_| PublicRouteError::NotFound)?;
-    let job = public::get_open(&state.pool, &slug, id).await?;
+    let job = public::get_open(&state.pool, &state.digest_keys, &slug, id).await?;
     Ok(no_store((StatusCode::OK, Json(job_body(job)))))
 }

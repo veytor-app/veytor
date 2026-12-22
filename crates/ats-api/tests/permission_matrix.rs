@@ -462,6 +462,12 @@ fn requirement(
             "/v1/public/organizations/nobody/jobs/{j}",
             None,
         ),
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/jobs/{j}/application-form",
+            None,
+        ),
         // Every signed-in user changes their own password; a wrong current one is `401`.
         ("post", "/v1/me/password") => (
             Nothing,

@@ -11,6 +11,7 @@ pub mod code_channel;
 pub mod compliance_exports;
 pub mod countries;
 pub mod erasure;
+pub mod fast_apply;
 pub mod files;
 pub mod invitations;
 pub mod job_workflow;

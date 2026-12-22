@@ -5,6 +5,7 @@
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 
 pub mod email;
+pub mod form;
 pub(crate) mod privacy;
 
 use jiff::Timestamp;

@@ -2365,7 +2365,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Public. */
+        /**
+         * The application form of an open job.
+         * @description Public: no credential. A job in any status but `open`, another organization's job, an unknown
+         *     job, and an unknown organization all get the same `404`.
+         */
         get: operations["getApplicationForm"];
         put?: never;
         post?: never;
@@ -15518,19 +15522,21 @@ export interface operations {
     getApplicationForm: {
         parameters: {
             query?: {
-                /** @description en-US when absent. */
+                /** @description The notices' language. en-US when absent. */
                 locale?: components["schemas"]["JobLanguageName"];
             };
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Success. */
+            /** @description The form. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15539,7 +15545,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationForm"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found: the same answer whatever the cause. */
             404: {
                 headers: {
                     [name: string]: unknown;

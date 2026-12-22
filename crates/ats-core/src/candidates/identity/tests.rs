@@ -286,3 +286,54 @@ mod challenge_code {
         assert!(crate::auth::link_token::LinkToken::parse(handle.expose()).is_some());
     }
 }
+
+fn knockout_question((id, question, yes): &(u128, String, bool)) -> crate::jobs::KnockoutQuestion {
+    crate::jobs::KnockoutQuestion {
+        id: uuid::Uuid::from_u128(*id),
+        question: question.clone(),
+        disqualifying_answer: if *yes {
+            crate::jobs::DisqualifyingAnswer::Yes
+        } else {
+            crate::jobs::DisqualifyingAnswer::No
+        },
+    }
+}
+
+proptest! {
+    /// The revision changes when a question is added, removed, reordered, reworded, or has its
+    /// polarity changed, and differs between organizations.
+    #[test]
+    fn a_form_revision_follows_the_question_set(
+        raw in proptest::collection::vec((any::<u128>(), "[a-z ?]{1,30}", any::<bool>()), 1..=10),
+        index in any::<proptest::sample::Index>(),
+    ) {
+        let questions: Vec<_> = raw.iter().map(knockout_question).collect();
+        let keys = DigestKeys::parse_for_tests("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(1));
+        let revision = keys.form_revision(organization, &questions);
+        prop_assert_eq!(&revision, &keys.form_revision(organization, &questions.clone()));
+        let other = OrganizationId::from_uuid(uuid::Uuid::from_u128(2));
+        prop_assert_ne!(&revision, &keys.form_revision(other, &questions));
+
+        let at = index.index(questions.len());
+        let mut reworded = questions.clone();
+        reworded[at].question.push('!');
+        let mut flipped = questions.clone();
+        flipped[at].disqualifying_answer = match flipped[at].disqualifying_answer {
+            crate::jobs::DisqualifyingAnswer::Yes => crate::jobs::DisqualifyingAnswer::No,
+            crate::jobs::DisqualifyingAnswer::No => crate::jobs::DisqualifyingAnswer::Yes,
+        };
+        let mut removed = questions.clone();
+        removed.remove(at);
+        let mut added = questions.clone();
+        added.push(questions[at].clone());
+        let mut reversed = questions.clone();
+        reversed.reverse();
+        for changed in [reworded, flipped, removed, added] {
+            prop_assert_ne!(&revision, &keys.form_revision(organization, &changed));
+        }
+        if reversed.iter().zip(&questions).any(|(a, b)| a != b) {
+            prop_assert_ne!(&revision, &keys.form_revision(organization, &reversed));
+        }
+    }
+}

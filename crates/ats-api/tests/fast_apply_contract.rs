@@ -23,11 +23,6 @@ fn fast_apply_operations_are_documented_without_being_served() {
     let unit = "/v1/business-units/{business_unit_id}";
     for (path, method, status) in [
         (
-            format!("{public}/jobs/{{job_id}}/application-form"),
-            "get",
-            "200",
-        ),
-        (
             format!("{public}/jobs/{{job_id}}/applications"),
             "post",
             "202",

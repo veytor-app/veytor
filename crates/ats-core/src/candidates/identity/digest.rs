@@ -11,6 +11,7 @@ use subtle::ConstantTimeEq;
 use super::ProofKind;
 use crate::config::{ConfigError, env_lookup, lookup_var};
 use crate::ids::OrganizationId;
+use crate::jobs::KnockoutQuestion;
 use crate::secret::Secret;
 
 /// The variable that holds the key: 32 random bytes, base64.
@@ -173,6 +174,22 @@ impl DigestKeys {
         field(&mut message, label.as_bytes());
         message.extend_from_slice(organization.as_uuid().as_bytes());
         hmac(self.root.expose(), &message)
+    }
+
+    /// The `form_revision` of a job's application form (career-site-and-fast-apply §7.6): a keyed
+    /// digest of the knockout questions in order, each with its ID, wording and disqualifying
+    /// answer. It is keyed because a plain digest of a few yes-or-no questions could be searched
+    /// to learn the answers, which the form never shows.
+    pub fn form_revision(
+        &self,
+        organization: OrganizationId,
+        questions: &[KnockoutQuestion],
+    ) -> String {
+        let canonical = serde_json::to_vec(questions).expect("knockout questions serialize");
+        hex::encode(hmac(
+            &self.organization_key("form-revision", organization),
+            &canonical,
+        ))
     }
 
     /// The digest of a person tax ID: `kind` is the pack's lowercase ASCII kind, `normalized` what

@@ -951,6 +951,27 @@ fn plans(
                 None,
             ),
         ],
+        ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form") => [
+            (&own.slug, target.open_job.id),
+            (&target.slug, own.open_job.id),
+        ]
+        .into_iter()
+        .map(|(slug, job)| {
+            Plan::foreign(
+                "GET",
+                format!("/v1/public/organizations/{slug}/jobs/{job}/application-form"),
+                None,
+            )
+        })
+        .chain([Plan::own(
+            "GET",
+            format!(
+                "/v1/public/organizations/{}/jobs/{}/application-form",
+                own.slug, own.open_job.id
+            ),
+            None,
+        )])
+        .collect(),
         // A wrong current password: `401`; only the login throttle (no tenant table) changes.
         ("post", "/v1/me/password") => vec![Plan::own(
             "POST",
@@ -1705,6 +1726,7 @@ fn key_open(method: &str, path: &str) -> bool {
                 "get",
                 "/v1/public/organizations/{organization_slug}/jobs/{job_id}"
             )
+            | ("get", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form")
             | ("post", "/v1/auth/sessions")
             | ("post", "/v1/auth/sso/start")
             | ("get", "/v1/auth/sso/callback")

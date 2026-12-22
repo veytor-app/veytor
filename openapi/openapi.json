@@ -23000,10 +23000,11 @@
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form": {
       "get": {
-        "description": "Fast Apply contract preview. Public.",
+        "description": "Public: no credential. A job in any status but `open`, another organization's job, an unknown\njob, and an unknown organization all get the same `404`.",
         "operationId": "getApplicationForm",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -23012,6 +23013,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -23021,7 +23023,7 @@
             }
           },
           {
-            "description": "en-US when absent.",
+            "description": "The notices' language. en-US when absent.",
             "in": "query",
             "name": "locale",
             "required": false,
@@ -23039,7 +23041,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "The form."
           },
           "404": {
             "content": {
@@ -23049,7 +23051,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found: the same answer whatever the cause."
           },
           "500": {
             "content": {
@@ -23062,10 +23064,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "The application form of an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {

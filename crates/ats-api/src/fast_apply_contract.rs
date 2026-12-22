@@ -498,30 +498,10 @@ struct ApplicationIntakeAddition {
 }
 
 #[derive(Serialize, ToSchema)]
-struct PublicJobFormAddition {
-    /// The `form_revision` of the application form.
-    #[schema(nullable = false)]
-    form_revision: Option<String>,
-}
-
-#[derive(Serialize, ToSchema)]
 struct CompletenessAddition {
     /// Set on a completed export. Null otherwise.
     completeness: Option<PrivacyRequestCompleteness>,
 }
-
-#[utoipa::path(
-    get, path = "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form", tag = "fast-apply",
-    operation_id = "getApplicationForm",
-    description = "Fast Apply contract preview. Public.",
-    params(("organization_slug" = String, Path), ("job_id" = String, Path, format = "uuid"), ("locale" = Option<JobLanguageName>, Query, description = "en-US when absent.")),
-    responses(
-        (status = 200, description = "Success.", body = ApplicationForm),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_application_form() {}
 
 #[utoipa::path(
     post, path = "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications", tag = "fast-apply",
@@ -694,7 +674,6 @@ fn download_candidate_document() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        get_application_form,
         submit_application,
         request_application_code,
         redeem_application_confirmation,
@@ -732,7 +711,6 @@ pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
     let components = document.components.as_mut().expect("API components");
     for (target, addition) in [
         ("PipelineApplication", ApplicationIntakeAddition::schema()),
-        ("PublicJobBody", PublicJobFormAddition::schema()),
         ("RequestEntry", CompletenessAddition::schema()),
         ("PortalPrivacyRequest", CompletenessAddition::schema()),
     ] {
