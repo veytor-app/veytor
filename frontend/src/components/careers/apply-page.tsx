@@ -154,6 +154,13 @@ function ApplyFormView({
 
   function set<Key extends keyof ApplyFields>(key: Key, value: ApplyFields[Key]) {
     setFields((current) => ({ ...current, [key]: value }));
+    const name = ERROR_NAMES[key];
+    if (name) clearError(name);
+  }
+
+  /** A field the person is correcting no longer shows what was wrong with it. */
+  function clearError(name: string) {
+    setErrors(({ [name]: _corrected, ...rest }) => rest);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -267,7 +274,10 @@ function ApplyFormView({
             accept=".pdf,.docx,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
             aria-invalid={errors.resume ? true : undefined}
             aria-describedby="apply-resume-hint"
-            onChange={(event) => setResume(event.currentTarget.files?.[0] ?? null)}
+            onChange={(event) => {
+              setResume(event.currentTarget.files?.[0] ?? null);
+              clearError("resume");
+            }}
           />
           <p id="apply-resume-hint" className="text-muted-foreground text-xs">
             {t("jobs.fastApply.resumeHint", { megabytes: Math.floor(form.files.max_bytes / 1_048_576) })}
@@ -296,7 +306,10 @@ function ApplyFormView({
                       data-field={question.id}
                       data-testid={`apply-question-${question.id}-${answer}`}
                       checked={fields.answers[question.id] === answer}
-                      onChange={() => set("answers", { ...fields.answers, [question.id]: answer })}
+                      onChange={() => {
+                        set("answers", { ...fields.answers, [question.id]: answer });
+                        clearError(question.id);
+                      }}
                     />
                     {t(`jobs.fastApply.answers.${answer}`)}
                   </label>
@@ -392,6 +405,16 @@ function ApplyFormView({
   );
 }
 
+/** The error each typed field shows. */
+const ERROR_NAMES: Partial<Record<keyof ApplyFields, string>> = {
+  fullName: "full_name",
+  email: "email",
+  phone: "phone",
+  phoneCountry: "phone",
+  linkedinUrl: "linkedin_url",
+  taxId: "tax_id",
+};
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="grid gap-4 border-t pt-6">
@@ -479,7 +502,7 @@ function PhoneField({
       </Label>
       <div className="flex gap-2">
         <select
-          className="border-input bg-background focus-visible:ring-ring/50 h-9 w-2/5 min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-[3px]"
+          className="border-input bg-background focus-visible:ring-ring/50 h-9 w-1/2 min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-[3px]"
           aria-label={t("jobs.fastApply.fields.phoneCountry")}
           data-testid="apply-phone-country"
           value={fields.phoneCountry}

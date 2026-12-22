@@ -50,6 +50,7 @@ scenario("applies by email, with no consent ticked", async ({ page, appLocale },
   );
   await fill(page);
   await page.getByTestId("apply-email").fill("candidate@example.test");
+  await expect(page.getByTestId(/^apply-error-/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("apply-form.png"), fullPage: true });
   await page.getByTestId("apply-submit").click();
   await expect(page.getByTestId("apply-reference")).toHaveText("0123-ABCD");
