@@ -1298,10 +1298,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                 response.json()["type"],
                 match needs {
                     Requirement::EnterpriseFeature => "urn:talvoro:problem:enterprise-feature",
-                    // A member of no unit is refused by the unit scope itself.
+                    // A caller who cannot read the unit is refused by the unit scope itself.
                     Requirement::OfferDecision
-                        if user.role != ats_core::auth::OrgRole::Member
-                            || !user.memberships.is_empty() =>
+                        if spec_matrix::user_holds_in(
+                            user.role,
+                            membership,
+                            UnitPermission::BusinessUnitRead,
+                        ) =>
                     {
                         "urn:talvoro:problem:not-an-approver"
                     }

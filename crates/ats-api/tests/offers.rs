@@ -1107,6 +1107,24 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
             .call(&world.owner.token, "POST", &path, Some(body))
             .await;
         assert_status(&erased, 200);
+        // The unit's Country Pack holds the records, so the erasure waits for the hold to end.
+        assert_eq!(erased.json()["status"], "scheduled");
+        world
+            .app
+            .clock
+            .advance(std::time::Duration::from_secs(366 * 24 * 3600));
+        let erasure = ats_core::privacy::erasure::Erasure::new(
+            world.app.pool.clone(),
+            testing::digest_keys(),
+        );
+        let swept = ats_core::privacy::sweep::sweep_organization(
+            &erasure,
+            world.org,
+            ats_core::ai::Clock::now(world.app.clock.as_ref()),
+        )
+        .await
+        .expect("sweep");
+        assert_eq!(swept.scheduled_erasures, 1);
 
         let offers = testing::snapshot(&world.app.pool, "job_offers").await;
         assert_eq!(offers.len(), states.len());
@@ -1114,7 +1132,8 @@ async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
         let audit = testing::snapshot(&world.app.pool, "audit_logs").await;
         let stored = [offers.join("\n"), approvals.join("\n"), audit.join("\n")].join("\n");
         for canary in ["canary-", "Candidate 0", "1311110"] {
-            assert!(!stored.contains(canary), "{canary}");
+            let row = stored.lines().find(|row| row.contains(canary));
+            assert!(row.is_none(), "{canary}: {row:?}");
         }
         for digest in &digests {
             assert!(!stored.contains(digest), "a snapshot digest survived");

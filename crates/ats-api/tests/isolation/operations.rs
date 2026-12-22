@@ -331,6 +331,88 @@ fn pipeline_plans(
                 UnitPermission::ApplicationsManage,
             )
         }
+        // The seeded offer of each organization carries its application's ID.
+        ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            "GET",
+            format!("/applications/{application}/offers"),
+            None,
+            UnitPermission::OffersRead,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/offers") => (
+            "POST",
+            format!("/applications/{application}/offers"),
+            Some(json!({"job_opening_id": job})),
+            UnitPermission::OffersManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/offers") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/offers"),
+                None,
+            )];
+            if Permissions::for_user(caller.role, &caller.memberships)
+                .has_in(unit, UnitPermission::OffersRead)
+            {
+                // Another organization's job as a filter lists nothing of it.
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/offers?job_id={job}"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
+        ("get", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            "GET",
+            format!("/offers/{application}"),
+            None,
+            UnitPermission::OffersRead,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/offers/{offer_id}") => (
+            "PATCH",
+            format!("/offers/{application}"),
+            Some(json!({"job_opening_id": job})),
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/submit") => (
+            "POST",
+            format!("/offers/{application}/submit"),
+            None,
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/recall") => (
+            "POST",
+            format!("/offers/{application}/recall"),
+            None,
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reopen") => (
+            "POST",
+            format!("/offers/{application}/reopen"),
+            None,
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/withdraw") => (
+            "POST",
+            format!("/offers/{application}/withdraw"),
+            None,
+            UnitPermission::OffersManage,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/approve") => (
+            "POST",
+            format!("/offers/{application}/approve"),
+            Some(json!({"revision": 1, "recipient_tag": "none"})),
+            UnitPermission::OffersApprove,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/offers/{offer_id}/reject") => (
+            "POST",
+            format!("/offers/{application}/reject"),
+            Some(json!({"revision": 1, "comment": "No."})),
+            UnitPermission::OffersApprove,
+        ),
+        ("get", "/v1/me/offer-approvals") => {
+            return Some(vec![Plan::own("GET", "/v1/me/offer-approvals", None)]);
+        }
         _ => return None,
     };
     let mut requests = vec![Plan::foreign(
@@ -1576,6 +1658,13 @@ async fn run_case(
     }
     for tenant in &tenants {
         store_llm_credentials(&app.pool, tenant).await;
+        ats_core::testing::pipeline::insert_draft_offer(
+            &app.pool,
+            tenant.id,
+            tenant.units[0].id,
+            &tenant.pipeline,
+        )
+        .await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -1714,6 +1803,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("post", "/v1/invitations/lookup")
             | ("post", "/v1/invitations/accept")
             | ("post", "/v1/me/password")
+            // The signed-in approver's own list: a session operation.
+            | ("get", "/v1/me/offer-approvals")
             | ("get", "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards")
             | ("post", "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard")
             | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
