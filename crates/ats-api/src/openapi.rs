@@ -27,7 +27,7 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
+    llm_credentials, offers, organization, password_reset, phone_enrollment, pipeline, portal,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
 };
@@ -55,6 +55,7 @@ use crate::routes::{
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
         (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
+        (name = "offers", description = "Offers of employment and their human approval gate."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -142,6 +143,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(jobs::architect_job))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
+        .routes(routes!(
+            offers::create_offer,
+            offers::list_application_offers
+        ))
+        .routes(routes!(offers::list_offers))
+        .routes(routes!(offers::get_offer, offers::update_offer))
+        .routes(routes!(offers::submit_offer))
+        .routes(routes!(offers::recall_offer))
+        .routes(routes!(offers::approve_offer))
+        .routes(routes!(offers::reject_offer))
+        .routes(routes!(offers::reopen_offer))
+        .routes(routes!(offers::withdraw_offer))
+        .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))

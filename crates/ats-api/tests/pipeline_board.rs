@@ -248,7 +248,9 @@ async fn application_history_lists_two_fixed_clock_moves_before_creation() {
         .call(
             "POST",
             &format!("{first_path}/move-stage"),
-            Some(json!({"from_stage_id": applied, "to_stage_id": screening})),
+            Some(
+                json!({"from_stage_id": applied, "to_stage_id": screening, "expected_revision": 0}),
+            ),
         )
         .await;
     assert_eq!(single.status, 200, "{}", single.text);
@@ -260,8 +262,8 @@ async fn application_history_lists_two_fixed_clock_moves_before_creation() {
             Some(json!({
                 "to_stage_id": interview,
                 "items": [
-                    {"application_id": first["id"], "from_stage_id": screening},
-                    {"application_id": second["id"], "from_stage_id": applied},
+                    {"application_id": first["id"], "from_stage_id": screening, "expected_revision": 1},
+                    {"application_id": second["id"], "from_stage_id": applied, "expected_revision": 0},
                 ],
             })),
         )
@@ -323,7 +325,8 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
     let first_id = first["id"].as_str().unwrap();
     let second_id = second["id"].as_str().unwrap();
     let move_first = format!("/applications/{first_id}/move-stage");
-    let request = json!({"from_stage_id": applied, "to_stage_id": screening});
+    let request =
+        json!({"from_stage_id": applied, "to_stage_id": screening, "expected_revision": 0});
     let (one, two) = tokio::join!(
         board.call("POST", &move_first, Some(request.clone())),
         board.call("POST", &move_first, Some(request)),
@@ -349,8 +352,8 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
             Some(json!({
                 "to_stage_id": interview,
                 "items": [
-                    {"application_id": second_id, "from_stage_id": applied},
-                    {"application_id": first_id, "from_stage_id": applied},
+                    {"application_id": second_id, "from_stage_id": applied, "expected_revision": 0},
+                    {"application_id": first_id, "from_stage_id": applied, "expected_revision": 0},
                 ],
             })),
         )
@@ -359,7 +362,7 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
     assert_eq!(stale.json()["type"], "urn:talvoro:problem:stage-conflict");
     assert_eq!(
         stale.json()["items"],
-        json!([{"application_id": first_id, "current_stage_id": screening}])
+        json!([{"application_id": first_id, "current_stage_id": screening, "revision": 1}])
     );
     let unchanged = board
         .call("GET", &format!("/applications/{second_id}"), None)
@@ -373,8 +376,8 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
             Some(json!({
                 "to_stage_id": interview,
                 "items": [
-                    {"application_id": second_id, "from_stage_id": applied},
-                    {"application_id": first_id, "from_stage_id": screening},
+                    {"application_id": second_id, "from_stage_id": applied, "expected_revision": 0},
+                    {"application_id": first_id, "from_stage_id": screening, "expected_revision": 1},
                 ],
             })),
         )
@@ -396,8 +399,8 @@ async fn racing_moves_have_one_winner_and_a_stale_bulk_move_changes_nothing() {
             Some(json!({
                 "to_stage_id": interview,
                 "items": [
-                    {"application_id": second_id, "from_stage_id": interview},
-                    {"application_id": first_id, "from_stage_id": interview},
+                    {"application_id": second_id, "from_stage_id": interview, "expected_revision": 1},
+                    {"application_id": first_id, "from_stage_id": interview, "expected_revision": 2},
                 ],
             })),
         )
@@ -446,7 +449,7 @@ async fn queue_lock_timeout_rolls_back_move_and_is_retryable() {
         .call(
             "POST",
             &format!("/applications/{id}/move-stage"),
-            Some(json!({"from_stage_id":application["stage_id"],"to_stage_id":target})),
+            Some(json!({"from_stage_id":application["stage_id"],"to_stage_id":target,"expected_revision":0})),
         )
         .await;
     blocker.rollback().await.unwrap();
@@ -495,7 +498,7 @@ async fn overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties(
     for number in 0..100 {
         let application = board.add(number).await;
         expected.push(application["id"].as_str().unwrap().to_owned());
-        items.push(json!({"application_id": application["id"], "from_stage_id": applied}));
+        items.push(json!({"application_id": application["id"], "from_stage_id": applied, "expected_revision": 0}));
     }
     let before = testing::pipeline::queued_stage_entry_jobs(&board.app.pool)
         .await
@@ -637,7 +640,7 @@ async fn interviewers_cannot_read_or_write_applications_and_unit_keys_cannot_cro
     .await;
     let candidate = application["candidate"]["id"].as_str().unwrap();
     let move_path = format!("/applications/{id}/move-stage");
-    let payload = json!({"from_stage_id": application["stage_id"], "to_stage_id": target});
+    let payload = json!({"from_stage_id": application["stage_id"], "to_stage_id": target, "expected_revision": 0});
     for (method, suffix, body) in [
         ("GET", format!("{job}/pipeline"), None),
         ("GET", format!("{job}/pipeline/events"), None),
@@ -843,7 +846,8 @@ async fn live_board_replays_intake_then_delivers_a_move_from_another_router_and_
             ),
             Some(json!({
                 "from_stage_id": read["stages"][0]["stage"]["id"],
-                "to_stage_id": read["stages"][1]["stage"]["id"]
+                "to_stage_id": read["stages"][1]["stage"]["id"],
+                "expected_revision": 0
             })),
         )
         .await;
@@ -1779,7 +1783,8 @@ async fn live_board_two_authorized_tenants_receive_only_their_own_writes() {
             "POST",
             &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
             Some(json!({
-                "from_stage_id":card["stage_id"],"to_stage_id":stages["items"][1]["id"]
+                "from_stage_id":card["stage_id"],"to_stage_id":stages["items"][1]["id"],
+                "expected_revision":0
             })),
         )
         .await;
@@ -1983,7 +1988,8 @@ async fn supervisor_recovery(crash: bool) {
             &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
             Some(json!({
                 "from_stage_id":read["stages"][0]["stage"]["id"],
-                "to_stage_id":read["stages"][1]["stage"]["id"]
+                "to_stage_id":read["stages"][1]["stage"]["id"],
+                "expected_revision":0
             })),
         )
         .await;
@@ -2059,7 +2065,8 @@ async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move()
             &format!("/applications/{}/move-stage", card["id"].as_str().unwrap()),
             Some(json!({
                 "from_stage_id":read["stages"][0]["stage"]["id"],
-                "to_stage_id":read["stages"][1]["stage"]["id"]
+                "to_stage_id":read["stages"][1]["stage"]["id"],
+                "expected_revision":0
             })),
         )
         .await;

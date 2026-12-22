@@ -1018,6 +1018,7 @@ async fn switch(
             Some(json!({
                 "from_stage_id": Caller::id(&caller.applied, "applied stage"),
                 "to_stage_id": Caller::id(&caller.stage, "stage"),
+                "expected_revision": 0,
             })),
             200,
         ),
@@ -1027,7 +1028,8 @@ async fn switch(
                 Some(json!({
                     "to_stage_id": Caller::id(&caller.applied, "applied stage"),
                     "items": [{"application_id": Caller::id(&caller.application, "application"),
-                               "from_stage_id": Caller::id(&caller.stage, "stage")}],
+                               "from_stage_id": Caller::id(&caller.stage, "stage"),
+                               "expected_revision": 0}],
                 })),
                 200,
             )

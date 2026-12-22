@@ -261,15 +261,15 @@ describe("createApiClient", () => {
       type: "urn:talvoro:problem:stage-conflict",
       title: "Stage conflict",
       items: [
-        { application_id: application, current_stage_id: stage, name: "Discarded candidate name" },
-        { application_id: "Arbitrary text", current_stage_id: stage },
+        { application_id: application, current_stage_id: stage, revision: 2, name: "Discarded candidate name" },
+        { application_id: "Arbitrary text", current_stage_id: stage, revision: 2 },
       ],
     };
     const { jobs } = clientWith(() => jsonResponse(problem, { status: 409 }, "application/problem+json"));
     const error = await rejection(jobs.GET("/jobs"));
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).pipelineConflict).toEqual({
-      items: [{ application_id: application, current_stage_id: stage }],
+      items: [{ application_id: application, current_stage_id: stage, revision: 2 }],
     });
   });
 

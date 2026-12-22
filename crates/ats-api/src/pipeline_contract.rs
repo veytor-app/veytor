@@ -471,6 +471,10 @@ pub struct PipelineMoveConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub revision: Option<i64>,
+    /// The offer that holds the application, for `offer-live`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub offer_id: Option<Uuid>,
 }
 
 /// An application with a live offer, in a refused bulk move.
@@ -482,7 +486,7 @@ pub struct LiveOfferApplication {
     pub offer_id: Uuid,
 }
 
-/// `offer-exists` and `offer-live` name the offer; a bulk move lists every refused item.
+/// `offer-exists` names the live offer.
 #[derive(Serialize, ToSchema)]
 pub struct OfferProblem<'a> {
     #[serde(flatten)]
@@ -490,9 +494,6 @@ pub struct OfferProblem<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
     pub offer_id: Option<Uuid>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub items: Option<Vec<LiveOfferApplication>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -513,6 +514,10 @@ pub struct BulkPipelineMoveConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, min_items = 1, max_items = 100)]
     pub items: Option<Vec<StalePipelineApplication>>,
+    /// Present for `offer-live`: every application a live offer holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, min_items = 1, max_items = 100)]
+    pub offers: Option<Vec<LiveOfferApplication>>,
 }
 
 #[derive(OpenApi)]

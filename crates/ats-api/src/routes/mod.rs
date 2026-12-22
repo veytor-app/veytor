@@ -17,6 +17,7 @@ pub mod job_workflow;
 pub mod jobs;
 pub mod llm_credentials;
 pub(crate) mod masking;
+pub mod offers;
 pub mod organization;
 pub mod password_reset;
 pub(crate) mod patch;

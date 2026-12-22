@@ -746,18 +746,25 @@ fn render(
                 application_id: Some(*application_id),
             })
         }
-        ApiError::OfferExists { offer_id } | ApiError::OfferLive { offer_id } => {
+        ApiError::OfferExists { offer_id } => {
             serde_json::to_vec(&crate::pipeline_contract::OfferProblem {
                 problem: body,
                 offer_id: Some(*offer_id),
-                items: None,
+            })
+        }
+        ApiError::OfferLive { offer_id } => {
+            serde_json::to_vec(&crate::pipeline_contract::PipelineMoveConflict {
+                problem: body,
+                current_stage_id: None,
+                revision: None,
+                offer_id: Some(*offer_id),
             })
         }
         ApiError::BulkOfferLive { items } => {
-            serde_json::to_vec(&crate::pipeline_contract::OfferProblem {
+            serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
                 problem: body,
-                offer_id: None,
-                items: Some(items.clone()),
+                items: None,
+                offers: Some(items.clone()),
             })
         }
         ApiError::StageConflict {
@@ -767,11 +774,13 @@ fn render(
             problem: body,
             current_stage_id: Some(*current_stage),
             revision: Some(*revision),
+            offer_id: None,
         }),
         ApiError::BulkStageConflict { items } => {
             serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
                 problem: body,
                 items: Some(items.clone()),
+                offers: None,
             })
         }
         _ => serde_json::to_vec(&body),

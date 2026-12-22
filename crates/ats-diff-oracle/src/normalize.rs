@@ -10,6 +10,8 @@
 //! - **Cookies**: the value of the session cookie and of the portal session cookie in
 //!   `Set-Cookie` becomes `<cookie>`; its attributes stay.
 //! - **API keys**: a JSON string that is an API key (`tlv_…`) becomes `<api-key>`.
+//! - **Recipient tags**: an offer's `recipient.tag`, and the `recipient_tag` an approval sends
+//!   back, is a MAC over the offer's ID and becomes `<recipient-tag>`.
 //! - **The edition**: the `edition` field of `Me` and the public edition response becomes `<edition>`. The `edition` of
 //!   a role in `GET /v1/roles` is the same in both builds and stays.
 
@@ -70,7 +72,15 @@ impl Normalizer {
             Value::Object(object) => Value::Object(
                 object
                     .iter()
-                    .map(|(key, v)| (self.text(key), self.value(v)))
+                    .map(|(key, v)| {
+                        let value =
+                            if matches!(key.as_str(), "tag" | "recipient_tag") && v.is_string() {
+                                Value::String("<recipient-tag>".to_owned())
+                            } else {
+                                self.value(v)
+                            };
+                        (self.text(key), value)
+                    })
                     .collect(),
             ),
             other => other.clone(),

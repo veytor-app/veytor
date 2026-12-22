@@ -317,7 +317,7 @@ fn pipeline_plans(
         ) => (
             "POST",
             format!("/applications/{application}/move-stage"),
-            Some(json!({"from_stage_id": stage,"to_stage_id":destination})),
+            Some(json!({"from_stage_id": stage,"to_stage_id":destination,"expected_revision":0})),
             UnitPermission::ApplicationsManage,
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications/move-stage") => {
@@ -326,7 +326,7 @@ fn pipeline_plans(
                 format!("/jobs/{job}/applications/move-stage"),
                 Some(json!({
                     "to_stage_id": destination,
-                    "items": [{"application_id": application, "from_stage_id":stage}],
+                    "items": [{"application_id": application, "from_stage_id":stage, "expected_revision": 0}],
                 })),
                 UnitPermission::ApplicationsManage,
             )
@@ -428,7 +428,7 @@ fn pipeline_plans(
                     verb,
                     format!("{local}/jobs/{}/applications/move-stage", primary.job_id),
                     Some(json!({"to_stage_id": primary.interview_stage_id, "items": [
-                        {"application_id": application, "from_stage_id": stage},
+                        {"application_id": application, "from_stage_id": stage, "expected_revision": 0},
                     ]})),
                 ));
             }
@@ -462,7 +462,7 @@ fn pipeline_plans(
             ) => {
                 requests.push(Plan::foreign(
                     verb, format!("{local}/applications/{}/move-stage", primary.application_id),
-                    Some(json!({"from_stage_id": primary.applied_stage_id, "to_stage_id": destination})),
+                    Some(json!({"from_stage_id": primary.applied_stage_id, "to_stage_id": destination, "expected_revision": 0})),
                 ));
             }
             _ => {}
