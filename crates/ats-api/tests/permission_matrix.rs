@@ -125,6 +125,12 @@ fn requirement(
             "/v1/organization",
             Some(json!({ "name": "Renamed" })),
         ),
+        ("get", "/v1/license") => (
+            Organization(OrgPermission::LicenseRead),
+            "GET",
+            "/v1/license",
+            None,
+        ),
         ("get", "/v1/roles") => (
             Organization(OrgPermission::RolesRead),
             "GET",
