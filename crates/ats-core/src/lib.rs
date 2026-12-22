@@ -9,6 +9,7 @@ pub mod country_packs;
 pub mod db;
 pub mod email;
 pub mod extensions;
+pub mod fast_apply;
 pub mod identity;
 pub mod ids;
 pub mod jobs;

@@ -104,10 +104,13 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "ai_audit_payloads",
             "ai_scoring_audit_logs",
             "api_keys",
+            "application_confirmation_sessions",
+            "application_submissions",
             "applications",
             "audit_logs",
             "business_unit_memberships",
             "business_units",
+            "candidate_documents",
             "candidates",
             "identity_challenges",
             "identity_deliveries",
@@ -122,6 +125,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "invitation_memberships",
             "invitations",
             "job_approvals",
+            "job_intake_drops",
             "job_openings",
             "jobs",
             "key_notice_outcomes",
@@ -143,6 +147,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "sso_sign_in_flows",
             "stage_automation_runs",
             "stage_transitions",
+            "upload_orphans",
             "users"
         ]
     );

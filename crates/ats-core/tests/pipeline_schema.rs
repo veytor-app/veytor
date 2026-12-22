@@ -371,7 +371,7 @@ async fn board_and_search_indexes_match_the_storage_contract() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(indexes.len(), 6);
+    assert_eq!(indexes.len(), 7);
     for (name, clause) in [
         ("applications_board_idx", ""),
         (
@@ -388,6 +388,17 @@ async fn board_and_search_indexes_match_the_storage_contract() {
             "USING btree (organization_id, business_unit_id, job_id, current_stage_id, stage_entered_at, id){clause}"
         )), "{definition}");
     }
+    // The target that binds a Fast Apply document or submission to the application's candidate.
+    let candidate_key = &indexes
+        .iter()
+        .find(|(index, _)| index == "applications_candidate_key")
+        .unwrap()
+        .1;
+    assert!(
+        candidate_key
+            .ends_with("USING btree (organization_id, business_unit_id, candidate_id, id)"),
+        "{candidate_key}"
+    );
     let search_index: String = sqlx::query_scalar(
         "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'candidates_search_idx'",
     ).fetch_one(&pool).await.unwrap();

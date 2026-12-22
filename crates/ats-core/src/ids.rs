@@ -57,6 +57,10 @@ typed_ids! {
     SessionId;
     /// A candidate record, owned by one business unit. Not PII.
     CandidateId;
+    /// A document of a candidate, such as a resume.
+    CandidateDocumentId;
+    /// One submission of the public application form.
+    ApplicationSubmissionId;
     /// One row of the consent ledger (`privacy_consents`): a grant, a withdrawal, or an expiry.
     ConsentId;
     /// One row of the compliance audit trail (`audit_logs`).
