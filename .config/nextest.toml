@@ -31,7 +31,7 @@ test-group = "job-workers"
 [[profile.default.overrides]]
 filter = """
 binary_id(ats-api::pipeline_board) & (
-    test(=live_board_revocation_after_a_successful_guard_takes_at_most_50ms)
+    test(=live_board_revocation_after_a_successful_guard_ends_within_one_check_interval)
     | test(=live_board_supervisor_recovers_from_a_blocked_connection)
     | test(=live_board_supervisor_recovers_from_a_panicked_child)
     | test(=overlapping_batches_of_one_hundred_items_commit_once_and_page_the_ties)
