@@ -2,9 +2,7 @@
 //! editions serve it: the Community build answers `community_build`.
 
 use ats_core::auth::permissions::OrgPermission;
-use ats_core::extensions::license::{
-    EnterpriseModule, LicenseState, RejectReason, RejectedKey,
-};
+use ats_core::extensions::license::{EnterpriseModule, LicenseState, RejectReason, RejectedKey};
 use ats_core::repo;
 use axum::Json;
 use axum::extract::State;

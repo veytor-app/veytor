@@ -72,7 +72,10 @@ static VALID_KEY: LazyLock<String> =
 fn state_of_organization_one(keys: &str) -> (LicenseState, BTreeSet<EnterpriseModule>) {
     let gate = EnterpriseLicenseGate::new(keys, TRUSTED.as_slice());
     let status = gate.status(organization(1), instant(BASE + DAY));
-    (status.state, status.active_modules().iter().copied().collect())
+    (
+        status.state,
+        status.active_modules().iter().copied().collect(),
+    )
 }
 
 fn edit() -> impl Strategy<Value = String> {
@@ -117,10 +120,14 @@ fn edit() -> impl Strategy<Value = String> {
             let key = key.clone();
             move |to| key[..to].to_owned()
         }),
-        (printable, proptest::collection::vec(proptest::char::range('!', '~'), 0..8)).prop_map({
-            let key = key.clone();
-            move |(first, rest)| format!("{key}{first}{}", rest.into_iter().collect::<String>())
-        }),
+        (
+            printable,
+            proptest::collection::vec(proptest::char::range('!', '~'), 0..8)
+        )
+            .prop_map({
+                let key = key.clone();
+                move |(first, rest)| format!("{key}{first}{}", rest.into_iter().collect::<String>())
+            }),
         (0..3_usize, 0..3_usize).prop_map({
             let key = key.clone();
             move |(a, b)| {
@@ -197,7 +204,10 @@ fn invalid_payload() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         (0..members.len()).prop_map(move |at| {
             let mut value = valid();
-            value.as_object_mut().expect("an object").remove(members[at]);
+            value
+                .as_object_mut()
+                .expect("an object")
+                .remove(members[at]);
             value.to_string().into_bytes()
         }),
         proptest::sample::select(wrong).prop_map(move |(member, with)| {
@@ -471,7 +481,10 @@ fn a_valid_key_verifies_with_its_fields() {
         license.details.enabled_modules,
         [EnterpriseModule::SsoSaml, EnterpriseModule::WhiteLabelRpo]
     );
-    assert_eq!(license.details.unsupported_modules, ["future_a", "future_b"]);
+    assert_eq!(
+        license.details.unsupported_modules,
+        ["future_a", "future_b"]
+    );
     assert!(license.details.test_license);
 }
 

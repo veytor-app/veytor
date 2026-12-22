@@ -233,7 +233,10 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
         None => None,
         Some(Ok(id)) => Some(OrganizationId::from_uuid(id)),
         Some(Err(_)) => {
-            eprintln!("{}: --org-id must be a UUID; nothing was written", program());
+            eprintln!(
+                "{}: --org-id must be a UUID; nothing was written",
+                program()
+            );
             return ExitCode::from(EXIT_CONFIG);
         }
     };

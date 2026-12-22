@@ -286,10 +286,15 @@ pub async fn create_session(
         trace_id,
         "security event"
     );
-    let ctx =
-        {
+    let ctx = {
         let license = state.license_status(principal.organization_id());
-        AuthContext::for_session(principal, signed_in.staff_principal, state.pool.clone(), license).await?
+        AuthContext::for_session(
+            principal,
+            signed_in.staff_principal,
+            state.pool.clone(),
+            license,
+        )
+        .await?
     };
     let me = load_me(&ctx, state.extensions.edition).await?;
     let mut response = (StatusCode::OK, axum::Json(me)).into_response();

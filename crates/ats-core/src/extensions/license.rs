@@ -46,7 +46,9 @@ impl EnterpriseModule {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|module| module.as_str() == value)
+        Self::ALL
+            .into_iter()
+            .find(|module| module.as_str() == value)
     }
 }
 
@@ -176,9 +178,10 @@ impl LicenseStatus {
     /// Whether a valid license expires within 30 days of this instant.
     pub fn expires_soon(&self) -> bool {
         self.state == LicenseState::Valid
-            && self.license.as_ref().is_some_and(|license| {
-                license.expires_at.duration_since(self.at) <= EXPIRES_SOON
-            })
+            && self
+                .license
+                .as_ref()
+                .is_some_and(|license| license.expires_at.duration_since(self.at) <= EXPIRES_SOON)
     }
 }
 
@@ -261,7 +264,8 @@ mod tests {
     #[test]
     fn a_license_is_valid_until_the_instant_it_expires() {
         let expires = "2027-01-01T00:00:00Z";
-        let status = |now| LicenseStatus::enterprise(Some(license(expires)), Arc::from([]), at(now));
+        let status =
+            |now| LicenseStatus::enterprise(Some(license(expires)), Arc::from([]), at(now));
         let valid = status("2026-12-31T23:59:59Z");
         assert_eq!(valid.state, LicenseState::Valid);
         assert!(valid.allows(EnterpriseFeature::Base));
@@ -278,8 +282,7 @@ mod tests {
     fn expires_soon_covers_the_last_thirty_days() {
         let expires = "2027-01-31T00:00:00Z";
         let soon = |now| {
-            LicenseStatus::enterprise(Some(license(expires)), Arc::from([]), at(now))
-                .expires_soon()
+            LicenseStatus::enterprise(Some(license(expires)), Arc::from([]), at(now)).expires_soon()
         };
         assert!(!soon("2026-12-31T23:59:59Z"));
         assert!(soon("2027-01-01T00:00:00Z"));

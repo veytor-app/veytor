@@ -601,7 +601,8 @@ impl PreparedComplianceExport for ConcurrentWrite<'_> {
 async fn a_dpo_export_excludes_a_write_committed_after_the_export_started() {
     let mut app = EnterpriseApp::new().await;
     insert_erasure_events(&app.pool, app.organization, 1).await;
-    let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production()).expect("the Enterprise extensions are configured");
+    let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production())
+        .expect("the Enterprise extensions are configured");
     extensions.compliance_exporter =
         std::sync::Arc::new(ExportWithConcurrentWrite(app.pool.clone(), app.exporter()));
     app.set_extensions(extensions);
@@ -663,8 +664,8 @@ async fn unavailable_export_storage_preserves_all_five_standalone_verifications(
         EnterpriseExporter::new(directory.path().join("missing"), 1024, deadline),
         EnterpriseExporter::new(directory.path().to_path_buf(), 1, deadline),
     ] {
-        let mut extensions =
-            ats_ee::extensions(&ats_ee::license::keys::production()).expect("the Enterprise extensions are configured");
+        let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production())
+            .expect("the Enterprise extensions are configured");
         extensions.compliance_exporter = std::sync::Arc::new(exporter);
         w.app.set_extensions(extensions);
 
@@ -838,7 +839,8 @@ async fn export_admission_rejects_overload_and_recovers_after_failure_and_cancel
         exporter: app.exporter(),
         ..PausingExport::default()
     });
-    let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production()).expect("the Enterprise extensions are configured");
+    let mut extensions = ats_ee::extensions(&ats_ee::license::keys::production())
+        .expect("the Enterprise extensions are configured");
     extensions.compliance_exporter = exporter.clone();
     app.set_extensions(extensions);
     let request = |pack| {

@@ -85,8 +85,8 @@ fn startup_and_expiry_logs_carry_no_key_material() {
         tracing::debug!(?gate);
     });
 
-    let logs = String::from_utf8(captured.0.lock().expect("the log buffer").clone())
-        .expect("UTF-8 logs");
+    let logs =
+        String::from_utf8(captured.0.lock().expect("the log buffer").clone()).expect("UTF-8 logs");
     let count = |needle: &str| logs.matches(needle).count();
     assert_eq!(count("license.loaded"), 1, "{logs}");
     assert_eq!(count("license.rejected"), 3, "{logs}");

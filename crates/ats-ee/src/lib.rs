@@ -29,7 +29,10 @@ pub fn extensions(trusted: &[license::PublicKey]) -> Result<Extensions, sso::Sso
         compliance_exporter: Arc::new(compliance::EnterpriseExporter::from_env()),
         sso_provider: Some(Arc::new(sso::OidcProvider::from_env()?)),
         code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
-        license: Arc::new(license::gate::EnterpriseLicenseGate::new(keys.expose(), trusted)),
+        license: Arc::new(license::gate::EnterpriseLicenseGate::new(
+            keys.expose(),
+            trusted,
+        )),
     })
 }
 
@@ -39,7 +42,8 @@ mod tests {
 
     #[test]
     fn reports_the_enterprise_edition() {
-        let extensions = extensions(&license::keys::production()).expect("the Enterprise extensions are configured");
+        let extensions = extensions(&license::keys::production())
+            .expect("the Enterprise extensions are configured");
         assert_eq!(extensions.edition, Edition::Enterprise);
         assert_eq!(
             extensions.edition.product_name(),

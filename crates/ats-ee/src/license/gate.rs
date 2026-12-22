@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ats_core::extensions::license::{
-    LicenseGate, LicenseState, LicenseStatus, RejectedKey,
-};
+use ats_core::extensions::license::{LicenseGate, LicenseState, LicenseStatus, RejectedKey};
 use ats_core::ids::OrganizationId;
 use jiff::Timestamp;
 

@@ -11,7 +11,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use std::collections::BTreeMap;
 
-use ats_core::extensions::license::{LicenseGate, LicenseStatus};
 use ats_core::auth::OrgRole;
 use ats_core::auth::api_keys::{self, ApiKeyPrincipal};
 use ats_core::auth::permissions::{
@@ -20,6 +19,7 @@ use ats_core::auth::permissions::{
 };
 use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken, StaffPrincipal};
 use ats_core::auth::team::Caller;
+use ats_core::extensions::license::{LicenseGate, LicenseStatus};
 use ats_core::extensions::pii::Viewer;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
 use ats_core::privacy::audit::Actor;
@@ -482,11 +482,7 @@ impl AuthContext {
     }
 
     /// The context of an authenticated API key: its grant, through the role matrix (§6.2).
-    pub(crate) fn for_api_key(
-        key: ApiKeyPrincipal,
-        pool: PgPool,
-        license: LicenseStatus,
-    ) -> Self {
+    pub(crate) fn for_api_key(key: ApiKeyPrincipal, pool: PgPool, license: LicenseStatus) -> Self {
         let memberships = match key.grant {
             ApiKeyGrant::OrganizationAdmin => BTreeMap::new(),
             ApiKeyGrant::BusinessUnit {
@@ -636,12 +632,10 @@ impl FromRequestParts<AppState> for DeferredSession {
         let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
-        Ok(Self(
-            {
-                let license = state.license_status(session.organization_id());
-                AuthContext::for_session(session, staff, state.pool.clone(), license).await?
-            },
-        ))
+        Ok(Self({
+            let license = state.license_status(session.organization_id());
+            AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+        }))
     }
 }
 
@@ -691,12 +685,10 @@ pub async fn optional_session(
     // Resolution only: sign-out ends the session, so extending its activity first would
     // be a pointless write (and a lock wait) on a row about to be deleted.
     match sessions::resolve(&state.pool, &token, now).await? {
-        Some((session, staff)) => Ok(Some(
-            {
-                let license = state.license_status(session.organization_id());
-                AuthContext::for_session(session, staff, state.pool.clone(), license).await?
-            },
-        )),
+        Some((session, staff)) => Ok(Some({
+            let license = state.license_status(session.organization_id());
+            AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+        })),
         None => Ok(None),
     }
 }
@@ -745,8 +737,7 @@ impl StreamGuard {
         let license = self
             .license
             .status(session.organization_id(), self.clock.now());
-        let Ok(ctx) =
-            AuthContext::for_session(session, staff, self.pool.clone(), license).await
+        let Ok(ctx) = AuthContext::for_session(session, staff, self.pool.clone(), license).await
         else {
             return false;
         };
@@ -813,8 +804,8 @@ mod tests {
             pool,
             LicenseStatus::community_build(jiff::Timestamp::now()),
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
         let principal = session_context.staff_principal().unwrap();
         assert_eq!(principal.user_id(), user);
         assert_eq!(principal.organization_id(), organization);
@@ -870,10 +861,14 @@ mod tests {
         .unwrap();
         let invited = accepted.principal.user_id();
         assert_ne!(invited, owner);
-        let context =
-            AuthContext::for_session(accepted.principal, accepted.staff_principal, pool.clone(), LicenseStatus::community_build(jiff::Timestamp::now()))
-                .await
-                .unwrap();
+        let context = AuthContext::for_session(
+            accepted.principal,
+            accepted.staff_principal,
+            pool.clone(),
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        )
+        .await
+        .unwrap();
         assert_eq!(context.staff_principal().unwrap().user_id(), invited);
 
         let signed_in = SignInService::new(pool.clone(), passwords, sessions)
@@ -888,10 +883,14 @@ mod tests {
             )
             .await
             .unwrap();
-        let context =
-            AuthContext::for_session(signed_in.principal, signed_in.staff_principal, pool, LicenseStatus::community_build(jiff::Timestamp::now()))
-                .await
-                .unwrap();
+        let context = AuthContext::for_session(
+            signed_in.principal,
+            signed_in.staff_principal,
+            pool,
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        )
+        .await
+        .unwrap();
         assert_eq!(context.staff_principal().unwrap().user_id(), invited);
         assert_eq!(
             context.staff_principal().unwrap().organization_id(),

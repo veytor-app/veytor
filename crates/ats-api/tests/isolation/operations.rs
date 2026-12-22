@@ -684,6 +684,7 @@ fn plans(
             Some(json!({ "name": format!("Renamed {n}") })),
         )],
         ("get", "/v1/roles") => vec![Plan::own("GET", "/v1/roles", None)],
+        ("get", "/v1/license") => vec![Plan::own("GET", "/v1/license", None)],
         ("get", "/v1/business-units") => vec![
             Plan::own("GET", "/v1/business-units", None),
             Plan::own("GET", "/v1/business-units?include_archived=true", None),

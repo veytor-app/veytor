@@ -23,8 +23,7 @@ pub enum IssueError {
 pub fn keygen() -> Result<(Vec<u8>, String), IssueError> {
     let document =
         Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| IssueError::Generation)?;
-    let pair =
-        Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| IssueError::Generation)?;
+    let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| IssueError::Generation)?;
     Ok((
         document.as_ref().to_vec(),
         URL_SAFE_NO_PAD.encode(pair.public_key().as_ref()),
@@ -49,8 +48,7 @@ pub fn issue(payload: &[u8], private_key: &[u8]) -> Result<String, IssueError> {
 /// Signs any bytes as a payload, without the rules of [`issue`]: for tests of signed payloads
 /// that are not licenses.
 pub fn sign(payload: &[u8], private_key: &[u8]) -> Result<String, IssueError> {
-    let pair =
-        Ed25519KeyPair::from_pkcs8(private_key).map_err(|_| IssueError::PrivateKey)?;
+    let pair = Ed25519KeyPair::from_pkcs8(private_key).map_err(|_| IssueError::PrivateKey)?;
     let signed = format!("{PREFIX}.{}", URL_SAFE_NO_PAD.encode(payload));
     let signature = URL_SAFE_NO_PAD.encode(pair.sign(signed.as_bytes()).as_ref());
     let key = format!("{signed}.{signature}");
