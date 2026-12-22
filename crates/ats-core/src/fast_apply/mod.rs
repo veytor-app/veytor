@@ -10,6 +10,7 @@ pub mod email;
 pub mod form;
 pub mod intake;
 pub(crate) mod privacy;
+pub mod upload;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
