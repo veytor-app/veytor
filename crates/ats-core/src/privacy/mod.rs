@@ -28,6 +28,7 @@ pub mod guard;
 pub mod jobs;
 pub mod key_notices;
 pub mod notice;
+pub mod notice_minimums;
 pub mod registry;
 pub mod reports;
 pub mod requests;
