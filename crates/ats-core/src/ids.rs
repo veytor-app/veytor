@@ -42,6 +42,12 @@ macro_rules! typed_ids {
     )*};
 }
 
+impl From<Uuid> for StageAutomationRunId {
+    fn from(uuid: Uuid) -> Self {
+        Self::from_uuid(uuid)
+    }
+}
+
 typed_ids! {
     /// An organization: the tenant.
     OrganizationId;
@@ -81,6 +87,8 @@ typed_ids! {
     #[derive(sqlx::Type)]
     #[sqlx(transparent)]
     StageTransitionId;
+    /// One run of a stage-entry automation, for one recipient.
+    StageAutomationRunId;
     /// The scorecard template for one job stage.
     ScorecardTemplateId;
     /// One requested or submitted scorecard of an application stage.

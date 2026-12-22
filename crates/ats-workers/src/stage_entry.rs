@@ -271,25 +271,82 @@ pub fn spawn_protected(
     dispatch: Arc<ProtectedStageEntryDispatch>,
     settings: StageEntrySettings,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let handler = ProtectedStageEntryHandler::new(pool.clone(), settings.clone());
-        let mut poll = tokio::time::interval(Duration::from_secs(5));
-        let mut recover = tokio::time::interval(Duration::from_secs(300));
-        loop {
-            tokio::select! {
-                _ = poll.tick() => {
-                    if let Err(error) = drain_protected(&runtime, &handler).await {
-                        tracing::error!(%error, "protected stage-entry worker failed");
-                    }
-                }
-                _ = recover.tick() => {
-                    if let Err(error) = automations::recover(
-                        &pool, settings.clock.as_ref(), dispatch.as_ref(), settings.lock_timeout,
-                    ).await {
-                        tracing::error!(%error, "protected stage-entry recovery failed");
-                    }
+    let handler = Arc::new(ProtectedStageEntryHandler::new(
+        pool.clone(),
+        settings.clone(),
+    ));
+    let runtime = Arc::new(runtime);
+    tokio::spawn(serve(
+        move || {
+            let runtime = runtime.clone();
+            let handler = handler.clone();
+            async move {
+                if let Err(error) = drain_protected(runtime.as_ref(), handler.as_ref()).await {
+                    tracing::error!(%error, "protected stage-entry worker failed");
                 }
             }
+        },
+        move || {
+            let pool = pool.clone();
+            let settings = settings.clone();
+            let dispatch = dispatch.clone();
+            async move {
+                if let Err(error) = automations::recover(
+                    &pool,
+                    settings.clock.as_ref(),
+                    dispatch.as_ref(),
+                    settings.lock_timeout,
+                )
+                .await
+                {
+                    tracing::error!(%error, "protected stage-entry recovery failed");
+                }
+            }
+        },
+    ))
+}
+
+const POLL_EVERY: Duration = Duration::from_secs(5);
+const RECOVER_EVERY: Duration = Duration::from_secs(300);
+
+async fn serve<D, R>(drain: impl Fn() -> D, recover: impl Fn() -> R)
+where
+    D: Future<Output = ()>,
+    R: Future<Output = ()>,
+{
+    // Two loops, so a long drain never holds back a recovery tick. Both end with the task.
+    tokio::join!(every(POLL_EVERY, drain), every(RECOVER_EVERY, recover));
+}
+
+async fn every<F: Future<Output = ()>>(period: Duration, run: impl Fn() -> F) {
+    let mut ticks = tokio::time::interval(period);
+    loop {
+        ticks.tick().await;
+        run().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn recovery_keeps_its_schedule_while_a_drain_does_not_finish() {
+        let (recovered, mut recoveries) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(serve(std::future::pending::<()>, move || {
+            recovered.send(tokio::time::Instant::now()).unwrap();
+            std::future::ready(())
+        }));
+        let mut at = Vec::new();
+        for _ in 0..3 {
+            at.push(
+                tokio::time::timeout(RECOVER_EVERY * 2, recoveries.recv())
+                    .await
+                    .expect("recovery was held back by the drain")
+                    .unwrap(),
+            );
         }
-    })
+        assert_eq!(at[2] - at[1], RECOVER_EVERY);
+        server.abort();
+    }
 }

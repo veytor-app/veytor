@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId, JobId, StageTransitionId};
+use crate::ids::{BusinessUnitId, CandidateId, JobId, StageAutomationRunId, StageTransitionId};
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
 
@@ -46,7 +46,7 @@ WHERE /*tenant*/t.organization_id = $1 AND t.business_unit_id = $2 AND t.id = $3
 }
 
 pub(crate) struct Work {
-    pub id: Uuid,
+    pub id: StageAutomationRunId,
     pub business_unit_id: BusinessUnitId,
     pub application_id: Uuid,
     pub candidate_id: CandidateId,
@@ -60,7 +60,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
     fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
         use sqlx::Row;
         Ok(Self {
-            id: row.try_get("id")?,
+            id: StageAutomationRunId::from_uuid(row.try_get("id")?),
             business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
             application_id: row.try_get("application_id")?,
             candidate_id: CandidateId::from_uuid(row.try_get("candidate_id")?),
@@ -98,7 +98,10 @@ pub(crate) struct Run {
     pub attempts: i32,
 }
 
-pub(crate) async fn lock_deliverable(tx: &mut TenantTx, id: Uuid) -> Result<Option<Run>, DbError> {
+pub(crate) async fn lock_deliverable(
+    tx: &mut TenantTx,
+    id: StageAutomationRunId,
+) -> Result<Option<Run>, DbError> {
     const QUERY: &str = "
 SELECT automation_json, recipient_user_id, attempts
 FROM stage_automation_runs
@@ -107,7 +110,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2
 FOR UPDATE SKIP LOCKED";
     Ok(sqlx::query_as(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
-        .bind(id)
+        .bind(id.as_uuid())
         .fetch_optional(tx.conn())
         .await?)
 }
@@ -130,7 +133,7 @@ ORDER BY moved_at DESC, id DESC LIMIT 1";
 /// The caller holds the run lock and has checked its attempt budget.
 pub(crate) async fn claim(
     tx: &mut TenantTx,
-    id: Uuid,
+    id: StageAutomationRunId,
     length: Duration,
 ) -> Result<(Uuid, f64), DbError> {
     const QUERY: &str = "
@@ -141,7 +144,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2
 RETURNING claim_token, extract(epoch FROM (claimed_until - clock_timestamp()))::float8";
     Ok(sqlx::query_as(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
-        .bind(id)
+        .bind(id.as_uuid())
         .bind(length.as_secs_f64())
         .fetch_one(tx.conn())
         .await?)
@@ -150,7 +153,7 @@ RETURNING claim_token, extract(epoch FROM (claimed_until - clock_timestamp()))::
 /// Ends an unsent run while the caller holds its lock.
 pub(crate) async fn end_locked(
     tx: &mut TenantTx,
-    id: Uuid,
+    id: StageAutomationRunId,
     status: &str,
     outcome: &str,
     at: Timestamp,
@@ -161,7 +164,7 @@ UPDATE stage_automation_runs SET status = $3, outcome_code = $4, completed_at = 
 WHERE /*tenant*/organization_id = $1 AND id = $2";
     sqlx::query(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
-        .bind(id)
+        .bind(id.as_uuid())
         .bind(status)
         .bind(outcome)
         .bind(micros(at))
@@ -172,7 +175,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 pub(crate) async fn finish(
     tx: &mut TenantTx,
-    id: Uuid,
+    id: StageAutomationRunId,
     token: Uuid,
     sent: bool,
     at: Timestamp,
@@ -187,7 +190,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND claim_token = $3 AND status
 RETURNING status IN ('sent', 'failed')";
     Ok(sqlx::query_scalar(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
-        .bind(id)
+        .bind(id.as_uuid())
         .bind(token)
         .bind(sent)
         .bind(micros(at))
@@ -196,13 +199,17 @@ RETURNING status IN ('sent', 'failed')";
         .unwrap_or(true))
 }
 
-pub(crate) async fn owns_claim(tx: &mut TenantTx, id: Uuid, token: Uuid) -> Result<bool, DbError> {
+pub(crate) async fn owns_claim(
+    tx: &mut TenantTx,
+    id: StageAutomationRunId,
+    token: Uuid,
+) -> Result<bool, DbError> {
     const QUERY: &str = "
 SELECT EXISTS (SELECT 1 FROM stage_automation_runs
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND claim_token = $3 AND status = 'sending' FOR SHARE)";
     Ok(sqlx::query_scalar(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
-        .bind(id)
+        .bind(id.as_uuid())
         .bind(token)
         .fetch_one(tx.conn())
         .await?)
@@ -210,7 +217,8 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND claim_token = $3 AND status
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct ErasedRun {
-    pub id: Uuid,
+    #[sqlx(try_from = "Uuid")]
+    pub id: StageAutomationRunId,
     pub transition_id: Uuid,
     pub automation_id: Uuid,
 }
@@ -251,7 +259,8 @@ SELECT id, transition_id, automation_id FROM changed WHERE status = 'sending'";
 
 #[derive(sqlx::FromRow)]
 pub struct RunSummary {
-    pub id: Uuid,
+    #[sqlx(try_from = "Uuid")]
+    pub id: StageAutomationRunId,
     pub transition_id: Uuid,
     pub automation_id: Uuid,
     pub automation_type: String,

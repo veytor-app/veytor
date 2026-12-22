@@ -281,6 +281,20 @@ async fn record_send(
     tx.commit().await
 }
 
+/// The `en-US` label of a default stage, for server-side text (spec `pipeline-and-scorecards`
+/// §3). A key without a label stays as it is.
+fn default_stage_label(key: &str) -> &str {
+    match key {
+        "applied" => "Applied",
+        "screening" => "Screening",
+        "interview" => "Interview",
+        "offer" => "Offer",
+        "hired" => "Hired",
+        "rejected" => "Rejected",
+        other => other,
+    }
+}
+
 async fn render_email(
     tx: &mut TenantTx,
     delivery: &Delivery<'_>,
@@ -326,7 +340,7 @@ async fn render_email(
             let stage_name = stage
                 .name
                 .as_deref()
-                .or(stage.default_key.as_deref())
+                .or_else(|| stage.default_key.as_deref().map(default_stage_label))
                 .unwrap_or("");
             let Some(origin) = delivery.public_origin else {
                 return Ok(Err(EmailError::NotConfigured));
