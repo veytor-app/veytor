@@ -1,4 +1,4 @@
-//! Career site contracts made available to clients before the production handlers ship.
+//! Career site wire types, and the contract preview of the job fields that are not served yet.
 
 use ats_core::career_site::document::{
     self, CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
@@ -7,7 +7,7 @@ use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::{RefOr, schema::Schema};
-use utoipa::{IntoParams, OpenApi, PartialSchema, ToSchema};
+use utoipa::{IntoParams, PartialSchema, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
@@ -238,192 +238,17 @@ struct CareerSiteJobListFields {
     facets: Option<CareerSiteJobFacets>,
 }
 
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/career-site", tag = "career-site",
-    operation_id = "getCareerSiteSettings",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = CareerSiteSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_career_site_settings() {}
-
-#[utoipa::path(
-    patch, path = "/v1/business-units/{business_unit_id}/career-site", tag = "career-site",
-    operation_id = "updateCareerSiteSettings",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = UpdateCareerSiteSettings,
-    responses(
-        (status = 200, description = "Success.", body = CareerSiteSettings),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Career-site-conflict or slug already in use.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn update_career_site_settings() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/career-site/revisions", tag = "career-site",
-    operation_id = "listCareerSiteRevisions",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ListCareerSiteRevisions),
-    responses(
-        (status = 200, description = "Success.", body = CareerSiteRevisionPage),
-        (status = 400, description = "Malformed cursor.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_career_site_revisions() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/career-site/revisions", tag = "career-site",
-    operation_id = "saveCareerSiteRevision",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = SaveCareerSiteRevision,
-    responses(
-        (status = 201, description = "Created.", body = CareerSiteRevision),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn save_career_site_revision() {}
-
-#[utoipa::path(
-    get, path = "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}", tag = "career-site",
-    operation_id = "getCareerSiteRevision",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("revision_id" = String, Path, format = "uuid")),
-    responses(
-        (status = 200, description = "Success.", body = CareerSiteRevision),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_career_site_revision() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/career-site/revisions/generate", tag = "career-site",
-    operation_id = "generateCareerSiteRevision",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid")),
-    request_body = GenerateCareerSiteRevision,
-    responses(
-        (status = 201, description = "Created.", body = CareerSiteRevision),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "AI not configured.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "The rendered prompt exceeds the input limit.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "The gateway rate limit or token budget is exhausted.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 502, description = "Provider or structured output failure.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn generate_career_site_revision() {}
-
-#[utoipa::path(
-    post, path = "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish", tag = "career-site",
-    operation_id = "publishCareerSiteRevision",
-    description = "Career site contract preview. Requires a user session with career_site.manage.",
-    params(("business_unit_id" = String, Path, format = "uuid"), ("revision_id" = String, Path, format = "uuid")),
-    request_body = PublishCareerSiteRevision,
-    responses(
-        (status = 200, description = "Success.", body = CareerSiteRevision),
-        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Career-site-conflict, with the current revision if the expectation was stale.", body = CareerSitePublishConflict, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn publish_career_site_revision() {}
-
-#[utoipa::path(
-    get, path = "/v1/public/organizations/{organization_slug}/career-sites", tag = "career-site",
-    operation_id = "listPublicCareerSites",
-    params(("organization_slug" = String, Path)),
-    responses(
-        (status = 200, description = "Success.", body = PublicCareerSites),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn list_public_career_sites() {}
-
-#[utoipa::path(
-    get, path = "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}", tag = "career-site",
-    operation_id = "getPublicCareerSite",
-    params(("organization_slug" = String, Path), ("career_site_slug" = String, Path)),
-    responses(
-        (status = 200, description = "Success.", body = PublicCareerSite),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn get_public_career_site() {}
-
-#[derive(OpenApi)]
-#[openapi(
-    paths(
-        get_career_site_settings,
-        update_career_site_settings,
-        list_career_site_revisions,
-        save_career_site_revision,
-        get_career_site_revision,
-        generate_career_site_revision,
-        publish_career_site_revision,
-        list_public_career_sites,
-        get_public_career_site,
-    ),
-    components(schemas(CareerSiteJobFacets)),
-    tags((name = "career-site", description = "Career site contract preview.")),
-)]
-struct CareerSiteContract;
-
 pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let mut preview = CareerSiteContract::openapi();
-    let components = preview.components.as_mut().expect("career site components");
+    let components = document.components.get_or_insert_default();
     let blocks = components
         .schemas
         .get_mut(CareerSiteBlock::name().as_ref())
         .expect("career site blocks");
     document::close_block_variants(blocks);
-
-    for path in preview.paths.paths.values_mut() {
-        for operation in [&mut path.get, &mut path.post, &mut path.patch]
-            .into_iter()
-            .flatten()
-        {
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-    }
-    document.merge(preview);
+    components.schemas.insert(
+        CareerSiteJobFacets::name().into_owned(),
+        CareerSiteJobFacets::schema(),
+    );
 
     // Response additions remain optional until S1 serves them.
     let components = document.components.as_mut().expect("API components");

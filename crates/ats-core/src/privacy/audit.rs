@@ -109,10 +109,11 @@ pub enum AuditAction {
     CodeChannelCeilingRaisedToday,
     CareerSiteRevisionCreated,
     CareerSitePublished,
+    CareerSiteAiGenerated,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -165,6 +166,7 @@ impl AuditAction {
         Self::JobFilled,
         Self::CareerSiteRevisionCreated,
         Self::CareerSitePublished,
+        Self::CareerSiteAiGenerated,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
     ];
@@ -224,6 +226,7 @@ impl AuditAction {
             Self::JobFilled => "job.filled",
             Self::CareerSiteRevisionCreated => "career_site.revision_created",
             Self::CareerSitePublished => "career_site.published",
+            Self::CareerSiteAiGenerated => "career_site.ai_generated",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
         }
@@ -768,6 +771,14 @@ pub enum AuditEvent {
         revision_id: CareerSiteRevisionId,
         previous_revision_id: Option<CareerSiteRevisionId>,
     },
+    /// A career site generation or refinement reached the gateway (career site spec §7.4). The
+    /// subject is the unit; no prompt or site text reaches the trail.
+    CareerSiteAiGenerated {
+        provider: Option<&'static str>,
+        model: Option<String>,
+        usage_record_id: Uuid,
+        outcome: &'static str,
+    },
     /// A staff-recorded consent withdrawal (consent spec §7.11): the user is the actor, and the
     /// details carry how the person asked and that the user checked the identity, never a value.
     ConsentWithdrawnByStaff {
@@ -796,6 +807,7 @@ impl AuditEvent {
             Self::JobCreated => AuditAction::JobCreated,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
+            Self::CareerSiteAiGenerated { .. } => AuditAction::CareerSiteAiGenerated,
             Self::PipelineStageCreated { .. } => AuditAction::PipelineStageCreated,
             Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
             Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
@@ -871,6 +883,18 @@ impl AuditEvent {
             } => {
                 json!({ "revision_id": revision_id, "previous_revision_id": previous_revision_id })
             }
+            Self::CareerSiteAiGenerated {
+                provider,
+                model,
+                usage_record_id,
+                outcome,
+            } => json!({
+                "llm_purpose": crate::career_site::generate::PURPOSE,
+                "provider": provider,
+                "model": model,
+                "usage_record_id": usage_record_id,
+                "outcome": outcome,
+            }),
             Self::PipelineStageCreated { stage_id } | Self::PipelineStageArchived { stage_id } => {
                 json!({ "stage_id": stage_id })
             }
@@ -1290,6 +1314,7 @@ mod tests {
                 AuditEvent::JobCreated,
                 AuditEvent::CareerSiteRevisionCreated { revision_id: CareerSiteRevisionId::new(), kind: RevisionKind::Refine },
                 AuditEvent::CareerSitePublished { revision_id: CareerSiteRevisionId::new(), previous_revision_id: None },
+                AuditEvent::CareerSiteAiGenerated { provider: Some("fake"), model: Some("fake-model".to_owned()), usage_record_id: Uuid::new_v4(), outcome: "success" },
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
                 AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
                 AuditEvent::PrivacyNoticeSent { channel: "email" },

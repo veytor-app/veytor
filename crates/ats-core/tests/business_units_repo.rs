@@ -268,6 +268,10 @@ async fn every_business_unit_query_filters_on_the_organization_and_the_unit() {
         tx.commit().await.unwrap();
     }
     let mut tx = open(a).await;
+    // Another organization's unit is not written.
+    repo::business_units::set_career_site_slug(&mut tx, b1, "site-x")
+        .await
+        .unwrap();
     for (unit, expected) in [(b1, None), (a1, Some("site-a".to_owned()))] {
         assert_eq!(
             repo::business_units::career_site_slug(&mut tx, unit)

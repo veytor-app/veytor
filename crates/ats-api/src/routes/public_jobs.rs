@@ -210,7 +210,7 @@ fn job_body(job: PublicJob) -> PublicJobBody {
     }
 }
 
-fn no_store<T: IntoResponse>(body: T) -> Response {
+pub(crate) fn no_store<T: IntoResponse>(body: T) -> Response {
     let mut response = body.into_response();
     response
         .headers_mut()

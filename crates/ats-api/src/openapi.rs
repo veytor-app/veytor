@@ -26,9 +26,9 @@ use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
-    code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
+    career_site, code_channel, compliance_exports, countries, erasure, files, invitations,
+    job_workflow, jobs, llm_credentials, organization, password_reset, phone_enrollment, pipeline,
+    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
 };
 
@@ -140,6 +140,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::list_scorecard_requests))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::architect_job))
+        .routes(routes!(
+            career_site::get_career_site_settings,
+            career_site::update_career_site_settings
+        ))
+        .routes(routes!(
+            career_site::list_career_site_revisions,
+            career_site::save_career_site_revision
+        ))
+        .routes(routes!(career_site::get_career_site_revision))
+        .routes(routes!(career_site::generate_career_site_revision))
+        .routes(routes!(career_site::publish_career_site_revision))
+        .routes(routes!(career_site::list_public_career_sites))
+        .routes(routes!(career_site::get_public_career_site))
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
         .routes(routes!(job_workflow::submit_job))
