@@ -4,8 +4,8 @@ use jiff::Timestamp;
 
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CareerSiteRevisionId};
-use crate::privacy::audit::{Actor, AuditEvent, Subject, TraceId};
-use crate::repo::audit_logs::{self, NewAuditEntry};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::repo::audit_logs;
 use crate::repo::business_units;
 use crate::repo::career_site_revisions::{self as revisions, StoredRevision};
 use crate::tenancy::TenantTx;
