@@ -241,7 +241,7 @@ describe("createApiClient", () => {
 
   it("drops undocumented members of a Problem Details body", async () => {
     const problem = {
-      type: "https://talvoro.dev/problems/job-closed",
+      type: "https://veytor.dev/problems/job-closed",
       title: "Job is closed",
       status: 409,
       detail: "The job stopped accepting applications.",
@@ -252,6 +252,25 @@ describe("createApiClient", () => {
     expect(apiError).toMatchObject({ type: problem.type, title: problem.title, status: 409 });
     expect(Object.values(apiError)).not.toContain(problem.internalTrace);
     expect(apiError.trace_id).toBeUndefined();
+  });
+
+  it("keeps only validated pipeline conflict IDs for reconciliation", async () => {
+    const stage = "10000000-0000-4000-8000-000000000001";
+    const application = "10000000-0000-4000-8000-000000000002";
+    const problem = {
+      type: "urn:talvoro:problem:stage-conflict",
+      title: "Stage conflict",
+      items: [
+        { application_id: application, current_stage_id: stage, name: "Discarded candidate name" },
+        { application_id: "Arbitrary text", current_stage_id: stage },
+      ],
+    };
+    const { jobs } = clientWith(() => jsonResponse(problem, { status: 409 }, "application/problem+json"));
+    const error = await rejection(jobs.GET("/jobs"));
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).pipelineConflict).toEqual({
+      items: [{ application_id: application, current_stage_id: stage }],
+    });
   });
 
   it("keeps the well-formed field errors of a validation-failed problem, with their codes", async () => {
@@ -467,6 +486,8 @@ async function typeOnlyChecks(client: ApiClient): Promise<void> {
   await client.GET("/jobs");
   // @ts-expect-error A documented path with an undocumented method is not callable.
   await client.POST("/readyz");
+  // @ts-expect-error The OIDC callback is a browser navigation with redirect responses.
+  await client.GET("/v1/auth/sso/callback");
   // @ts-expect-error The body is typed by the document: `/readyz` returns no `uptime`.
   (await client.GET("/readyz")).uptime;
 }

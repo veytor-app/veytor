@@ -39,7 +39,8 @@ export function UserMenu() {
     onSuccess: () => navigate({ to: "/auth/sign-in" }),
   });
 
-  if (!me) {
+  // The app signs in with a session, so `user` is set; only an API key's `Me` has none.
+  if (!me?.user) {
     return null;
   }
   const { user, organization } = me;
@@ -50,7 +51,7 @@ export function UserMenu() {
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 max-w-56 gap-2 px-2 font-normal"
+          className="h-8 max-w-56 min-w-0 shrink gap-2 px-2 font-normal"
           data-testid="user-menu"
           aria-label={t("shell.userMenu.trigger", { name: user.display_name })}
         >

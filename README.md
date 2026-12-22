@@ -1,8 +1,8 @@
-# Talvoro
+# Veytor
 
 **Hire anywhere. Comply everywhere.**
 
-Talvoro is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*) built for transparent, consent-first hiring across global markets.
+Veytor is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*) built for transparent, consent-first hiring across global markets.
 
 ## Core Principles
 - **Consent-First & Auditable AI:** Zero secret scraped dossiers. Candidates and recruiters get explainable match criteria with clickable evidence citations and immutable audit logs.
@@ -11,8 +11,8 @@ Talvoro is a **Global-First Open-Source AI-Native ATS** (*Service-as-a-Software*
 
 ## Licensing (Open Core)
 - **Community Edition (`crates/ats-core`, `crates/ats-api`, `crates/ats-workers`, `frontend/`):** Licensed under **GNU AGPL-3.0** (`LICENSE`).
-- **Enterprise Edition (`crates/ats-ee/`):** Licensed under the **Talvoro Enterprise License** (`crates/ats-ee/LICENSE`), compiled conditionally via `--features enterprise`.
+- **Enterprise Edition (`crates/ats-ee/`):** Licensed under the **Veytor Enterprise License** (`crates/ats-ee/LICENSE`), compiled conditionally via `--features enterprise`.
 - **Brand & Trademarks:** Governed by `TRADEMARK.md`.
 
 ## Status
-Talvoro is in active pre-1.0 development. See `CONTRIBUTING.md` for how to participate via GitHub Discussions while external PRs are paused.
+Veytor is in active pre-1.0 development. See `CONTRIBUTING.md` for how to participate via GitHub Discussions while external PRs are paused.

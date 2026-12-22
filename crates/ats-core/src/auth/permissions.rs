@@ -14,10 +14,10 @@
 //!   `users.read` and `roles.read` are held by every member except one whose memberships are all
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
-//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`, or
-//!   `privacy.manage`. An organization-wide `admin` key holds the rest of the admin row. A
-//!   business unit key holds `organization.read` and its role's permissions in its unit, nothing
-//!   else.
+//! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
+//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve` or `scorecards.read_all` in any
+//!   unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
+//!   holds `organization.read` and its role's available permissions in its unit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -43,6 +43,8 @@ pub enum OrgPermission {
     /// Irreversible privacy operations: erasure, and AI audit chain verification (consent and
     /// privacy spec §7.10). Users only, never an API key.
     PrivacyManage,
+    /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
+    SsoManage,
 }
 
 /// A permission checked in one business unit.
@@ -51,14 +53,21 @@ pub enum UnitPermission {
     BusinessUnitRead,
     JobsRead,
     JobsManage,
+    /// Approves or rejects a job's submission (job requisitions spec §7.2). Users only, never
+    /// an API key: a person always opens the gate.
+    JobsApprove,
+    ApplicationsRead,
+    ApplicationsManage,
     CandidatesRead,
     CandidatesManage,
     CandidatesPiiRead,
     InterviewsFeedbackWrite,
+    /// Scorecard content is only available to staff and remains subject to blind review.
+    ScorecardsReadAll,
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -70,6 +79,7 @@ impl OrgPermission {
         Self::LlmCredentialsManage,
         Self::PrivacyRead,
         Self::PrivacyManage,
+        Self::SsoManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -85,6 +95,7 @@ impl OrgPermission {
             Self::LlmCredentialsManage => "llm_credentials.manage",
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
+            Self::SsoManage => "sso.manage",
         }
     }
 
@@ -98,19 +109,24 @@ impl OrgPermission {
                 | Self::ApiKeysManage
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
+                | Self::SsoManage
         )
     }
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
+        Self::JobsApprove,
+        Self::ApplicationsRead,
+        Self::ApplicationsManage,
         Self::CandidatesRead,
         Self::CandidatesManage,
         Self::CandidatesPiiRead,
         Self::InterviewsFeedbackWrite,
+        Self::ScorecardsReadAll,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -118,11 +134,22 @@ impl UnitPermission {
             Self::BusinessUnitRead => "business_unit.read",
             Self::JobsRead => "jobs.read",
             Self::JobsManage => "jobs.manage",
+            Self::JobsApprove => "jobs.approve",
+            Self::ApplicationsRead => "applications.read",
+            Self::ApplicationsManage => "applications.manage",
             Self::CandidatesRead => "candidates.read",
             Self::CandidatesManage => "candidates.manage",
             Self::CandidatesPiiRead => "candidates.pii.read",
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
+            Self::ScorecardsReadAll => "scorecards.read_all",
         }
+    }
+
+    /// Whether an API key can ever hold this permission: `jobs.approve` never goes to a key, so
+    /// a person always opens the approval gate (job requisitions spec §7.2). Scorecard
+    /// content is also restricted to staff sessions (pipeline spec §7.6).
+    pub fn available_to_api_keys(self) -> bool {
+        !matches!(self, Self::JobsApprove | Self::ScorecardsReadAll)
     }
 }
 
@@ -267,7 +294,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 18] = [
+pub const MATRIX: [MatrixRow; 23] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -291,6 +318,7 @@ pub const MATRIX: [MatrixRow; 18] = [
     org(OrgPermission::LlmCredentialsManage, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
+    org(OrgPermission::SsoManage, &[Owner], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],
@@ -300,6 +328,15 @@ pub const MATRIX: [MatrixRow; 18] = [
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],
     ),
     unit(UnitPermission::JobsManage, &[Recruiter]),
+    unit(UnitPermission::JobsApprove, &[HiringManager]),
+    unit(
+        UnitPermission::ApplicationsRead,
+        &[Recruiter, HiringManager, ClientReviewer],
+    ),
+    unit(
+        UnitPermission::ApplicationsManage,
+        &[Recruiter, HiringManager],
+    ),
     unit(
         UnitPermission::CandidatesRead,
         &[Recruiter, HiringManager, ClientReviewer],
@@ -312,6 +349,10 @@ pub const MATRIX: [MatrixRow; 18] = [
     unit(
         UnitPermission::InterviewsFeedbackWrite,
         &[Recruiter, HiringManager, Interviewer],
+    ),
+    unit(
+        UnitPermission::ScorecardsReadAll,
+        &[Recruiter, HiringManager],
     ),
 ];
 
@@ -440,13 +481,21 @@ impl Permissions {
         match *grant {
             ApiKeyGrant::OrganizationAdmin => {
                 let admin = Self::for_user(Admin, &BTreeMap::new());
+                let units = match admin.units {
+                    UnitGrants::Everywhere(held) => UnitGrants::Everywhere(
+                        held.into_iter()
+                            .filter(|p| p.available_to_api_keys())
+                            .collect(),
+                    ),
+                    per_unit => per_unit,
+                };
                 Self {
                     organization: admin
                         .organization
                         .into_iter()
                         .filter(|p| p.available_to_api_keys())
                         .collect(),
-                    units: admin.units,
+                    units,
                 }
             }
             ApiKeyGrant::BusinessUnit {
@@ -456,7 +505,10 @@ impl Permissions {
                 organization: BTreeSet::from([OrgPermission::OrganizationRead]),
                 units: UnitGrants::PerUnit(BTreeMap::from([(
                     business_unit_id,
-                    unit_permissions_where(|row| row.business_unit_roles.contains(&role)),
+                    unit_permissions_where(|row| row.business_unit_roles.contains(&role))
+                        .into_iter()
+                        .filter(|p| p.available_to_api_keys())
+                        .collect(),
                 )])),
             },
         }
@@ -535,7 +587,7 @@ pub fn api_key_grants(permission: Permission) -> Vec<&'static str> {
     let admin_holds = row.organization_roles.contains(&Admin)
         && match permission {
             Permission::Organization(p) => p.available_to_api_keys(),
-            Permission::BusinessUnit(_) => true,
+            Permission::BusinessUnit(p) => p.available_to_api_keys(),
         };
     if admin_holds {
         grants.push("admin");
@@ -543,7 +595,9 @@ pub fn api_key_grants(permission: Permission) -> Vec<&'static str> {
     for role in [Recruiter, HiringManager, Interviewer] {
         let holds = match permission {
             Permission::Organization(p) => p == OrgPermission::OrganizationRead,
-            Permission::BusinessUnit(_) => row.business_unit_roles.contains(&role),
+            Permission::BusinessUnit(p) => {
+                p.available_to_api_keys() && row.business_unit_roles.contains(&role)
+            }
         };
         if holds {
             grants.push(role.as_str());

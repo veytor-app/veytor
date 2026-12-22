@@ -1,9 +1,9 @@
 ---
 name: frontend-design
-description: Enforces Talvoro's Option 2 Nordic Precision visual identity and React + TanStack + shadcn/ui engineering standards whenever creating or editing UI components, pages, or styles.
+description: Enforces Veytor's Option 2 Nordic Precision visual identity and React + TanStack + shadcn/ui engineering standards whenever creating or editing UI components, pages, or styles.
 ---
 
-# Talvoro Frontend Design Skill
+# Veytor Frontend Design Skill
 
 Use this skill automatically whenever you create, refactor, or review any file under `frontend/` or any user-facing UI component.
 

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ats_core::country_packs::Purpose;
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId};
-use ats_core::privacy::consents::{ConsentAction, ConsentRecord};
+use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentState, ConsentStatus};
 use ats_core::privacy::erasure::{ErasureStatus, Requester};
 use ats_core::privacy::jobs::{self, DELETE_OBJECTS_JOB};
 use ats_core::privacy::registry::CandidateRef;
@@ -234,6 +234,169 @@ async fn consent_expiry_writes_one_expired_row_for_a_grant_that_is_still_the_lat
     );
 }
 
+/// A granted `talent_pool` row must carry an expiry (spec §7.4: for `talent_pool` the grant
+/// sets `expires_at`): the schema rejects a null one, while the purposes without a validity
+/// period, and a withdrawal, keep a null expiry.
+#[tokio::test]
+async fn a_talent_pool_grant_without_expiry_is_rejected_by_the_schema() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "null-expiry-forbidden", root).await;
+    let t0 = start();
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(3650)).await;
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let err = sqlx::query(
+        "INSERT INTO privacy_consents (
+            id, organization_id, business_unit_id, candidate_id, purpose, action,
+            notice_pack_id, notice_version, notice_sha256, locale, source,
+            evidence_message_id, expires_at, occurred_at
+         ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
+            'generic', 1, repeat('a', 64), 'en-US', 'portal',
+            'evidence@ats.veytor.test', NULL, to_timestamp($4::float8 / 1000000))",
+    )
+    .bind(world.org.as_uuid())
+    .bind(world.eu.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(t0.as_microsecond())
+    .execute(&mut *tx)
+    .await
+    .expect_err("a granted talent_pool row without an expiry");
+    let db_err = err.as_database_error().expect("a database error");
+    assert_eq!(db_err.code().as_deref(), Some("23514"), "{err}");
+    assert!(
+        db_err
+            .message()
+            .contains("privacy_consents_talent_pool_grant_expiry"),
+        "{err}"
+    );
+    drop(tx);
+
+    // The other purposes have no validity period, and a withdrawal never carries an expiry:
+    // both keep a null `expires_at`.
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        None,
+        t0,
+    )
+    .await;
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::TalentPool,
+        ConsentAction::Withdrawn,
+        1,
+        None,
+        t0,
+    )
+    .await;
+}
+
+/// The migration that forbids a null expiry refuses to run while such a row already exists,
+/// instead of editing the append-only ledger in place: it fails naming the problem.
+#[tokio::test]
+async fn the_expiry_migration_fails_while_a_null_talent_pool_grant_exists() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "null-expiry-migration", root).await;
+    let t0 = start();
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(3650)).await;
+
+    // The state the database was in before the migration: no constraint, one null grant.
+    sqlx::query(
+        "ALTER TABLE privacy_consents
+         DROP CONSTRAINT privacy_consents_talent_pool_grant_expiry",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    append_consent(
+        &pool,
+        world.org,
+        world.eu,
+        candidate,
+        Purpose::TalentPool,
+        ConsentAction::Granted,
+        1,
+        None,
+        t0,
+    )
+    .await;
+
+    let err = sqlx::raw_sql(include_str!(
+        "../../../migrations/20261217000000_talent_pool_grant_expiry.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect_err("the migration must refuse existing null talent_pool grants");
+    let message = err
+        .as_database_error()
+        .map(|db| db.message().to_owned())
+        .unwrap_or_else(|| err.to_string());
+    assert!(message.contains("talent_pool"), "{message}");
+    assert!(message.contains("null expires_at"), "{message}");
+}
+
+/// Both sides of a `talent_pool` grant's deadline, in Rust and in the sweeper: before it the
+/// grant is active and keeps an otherwise-due candidate; at it the grant has expired, the
+/// sweeper writes the `expired` row, and the retention anonymization runs.
+#[tokio::test]
+async fn the_sweeper_anonymizes_an_otherwise_due_candidate_once_the_talent_pool_grant_expires() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "grant-deadline", root).await;
+    let t0 = start();
+    let expiry = t0 + days(30);
+    let candidate = plain_candidate(&world, world.eu, t0, t0 + days(10)).await;
+    grant(&world, world.eu, candidate, t0, expiry).await;
+
+    let row = latest(&world, world.eu, candidate, Purpose::TalentPool)
+        .await
+        .unwrap();
+    assert_eq!(
+        ConsentState::of(Some(&row), expiry - days(1), 1, false).status,
+        ConsentStatus::Active
+    );
+    assert_eq!(
+        ConsentState::of(Some(&row), expiry, 1, false).status,
+        ConsentStatus::Expired
+    );
+
+    assert_eq!(
+        sweep_at(&world, expiry - days(1)).await,
+        SweepReport::default()
+    );
+    assert!(
+        anonymized_at(&world, world.eu, candidate).await.is_none(),
+        "the live grant keeps the candidate although retention ended"
+    );
+
+    let report = sweep_at(&world, expiry).await;
+    assert_eq!(report.expired_grants, 1);
+    assert_eq!(report.retention_anonymized, 1);
+    assert_eq!(
+        anonymized_at(&world, world.eu, candidate).await,
+        Some(expiry)
+    );
+    assert_eq!(
+        latest(&world, world.eu, candidate, Purpose::TalentPool)
+            .await
+            .unwrap()
+            .action,
+        ConsentAction::Expired
+    );
+}
+
 #[tokio::test]
 async fn retention_preserves_a_candidate_whose_grant_commits_during_batch_selection() {
     let (_db, pool, root) = database().await;
@@ -291,7 +454,7 @@ async fn retention_preserves_a_candidate_whose_grant_commits_during_batch_select
                 evidence_message_id, expires_at, occurred_at
              ) VALUES (gen_random_uuid(), $1, $2, $3, 'talent_pool', 'granted',
                 'generic', 1, repeat('a', 64), 'en-US', 'portal',
-                'evidence@ats.talvoro.test', to_timestamp($4::float8 / 1000000),
+                'evidence@ats.veytor.test', to_timestamp($4::float8 / 1000000),
                 to_timestamp($5::float8 / 1000000))",
         )
         .bind(world.org.as_uuid())
@@ -614,48 +777,38 @@ async fn concurrent_and_crashed_sweeps_leave_the_result_of_one_clean_sweep() {
 
     let (crashed, ids) = &worlds[2];
     crashed.failing.fail_for(ids[50]);
-    assert!(
-        sweep::sweep_organization(&crashed.erasure, crashed.org, now)
-            .await
-            .is_err()
+    let report = sweep::sweep_organization(&crashed.erasure, crashed.org, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (DUE as u64 - 1, 1),
+        "the failed batch rolled back, and the sweep went on without the failing candidate"
     );
-    let mut done = 0;
-    for id in ids {
-        done += usize::from(anonymized_at(crashed, crashed.eu, *id).await.is_some());
+    for (index, id) in ids.iter().enumerate() {
+        assert_eq!(
+            anonymized_at(crashed, crashed.eu, *id).await.is_some(),
+            index != 50,
+            "only the failing candidate stays due (candidate {index})"
+        );
     }
-    assert_eq!(
-        done, 0,
-        "the failed batch rolled back and the sweep stopped"
-    );
     crashed.failing.disarm();
-    assert_eq!(
-        sweep_at(crashed, now).await.retention_anonymized,
-        DUE as u64
-    );
+    assert_eq!(sweep_at(crashed, now).await.retention_anonymized, 1);
 
     // Batches run in ID order: the 121st candidate fails in the second batch, after the first
     // one committed.
     let (late, ids) = &worlds[3];
     let first_batch = sweep::BATCH_SIZE as usize;
     late.failing.fail_for(ids[first_batch + 20]);
-    assert!(
-        sweep::sweep_organization(&late.erasure, late.org, now)
-            .await
-            .is_err()
-    );
-    for (index, id) in ids.iter().enumerate() {
-        assert_eq!(
-            anonymized_at(late, late.eu, *id).await.is_some(),
-            index < first_batch,
-            "only the committed first batch is done (candidate {index})"
-        );
-    }
-    late.failing.disarm();
+    let report = sweep::sweep_organization(&late.erasure, late.org, now)
+        .await
+        .unwrap();
     assert_eq!(
-        sweep_at(late, now).await.retention_anonymized,
-        (DUE - first_batch) as u64,
-        "the second sweep does only the rest"
+        (report.retention_anonymized, report.skipped_candidates),
+        (DUE as u64 - 1, 1)
     );
+    late.failing.disarm();
+    assert_eq!(sweep_at(late, now).await.retention_anonymized, 1);
 
     for (world, ids) in &worlds {
         for id in ids {
@@ -708,7 +861,7 @@ async fn funnel_counts_survive_every_kind_of_erasure() {
             0 => Requester::Staff(world.owner),
             1 => Requester::Candidate {
                 session_id: candidate.session,
-                evidence_message_id: "sign-in@ats.talvoro.test".to_owned(),
+                evidence_message_id: "sign-in@ats.veytor.test".to_owned(),
             },
             _ => continue,
         };
@@ -761,4 +914,232 @@ async fn funnel(pool: &PgPool) -> BTreeMap<(Uuid, String), i64> {
     rows.into_iter()
         .map(|(unit, month, count)| ((unit, month), count))
         .collect()
+}
+
+/// One candidate whose erasure always fails must not stop the sweep: the batch rolls back, the
+/// other candidate is erased, the failing one is counted as skipped and stays due for the next
+/// run.
+#[tokio::test]
+async fn a_candidate_whose_erasure_always_fails_is_skipped_and_the_rest_are_erased() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "failing", root).await;
+    let t0 = start();
+    let ended = t0 + days(10);
+    let failing = plain_candidate(&world, world.eu, t0, ended).await;
+    let healthy = plain_candidate(&world, world.eu, t0, ended).await;
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION refuse_erasure() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF NEW.id = '{failing}' AND NEW.anonymized_at IS NOT NULL THEN
+                 RAISE EXCEPTION 'erasure refused';
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER refuse_erasure BEFORE UPDATE ON candidates
+             FOR EACH ROW EXECUTE FUNCTION refuse_erasure();"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let report = sweep_at(&world, t0 + days(11)).await;
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (1, 1)
+    );
+    assert!(anonymized_at(&world, world.eu, healthy).await.is_some());
+    assert!(anonymized_at(&world, world.eu, failing).await.is_none());
+
+    // The next run tries the failing candidate again: it is still due.
+    let report = sweep_at(&world, t0 + days(12)).await;
+    assert_eq!(
+        (report.retention_anonymized, report.skipped_candidates),
+        (0, 1)
+    );
+}
+
+async fn change_fixture(world: &World, sql: &str, id: Uuid) {
+    let mut tx = world.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let result = sqlx::query(sql)
+        .bind(world.org.as_uuid())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    tx.commit().await.unwrap();
+}
+
+async fn later_activity(world: &World, id: CandidateId) {
+    change_fixture(
+        world,
+        "UPDATE candidates SET last_activity_at = last_activity_at + interval '10 days'
+        WHERE organization_id=$1 AND id=$2",
+        id.as_uuid(),
+    )
+    .await;
+}
+
+async fn scheduled_request(
+    world: &World,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    request: Uuid,
+) -> ats_core::privacy::requests::PrivacyRequest {
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let stored = repo::privacy_requests::find(&mut tx, unit, request, Some(id))
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        stored.status,
+        ats_core::privacy::requests::RequestStatus::Scheduled
+    );
+    stored
+}
+
+#[tokio::test]
+async fn later_activity_defers_a_due_erasure_once() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "later", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let first = erase(&world, world.us, id, t).await;
+    assert_eq!(first.execute_after, Some(t + days(365)));
+    later_activity(&world, id).await;
+    let due = t + days(365);
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+    assert_eq!(anonymized_at(&world, world.us, id).await, None);
+    let moved = scheduled_request(&world, world.us, id, first.request_id).await;
+    assert_eq!(moved.execute_after, Some(t + days(375)));
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+    assert_eq!(audit_count(&pool, "erasure.scheduled", id).await, 2);
+    assert_eq!(sweep_at(&world, t + days(375)).await.scheduled_erasures, 1);
+    assert!(anonymized_at(&world, world.us, id).await.is_some());
+}
+
+#[tokio::test]
+async fn country_alone_can_extend_a_hold_for_either_the_unit_or_the_candidate() {
+    let (_db, pool, root) = database().await;
+    for unit_moves in [true, false] {
+        let mut world = World::new(
+            &pool,
+            if unit_moves {
+                "unit-change"
+            } else {
+                "residence-change"
+            },
+            root.clone(),
+        )
+        .await;
+        // The shipped packs have only one positive hold. Give DE a shorter one.
+        world.erasure = world.erasure.with_test_profiles(|country| {
+            let mut profile =
+                ats_core::country_packs::CountryPackRegistry::privacy_profile(country);
+            if country.as_str() == "DE" {
+                profile.legal_hold_days = 30;
+            }
+            profile
+        });
+        let t = start();
+        let id = plain_candidate(&world, world.eu, t, t + days(800)).await;
+        let first = erase(&world, world.eu, id, t).await;
+        assert_eq!(first.execute_after, Some(t + days(30)));
+        if unit_moves {
+            change_fixture(
+                &world,
+                "UPDATE business_units SET country_code='US' WHERE organization_id=$1 AND id=$2",
+                world.eu.as_uuid(),
+            )
+            .await;
+        } else {
+            change_fixture(
+                &world,
+                "UPDATE candidates SET country_code='US' WHERE organization_id=$1 AND id=$2",
+                id.as_uuid(),
+            )
+            .await;
+        }
+        let due = t + days(30);
+        assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+        let receipt = scheduled_request(&world, world.eu, id, first.request_id).await;
+        assert_eq!(receipt.execute_after, Some(t + days(365)));
+        assert_eq!(sweep_at(&world, t + days(365)).await.scheduled_erasures, 1);
+    }
+}
+
+#[tokio::test]
+async fn removing_the_hold_never_advances_erasure_and_a_locked_row_waits_for_the_next_run() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "removed", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let due = t + days(365);
+    assert_eq!(
+        erase(&world, world.us, id, t).await.execute_after,
+        Some(due)
+    );
+    later_activity(&world, id).await;
+    change_fixture(
+        &world,
+        "UPDATE business_units SET country_code='DE' WHERE organization_id=$1 AND id=$2",
+        world.us.as_uuid(),
+    )
+    .await;
+    let early = due - SignedDuration::from_hours(7);
+    assert_eq!(sweep_at(&world, early).await.scheduled_erasures, 0);
+    assert_eq!(
+        erase(&world, world.us, id, early).await.execute_after,
+        Some(due)
+    );
+    let mut lock = testing::tenant_tx(&pool, world.org).await;
+    repo::candidates::get_for_update(&mut lock, world.us, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let skipped = tokio::time::timeout(std::time::Duration::from_secs(10), sweep_at(&world, due))
+        .await
+        .unwrap();
+    assert_eq!(skipped.scheduled_erasures, 0);
+    lock.commit().await.unwrap();
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 1);
+    assert_eq!(anonymized_at(&world, world.us, id).await, Some(due));
+}
+
+#[tokio::test]
+async fn a_sweep_racing_a_staff_retry_commits_one_move_and_its_audit_trail() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "due-race", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let first = erase(&world, world.us, id, t).await;
+    later_activity(&world, id).await;
+    let due = t + days(365);
+    let (report, retry) = tokio::join!(sweep_at(&world, due), erase(&world, world.us, id, due));
+    assert_eq!(report.scheduled_erasures, 0);
+    assert_eq!(retry.status, ErasureStatus::Scheduled);
+    assert_eq!(retry.request_id, first.request_id);
+    assert_eq!(retry.execute_after, Some(t + days(375)));
+    let moves: Vec<Value> = testing::snapshot(&pool, "audit_logs")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .filter(|row| {
+            row["action"] == "erasure.scheduled"
+                && !row["details"]["previous_execute_after"].is_null()
+        })
+        .collect();
+    assert_eq!(moves.len(), 1);
+    assert_eq!(
+        moves[0]["details"],
+        serde_json::json!({"request_id":first.request_id,"previous_execute_after":due.to_string(),"execute_after":(t+days(375)).to_string()})
+    );
+    assert_eq!(audit_count(&pool, "erasure.scheduled", id).await, 2);
 }

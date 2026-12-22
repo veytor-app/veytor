@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 import { LEGACY_STRINGS } from "../fixtures/legacy-strings";
 import { apiBaseUrl } from "./api-base";
@@ -16,6 +16,9 @@ type ConsoleError = { text: string; url: string };
 /** Chromium's console message for a resource that answered with an HTTP error status. */
 const FAILED_RESOURCE = /^Failed to load resource: the server responded with a status of (\d{3})\b/;
 
+/** Chromium's console message for a request that got no HTTP response at all, such as a dropped connection. */
+const FAILED_TRANSPORT = /^Failed to load resource: net::ERR_[A-Z_]+$/;
+
 /** Resource types the API client produces; documents, scripts, styles, fonts, and images are app assets. */
 const API_RESOURCE_TYPES = new Set(["fetch", "xhr", "eventsource", "websocket"]);
 
@@ -32,7 +35,8 @@ export class PageMonitor {
   readonly apiCalls: string[] = [];
   readonly errorResponses: ErrorResponse[] = [];
   private readonly expectedErrors: ExpectedErrorResponse[] = [];
-  private inFlight = 0;
+  private readonly expectedFailures: string[] = [];
+  private readonly inFlight = new Set<Request>();
   private idleWaiters: (() => void)[] = [];
 
   /**
@@ -55,11 +59,14 @@ export class PageMonitor {
       if (API_RESOURCE_TYPES.has(request.resourceType())) {
         this.apiCalls.push(request.url());
       }
-      this.inFlight += 1;
+      this.inFlight.add(request);
     });
-    page.on("requestfinished", () => this.settle());
-    page.on("requestfailed", () => this.settle());
+    page.on("requestfinished", (request) => this.settle(request));
+    page.on("requestfailed", (request) => this.settle(request));
     page.on("response", (response) => {
+      // An SSE body stays open for the lifetime of the board. Audit its
+      // response status as usual and settle the handshake when headers arrive.
+      if (response.request().resourceType() === "eventsource") this.settle(response.request());
       if (response.status() < 400) {
         return;
       }
@@ -73,6 +80,14 @@ export class PageMonitor {
   /** Declares a same-origin or API error response this test provokes on purpose. */
   expectErrorResponse(expected: ExpectedErrorResponse): void {
     this.expectedErrors.push(expected);
+  }
+
+  /**
+   * Declares a request to exactly `url` that this test makes fail on purpose with no HTTP response
+   * (`route.abort`), so the browser's console line for it is not an error of the page.
+   */
+  expectFailedRequest(url: string): void {
+    this.expectedFailures.push(url);
   }
 
   /**
@@ -98,6 +113,9 @@ export class PageMonitor {
   get consoleErrors(): string[] {
     return this.consoleLog
       .filter(({ text, url }) => {
+        if (FAILED_TRANSPORT.test(text) && this.expectedFailures.includes(url)) {
+          return false;
+        }
         const status = FAILED_RESOURCE.exec(text)?.[1];
         return status === undefined || !this.isExpected({ url, status: Number(status) });
       })
@@ -114,9 +132,9 @@ export class PageMonitor {
     expect(this.unexpectedErrorResponses(), "same-origin or API responses with status >= 400").toEqual([]);
   }
 
-  /** Resolves when no request is in flight: an event-based wait, driven by `requestfinished` and `requestfailed`. */
+  /** Waits for ordinary requests to finish and stream handshakes to settle. */
   idle(): Promise<void> {
-    if (this.inFlight === 0) {
+    if (this.inFlight.size === 0) {
       return Promise.resolve();
     }
     return new Promise((resolve) => this.idleWaiters.push(resolve));
@@ -148,6 +166,11 @@ export class PageMonitor {
     return new URL("v1/me", this.apiBase).toString();
   }
 
+  /** The URL of the edition probe, `GET /v1/edition` on the API base: the sign-in page asks it to know whether to offer SSO. */
+  editionUrl(): string {
+    return new URL("v1/edition", this.apiBase).toString();
+  }
+
   /** The URL of sign-in and sign-out, `/v1/auth/sessions` and `/v1/auth/sessions/current`. */
   signInUrl(): string {
     return new URL("v1/auth/sessions", this.apiBase).toString();
@@ -157,9 +180,9 @@ export class PageMonitor {
     return new URL("v1/auth/sessions/current", this.apiBase).toString();
   }
 
-  private settle(): void {
-    this.inFlight = Math.max(0, this.inFlight - 1);
-    if (this.inFlight === 0) {
+  private settle(request: Request): void {
+    if (!this.inFlight.delete(request)) return;
+    if (this.inFlight.size === 0) {
       const waiters = this.idleWaiters;
       this.idleWaiters = [];
       for (const resolve of waiters) {
@@ -246,8 +269,10 @@ export type ContrastFailure = { text: string; ratio: number; required: number; c
  * Colors are resolved by painting them on a canvas, so any CSS color syntax and every
  * semi-transparent background layer are composited exactly as the browser does.
  */
-export async function findContrastFailures(page: Page): Promise<ContrastFailure[]> {
-  return page.evaluate(() => {
+export async function findContrastFailures(page: Page, scope = "body"): Promise<ContrastFailure[]> {
+  return page.evaluate((scope) => {
+    const root = document.querySelector(scope);
+    if (!root) throw new Error(`Contrast audit could not find ${scope}`);
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
@@ -308,7 +333,7 @@ export async function findContrastFailures(page: Page): Promise<ContrastFailure[
     const isVisible = (element: Element) =>
       element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 
-    const textFailures = [...document.body.querySelectorAll("*")].flatMap((element) => {
+    const textFailures = [...root.querySelectorAll("*")].flatMap((element) => {
       const text = [...element.childNodes]
         .filter((node) => node.nodeType === Node.TEXT_NODE)
         .map((node) => node.textContent?.trim() ?? "")
@@ -323,14 +348,14 @@ export async function findContrastFailures(page: Page): Promise<ContrastFailure[
       return measure(element, large ? 3 : 4.5, text);
     });
 
-    const iconFailures = [...document.body.querySelectorAll("svg")]
+    const iconFailures = [...root.querySelectorAll("svg")]
       .filter((icon) => isVisible(icon))
       .flatMap((icon) =>
         measure(icon, 3, `icon in ${icon.parentElement?.getAttribute("data-testid") ?? icon.parentElement?.tagName}`),
       );
 
     return [...textFailures, ...iconFailures];
-  });
+  }, scope);
 }
 
 /** True when the focused element shows a ring or outline painted in `--ring`. */

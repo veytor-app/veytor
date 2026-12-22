@@ -19,20 +19,23 @@ permissions:
 # Images and third-party actions added for this are pinned by digest / commit SHA (tag in a comment).
 # The tests connect as `talvoro_app`, a role without SUPERUSER and BYPASSRLS, so every test runs
 # under row-level security (ADR 0003 §1, Board decision 1a); DATABASE_ALLOW_RLS_BYPASS is never
-# set. The service's superuser `talvoro` is used only by the setup step that creates that role.
+# set. The service's superuser `veytor` is used only by the setup step that creates that role.
+# `talvoro_app` has CREATEROLE so a test can create its own uniquely named login roles (for example
+# a migration owner and a restricted API role) and drop them at the end. On PostgreSQL 17 it can
+# administer only the roles it created, and cannot give them SUPERUSER, BYPASSRLS or REPLICATION.
 env:
-  DATABASE_URL: postgres://talvoro_app:talvoro-app-ci-throwaway@localhost:5432/talvoro_test
-  TEST_DATABASE_URL: postgres://talvoro_app:talvoro-app-ci-throwaway@localhost:5432/talvoro_test
+  DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
+  TEST_DATABASE_URL: postgres://talvoro_app:veytor-app-ci-throwaway@localhost:5432/talvoro_test
   MAILPIT_SMTP_PORT: "1025"
   MAILPIT_HTTP_PORT: "8025"
   S3_ENDPOINT: http://127.0.0.1:8333
   S3_REGION: us-east-1
-  AWS_ACCESS_KEY_ID: talvoro-ci
-  AWS_SECRET_ACCESS_KEY: talvoro-ci-throwaway
+  AWS_ACCESS_KEY_ID: veytor-ci
+  AWS_SECRET_ACCESS_KEY: veytor-ci-throwaway
 
 jobs:
   # Classifies the change. `code` is `false` only for a PR whose every changed path is under docs/
-  # or is a *.md file at the repository root; the four required jobs below are then skipped (a
+  # or is a *.md file at the repository root; the required jobs and the E2E job below are then skipped (a
   # skipped job satisfies a required check). Every push to `main` runs everything.
   changes:
     name: Detect code changes
@@ -42,7 +45,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Test the docs-only filter
@@ -67,6 +70,22 @@ jobs:
             *) echo "unexpected filter output: $code"; exit 1 ;;
           esac
 
+  # The declared workspace minimum (rust-version) against the locked graph: a dependency update
+  # that raises the Rust floor fails here instead of after someone notices it on an older toolchain.
+  msrv-check:
+    name: MSRV (rust-version)
+    needs: changes
+    # Same fail-closed condition as rust-ce-check.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - run: bash .github/scripts/check-msrv.sh
+
   rust-ce-check:
     name: Rust Community Edition (--no-default-features)
     needs: changes
@@ -76,23 +95,27 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-ce
+      S3_BUCKET: veytor-test-ci-ce
     services: &test-services
       postgres:
         image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd # pg17
         env:
-          POSTGRES_USER: talvoro
-          POSTGRES_PASSWORD: talvoro
+          POSTGRES_USER: veytor
+          POSTGRES_PASSWORD: veytor
           POSTGRES_DB: talvoro_test
+          # The full Playwright suite opens more than the default 100 connections. This cannot go
+          # in `options`: the runner places those before the image in `docker create`, where `-c`
+          # means --cpu-shares. initdb's own `-c` writes the setting into postgresql.conf instead.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U talvoro -d talvoro_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U veytor -d talvoro_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
       mailpit:
         image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e # v1.34.0
         ports: ["1025:1025", "8025:8025"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Records which commit and tree this job tested. On a pull request the checkout is GitHub's
       # test merge of the head with `main`, so the tree equals the head's own tree only while the
       # PR is up to date with `main`. The PR head SHA arrives through `env:`, never in the script.
@@ -134,18 +157,33 @@ jobs:
       - name: Create the non-superuser test role (as the service superuser)
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: &create-test-role |
-          # Databases the tests create copy template1, so they inherit `vector`, which the
-          # non-superuser role cannot create. talvoro_test already exists, so it gets it too.
-          psql -v ON_ERROR_STOP=1 -d template1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          # postgres_fdw refuses a non-superuser mapping when the server never asks for a password,
+          # and the image trusts loopback. Require scram-sha-256 on loopback, as production does.
+          container="$(docker ps --filter publish=5432 --format '{{.ID}}' | head -n 1)"
+          docker exec "$container" sh -ec '
+            sed -i "1i host all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256" "$PGDATA/pg_hba.conf"
+            psql -U veytor -d talvoro_test -c "SELECT pg_reload_conf()"'
+          # The non-superuser test provisioning role cannot install these extensions.
+          # Install them in the template and in the already existing test database.
           psql -v ON_ERROR_STOP=1 -d talvoro_test \
-            -c 'CREATE EXTENSION IF NOT EXISTS vector' \
-            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'talvoro-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB" \
+            -c "CREATE ROLE talvoro_app LOGIN PASSWORD 'veytor-app-ci-throwaway' NOSUPERUSER NOBYPASSRLS CREATEDB CREATEROLE" \
+            -c 'CREATE ROLE talvoro_search_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT BYPASSRLS' \
+            -c 'GRANT talvoro_search_owner TO talvoro_app WITH INHERIT FALSE, SET TRUE' \
             -c 'ALTER DATABASE talvoro_test OWNER TO talvoro_app'
-      - uses: dtolnay/rust-toolchain@stable
+          for database in template1 talvoro_test; do
+            psql -v ON_ERROR_STOP=1 -d "$database" \
+              -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+              -c 'CREATE EXTENSION IF NOT EXISTS postgres_fdw' \
+              -c 'REVOKE ALL ON FOREIGN DATA WRAPPER postgres_fdw FROM PUBLIC' \
+              -c 'GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO talvoro_app'
+          done
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
       # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
       # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
@@ -156,7 +194,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # nextest does not run doctests, so each edition runs `cargo nextest run` and `cargo test --doc`,
       # the same two commands as the verification gate (.claude/skills/verify/SKILL.md).
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - run: cargo fmt --all -- --check
@@ -171,10 +209,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-ee
+      S3_BUCKET: veytor-test-ci-ee
     services: *test-services
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record the tested commit and tree
         env: *tested-tree-env
         run: *record-tested-tree
@@ -183,11 +221,13 @@ jobs:
       - name: Create the non-superuser test role (as the service superuser)
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: *create-test-role
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by commit, so the toolchain is named here instead of by the ref.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy
       # Caches ~/.cargo/registry, ~/.cargo/git and target/ only (cache-bin off), one entry per
       # edition. Only pushes to `main` save; pull requests restore `main`'s cache.
@@ -197,7 +237,7 @@ jobs:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Same two test commands as rust-ce-check, for this edition.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - run: cargo clippy --workspace --all-features --all-targets -- -D warnings
@@ -211,8 +251,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           command: check licenses bans sources
 
@@ -223,18 +263,18 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Detect the frontend
         id: frontend
         run: echo "present=$([ -f frontend/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       # The pnpm version comes from the `packageManager` field of frontend/package.json, so CI and
       # local development always use the same pnpm and lockfile format.
       - if: steps.frontend.outputs.present == 'true'
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: frontend/package.json
       - if: steps.frontend.outputs.present == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Typecheck, test, and build
@@ -248,9 +288,9 @@ jobs:
         if: steps.frontend.outputs.present != 'true'
         run: echo "frontend/package.json does not exist yet; skipping."
 
-  # Biome and the Playwright journeys, the same commands as the local verification gate. Not a
-  # required check yet: it becomes one only after it has proven stable on `main` and on PRs, and the
-  # attestation tooling lists it first (docs/adr/0006-merge-queue-and-verification-status.md).
+  # Biome and the Playwright journeys, and the only place where the full Playwright suite runs
+  # for a pull request (.claude/skills/verify/SKILL.md). `veytor/agent-verified`, a required status, is
+  # posted only when this job is green (docs/adr/0006-merge-queue-and-verification-status.md).
   frontend-e2e:
     name: Frontend Lint & E2E (Playwright)
     needs: changes
@@ -258,13 +298,13 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     env:
-      S3_BUCKET: talvoro-test-ci-e2e
+      S3_BUCKET: veytor-test-ci-e2e
       # The ports frontend/playwright.config.ts starts the API and the static server on.
       API_PORT: "8080"
       WEB_PORT: "4173"
     services: *test-services
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record the tested commit and tree
         env: *tested-tree-env
         run: *record-tested-tree
@@ -281,11 +321,11 @@ jobs:
         if: steps.frontend.outputs.present != 'true'
         run: echo "frontend/package.json does not exist yet; skipping."
       - if: steps.frontend.outputs.present == 'true'
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: frontend/package.json
       - if: steps.frontend.outputs.present == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # The pnpm store and the Playwright browsers are cached by the lockfile. As with the Rust
@@ -322,8 +362,8 @@ jobs:
         if: steps.frontend.outputs.present == 'true'
         env:
           PGHOST: localhost
-          PGUSER: talvoro
-          PGPASSWORD: talvoro
+          PGUSER: veytor
+          PGPASSWORD: veytor
         run: *create-test-role
       - if: steps.frontend.outputs.present == 'true'
         # Pinned by commit, so the toolchain is named here instead of by the ref.
@@ -338,9 +378,12 @@ jobs:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The same build the Playwright config's `cargo run` uses, so the API starts without compiling.
-      - name: Build the API
+      - name: Build the bootstrap command and both Playwright servers
         if: steps.frontend.outputs.present == 'true'
-        run: cargo build --locked -p ats-api --no-default-features
+        run: |
+          cargo build --locked -p ats-api --no-default-features --bin ats-api --example phone_ce
+          cargo build --locked -p ats-ee --features enterprise --bin veytor-ee --example phone_ee
+          node --test frontend/scripts/phone-drain.test.mjs
       - name: Build the web app
         if: steps.frontend.outputs.present == 'true'
         run: pnpm --dir frontend build
@@ -361,9 +404,12 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-      # Every scenario in the four projects (en-US/pt-BR x Light/Dark), headless, video on, no retries
+      - name: Verify phone launcher lifecycle and production exclusion
+        if: steps.frontend.outputs.present == 'true'
+        run: node frontend/scripts/phone-lifecycle.mjs
+      # Every scenario in the four combinations (en-US/pt-BR x Light/Dark), headless, video on, no retries
       # (frontend/playwright.config.ts). Playwright starts the API and the static server and waits on
-      # their readiness URLs (`/healthz`, the app's origin); global setup migrates and bootstraps.
+      # their readiness URLs (`/healthz`, the app's origin); each API migrates its own database before bootstrap.
       - name: Playwright E2E
         id: playwright
         if: steps.frontend.outputs.present == 'true'

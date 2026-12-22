@@ -16,12 +16,12 @@ use ats_core::email::RecordingEmailSender;
 use ats_core::ids::CandidateId;
 use ats_core::testing;
 use common::AuthApp;
-use common::portal::{create_candidate, portal_call};
+use common::portal::{correct_email_during, create_candidate, portal_call};
 use common::team::{Org, assert_problem, org};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const EVIDENCE: &str = "evidence-consents@ats.talvoro.test";
+const EVIDENCE: &str = "evidence-consents@ats.veytor.test";
 
 struct Portal {
     app: AuthApp,
@@ -56,8 +56,10 @@ async fn portal() -> Portal {
 
 /// A portal session of `candidate` opened at `now`.
 async fn session(app: &AuthApp, org: &Org, candidate: CandidateId, now: jiff::Timestamp) -> String {
-    let (_, token) =
-        testing::insert_portal_session(&app.pool, org.id, org.unit, candidate, EVIDENCE, now).await;
+    let (_, token) = common::portal::insert_portal_session(
+        &app.pool, org.id, org.unit, candidate, EVIDENCE, now,
+    )
+    .await;
     token.cookie_value().to_owned()
 }
 
@@ -337,4 +339,37 @@ async fn every_consent_write_waits_for_the_candidate_row_first() {
     let response = write.await.unwrap();
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(p.ledger().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_consent_decision_waiting_on_the_candidate_cannot_use_a_revoked_session() {
+    let p = portal().await;
+    let notice = p.notice("ai_scoring").await;
+    let rejected = correct_email_during(
+        &p.app,
+        &p.acme,
+        p.candidate,
+        "corrected@example.com",
+        p.decide("ai_scoring", "grant", &notice),
+    )
+    .await;
+    assert_problem(&rejected, 401, "unauthenticated");
+    assert!(p.ledger().await.is_empty());
+    assert!(p.trail("consent.granted").await.is_empty());
+}
+
+#[tokio::test]
+async fn overview_reference_is_stable_and_changes_after_a_new_sign_in() {
+    let p = portal().await;
+    let overview = p.me().await;
+    let reference = overview["session_reference"]
+        .as_str()
+        .expect("session reference");
+    assert!(!reference.is_empty());
+    assert_ne!(reference, p.cookie);
+    assert_eq!(p.me().await["session_reference"], reference);
+    let replacement = session(&p.app, &p.acme, p.candidate, common::start_time()).await;
+    let next = portal_call(&p.app.router, "GET", "/v1/portal/me", &replacement, None).await;
+    assert_eq!(next.status, 200);
+    assert_ne!(next.json()["session_reference"], reference);
 }

@@ -7,8 +7,10 @@ import {
   FileText,
   Inbox,
   KanbanSquare,
+  KeyRound,
   LayoutGrid,
   LockKeyhole,
+  LogIn,
   Settings,
   ShieldCheck,
   Users,
@@ -16,6 +18,7 @@ import {
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
+import type { EditionName } from "@/lib/sso";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -29,7 +32,9 @@ type NavLabelKey = `nav.${
   | "settingsTeam"
   | "settingsBusinessUnits"
   | "settingsRoles"
+  | "settingsApiKeys"
   | "settingsAi"
+  | "settingsSso"
   | "settingsPrivacy"}`;
 
 export type NavItem = {
@@ -44,6 +49,8 @@ export type NavItem = {
    * `access` means every signed-in user may open the page.
    */
   access?: PageAccess;
+  /** The only build that offers the page: navigation hides the item in any other edition. */
+  edition?: EditionName;
 };
 
 /** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */
@@ -62,7 +69,7 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     to: "/pipeline",
     testId: "nav-pipeline",
     icon: KanbanSquare,
-    access: { unit: "candidates.read" },
+    access: { unit: "applications.read" },
   },
   {
     labelKey: "nav.interviews",
@@ -110,11 +117,26 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     access: { org: "roles.read" },
   },
   {
+    labelKey: "nav.settingsApiKeys",
+    to: "/settings/api-keys",
+    testId: "nav-settings-api-keys",
+    icon: KeyRound,
+    access: { org: "api_keys.manage" },
+  },
+  {
     labelKey: "nav.settingsAi",
     to: "/settings/ai",
     testId: "nav-settings-ai",
     icon: Cpu,
     access: { org: "llm_credentials.manage" },
+  },
+  {
+    labelKey: "nav.settingsSso",
+    to: "/settings/sso",
+    testId: "nav-settings-sso",
+    icon: LogIn,
+    access: { org: "sso.manage" },
+    edition: "enterprise",
   },
   {
     labelKey: "nav.settingsPrivacy",

@@ -50,6 +50,7 @@ impl CandidateDataProvider for CandidateFiles {
         &'a self,
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
+        _audience: &'a crate::privacy::ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -99,6 +100,7 @@ impl CandidateDataProvider for FailingProvider {
         &'a self,
         _tx: &'a mut TenantTx,
         _candidate: &'a CandidateRef,
+        _audience: &'a crate::privacy::ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async { Ok(Map::new()) })
     }
@@ -135,11 +137,12 @@ pub fn providers_with(
 }
 
 /// An object store that passes every call to `inner`, except `delete_permanently` while
-/// [`Self::fail_deletes`] is on.
+/// [`Self::fail_deletes`] is on, or of the key [`Self::fail_deletes_of`] names.
 #[derive(Debug)]
 pub struct FlakyStore {
     inner: Arc<dyn ObjectStore>,
     fail_deletes: AtomicBool,
+    fail_key: Mutex<Option<ObjectKey>>,
 }
 
 impl FlakyStore {
@@ -147,11 +150,17 @@ impl FlakyStore {
         Self {
             inner,
             fail_deletes: AtomicBool::new(false),
+            fail_key: Mutex::new(None),
         }
     }
 
     pub fn fail_deletes(&self, fail: bool) {
         self.fail_deletes.store(fail, Ordering::SeqCst);
+    }
+
+    /// Fails every deletion of `key` only, or of no key with `None`.
+    pub fn fail_deletes_of(&self, key: Option<ObjectKey>) {
+        *self.fail_key.lock().expect("lock") = key;
     }
 }
 
@@ -185,7 +194,8 @@ impl ObjectStore for FlakyStore {
         &'a self,
         key: &'a ObjectKey,
     ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
-        if self.fail_deletes.load(Ordering::SeqCst) {
+        let stuck = self.fail_key.lock().expect("lock").as_ref() == Some(key);
+        if stuck || self.fail_deletes.load(Ordering::SeqCst) {
             return Box::pin(async { Err(StorageError::Backend(BackendFailure::Unreachable)) });
         }
         self.inner.delete_permanently(key)

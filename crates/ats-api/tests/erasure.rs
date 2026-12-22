@@ -16,7 +16,7 @@ use ats_core::privacy::consents::ConsentAction;
 use ats_core::repo;
 use ats_core::testing;
 use ats_core::testing::ai_feature::{self, ScoreOutcome, ScoringFeature, append_consent};
-use common::portal::{create_candidate, portal_call};
+use common::portal::{correct_email_during, create_candidate, portal_call};
 use common::team::{Org, assert_problem, error_codes, org};
 use common::{AuthApp, call};
 use jiff::{SignedDuration, Timestamp};
@@ -29,12 +29,12 @@ async fn candidate(app: &AuthApp, org: &Org, body: Value) -> CandidateId {
 }
 
 async fn portal_session(app: &AuthApp, org: &Org, id: CandidateId) -> String {
-    let (_, token) = testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         org.id,
         org.unit,
         id,
-        "erasure-session@ats.talvoro.test",
+        "erasure-session@ats.veytor.test",
         app.clock.now(),
     )
     .await;
@@ -82,6 +82,52 @@ async fn audit_actions(app: &AuthApp, org: &Org, action: &str) -> Vec<Value> {
     .await;
     assert_eq!(response.status, 200, "{}", response.text);
     response.json()["items"].as_array().unwrap().clone()
+}
+
+/// Both erasure entry points order a phone removal against other holders' writes.
+#[tokio::test]
+async fn erasures_take_the_number_lock_with_a_repeatable_read_role_default() {
+    let app = AuthApp::with_repeatable_read(None).await;
+    common::assert_candidate_write_isolation(&app.pool).await;
+    let org = org(&app, "erase-phone").await;
+    for (portal, phone) in [(false, "+5511988887777"), (true, "+5511988887778")] {
+        let email = format!("erase-{portal}@example.com");
+        let id = candidate(
+            &app,
+            &org,
+            json!({ "full_name": "Phone Holder", "email": email, "phone": phone }),
+        )
+        .await;
+        let token = portal_session(&app, &org, id).await;
+        let mut held = testing::tenant_tx(&app.pool, org.id).await;
+        repo::number_locks::lock(&mut held, &testing::digest_keys(), [phone])
+            .await
+            .unwrap();
+        let pid = testing::backend_pid(&mut held).await;
+        let mut erase = std::pin::pin!(async {
+            if portal {
+                portal_call(
+                    &app.router,
+                    "POST",
+                    "/v1/portal/erasure",
+                    &token,
+                    Some(json!({ "confirm": true })),
+                )
+                .await
+            } else {
+                staff_erase(&app, &org.owner_token, &org, id, true).await
+            }
+        });
+        tokio::select! {
+            response = &mut erase => panic!("erasure bypassed the number lock: {}", response.text),
+            () = testing::until_waiters_on(&app.pool, pid, 1) => {}
+        }
+        held.commit().await.unwrap();
+        let response = erase.await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.json()["status"], "completed");
+        assert!(get_candidate(&app, &org, id).await["phone"].is_null());
+    }
 }
 
 /// AC 1: a portal erasure needs a session opened in the last 15 minutes; it erases at once
@@ -169,6 +215,71 @@ async fn a_portal_erasure_needs_a_recent_sign_in_and_returns_one_receipt() {
     assert_eq!(items[0]["id"], receipt["request_id"]);
     assert_eq!(items[0]["status"], "completed");
     assert_eq!(items[0]["requested_by"], "candidate");
+}
+
+#[tokio::test]
+async fn a_correction_after_authentication_leaves_the_erasure_register_unchanged() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "erase-corrected").await;
+    for country in ["BR", "US"] {
+        let id = candidate(
+            &app,
+            &org,
+            json!({
+                "full_name": "Ana Example",
+                "email": format!("previous-{}@example.com", country.to_lowercase()),
+                "country_code": country,
+            }),
+        )
+        .await;
+        let token = portal_session(&app, &org, id).await;
+        let me = portal_call(&app.router, "GET", "/v1/portal/me", &token, None).await;
+        assert_eq!(me.status, 200, "{}", me.text);
+        let notice = &me.json()["notices"]["ai_scoring"];
+        let granted = portal_call(
+            &app.router,
+            "PUT",
+            "/v1/portal/consents/ai_scoring",
+            &token,
+            Some(json!({
+                "action": "grant",
+                "notice_version": notice["version"],
+                "notice_sha256": notice["sha256"],
+            })),
+        )
+        .await;
+        assert_eq!(granted.status, 200, "{}", granted.text);
+        let corrected = format!("corrected-{}@example.com", country.to_lowercase());
+        let request = || {
+            portal_call(
+                &app.router,
+                "POST",
+                "/v1/portal/erasure",
+                &token,
+                Some(json!({ "confirm": true })),
+            )
+        };
+        let rejected = correct_email_during(&app, &org, id, &corrected, request()).await;
+        assert_problem(&rejected, 401, "unauthenticated");
+        assert_problem(&request().await, 401, "unauthenticated");
+
+        let record = get_candidate(&app, &org, id).await;
+        assert_eq!(record["email"], corrected);
+        assert_eq!(record["full_name"], "Ana Example");
+        assert_eq!(record["consents"]["ai_scoring"]["status"], "active");
+        assert!(record["anonymized_at"].is_null());
+    }
+
+    let register = call(
+        &app.router,
+        "GET",
+        "/v1/privacy-requests?kind=erasure",
+        &org.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(register.status, 200, "{}", register.text);
+    assert_eq!(register.json()["items"], json!([]));
 }
 
 /// AC 1: staff erasure needs `privacy.manage`; under a legal hold (a US resident: one year after
@@ -589,4 +700,78 @@ async fn the_ai_audit_chain_verifies_after_erasures_and_counts_erased_entries() 
         "the chained rows stay"
     );
     tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn email_link_reads_the_committed_date_when_a_due_retry_precedes_the_sweep() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "due-retry").await;
+    let id = candidate(
+        &app,
+        &org,
+        json!({"full_name":"Alex Hold","email":"alex@example.com","country_code":"US"}),
+    )
+    .await;
+    let first = staff_erase(&app, &org.owner_token, &org, id, true)
+        .await
+        .json();
+    let path = format!(
+        "/v1/portal/requests/{}",
+        first["request_id"].as_str().unwrap()
+    );
+    let due = app.clock.now() + SignedDuration::from_hours(365 * 24);
+    assert_eq!(first["execute_after"], due.to_string());
+    app.clock.advance(Duration::from_secs(3600));
+    let changed = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", org.unit),
+        &org.owner_token,
+        Some(json!({"full_name":"Alex Taylor"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let later = due + SignedDuration::from_hours(1);
+    app.clock
+        .advance(Duration::from_secs((365 * 24 - 8) * 3600));
+    let erasure =
+        ats_core::privacy::erasure::Erasure::new(app.pool.clone(), testing::digest_keys());
+    let early = ats_core::privacy::sweep::sweep_organization(&erasure, org.id, app.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(early.scheduled_erasures, 0);
+    let session = portal_session(&app, &org, id).await;
+    let detail = portal_call(&app.router, "GET", &path, &session, None)
+        .await
+        .json();
+    assert_eq!(detail["status"], "scheduled");
+    assert_eq!(detail["execute_after"], due.to_string());
+    app.clock.advance(Duration::from_secs(7 * 3600 + 1));
+    let session = portal_session(&app, &org, id).await;
+    for _ in 0..2 {
+        let retry = portal_call(
+            &app.router,
+            "POST",
+            "/v1/portal/erasure",
+            &session,
+            Some(json!({"confirm":true})),
+        )
+        .await;
+        assert_eq!(retry.status, 200, "{}", retry.text);
+        assert_eq!(retry.json()["request_id"], first["request_id"]);
+        for body in [
+            retry.json(),
+            portal_call(&app.router, "GET", &path, &session, None)
+                .await
+                .json(),
+        ] {
+            assert_eq!(body["status"], "scheduled");
+            assert_eq!(body["execute_after"], later.to_string());
+        }
+    }
+    app.clock.advance(Duration::from_secs(17 * 3600 - 1));
+    let next = ats_core::privacy::sweep::sweep_organization(&erasure, org.id, app.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(next.scheduled_erasures, 1);
 }

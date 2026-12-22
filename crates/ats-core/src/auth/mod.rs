@@ -10,6 +10,7 @@
 //! The functions that run before the tenant is known are the system-scope functions of
 //! ADR 0003 §1; everything after runs in a [`crate::tenancy::TenantTx`].
 
+pub mod api_keys;
 pub mod bootstrap;
 pub mod cleanup;
 pub mod invitations;
@@ -19,6 +20,8 @@ pub mod password_reset;
 pub mod permissions;
 pub mod sessions;
 pub mod sign_in;
+pub mod sso;
+pub mod team;
 pub mod throttle;
 pub mod validate;
 

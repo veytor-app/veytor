@@ -304,11 +304,17 @@ pub async fn confirm(
         .map_err(|_| ConfirmError::Hashing)?;
 
     let mut tx = TenantTx::begin(pool, &TenantScope::new(organization_id)).await?;
+    // The authorization lock is the first lock of this writer (ADR 0014 A1):
+    // it serializes with a sign-in that holds the user row and with an
+    // erasure's final phase, held through commit.
+    repo::authorization::lock_user(&mut tx, user_id).await?;
     if !repo::password_resets::consume(&mut tx, token_id, token.hash(), now).await? {
         return Err(ConfirmError::InvalidToken);
     }
     repo::users::set_password_hash(&mut tx, user_id, &hash).await?;
-    let sessions_ended = repo::sessions::delete_for_user(&mut tx, user_id, None).await?;
+    // Revoke after the hash write, in the same transaction: a sign-in that
+    // committed its session while this waited on the user row sees it here.
+    let sessions_ended = repo::sessions::revoke_for_user(&mut tx, user_id, None, now).await?;
     tx.commit().await?;
     Ok(Confirmed {
         organization_id,

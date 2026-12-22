@@ -1,9 +1,9 @@
 ---
-version: 1
+version: 2
 ---
 # Privacy notice
 
-{organization_name} ({business_unit_name}) is responsible for the personal data you give when you apply for a role, and processes it in Talvoro, its applicant tracking system.
+{organization_name} ({business_unit_name}) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.
 
 **What we process:** your name, contact details, the documents you send, and what recruiters write about your application.
 

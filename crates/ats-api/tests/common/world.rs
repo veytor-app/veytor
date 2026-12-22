@@ -173,18 +173,38 @@ pub struct Tenant {
     pub invitations: Vec<Invitation>,
     pub candidates: Vec<Candidate>,
     pub jobs: Vec<Job>,
+    /// An `open` job of the first unit, which the public job pages show.
+    pub open_job: Job,
+    /// A `pending_approval` job of the first unit, and its pending approval.
+    pub pending_job: Job,
+    pub pending_approval: ats_core::ids::JobApprovalId,
+    pub pipeline: testing::pipeline::PipelineApplicationFixture,
+    pub api_key: ats_core::ids::ApiKeyId,
 }
 
 impl Tenant {
     /// Every ID of this organization a response could carry.
     pub fn ids(&self) -> BTreeSet<String> {
-        let mut ids = BTreeSet::from([self.id.to_string()]);
+        let mut ids = BTreeSet::from([self.id.to_string(), self.api_key.to_string()]);
         ids.extend(self.units.iter().map(|unit| unit.id.to_string()));
         ids.extend(self.users.iter().map(|user| user.id.to_string()));
         ids.extend(self.invitations.iter().map(|i| i.id.to_string()));
         ids.extend(self.candidates.iter().map(|c| c.id.to_string()));
         ids.extend(self.jobs.iter().map(|j| j.id.to_string()));
         ids.extend(self.jobs.iter().map(|j| j.opening.to_string()));
+        for job in [&self.open_job, &self.pending_job] {
+            ids.insert(job.id.to_string());
+            ids.insert(job.opening.to_string());
+        }
+        ids.insert(self.pending_approval.to_string());
+        ids.extend([
+            self.pipeline.job_id.to_string(),
+            self.pipeline.candidate_id.to_string(),
+            self.pipeline.application_id.to_string(),
+            self.pipeline.applied_stage_id.to_string(),
+            self.pipeline.interview_stage_id.to_string(),
+            self.pipeline.transition_id.to_string(),
+        ]);
         ids
     }
 }
@@ -293,6 +313,125 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
             opening,
         });
     }
+    // An open job (public) and a pending one (with its approval), both in the first unit.
+    let first_unit = units[0].id;
+    let (open, open_opening) =
+        ats_core::jobs::testing::insert_job(pool, id, first_unit, users[0].id, "Open job", now)
+            .await;
+    ats_core::jobs::testing::set_job_status(pool, open, ats_core::jobs::JobStatus::Open, now).await;
+    let (pending, pending_opening) =
+        ats_core::jobs::testing::insert_job(pool, id, first_unit, users[0].id, "Pending job", now)
+            .await;
+    let pending_approval =
+        ats_core::jobs::testing::insert_pending_approval(pool, pending, users[0].id, now).await;
+    let pipeline_candidate = testing::insert_candidate(
+        pool,
+        id,
+        first_unit,
+        users[0].id,
+        "Pipeline candidate",
+        "pipeline@example.com",
+        now,
+    )
+    .await;
+    let pipeline = testing::pipeline::insert_application(
+        pool,
+        id,
+        first_unit,
+        pipeline_candidate,
+        users[0].id,
+        now,
+    )
+    .await;
+    ats_core::jobs::testing::set_job_status(
+        pool,
+        JobId::from_uuid(pipeline.job_id),
+        ats_core::jobs::JobStatus::Open,
+        now,
+    )
+    .await;
+    let mut tx = testing::tenant_tx(pool, id).await;
+    let stage = ats_core::ids::PipelineStageId::from_uuid(pipeline.interview_stage_id);
+    let application = ats_core::ids::ApplicationId::from_uuid(pipeline.application_id);
+    let attribute = uuid::Uuid::new_v4();
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        first_unit,
+        JobId::from_uuid(pipeline.job_id),
+        stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: Some(attribute),
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .expect("seed scorecard template");
+    let panelist = users.iter().find(|user| {
+        ats_core::auth::permissions::Permissions::for_user(user.role, &user.memberships).has_in(
+            first_unit,
+            ats_core::auth::permissions::UnitPermission::InterviewsFeedbackWrite,
+        )
+    });
+    if let Some(panelist) = panelist {
+        ats_core::scorecards::panel::set(
+            &mut tx,
+            first_unit,
+            ats_core::scorecards::PanelChange {
+                application,
+                stage,
+                user_ids: vec![panelist.id],
+                requested_by: ats_core::repo::candidates::CreatedBy::User(users[0].id),
+                at: now,
+                trace_id: None,
+            },
+        )
+        .await
+        .expect("seed scorecard panel");
+        let token = testing::insert_session(pool, id, panelist.id, now).await;
+        let (_, staff) = ats_core::auth::sessions::resolve(pool, &token, now)
+            .await
+            .unwrap()
+            .unwrap();
+        ats_core::scorecards::submission::submit(
+            &mut tx,
+            first_unit,
+            &staff.unwrap(),
+            ats_core::scorecards::Submission {
+                application,
+                stage,
+                ratings: vec![ats_core::scorecards::Rating {
+                    attribute_id: attribute,
+                    rating: Some(ats_core::scorecards::Recommendation::Yes),
+                    note: None,
+                }],
+                recommendation: ats_core::scorecards::Recommendation::Yes,
+                notes: Some(id.to_string()),
+                trace_id: None,
+                at: now,
+            },
+        )
+        .await
+        .expect("seed submitted scorecard");
+    }
+    let api_key = ats_core::ids::ApiKeyId::new();
+    ats_core::repo::api_keys::create(
+        &mut tx,
+        &ats_core::repo::api_keys::NewApiKey {
+            id: api_key,
+            token: &ats_core::auth::api_keys::ApiKeyToken::generate(),
+            name: "Isolation fixture",
+            grant: ats_core::auth::permissions::ApiKeyGrant::OrganizationAdmin,
+            created_by: users[0].id,
+            now,
+            expires_at: None,
+        },
+    )
+    .await
+    .expect("seed API key");
+    tx.commit().await.expect("commit API key");
     Tenant {
         id,
         slug,
@@ -301,5 +440,18 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         invitations,
         candidates,
         jobs,
+        open_job: Job {
+            id: open,
+            unit: first_unit,
+            opening: open_opening,
+        },
+        pending_job: Job {
+            id: pending,
+            unit: first_unit,
+            opening: pending_opening,
+        },
+        pending_approval,
+        pipeline,
+        api_key,
     }
 }

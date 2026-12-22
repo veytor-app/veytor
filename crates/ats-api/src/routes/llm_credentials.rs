@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, Principal};
+use crate::auth::AuthContext;
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -180,7 +180,8 @@ pub async fn put_llm_credentials(
         api_key: request.api_key.map(Secret::new),
     })
     .map_err(|issues| ApiError::Validation(issues.into_iter().map(FieldError::from).collect()))?;
-    let Principal::User { user_id, .. } = ctx.principal;
+    // The permission above is users-only, so a key never reaches this line.
+    let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let mut tx = ctx.tenant_tx().await?;
     let saved = llm_credentials::save(
         &mut tx,
@@ -232,7 +233,8 @@ pub async fn delete_llm_credentials(
     ctx: AuthContext,
 ) -> Result<StatusCode, ApiError> {
     ctx.require(OrgPermission::LlmCredentialsManage)?;
-    let Principal::User { user_id, .. } = ctx.principal;
+    // The permission above is users-only, so a key never reaches this line.
+    let user_id = ctx.user_id().ok_or(ApiError::Forbidden)?;
     let mut tx = ctx.tenant_tx().await?;
     let removed = repo::llm_credentials::delete(&mut tx).await?;
     tx.commit().await?;

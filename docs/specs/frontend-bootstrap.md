@@ -12,7 +12,7 @@
 When FE-001 is done, a recruiter-facing SPA:
 
 - builds to static files with `pnpm --dir frontend build`;
-- shows the Talvoro Nordic Precision app shell on every ATS route;
+- shows the Veytor Nordic Precision app shell on every ATS route;
 - switches between `en-US` and `pt-BR` and between Light and Dark with no reload;
 - has a typed API client and a React Query provider ready for ATS-001 and later epics;
 - passes the frontend part of the verification gate, including Playwright E2E in both locales and both themes.
@@ -23,7 +23,7 @@ When FE-001 is done, a recruiter-facing SPA:
 2. **Pruning.** Remove every demo module, page, chart, mock dataset, demo user, template logo, template name, and template sample copy that the route map in section 4 does not use. Remove any analytics, telemetry, or third-party runtime calls.
 3. **Rendering mode.** TanStack Start in SPA/static mode. The build output is static files (HTML, JS, CSS, assets) that any static file server or CDN can serve with a fallback to the SPA shell. No Node.js server runs in production. Record this as `docs/adr/0001-frontend-spa-static-rendering.md`.
 4. **Theming.** Light and Dark mode driven only by `frontend/src/styles/tokens.css` (section 7).
-5. **Brand.** Talvoro mark, wordmark, favicons, and OG image from `assets/brand/`; self-hosted Inter, Space Grotesk, and JetBrains Mono.
+5. **Brand.** Veytor mark, wordmark, favicons, and OG image from `assets/brand/`; self-hosted Inter, Space Grotesk, and JetBrains Mono.
 6. **App shell.** Collapsible sidebar, sticky header with breadcrumb, theme toggle, locale switcher, and a `Cmd+K` / `Ctrl+K` navigation command palette.
 7. **Route map.** All routes in section 4 as shells with i18n headings and empty states.
 8. **i18n.** `i18next` / `react-i18next`, `en-US` default and fallback, complete `pt-BR` bundle (section 6).
@@ -36,7 +36,7 @@ When FE-001 is done, a recruiter-facing SPA:
 - **Real authentication, sessions, tenants, RBAC.** `/auth/*` routes are UI shells. Real auth comes with ATS-001. No route guards in FE-001; every route is reachable without signing in.
 - **Functional Kanban and calendar.** `/pipeline` and `/interviews` are route shells with layout, header, and an empty state. Drag-and-drop pipeline comes with ATS-004; scheduling comes later.
 - Any demo or mock data in the UI, including KPI cards, charts, sample candidates, and sample jobs.
-- The sidebar workspace and Country Compliance Pack selector, and the header user menu. These need tenants (ATS-001) and Country Compliance Packs. FE-001 shows the Talvoro mark in their place.
+- The sidebar workspace and Country Compliance Pack selector, and the header user menu. These need tenants (ATS-001) and Country Compliance Packs. FE-001 shows the Veytor mark in their place.
 - Backend endpoints. FE-001 makes no request to the API at runtime (section 8).
 - Locales other than `en-US` and `pt-BR`. The setup supports adding more bundles without code changes beyond registering the locale.
 - Marketing site, career site, and developer portal.
@@ -44,7 +44,7 @@ When FE-001 is done, a recruiter-facing SPA:
 
 ## 4. Route map
 
-All routes except `/auth/*` render inside the app shell (sidebar and header). `/auth/*` routes render in a minimal auth layout: Talvoro wordmark, centered card, theme toggle, and locale switcher, with no sidebar.
+All routes except `/auth/*` render inside the app shell (sidebar and header). `/auth/*` routes render in a minimal auth layout: Veytor wordmark, centered card, theme toggle, and locale switcher, with no sidebar.
 
 | Path | Sidebar group | Page heading key | Content in FE-001 | Root `data-testid` |
 | :--- | :--- | :--- | :--- | :--- |
@@ -78,12 +78,12 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 - **AC-G5.** The browser makes no request to any origin other than the app's own origin (no font CDNs, analytics, or image hosts).
 - **AC-G6.** No request is made to `VITE_API_BASE_URL` on any FE-001 route.
 - **AC-G7.** An automated color-contrast audit reports no violations in Light or Dark mode (WCAG 2.1 AA: 4.5:1 for body text, 3:1 for large text and UI components).
-- **AC-G8.** `document.title` is `<page heading> · Talvoro` in the active locale, and `<html lang>` equals the active locale.
+- **AC-G8.** `document.title` is `<page heading> · Veytor` in the active locale, and `<html lang>` equals the active locale.
 - **AC-G9.** No component uses hardcoded colors. Checked by a unit or lint test that fails on hex, `rgb(`, `hsl(` values, or raw palette classes such as `text-white` or `bg-zinc-900` in `frontend/src/**/*.tsx`.
 
 ### 5.2 App shell
 
-- **AC-S1.** The sidebar shows the Talvoro mark (`talvoro-mark-dark.svg` in Light, `talvoro-mark-light.svg` in Dark) and links to every Workspace route plus Settings. The link for the current route is marked active (`aria-current="page"`).
+- **AC-S1.** The sidebar shows the Veytor mark (`veytor-mark-dark.svg` in Light, `veytor-mark-light.svg` in Dark) and links to every Workspace route plus Settings. The link for the current route is marked active (`aria-current="page"`).
 - **AC-S2.** Clicking `sidebar-toggle` collapses the sidebar to 56 px and expands it to 240 px. The state persists across reloads.
 - **AC-S3.** The header is 52 px high and sticky, and shows a breadcrumb for the current route in the active locale.
 - **AC-S4.** `Cmd+K` (macOS) or `Ctrl+K` (others) opens `command-palette`. Typing part of a route name in the active locale filters the list; `Enter` navigates to it; `Esc` closes the palette and returns focus to the element that had it.
@@ -121,10 +121,10 @@ Each criterion is checked by Playwright unless it says otherwise. "Every route" 
 3. The locale switcher (`data-testid="locale-switcher"`) lists each locale by its own name in that language (its endonym, for example "English (US)" for `en-US`), taken from the locale bundles. Switching updates all text, `<html lang>`, and `document.title` without a reload. The choice persists in `localStorage` and is applied before first render.
 4. Every user-visible string goes through `t('namespace.key')`, including `aria-label`, `title`, placeholders, validation messages, and the command palette. Keys are namespaced by area: `common`, `nav`, `shell`, `<route>`, `auth`, `errors`, `locale`, `theme`.
 5. Key parity: `en-US.json` and `pt-BR.json` have exactly the same key set. A unit test fails on any missing or extra key.
-6. Real translations: a `pt-BR` value differs from its `en-US` value, except for entries in a short, committed allowlist (brand and product terms such as `Talvoro`, `Kanban`). A unit test enforces this.
+6. Real translations: a `pt-BR` value differs from its `en-US` value, except for entries in a short, committed allowlist (brand and product terms such as `Veytor`, `Kanban`). A unit test enforces this.
 7. A missing key at runtime logs `console.error`, so AC-G1 catches it in E2E.
 8. Dates, numbers, and lists use `Intl` with the active locale. No hand-built formats.
-9. Brand and code names are never translated: `Talvoro` and Country Compliance Pack codes (`US · FCRA`, `EU · GDPR`, `BR · LGPD`).
+9. Brand and code names are never translated: `Veytor` and Country Compliance Pack codes (`US · FCRA`, `EU · GDPR`, `BR · LGPD`).
 
 ## 7. Theming rules
 
@@ -173,7 +173,7 @@ Each slice is a vertical, demoable change that passes the gate on its own.
 - **Locale:** a BCP 47 language tag (`en-US`, `pt-BR`) that selects the UI language bundle and `Intl` formatting. `en-US` is the default and fallback.
 - **Locale bundle:** the JSON file of translated UI strings for one locale, under `frontend/src/locales/`.
 - **Theme:** Light (`:root`) or Dark (`.dark`) rendering of the semantic tokens in `tokens.css`.
-- **Legacy template string:** any name, logo, or copy from the upstream admin template that is not Talvoro content. FE-001 allows zero.
+- **Legacy template string:** any name, logo, or copy from the upstream admin template that is not Veytor content. FE-001 allows zero.
 
 ## 12. Decisions
 

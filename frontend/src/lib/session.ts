@@ -13,6 +13,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient, isApiError, onApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, backgroundRefetch } from "./background-reads";
 
 export type Me = components["schemas"]["Me"];
 export type SignInRequest = components["schemas"]["SignInRequest"];
@@ -33,9 +34,11 @@ export const INVALID_CREDENTIALS_TYPE = "urn:talvoro:problem:invalid-credentials
 export function sessionQueryOptions(client: ApiClient = apiClient) {
   return queryOptions({
     queryKey: SESSION_QUERY_KEY,
-    queryFn: async ({ signal }): Promise<Session> => {
+    refetchOnWindowFocus: backgroundRefetch,
+    refetchOnReconnect: backgroundRefetch,
+    queryFn: async (context): Promise<Session> => {
       try {
-        return await client.GET("/v1/me", { signal });
+        return await client.GET("/v1/me", { signal: context.signal, ...backgroundHeaders(context) });
       } catch (error) {
         if (isApiError(error) && error.status === 401) {
           return null;
@@ -65,6 +68,85 @@ export function peekSession(queryClient: QueryClient, client: ApiClient = apiCli
 export function endSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== SESSION_QUERY_KEY[0] });
   queryClient.setQueryData<Session>(SESSION_QUERY_KEY, null);
+}
+
+/** Who a session belongs to: its organization and its user (or the API key a request used). */
+function identityOf(session: Session | undefined): string | null {
+  if (!session) {
+    return null;
+  }
+  return `${session.organization.id}:${session.user?.id ?? session.api_key?.id ?? ""}`;
+}
+
+let identityEpoch = 0;
+const identityListeners = new Set<() => void>();
+
+/**
+ * How many times a signed-in identity ended in this app instance: it became another account, or
+ * the session ended (sign-out, expiry, revocation).
+ * A component that holds user data (a revealed key, a pending write) captures it when it mounts
+ * and treats a different value as "this is not my user's data any more".
+ */
+export function getIdentityEpoch(): number {
+  return identityEpoch;
+}
+
+/**
+ * Binds a cache write to the identity that started the request. Call it before the request; run
+ * each write that follows the `await` through the function it returns. When the signed-in
+ * identity changed meanwhile, the write is skipped: its answer belongs to the previous user and
+ * must not repopulate the cache the identity reset just cleared.
+ */
+export function bindToIdentity(): <T>(write: () => T) => T | undefined {
+  const epoch = identityEpoch;
+  return (write) => (identityEpoch === epoch ? write() : undefined);
+}
+
+/** Calls `listener` after each identity change, once the user-scoped cache is cleared. */
+export function subscribeIdentityEpoch(listener: () => void): () => void {
+  identityListeners.add(listener);
+  return () => identityListeners.delete(listener);
+}
+
+/**
+ * The signed-in identity can change without this tab seeing a `401`: a sign-out and a sign-in as
+ * another user happen in a second tab, and the first tab's next check of `GET /v1/me` answers for
+ * the new user. When the session query's answer moves from a signed-in identity to another one or
+ * to signed out, this resets every user-scoped query (their data is gone at once, and the active ones load again
+ * for the new user), clears the mutation cache, and advances the identity epoch so open dialogs
+ * close. Returns the unsubscribe function.
+ */
+export function watchSessionIdentity(queryClient: QueryClient): () => void {
+  let current = identityOf(queryClient.getQueryData<Session>(SESSION_QUERY_KEY));
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryKey[0] !== SESSION_QUERY_KEY[0]) {
+      return;
+    }
+    const data = event.query.state.data as Session | undefined;
+    if (data === undefined) {
+      return;
+    }
+    const next = identityOf(data);
+    const previous = current;
+    current = next;
+    if (previous === null || previous === next) {
+      return;
+    }
+    // A signed-in identity ended: it became another one, or the session is gone (sign-out, expiry,
+    // revocation). Either way a request of the previous identity still in flight must not write
+    // into the cache the next identity reads, so the epoch advances through the signed-out state.
+    identityEpoch += 1;
+    queryClient.getMutationCache().clear();
+    const userScoped = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== SESSION_QUERY_KEY[0];
+    if (next === null) {
+      queryClient.removeQueries({ predicate: userScoped });
+    } else {
+      void queryClient.resetQueries({ predicate: userScoped });
+    }
+    for (const listener of [...identityListeners]) {
+      listener();
+    }
+  });
 }
 
 /** `POST /v1/auth/sessions`. On success the API sets the cookie and the answer becomes the session. */

@@ -10,8 +10,17 @@
  */
 import { type APIRequestContext, type Page, request } from "@playwright/test";
 
-import { type AppDriver, expect, test } from "./support/app-test";
+import { llmCredentialsAccountFor, otherAccountFor } from "./support/accounts";
+import { type AppDriver, test as appTest, expect } from "./support/app-test";
+import { signInThroughApi } from "./support/session";
 import { randomUUID } from "node:crypto";
+
+const test = appTest.extend({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture parameter.
+  account: async ({}, use, testInfo) => {
+    await use(llmCredentialsAccountFor(testInfo.project.name));
+  },
+});
 
 const BASE_URL = "https://llm.example.com/v1";
 const OTHER_BASE_URL = "https://other.example.com/v1";
@@ -300,6 +309,93 @@ test.describe("AI provider settings", () => {
       await app.expectGlobalCriteria("nav.settingsAi", { apiRequests: [url] });
       await screenshot(page, `ai-settings-removed-${testInfo.project.name}.png`, (name) => testInfo.outputPath(name));
     } finally {
+      await api.dispose();
+    }
+  });
+
+  test("a save of the first organization that resolves after the session changed does not replace the second organization's configuration", async ({
+    app,
+    page,
+  }, testInfo) => {
+    const url = credentialsUrl(app);
+    const api = await CredentialsApi.signIn(app);
+    const secondPage = await page.context().newPage();
+    const savedForFirst = {
+      provider: "openai-compatible",
+      base_url: BASE_URL,
+      model: "model-e2e-first",
+      embedding_model: null,
+      api_key_set: true,
+      updated_at: "2020-01-02T10:00:00Z",
+      updated_by: "00000000-0000-0000-0000-000000000001",
+    };
+
+    try {
+      await api.remove();
+      app.monitor.expectErrorResponse({ url, status: 404 });
+      await app.open("/settings/ai");
+      await expect(page.getByTestId("ai-settings-form")).toBeVisible();
+
+      // The first organization's save is held in the browser: it answers only when released.
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(url, async (route) => {
+        if (route.request().method() !== "PUT") {
+          await route.fallback();
+          return;
+        }
+        await released;
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(savedForFirst) });
+      });
+      await page.getByTestId("field-base-url").fill(BASE_URL);
+      await page.getByTestId("field-model").fill("model-e2e-first");
+      await page.getByTestId("field-api-key").fill(fakeKey());
+      const answered = page.waitForResponse(
+        (response) => response.url() === url && response.request().method() === "PUT",
+      );
+      await page.getByTestId("ai-settings-save").click();
+
+      // Another tab signs in as the owner of a second organization and stores its configuration.
+      await signInThroughApi(secondPage, app.monitor.appOrigin, otherAccountFor(testInfo.project.name));
+      const origin = { Origin: app.monitor.appOrigin };
+      const stored = await secondPage.request.put("/v1/llm-credentials", {
+        headers: origin,
+        data: {
+          provider: "openai-compatible",
+          base_url: OTHER_BASE_URL,
+          model: "model-e2e-second",
+          api_key: fakeKey(),
+        },
+      });
+      expect(stored.status(), "the second organization's configuration").toBe(200);
+
+      // This tab learns of the change on its next session check and shows the second organization's.
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
+      await expect(page.getByTestId("field-base-url")).toHaveValue(OTHER_BASE_URL);
+      // The status card renders the cached record itself, unlike the fields, which are seeded once.
+      const updatedAt = page.getByTestId("ai-settings-updated-at");
+      const secondUpdatedAt = (await updatedAt.textContent()) ?? "";
+      expect(secondUpdatedAt).not.toContain("2020");
+
+      // The first organization's answer arrives now. It must not replace the second's.
+      release();
+      // The body has arrived; two frames later the save has settled and React has rendered.
+      await (await answered).finished();
+      await page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      await expect(updatedAt).toHaveText(secondUpdatedAt);
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
+      await expect(page.getByTestId("field-base-url")).toHaveValue(OTHER_BASE_URL);
+      await page.reload();
+      await expect(page.getByTestId("field-model")).toHaveValue("model-e2e-second");
+
+      await secondPage.request.delete("/v1/llm-credentials", { headers: origin });
+    } finally {
+      await secondPage.close();
       await api.dispose();
     }
   });

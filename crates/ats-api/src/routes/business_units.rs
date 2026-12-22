@@ -5,13 +5,13 @@
 //! not there), then the permission is checked (`403`), so a unit of another organization is
 //! indistinguishable from one that does not exist (spec §4, ADR 0003 §1).
 
-use ats_core::auth::permissions::{BusinessUnitRole, OrgPermission};
+use ats_core::auth::permissions::{ApiKeyGrant, BusinessUnitRole, OrgPermission};
 use ats_core::business_units::{self, BrandingConfig, BusinessUnitDraft};
 use ats_core::candidates;
 use ats_core::country_packs::DistanceUnit;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
-use ats_core::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject, TraceId};
 use ats_core::repo;
 use ats_core::repo::business_units::{BusinessUnit, WriteError};
 use axum::extract::{Path, Query, State};
@@ -243,6 +243,19 @@ async fn managed_unit(
     let unit = repo::business_units::get(tx, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // A business unit key naming another unit of its organization gets `404` before
+    // `business_units.manage` is checked (§7.2, item 15); on its own unit the
+    // permission check below answers `403` and changes nothing.
+    if let Principal::ApiKey {
+        grant: ApiKeyGrant::BusinessUnit {
+            business_unit_id, ..
+        },
+        ..
+    } = ctx.principal
+        && business_unit_id != unit.id
+    {
+        return Err(ApiError::NotFound);
+    }
     ctx.require(OrgPermission::BusinessUnitsManage)?;
     Ok(unit)
 }
@@ -443,9 +456,7 @@ pub async fn update_business_unit(
                 &mut tx,
                 &NewAuditEntry {
                     business_unit_id: Some(unit.id),
-                    actor: match ctx.principal {
-                        Principal::User { user_id, .. } => Actor::User(user_id),
-                    },
+                    actor: ctx.actor(),
                     subject: Subject::BusinessUnit(unit.id),
                     event: AuditEvent::BusinessUnitRetentionChanged {
                         previous_days,

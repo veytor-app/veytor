@@ -103,10 +103,14 @@ exit 0
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "scorecards.read_all"
 <       ]
 <     },
 <     "organization": [
@@ -120,7 +124,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -161,10 +166,14 @@ exit 0
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "scorecards.read_all"
 <       ]
 <     },
 <     "organization": [
@@ -178,7 +187,8 @@ exit 0
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
@@ -368,6 +378,15 @@ exit 0
 <       "scope": "organization"
 <     },
 <     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [],
+<       "id": "sso.manage",
+<       "organization_roles": [
+<         "owner"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
 <       "api_key_grants": [
 <         "admin",
 <         "recruiter",
@@ -416,6 +435,53 @@ exit 0
 <         "recruiter"
 <       ],
 <       "id": "jobs.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "hiring_manager"
+<       ],
+<       "id": "jobs.approve",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager",
+<         "client_reviewer"
+<       ],
+<       "id": "applications.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "applications.manage",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -485,6 +551,19 @@ exit 0
 <         "interviewer"
 <       ],
 <       "id": "interviews.feedback.write",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "scorecards.read_all",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -626,7 +705,7 @@ exit 0
 <   "org_role": "member",
 <   "sent_at": "<timestamp>"
 < }
-email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
+email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 
 ## 14. pending invitations
 
@@ -702,10 +781,13 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "scorecards.read_all"
 <       ]
 <     },
 <     "organization": [
@@ -783,10 +865,21 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
 <   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
-<   "retention_until": "<timestamp>"
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
 < }
 
 ## 19. 409: the same email again in the unit
@@ -799,22 +892,153 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 > }
 < 409 application/problem+json
 < {
-<   "detail": "Another candidate of this business unit who is not anonymized has this email.",
+<   "conflicts": [
+<     {
+<       "candidate_id": "<id-12>",
+<       "key": "email"
+<     }
+<   ],
+<   "detail": "Another candidate of this business unit who is not anonymized holds one of the keys of this request.",
 <   "instance": "/v1/business-units/<id-9>/candidates",
 <   "status": 409,
-<   "title": "Conflict",
+<   "title": "Candidate Key Held",
 <   "trace_id": "<id-13>",
-<   "type": "urn:talvoro:problem:conflict"
+<   "type": "urn:talvoro:problem:candidate-key-held"
 < }
 
-## 20. 422: a candidate with invalid fields
+## 20. the recruiter creates a candidate with only a phone (no email)
+
+> POST /v1/business-units/<id-9>/candidates
+> cookie: session
+> {
+>   "full_name": "Paulo Phone",
+>   "phone": "+1 (415) 555-0188"
+> }
+< 201 application/json
+< {
+<   "anonymized_at": null,
+<   "business_unit_id": "<id-9>",
+<   "consents": {
+<     "ai_scoring": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "interview_recording": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "talent_pool": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     }
+<   },
+<   "country_code": null,
+<   "created_at": "<timestamp>",
+<   "email": null,
+<   "full_name": "Paulo Phone",
+<   "id": "<id-14>",
+<   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
+<   "locale": "en-US",
+<   "masked_fields": [],
+<   "phone": "+14155550188",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": "channel_unavailable",
+<     "overdue": false,
+<     "status": "undelivered"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
+< }
+
+## 21. 409: the same phone again, in another spelling, lists the holder
+
+> POST /v1/business-units/<id-9>/candidates
+> cookie: session
+> {
+>   "full_name": "Paulo Again",
+>   "phone": "(415) 555-0188",
+>   "phone_country_code": "US"
+> }
+< 409 application/problem+json
+< {
+<   "conflicts": [
+<     {
+<       "candidate_id": "<id-14>",
+<       "key": "phone"
+<     }
+<   ],
+<   "detail": "Another candidate of this business unit who is not anonymized holds one of the keys of this request.",
+<   "instance": "/v1/business-units/<id-9>/candidates",
+<   "status": 409,
+<   "title": "Candidate Key Held",
+<   "trace_id": "<id-15>",
+<   "type": "urn:talvoro:problem:candidate-key-held"
+< }
+
+## 22. 422: a candidate with no key
+
+> POST /v1/business-units/<id-9>/candidates
+> cookie: session
+> {
+>   "full_name": "Nobody"
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "candidate.identity_required",
+<       "message": "Give at least one of email, phone, tax ID, or LinkedIn profile URL.",
+<       "pointer": ""
+<     }
+<   ],
+<   "instance": "/v1/business-units/<id-9>/candidates",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-16>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 23. 422: clearing the last key of a candidate
+
+> PATCH /v1/business-units/<id-9>/candidates/<id-14>
+> cookie: session
+> {
+>   "phone": null
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "candidate.identity_required",
+<       "message": "Give at least one of email, phone, tax ID, or LinkedIn profile URL.",
+<       "pointer": ""
+<     }
+<   ],
+<   "instance": "/v1/business-units/<id-9>/candidates/<id-14>",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-17>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 24. 422: a candidate with invalid fields
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
 > {
 >   "email": "nope",
 >   "full_name": " ",
->   "phone": "123"
+>   "phone": "12ab34"
 > }
 < 422 application/problem+json
 < {
@@ -832,18 +1056,18 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <     },
 <     {
 <       "code": "phone.invalid_format",
-<       "message": "Enter the number in E.164 format, such as +14155550123.",
+<       "message": "Enter a phone number, such as +14155550123.",
 <       "pointer": "/phone"
 <     }
 <   ],
 <   "instance": "/v1/business-units/<id-9>/candidates",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-14>",
+<   "trace_id": "<id-18>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 21. the recruiter lists the unit's candidates
+## 25. the recruiter lists the unit's candidates
 
 > GET /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -870,22 +1094,75 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <           "status": "none"
 <         }
 <       },
+<       "country_code": null,
+<       "created_at": "<timestamp>",
+<       "email": null,
+<       "full_name": "Paulo Phone",
+<       "id": "<id-14>",
+<       "last_activity_at": "<timestamp>",
+<       "linkedin_url": null,
+<       "locale": "en-US",
+<       "masked_fields": [],
+<       "phone": "+14155550188",
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
+<       "privacy_notice": {
+<         "at": null,
+<         "due_at": "<timestamp>",
+<         "outcome": "channel_unavailable",
+<         "overdue": false,
+<         "status": "undelivered"
+<       },
+<       "retention_until": "<timestamp>",
+<       "tax_id": null
+<     },
+<     {
+<       "anonymized_at": null,
+<       "business_unit_id": "<id-9>",
+<       "consents": {
+<         "ai_scoring": {
+<           "expires_at": null,
+<           "since": null,
+<           "status": "none"
+<         },
+<         "interview_recording": {
+<           "expires_at": null,
+<           "since": null,
+<           "status": "none"
+<         },
+<         "talent_pool": {
+<           "expires_at": null,
+<           "since": null,
+<           "status": "none"
+<         }
+<       },
 <       "country_code": "DE",
 <       "created_at": "<timestamp>",
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
 <       "id": "<id-12>",
 <       "last_activity_at": "<timestamp>",
+<       "linkedin_url": null,
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+14155550123",
-<       "retention_until": "<timestamp>"
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
+<       "privacy_notice": {
+<         "at": "<timestamp>",
+<         "due_at": "<timestamp>",
+<         "outcome": "email",
+<         "overdue": false,
+<         "status": "sent"
+<       },
+<       "retention_until": "<timestamp>",
+<       "tax_id": null
 <     }
 <   ],
 <   "next_cursor": null
 < }
 
-## 22. the recruiter reads the candidate
+## 26. the recruiter reads the candidate
 
 > GET /v1/business-units/<id-9>/candidates/<id-12>
 > cookie: session
@@ -916,13 +1193,24 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
 <   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
-<   "retention_until": "<timestamp>"
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": "<timestamp>",
+<     "due_at": "<timestamp>",
+<     "outcome": "email",
+<     "overdue": false,
+<     "status": "sent"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
 < }
 
-## 23. the recruiter updates the candidate
+## 27. the recruiter updates the candidate
 
 > PATCH /v1/business-units/<id-9>/candidates/<id-12>
 > cookie: session
@@ -958,13 +1246,24 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "full_name": "Carla Candidate",
 <   "id": "<id-12>",
 <   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
 <   "locale": "pt-BR",
 <   "masked_fields": [],
 <   "phone": null,
-<   "retention_until": "<timestamp>"
+<   "phone_enrolled_at": null,
+<   "phone_revision": 1,
+<   "privacy_notice": {
+<     "at": "<timestamp>",
+<     "due_at": "<timestamp>",
+<     "outcome": "email",
+<     "overdue": false,
+<     "status": "sent"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
 < }
 
-## 24. the same person as a candidate of the external-client unit
+## 28. the same person as a candidate of the external-client unit
 
 > POST /v1/business-units/<id-8>/candidates
 > cookie: session
@@ -998,15 +1297,26 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "created_at": "<timestamp>",
 <   "email": "carla@candidates.example",
 <   "full_name": "Carla Candidate",
-<   "id": "<id-15>",
+<   "id": "<id-19>",
 <   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+5511987654321",
-<   "retention_until": "<timestamp>"
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
 < }
 
-## 25. the owner lists the external-client unit's candidates
+## 29. the owner lists the external-client unit's candidates
 
 > GET /v1/business-units/<id-8>/candidates?limit=10
 > cookie: session
@@ -1037,32 +1347,43 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <       "created_at": "<timestamp>",
 <       "email": "carla@candidates.example",
 <       "full_name": "Carla Candidate",
-<       "id": "<id-15>",
+<       "id": "<id-19>",
 <       "last_activity_at": "<timestamp>",
+<       "linkedin_url": null,
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+5511987654321",
-<       "retention_until": "<timestamp>"
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
+<       "privacy_notice": {
+<         "at": "<timestamp>",
+<         "due_at": "<timestamp>",
+<         "outcome": "email",
+<         "overdue": false,
+<         "status": "sent"
+<       },
+<       "retention_until": "<timestamp>",
+<       "tax_id": null
 <     }
 <   ],
 <   "next_cursor": null
 < }
 
-## 26. 404: a candidate of another unit
+## 30. 404: a candidate of another unit
 
-> GET /v1/business-units/<id-9>/candidates/<id-15>
+> GET /v1/business-units/<id-9>/candidates/<id-19>
 > cookie: session
 < 404 application/problem+json
 < {
 <   "detail": "The requested resource does not exist.",
-<   "instance": "/v1/business-units/<id-9>/candidates/<id-15>",
+<   "instance": "/v1/business-units/<id-9>/candidates/<id-19>",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-16>",
+<   "trace_id": "<id-20>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 27. move the recruiter to the external-client unit as an interviewer
+## 31. move the recruiter to the external-client unit as an interviewer
 
 > PUT /v1/users/<id-11>/memberships
 > cookie: session
@@ -1089,7 +1410,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "status": "active"
 < }
 
-## 28. an interviewer reads the external-client unit's member directory
+## 32. an interviewer reads the external-client unit's member directory
 
 > GET /v1/business-units/<id-8>/members
 > cookie: session
@@ -1113,7 +1434,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   ]
 < }
 
-## 29. the owner reads the external-client unit's member directory
+## 33. the owner reads the external-client unit's member directory
 
 > GET /v1/business-units/<id-8>/members
 > cookie: session
@@ -1137,7 +1458,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   ]
 < }
 
-## 30. the member's view of themselves
+## 34. the member's view of themselves
 
 > GET /v1/me
 > cookie: session
@@ -1183,7 +1504,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   }
 < }
 
-## 31. the users of the organization
+## 35. the users of the organization
 
 > GET /v1/users
 > cookie: session
@@ -1218,7 +1539,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   ]
 < }
 
-## 32. 403: a member reads a unit they no longer have a role in
+## 36. 403: a member reads a unit they no longer have a role in
 
 > GET /v1/business-units/<id-9>/members
 > cookie: session
@@ -1228,11 +1549,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/business-units/<id-9>/members",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-17>",
+<   "trace_id": "<id-21>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 33. 403: a member reads a unit they never had a role in
+## 37. 403: a member reads a unit they never had a role in
 
 > GET /v1/business-units/<id-6>/members
 > cookie: session
@@ -1242,11 +1563,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/business-units/<id-6>/members",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-18>",
+<   "trace_id": "<id-22>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 34. 403: an interviewer lists the external-client unit's candidates
+## 38. 403: an interviewer lists the external-client unit's candidates
 
 > GET /v1/business-units/<id-8>/candidates
 > cookie: session
@@ -1256,11 +1577,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/business-units/<id-8>/candidates",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-19>",
+<   "trace_id": "<id-23>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 35. 403: a member updates a candidate of a unit they no longer have a role in
+## 39. 403: a member updates a candidate of a unit they no longer have a role in
 
 > PATCH /v1/business-units/<id-9>/candidates/<id-12>
 > cookie: session
@@ -1273,11 +1594,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/business-units/<id-9>/candidates/<id-12>",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-20>",
+<   "trace_id": "<id-24>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 36. 403: a member changes the organization
+## 40. 403: a member changes the organization
 
 > PATCH /v1/organization
 > cookie: session
@@ -1290,11 +1611,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/organization",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-21>",
+<   "trace_id": "<id-25>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 37. 403: a member invites someone
+## 41. 403: a member invites someone
 
 > POST /v1/invitations
 > cookie: session
@@ -1309,11 +1630,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/invitations",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-22>",
+<   "trace_id": "<id-26>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 38. sign-in as the other organization's owner
+## 42. sign-in as the other organization's owner
 
 > POST /v1/auth/sessions
 > {
@@ -1330,7 +1651,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <       "country_code": "BR",
 <       "currency_code": "BRL",
 <       "distance_unit": "km",
-<       "id": "<id-23>",
+<       "id": "<id-27>",
 <       "is_external_client": false,
 <       "name": "Globex Staffing",
 <       "role": null
@@ -1344,14 +1665,18 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   },
 <   "permissions": {
 <     "business_units": {
-<       "<id-23>": [
+<       "<id-27>": [
 <         "business_unit.read",
 <         "jobs.read",
 <         "jobs.manage",
+<         "jobs.approve",
+<         "applications.read",
+<         "applications.manage",
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "scorecards.read_all"
 <       ]
 <     },
 <     "organization": [
@@ -1365,18 +1690,19 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <       "api_keys.manage",
 <       "llm_credentials.manage",
 <       "privacy.read",
-<       "privacy.manage"
+<       "privacy.manage",
+<       "sso.manage"
 <     ]
 <   },
 <   "user": {
 <     "display_name": "Gabriel Globex",
 <     "email": "owner@globex.example",
-<     "id": "<id-24>",
+<     "id": "<id-28>",
 <     "org_role": "owner"
 <   }
 < }
 
-## 39. the other organization's business units
+## 43. the other organization's business units
 
 > GET /v1/business-units
 > cookie: session
@@ -1391,7 +1717,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <       "created_at": "<timestamp>",
 <       "currency_code": "BRL",
 <       "distance_unit": "km",
-<       "id": "<id-23>",
+<       "id": "<id-27>",
 <       "is_external_client": false,
 <       "name": "Globex Staffing",
 <       "privacy_contact_email": null,
@@ -1401,63 +1727,63 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   ]
 < }
 
-## 40. 404: a unit of another organization
+## 44. 404: a unit of another organization
 
-> GET /v1/business-units/<id-23>
+> GET /v1/business-units/<id-27>
 > cookie: session
 < 404 application/problem+json
 < {
 <   "detail": "The requested resource does not exist.",
-<   "instance": "/v1/business-units/<id-23>",
+<   "instance": "/v1/business-units/<id-27>",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-25>",
+<   "trace_id": "<id-29>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 41. 404: the member directory of another organization's unit
+## 45. 404: the member directory of another organization's unit
 
-> GET /v1/business-units/<id-23>/members
+> GET /v1/business-units/<id-27>/members
 > cookie: session
 < 404 application/problem+json
 < {
 <   "detail": "The requested resource does not exist.",
-<   "instance": "/v1/business-units/<id-23>/members",
+<   "instance": "/v1/business-units/<id-27>/members",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-26>",
+<   "trace_id": "<id-30>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 42. 404: the candidates of another organization's unit
+## 46. 404: the candidates of another organization's unit
 
-> GET /v1/business-units/<id-23>/candidates
+> GET /v1/business-units/<id-27>/candidates
 > cookie: session
 < 404 application/problem+json
 < {
 <   "detail": "The requested resource does not exist.",
-<   "instance": "/v1/business-units/<id-23>/candidates",
+<   "instance": "/v1/business-units/<id-27>/candidates",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-27>",
+<   "trace_id": "<id-31>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 43. 404: a candidate of another organization
+## 47. 404: a candidate of another organization
 
-> GET /v1/business-units/<id-23>/candidates/<id-12>
+> GET /v1/business-units/<id-27>/candidates/<id-12>
 > cookie: session
 < 404 application/problem+json
 < {
 <   "detail": "The requested resource does not exist.",
-<   "instance": "/v1/business-units/<id-23>/candidates/<id-12>",
+<   "instance": "/v1/business-units/<id-27>/candidates/<id-12>",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-28>",
+<   "trace_id": "<id-32>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 44. 404: a user of another organization
+## 48. 404: a user of another organization
 
 > PATCH /v1/users/<id-11>
 > cookie: session
@@ -1470,18 +1796,18 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/users/<id-11>",
 <   "status": 404,
 <   "title": "Not Found",
-<   "trace_id": "<id-29>",
+<   "trace_id": "<id-33>",
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 45. sign out
+## 49. sign out
 
 > DELETE /v1/auth/sessions/current
 > cookie: session
 < 204 -
 < set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 46. the ended session is refused
+## 50. the ended session is refused
 
 > GET /v1/me
 > cookie: session
@@ -1491,11 +1817,11 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "instance": "/v1/me",
 <   "status": 401,
 <   "title": "Unauthenticated",
-<   "trace_id": "<id-30>",
+<   "trace_id": "<id-34>",
 <   "type": "urn:talvoro:problem:unauthenticated"
 < }
 
-## 47. the owner creates a candidate for the privacy portal
+## 51. the owner creates a candidate for the privacy portal
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -1529,15 +1855,26 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 <   "created_at": "<timestamp>",
 <   "email": "paula@candidates.example",
 <   "full_name": "Paula Portal",
-<   "id": "<id-31>",
+<   "id": "<id-35>",
 <   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": null,
-<   "retention_until": "<timestamp>"
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
 < }
 
-## 48. the candidate asks for a privacy portal link
+## 52. the candidate asks for a privacy portal link
 
 > POST /v1/portal/links
 > {
@@ -1547,7 +1884,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Talvoro"
 < 202 -
 email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recruiting"
 
-## 49. the candidate signs in to the privacy portal
+## 53. the candidate signs in to the privacy portal
 
 > POST /v1/portal/sessions
 > {
@@ -1557,10 +1894,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1588,25 +1927,26 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "interview_recording": {
 <       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
-<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Talvoro, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.talvoro.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.talvoro.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
+<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
-<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     }
 <   },
@@ -1619,20 +1959,24 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     },
 <     "retention_until": "<timestamp>"
 <   },
-<   "requests": []
+<   "requests": [],
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
-## 50. the candidate reads the privacy portal
+## 54. the candidate reads the privacy portal
 
 > GET /v1/portal/me
 > cookie: portal
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1660,25 +2004,26 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "interview_recording": {
 <       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "privacy": {
-<       "sha256": "c3a9a88aa0fbb9f4ca1cb29ab13c8dab2c966b1da1a6adbebb319b173d704a29",
-<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Talvoro, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.talvoro.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.talvoro.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
+<       "text": "# Privacy notice\n\nAcme Recruiting (Acme Engineering) is responsible for the personal data you give when you apply for a role, and processes it in Veytor, its applicant tracking system.\n\n**What we process:** your name, contact details, the documents you send, and what recruiters write about your application.\n\n**Why:** to consider you for the role you applied for and to run a fair hiring process.\n\n**AI and consent:** no AI evaluates, ranks, or summarizes your data, no interview is recorded or analysed with AI, and your data is not kept in a talent pool unless you opt in. Each of these needs your own consent, which you can withdraw at any time.\n\n**How long:** we keep your data for 365 days after your last activity, or longer only if you join our talent pool. Federal rules require employers to keep applicant records for one year after your last activity: an erasure you request during that year is scheduled for its end, not refused.\n\n**Your rights:** depending on your state's privacy law (for example the CCPA in California), you may know and access the data we hold, export it, correct it, and have it deleted. We answer within 45 days.\n\n**Contact:** https://ats.veytor.test/privacy/acme. Use the privacy portal to see your consents, export your data, request a review, or ask for erasure: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "talent_pool": {
 <       "sha256": "3a29a9bed98934d076307017d4adfecd905f2b16e2b4ee106912419ec0911a49",
-<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to the talent pool\n\nWith your consent, Acme Recruiting keeps your application data after this hiring process ends, so that Acme Engineering can consider you for future roles. Your consent lasts 24 months, and you can renew it in the privacy portal before it ends.\n\nWithdrawing ends the talent pool, but federal rules still require us to keep applicant records for one year after your last activity.\n\nThis consent is optional. If you do not give it, or withdraw it later, your data is kept only as long as the privacy notice says. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     }
 <   },
@@ -1691,39 +2036,44 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     },
 <     "retention_until": "<timestamp>"
 <   },
-<   "requests": []
+<   "requests": [],
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
-## 51. the candidate requests a human review
+## 55. the candidate requests a human review
 
 > POST /v1/portal/requests
 > cookie: portal
 > {
 >   "kind": "human_review",
->   "message": "Please review my record."
+>   "message": "Please review my record.",
+>   "session_reference": "<id-36>"
 > }
 < 201 application/json
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-31>",
+<   "candidate_id": "<id-35>",
 <   "completed_at": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-32>",
+<   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": null,
 <   "resolved_by": null,
 <   "status": "open"
 < }
 
-## 52. the owner resolves the review
+## 56. the owner resolves the review
 
-> POST /v1/business-units/<id-9>/privacy-requests/<id-32>/resolve
+> POST /v1/business-units/<id-9>/privacy-requests/<id-37>/resolve
 > cookie: session
 > {
 >   "resolution": "confirmed",
@@ -1733,38 +2083,42 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-31>",
+<   "candidate_id": "<id-35>",
 <   "completed_at": "<timestamp>",
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-32>",
+<   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": "confirmed",
 <   "resolved_by": "<id-7>",
 <   "status": "completed"
 < }
 
-## 53. the candidate reads the review response
+## 57. the candidate reads the review response
 
-> GET /v1/portal/requests/<id-32>
+> GET /v1/portal/requests/<id-37>
 > cookie: portal
 < 200 application/json
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-31>",
+<   "candidate_id": "<id-35>",
 <   "completed_at": "<timestamp>",
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-32>",
+<   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": "confirmed",
 <   "resolved_by": "<id-7>",
@@ -1772,7 +2126,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "completed"
 < }
 
-## 54. the owner reads the completed review in the register
+## 58. the owner reads the completed review in the register
 
 > GET /v1/privacy-requests?kind=human_review&status=completed
 > cookie: session
@@ -1782,15 +2136,17 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "ai_audit_entry_id": null,
 <       "business_unit_id": "<id-9>",
-<       "candidate_id": "<id-31>",
+<       "candidate_id": "<id-35>",
 <       "completed_at": "<timestamp>",
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
-<       "id": "<id-32>",
+<       "id": "<id-37>",
+<       "identity_confirmed_via": null,
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "overdue": false,
+<       "received_via": null,
 <       "requested_by": "candidate",
 <       "resolution": "confirmed",
 <       "resolved_by": "<id-7>",
@@ -1799,24 +2155,63 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 55. the candidate downloads their export
+## 59. an export without the displayed session reference is refused
 
 > GET /v1/portal/export
 > cookie: portal
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "message": "The portal session reference is required.",
+<       "pointer": "/session_reference"
+<     }
+<   ],
+<   "instance": "/v1/portal/export",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-38>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 60. an export from a different portal session is refused
+
+> GET /v1/portal/export
+> cookie: portal
+> talvoro-portal-session-reference: previous-session-reference
+< 409 application/problem+json
+< {
+<   "detail": "The portal session changed. Reload the overview and decide again.",
+<   "instance": "/v1/portal/export",
+<   "status": 409,
+<   "title": "Portal Session Changed",
+<   "trace_id": "<id-39>",
+<   "type": "urn:talvoro:problem:portal-session-changed"
+< }
+
+## 61. the candidate downloads their export
+
+> GET /v1/portal/export
+> cookie: portal
+> talvoro-portal-session-reference: <id-36>
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
 <     "created_at": "<timestamp>",
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "id": "<id-31>",
+<     "id": "<id-35>",
 <     "last_activity_at": "<timestamp>",
+<     "linkedin_url": null,
 <     "locale": "en-US",
 <     "phone": null,
-<     "retention_until": "<timestamp>"
+<     "retention_until": "<timestamp>",
+<     "tax_id": null
 <   },
 <   "consents": [],
 <   "controller": {
@@ -1836,7 +2231,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-33>",
+<       "id": "<id-40>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",
@@ -1850,7 +2245,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": true,
-<       "id": "<id-32>",
+<       "id": "<id-37>",
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "requested_by": "candidate",
@@ -1858,27 +2253,34 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "status": "completed"
 <     }
 <   ],
+<   "scorecards": {
+<     "omitted_stages": [],
+<     "submissions": []
+<   },
 <   "version": 1
 < }
 
-## 56. the owner generates an export for the candidate
+## 62. the owner generates an export for the candidate
 
-> POST /v1/business-units/<id-9>/candidates/<id-31>/export
+> POST /v1/business-units/<id-9>/candidates/<id-35>/export
 > cookie: session
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "applications": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
 <     "created_at": "<timestamp>",
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "id": "<id-31>",
+<     "id": "<id-35>",
 <     "last_activity_at": "<timestamp>",
+<     "linkedin_url": null,
 <     "locale": "en-US",
 <     "phone": null,
-<     "retention_until": "<timestamp>"
+<     "retention_until": "<timestamp>",
+<     "tax_id": null
 <   },
 <   "consents": [],
 <   "controller": {
@@ -1898,7 +2300,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-34>",
+<       "id": "<id-41>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "staff",
@@ -1912,7 +2314,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-33>",
+<       "id": "<id-40>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",
@@ -1926,7 +2328,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": true,
-<       "id": "<id-32>",
+<       "id": "<id-37>",
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "requested_by": "candidate",
@@ -1934,17 +2336,22 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "status": "completed"
 <     }
 <   ],
+<   "scorecards": {
+<     "omitted_stages": [],
+<     "submissions": []
+<   },
 <   "version": 1
 < }
 
-## 57. the candidate grants consent to AI scoring
+## 63. the candidate grants consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
 > {
 >   "action": "grant",
 >   "notice_sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
->   "notice_version": 1
+>   "notice_version": 1,
+>   "session_reference": "<id-36>"
 > }
 < 200 application/json
 < {
@@ -1953,13 +2360,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "receipt": {
 <     "action": "granted",
 <     "business_unit_name": "Acme Engineering",
-<     "consent_id": "<id-35>",
+<     "consent_id": "<id-42>",
 <     "expires_at": null,
 <     "notice": {
 <       "locale": "en-US",
 <       "pack": "us",
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "occurred_at": "<timestamp>",
@@ -1970,14 +2377,15 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "active"
 < }
 
-## 58. the candidate withdraws consent to AI scoring
+## 64. the candidate withdraws consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
 > {
 >   "action": "withdraw",
 >   "notice_sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
->   "notice_version": 1
+>   "notice_version": 1,
+>   "session_reference": "<id-36>"
 > }
 < 200 application/json
 < {
@@ -1986,13 +2394,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "receipt": {
 <     "action": "withdrawn",
 <     "business_unit_name": "Acme Engineering",
-<     "consent_id": "<id-36>",
+<     "consent_id": "<id-43>",
 <     "expires_at": null,
 <     "notice": {
 <       "locale": "en-US",
 <       "pack": "us",
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
-<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.talvoro.test/privacy/acme\n\nQuestions: https://ats.talvoro.test/privacy/acme\n",
+<       "text": "# Consent to AI evaluation\n\nWith your consent, Acme Recruiting uses AI to evaluate, rank, match, or summarize your application data for roles at Acme Engineering. Every AI evaluation is recorded in a tamper-evident audit log, and its criteria, weights, and scores are included in your data export.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, no AI evaluates your data and a recruiter reviews your application in person. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
 <       "version": 1
 <     },
 <     "occurred_at": "<timestamp>",
@@ -2003,16 +2411,97 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "withdrawn"
 < }
 
-## 59. the candidate signs out of the privacy portal
+## 65. the owner corrects the candidate's email address
+
+> PATCH /v1/business-units/<id-9>/candidates/<id-35>
+> cookie: session
+> {
+>   "email": "paula.corrected@candidates.example"
+> }
+< 200 application/json
+< {
+<   "anonymized_at": null,
+<   "business_unit_id": "<id-9>",
+<   "consents": {
+<     "ai_scoring": {
+<       "expires_at": null,
+<       "since": "<timestamp>",
+<       "status": "withdrawn"
+<     },
+<     "interview_recording": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     },
+<     "talent_pool": {
+<       "expires_at": null,
+<       "since": null,
+<       "status": "none"
+<     }
+<   },
+<   "country_code": null,
+<   "created_at": "<timestamp>",
+<   "email": "paula.corrected@candidates.example",
+<   "full_name": "Paula Portal",
+<   "id": "<id-35>",
+<   "last_activity_at": "<timestamp>",
+<   "linkedin_url": null,
+<   "locale": "en-US",
+<   "masked_fields": [],
+<   "phone": null,
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
+<   "privacy_notice": {
+<     "at": null,
+<     "due_at": "<timestamp>",
+<     "outcome": null,
+<     "overdue": false,
+<     "status": "pending"
+<   },
+<   "retention_until": "<timestamp>",
+<   "tax_id": null
+< }
+
+## 66. the ended portal session is refused
+
+> GET /v1/portal/me
+> cookie: portal
+< 401 application/problem+json
+< {
+<   "detail": "Sign in to continue. The session is missing, expired, or no longer valid.",
+<   "instance": "/v1/portal/me",
+<   "status": 401,
+<   "title": "Unauthenticated",
+<   "trace_id": "<id-44>",
+<   "type": "urn:talvoro:problem:unauthenticated"
+< }
+
+## 67. the ended portal link is refused
+
+> POST /v1/portal/sessions
+> {
+>   "token": "<portal-token>"
+> }
+< 400 application/problem+json
+< {
+<   "detail": "The link is not valid. It may have expired, been used, or been replaced by a newer one.",
+<   "instance": "/v1/portal/sessions",
+<   "status": 400,
+<   "title": "Invalid Token",
+<   "trace_id": "<id-45>",
+<   "type": "urn:talvoro:problem:invalid-token"
+< }
+
+## 68. the candidate signs out of the privacy portal
 
 > DELETE /v1/portal/sessions/current
 > cookie: portal
 < 204 -
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 60. the owner erases the candidate
+## 69. the owner erases the candidate
 
-> POST /v1/business-units/<id-9>/candidates/<id-31>/erasure
+> POST /v1/business-units/<id-9>/candidates/<id-35>/erasure
 > cookie: session
 > {
 >   "confirm": true
@@ -2020,13 +2509,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-37>",
+<   "request_id": "<id-46>",
 <   "status": "scheduled"
 < }
 
-## 61. erasing the candidate again returns the same receipt
+## 70. erasing the candidate again returns the same receipt
 
-> POST /v1/business-units/<id-9>/candidates/<id-31>/erasure
+> POST /v1/business-units/<id-9>/candidates/<id-35>/erasure
 > cookie: session
 > {
 >   "confirm": true
@@ -2034,6 +2523,1215 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-37>",
+<   "request_id": "<id-46>",
 <   "status": "scheduled"
+< }
+
+## 71. create an API key
+
+> POST /v1/api-keys
+> cookie: session
+> {
+>   "grant": {
+>     "business_unit_id": "<id-6>",
+>     "role": "recruiter"
+>   },
+>   "name": "Edition parity"
+> }
+< 201 application/json
+< {
+<   "api_key": {
+<     "created_at": "<timestamp>",
+<     "created_by": "<id-7>",
+<     "display_prefix": "<api-key>",
+<     "expires_at": null,
+<     "grant": {
+<       "business_unit_id": "<id-6>",
+<       "role": "recruiter"
+<     },
+<     "id": "<id-47>",
+<     "last_used_at": null,
+<     "name": "Edition parity",
+<     "revoked_at": null
+<   },
+<   "key": "<api-key>"
+< }
+
+## 72. create an organization-wide API key
+
+> POST /v1/api-keys
+> cookie: session
+> {
+>   "grant": {
+>     "role": "admin"
+>   },
+>   "name": "Parity admin key"
+> }
+< 201 application/json
+< {
+<   "api_key": {
+<     "created_at": "<timestamp>",
+<     "created_by": "<id-7>",
+<     "display_prefix": "<api-key>",
+<     "expires_at": null,
+<     "grant": {
+<       "business_unit_id": null,
+<       "role": "admin"
+<     },
+<     "id": "<id-48>",
+<     "last_used_at": null,
+<     "name": "Parity admin key",
+<     "revoked_at": null
+<   },
+<   "key": "<api-key>"
+< }
+
+## 73. GET /v1/me with the organization-wide API key
+
+> GET /v1/me
+> authorization: Bearer <api-key>
+< 200 application/json
+< {
+<   "api_key": {
+<     "display_prefix": "<api-key>",
+<     "grant": {
+<       "business_unit_id": null,
+<       "role": "admin"
+<     },
+<     "id": "<id-48>",
+<     "name": "Parity admin key"
+<   },
+<   "business_units": [
+<     {
+<       "archived": false,
+<       "country_code": "BR",
+<       "currency_code": "BRL",
+<       "distance_unit": "km",
+<       "id": "<id-8>",
+<       "is_external_client": true,
+<       "name": "Acme Client Agency Brazil",
+<       "role": null
+<     },
+<     {
+<       "archived": false,
+<       "country_code": "US",
+<       "currency_code": "USD",
+<       "distance_unit": "mi",
+<       "id": "<id-9>",
+<       "is_external_client": false,
+<       "name": "Acme Engineering",
+<       "role": null
+<     },
+<     {
+<       "archived": false,
+<       "country_code": "DE",
+<       "currency_code": "EUR",
+<       "distance_unit": "km",
+<       "id": "<id-6>",
+<       "is_external_client": false,
+<       "name": "Acme Recruiting",
+<       "role": null
+<     }
+<   ],
+<   "edition": "<edition>",
+<   "organization": {
+<     "id": "<id-1>",
+<     "name": "Acme Recruiting",
+<     "slug": "acme"
+<   },
+<   "permissions": {
+<     "business_units": {
+<       "<id-6>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ],
+<       "<id-8>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ],
+<       "<id-9>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "jobs.manage",
+<         "applications.read",
+<         "applications.manage",
+<         "candidates.read",
+<         "candidates.manage",
+<         "candidates.pii.read",
+<         "interviews.feedback.write"
+<       ]
+<     },
+<     "organization": [
+<       "organization.read",
+<       "organization.manage",
+<       "users.read",
+<       "users.manage",
+<       "business_units.manage",
+<       "roles.read",
+<       "privacy.read"
+<     ]
+<   },
+<   "user": null
+< }
+
+## 74. the organization-wide key creates a business unit without Origin
+
+> POST /v1/business-units
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "country_code": "DE",
+>   "name": "Acme Integrations"
+> }
+< 201 application/json
+< {
+<   "archived": false,
+<   "archived_at": null,
+<   "branding_config": {},
+<   "country_code": "DE",
+<   "created_at": "<timestamp>",
+<   "currency_code": "EUR",
+<   "distance_unit": "km",
+<   "id": "<id-49>",
+<   "is_external_client": false,
+<   "name": "Acme Integrations",
+<   "privacy_contact_email": null,
+<   "retention_days": null,
+<   "tax_id": null
+< }
+
+## 75. GET /v1/edition without a session
+
+> GET /v1/edition
+< 200 application/json
+< {
+<   "edition": "<edition>"
+< }
+
+## 76. create a job draft
+
+> POST /v1/business-units/<id-9>/jobs
+> cookie: session
+> {
+>   "contract_type": "full_time",
+>   "description": "Build and run the services.",
+>   "location_subdivision_code": "US-TX",
+>   "requirements_json": {
+>     "criteria": [
+>       {
+>         "description": "Production services.",
+>         "must_have": true,
+>         "name": "Rust",
+>         "weight": 100
+>       }
+>     ]
+>   },
+>   "title": "Platform Engineer"
+> }
+< 201 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-50>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-51>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-52>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 77. read the job draft
+
+> GET /v1/business-units/<id-9>/jobs/<id-50>
+> cookie: session
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-50>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-51>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-52>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 78. submit the job for approval
+
+> POST /v1/business-units/<id-9>/jobs/<id-50>/submit
+> cookie: session
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-50>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-51>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": {
+<     "id": "<id-53>",
+<     "submitted_at": "<timestamp>",
+<     "submitted_by": {
+<       "id": "<id-7>",
+<       "kind": "user"
+<     }
+<   },
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-52>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "pending_approval",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 79. the owner approves the job
+
+> POST /v1/business-units/<id-9>/jobs/<id-50>/approve
+> cookie: session
+> {
+>   "approval_id": "<id-53>"
+> }
+< 200 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": "full_time",
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "description": "Build and run the services.",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-50>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": "US-TX"
+<   },
+<   "opened_at": "<timestamp>",
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-51>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": [
+<       {
+<         "description": "Production services.",
+<         "id": "<id-52>",
+<         "must_have": true,
+<         "name": "Rust",
+<         "weight": 100
+<       }
+<     ]
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "open",
+<   "title": "Platform Engineer",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 80. list the job's default pipeline stages
+
+> GET /v1/business-units/<id-9>/jobs/<id-50>/stages
+> cookie: session
+< 200 application/json
+< {
+<   "items": [
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "applied",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-54>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "C",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "screening",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-55>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "O",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "interview",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-56>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "b",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "active",
+<       "created_at": "<timestamp>",
+<       "default_key": "offer",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-57>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "n",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "hired",
+<       "created_at": "<timestamp>",
+<       "default_key": "hired",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-58>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "x",
+<       "updated_at": "<timestamp>"
+<     },
+<     {
+<       "archived_at": null,
+<       "category": "rejected",
+<       "created_at": "<timestamp>",
+<       "default_key": "rejected",
+<       "entry_automations": [],
+<       "has_scorecard_template": false,
+<       "id": "<id-59>",
+<       "job_id": "<id-50>",
+<       "name": null,
+<       "position": "y",
+<       "updated_at": "<timestamp>"
+<     }
+<   ]
+< }
+
+## 81. configure the screening stage email
+
+> PATCH /v1/business-units/<id-9>/jobs/<id-50>/stages/<id-55>
+> cookie: session
+> {
+>   "entry_automations": [
+>     {
+>       "body": "Thank you for applying.",
+>       "subject": "Hello {{candidate_name}}",
+>       "type": "send_candidate_email"
+>     }
+>   ]
+> }
+< 200 application/json
+< {
+<   "archived_at": null,
+<   "category": "active",
+<   "created_at": "<timestamp>",
+<   "default_key": "screening",
+<   "entry_automations": [
+<     {
+<       "body": "Thank you for applying.",
+<       "id": "<id-60>",
+<       "subject": "Hello {{candidate_name}}",
+<       "type": "send_candidate_email"
+<     }
+<   ],
+<   "has_scorecard_template": false,
+<   "id": "<id-55>",
+<   "job_id": "<id-50>",
+<   "name": null,
+<   "position": "O",
+<   "updated_at": "<timestamp>"
+< }
+
+## 82. the owner adds a candidate to the open job
+
+> POST /v1/business-units/<id-9>/jobs/<id-50>/applications
+> cookie: session
+> {
+>   "candidate_id": "<id-12>"
+> }
+< 201 application/json
+< {
+<   "automation_runs": [],
+<   "candidate": {
+<     "anonymized": false,
+<     "email": "carla@candidates.example",
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-61>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-54>"
+<     }
+<   ],
+<   "id": "<id-62>",
+<   "job_id": "<id-50>",
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-54>",
+<   "unconfirmed": false
+< }
+
+## 83. the organization-wide key moves the application
+
+> POST /v1/business-units/<id-9>/applications/<id-62>/move-stage
+> authorization: Bearer <api-key>
+> {
+>   "from_stage_id": "<id-54>",
+>   "to_stage_id": "<id-55>"
+> }
+< 200 application/json
+< {
+<   "automation_runs": [
+<     {
+<       "automation_id": "<id-60>",
+<       "completed_at": null,
+<       "id": "<id-63>",
+<       "outcome_code": null,
+<       "status": "pending",
+<       "transition_id": "<id-64>",
+<       "type": "send_candidate_email"
+<     }
+<   ],
+<   "candidate": {
+<     "anonymized": false,
+<     "email": "carla@candidates.example",
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "confirmed_after_move": false,
+<   "created_at": "<timestamp>",
+<   "history": [
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": "<id-54>",
+<       "id": "<id-64>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-48>",
+<         "kind": "api_key"
+<       },
+<       "to_stage_id": "<id-55>"
+<     },
+<     {
+<       "bulk_move_id": null,
+<       "from_stage_id": null,
+<       "id": "<id-61>",
+<       "moved_at": "<timestamp>",
+<       "moved_by": {
+<         "id": "<id-7>",
+<         "kind": "user"
+<       },
+<       "to_stage_id": "<id-54>"
+<     }
+<   ],
+<   "id": "<id-62>",
+<   "job_id": "<id-50>",
+<   "scorecards": {
+<     "requested": 0,
+<     "submitted": 0
+<   },
+<   "stage_entered_at": "<timestamp>",
+<   "stage_id": "<id-55>",
+<   "unconfirmed": false
+< }
+email to ["carla@candidates.example"]: "Hello Carla Candidate"
+
+## 84. give the former recruiter interview access in engineering
+
+> PUT /v1/users/<id-11>/memberships
+> cookie: session
+> [
+>   {
+>     "business_unit_id": "<id-9>",
+>     "role": "interviewer"
+>   }
+> ]
+< 200 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "display_name": "Rita Recruiter",
+<   "email": "rita@acme.example",
+<   "id": "<id-11>",
+<   "last_sign_in_at": "<timestamp>",
+<   "memberships": [
+<     {
+<       "business_unit_id": "<id-9>",
+<       "role": "interviewer"
+<     }
+<   ],
+<   "org_role": "member",
+<   "status": "active"
+< }
+
+## 85. sign-in as the interviewer
+
+> POST /v1/auth/sessions
+> {
+>   "email": "rita@acme.example",
+>   "organization_slug": "acme",
+>   "password": "parity recruiter long password"
+> }
+< 200 application/json
+< set-cookie: __Host-talvoro_session=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
+< {
+<   "business_units": [
+<     {
+<       "archived": false,
+<       "country_code": "US",
+<       "currency_code": "USD",
+<       "distance_unit": "mi",
+<       "id": "<id-9>",
+<       "is_external_client": false,
+<       "name": "Acme Engineering",
+<       "role": "interviewer"
+<     }
+<   ],
+<   "edition": "<edition>",
+<   "organization": {
+<     "id": "<id-1>",
+<     "name": "Acme Recruiting",
+<     "slug": "acme"
+<   },
+<   "permissions": {
+<     "business_units": {
+<       "<id-9>": [
+<         "business_unit.read",
+<         "jobs.read",
+<         "interviews.feedback.write"
+<       ]
+<     },
+<     "organization": [
+<       "organization.read",
+<       "users.read",
+<       "roles.read"
+<     ]
+<   },
+<   "user": {
+<     "display_name": "Rita Recruiter",
+<     "email": "rita@acme.example",
+<     "id": "<id-11>",
+<     "org_role": "member"
+<   }
+< }
+
+## 86. the owner sets a scorecard template
+
+> PUT /v1/business-units/<id-9>/jobs/<id-50>/stages/<id-55>/scorecard-template
+> cookie: session
+> {
+>   "attributes": [
+>     {
+>       "name": "Communication"
+>     }
+>   ]
+> }
+< 200 application/json
+< {
+<   "attributes": [
+<     {
+<       "criterion_id": null,
+<       "description": "",
+<       "id": "<id-65>",
+<       "name": "Communication"
+<     }
+<   ],
+<   "created_at": "<timestamp>",
+<   "id": "<id-66>",
+<   "stage_id": "<id-55>",
+<   "updated_at": "<timestamp>"
+< }
+
+## 87. the owner sets the panel
+
+> PUT /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/panel
+> cookie: session
+> {
+>   "user_ids": [
+>     "<id-7>",
+>     "<id-11>"
+>   ]
+> }
+< 200 application/json
+< {
+<   "panel": [
+<     {
+<       "requested_at": "<timestamp>",
+<       "status": "requested",
+<       "submitted_at": null,
+<       "user": {
+<         "id": "<id-7>",
+<         "name": "Olivia Owner"
+<       }
+<     },
+<     {
+<       "requested_at": "<timestamp>",
+<       "status": "requested",
+<       "submitted_at": null,
+<       "user": {
+<         "id": "<id-11>",
+<         "name": "Rita Recruiter"
+<       }
+<     }
+<   ]
+< }
+
+## 88. the interviewer submits a final scorecard
+
+> POST /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/scorecard
+> cookie: session
+> {
+>   "notes": "Interview evidence",
+>   "ratings": [
+>     {
+>       "attribute_id": "<id-65>",
+>       "rating": "yes"
+>     }
+>   ],
+>   "recommendation": "yes"
+> }
+< 201 application/json
+< {
+<   "application_id": "<id-62>",
+<   "candidate": {
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "job": {
+<     "id": "<id-50>",
+<     "title": "Platform Engineer"
+<   },
+<   "stages": [
+<     {
+<       "locked": false,
+<       "panel": [
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "requested",
+<           "submitted_at": null,
+<           "user": {
+<             "id": "<id-7>",
+<             "name": "Olivia Owner"
+<           }
+<         },
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "submitted",
+<           "submitted_at": "<timestamp>",
+<           "user": {
+<             "id": "<id-11>",
+<             "name": "Rita Recruiter"
+<           }
+<         }
+<       ],
+<       "stage_id": "<id-55>",
+<       "submissions": [
+<         {
+<           "application_id": "<id-62>",
+<           "id": "<id-67>",
+<           "interviewer": {
+<             "id": "<id-11>",
+<             "name": "Rita Recruiter"
+<           },
+<           "notes": "Interview evidence",
+<           "ratings": [
+<             {
+<               "attribute_id": "<id-65>",
+<               "note": null,
+<               "rating": "yes"
+<             }
+<           ],
+<           "recommendation": "yes",
+<           "stage_id": "<id-55>",
+<           "submitted_at": "<timestamp>",
+<           "template_snapshot": [
+<             {
+<               "criterion_id": null,
+<               "description": "",
+<               "id": "<id-65>",
+<               "name": "Communication"
+<             }
+<           ]
+<         }
+<       ],
+<       "template": {
+<         "attributes": [
+<           {
+<             "criterion_id": null,
+<             "description": "",
+<             "id": "<id-65>",
+<             "name": "Communication"
+<           }
+<         ],
+<         "created_at": "<timestamp>",
+<         "id": "<id-66>",
+<         "stage_id": "<id-55>",
+<         "updated_at": "<timestamp>"
+<       }
+<     }
+<   ]
+< }
+
+## 89. the owner on the panel sees only status before submitting
+
+> GET /v1/business-units/<id-9>/applications/<id-62>/scorecards
+> cookie: session
+< 200 application/json
+< {
+<   "application_id": "<id-62>",
+<   "candidate": {
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "job": {
+<     "id": "<id-50>",
+<     "title": "Platform Engineer"
+<   },
+<   "stages": [
+<     {
+<       "locked": true,
+<       "panel": [
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "requested",
+<           "submitted_at": null,
+<           "user": {
+<             "id": "<id-7>",
+<             "name": "Olivia Owner"
+<           }
+<         },
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "submitted",
+<           "submitted_at": "<timestamp>",
+<           "user": {
+<             "id": "<id-11>",
+<             "name": "Rita Recruiter"
+<           }
+<         }
+<       ],
+<       "stage_id": "<id-55>",
+<       "submissions": [],
+<       "template": {
+<         "attributes": [
+<           {
+<             "criterion_id": null,
+<             "description": "",
+<             "id": "<id-65>",
+<             "name": "Communication"
+<           }
+<         ],
+<         "created_at": "<timestamp>",
+<         "id": "<id-66>",
+<         "stage_id": "<id-55>",
+<         "updated_at": "<timestamp>"
+<       }
+<     }
+<   ]
+< }
+
+## 90. the organization-wide key cannot read evaluation content
+
+> GET /v1/business-units/<id-9>/applications/<id-62>/scorecards
+> authorization: Bearer <api-key>
+< 403 application/problem+json
+< {
+<   "detail": "Your role does not allow this in this organization or business unit.",
+<   "instance": "/v1/business-units/<id-9>/applications/<id-62>/scorecards",
+<   "status": 403,
+<   "title": "Forbidden",
+<   "trace_id": "<id-68>",
+<   "type": "urn:talvoro:problem:forbidden"
+< }
+
+## 91. the owner's final submission unlocks the panel
+
+> POST /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/scorecard
+> cookie: session
+> {
+>   "ratings": [
+>     {
+>       "attribute_id": "<id-65>",
+>       "rating": "strong_yes"
+>     }
+>   ],
+>   "recommendation": "strong_yes"
+> }
+< 201 application/json
+< {
+<   "application_id": "<id-62>",
+<   "candidate": {
+<     "full_name": "Carla Candidate",
+<     "id": "<id-12>"
+<   },
+<   "job": {
+<     "id": "<id-50>",
+<     "title": "Platform Engineer"
+<   },
+<   "stages": [
+<     {
+<       "locked": false,
+<       "panel": [
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "submitted",
+<           "submitted_at": "<timestamp>",
+<           "user": {
+<             "id": "<id-7>",
+<             "name": "Olivia Owner"
+<           }
+<         },
+<         {
+<           "requested_at": "<timestamp>",
+<           "status": "submitted",
+<           "submitted_at": "<timestamp>",
+<           "user": {
+<             "id": "<id-11>",
+<             "name": "Rita Recruiter"
+<           }
+<         }
+<       ],
+<       "stage_id": "<id-55>",
+<       "submissions": [
+<         {
+<           "application_id": "<id-62>",
+<           "id": "<id-67>",
+<           "interviewer": {
+<             "id": "<id-11>",
+<             "name": "Rita Recruiter"
+<           },
+<           "notes": "Interview evidence",
+<           "ratings": [
+<             {
+<               "attribute_id": "<id-65>",
+<               "note": null,
+<               "rating": "yes"
+<             }
+<           ],
+<           "recommendation": "yes",
+<           "stage_id": "<id-55>",
+<           "submitted_at": "<timestamp>",
+<           "template_snapshot": [
+<             {
+<               "criterion_id": null,
+<               "description": "",
+<               "id": "<id-65>",
+<               "name": "Communication"
+<             }
+<           ]
+<         },
+<         {
+<           "application_id": "<id-62>",
+<           "id": "<id-69>",
+<           "interviewer": {
+<             "id": "<id-7>",
+<             "name": "Olivia Owner"
+<           },
+<           "notes": null,
+<           "ratings": [
+<             {
+<               "attribute_id": "<id-65>",
+<               "note": null,
+<               "rating": "strong_yes"
+<             }
+<           ],
+<           "recommendation": "strong_yes",
+<           "stage_id": "<id-55>",
+<           "submitted_at": "<timestamp>",
+<           "template_snapshot": [
+<             {
+<               "criterion_id": null,
+<               "description": "",
+<               "id": "<id-65>",
+<               "name": "Communication"
+<             }
+<           ]
+<         }
+<       ],
+<       "template": {
+<         "attributes": [
+<           {
+<             "criterion_id": null,
+<             "description": "",
+<             "id": "<id-65>",
+<             "name": "Communication"
+<           }
+<         ],
+<         "created_at": "<timestamp>",
+<         "id": "<id-66>",
+<         "stage_id": "<id-55>",
+<         "updated_at": "<timestamp>"
+<       }
+<     }
+<   ]
+< }
+
+## 92. the interviewer lists their own submitted scorecard
+
+> GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
+> cookie: session
+< 200 application/json
+< {
+<   "items": [
+<     {
+<       "application_id": "<id-62>",
+<       "candidate": {
+<         "full_name": "Carla Candidate",
+<         "id": "<id-12>"
+<       },
+<       "id": "<id-67>",
+<       "job": {
+<         "id": "<id-50>",
+<         "title": "Platform Engineer"
+<       },
+<       "requested_at": "<timestamp>",
+<       "stage": {
+<         "default_key": "screening",
+<         "id": "<id-55>",
+<         "name": null
+<       },
+<       "status": "submitted",
+<       "submitted_at": "<timestamp>"
+<     }
+<   ],
+<   "next_cursor": null
+< }
+
+## 93. the owner asks for the fcra pack
+
+> POST /v1/compliance-exports
+> cookie: session
+> {
+>   "from": "<timestamp>",
+>   "pack": "fcra",
+>   "to": "<timestamp>"
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "pack.unknown",
+<       "message": "The pack must be `dpo` or `eu_ai_act`.",
+<       "pointer": "/pack"
+<     }
+<   ],
+<   "instance": "/v1/compliance-exports",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-70>",
+<   "type": "urn:talvoro:problem:validation-failed"
 < }

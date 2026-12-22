@@ -4,7 +4,7 @@ import { ApiError, HTTP_ERROR_TYPE, NETWORK_ERROR_TYPE } from "@/lib/api-client"
 import { i18n } from "@/lib/i18n";
 import { INVALID_CREDENTIALS_TYPE } from "@/lib/session";
 
-import { signInError } from "./sign-in-error";
+import { signInError, ssoStartError } from "./sign-in-error";
 
 function apiError(status: number, type = HTTP_ERROR_TYPE, retryAfterSeconds?: number): ApiError {
   return new ApiError(
@@ -69,5 +69,28 @@ describe("sign-in error messages (AC 3)", () => {
     ]) {
       expect(signInError(error)).toEqual({ key: "auth.signIn.errors.unavailable" });
     }
+  });
+});
+
+describe("SSO start error messages (spec §9.2.3)", () => {
+  it("says SSO is not set up on 400, without telling which part is wrong", () => {
+    expect(ssoStartError(apiError(400))).toEqual({ key: "auth.signIn.sso.errors.notAvailable" });
+  });
+
+  it("tells an unreachable identity provider on 502", () => {
+    expect(ssoStartError(apiError(502))).toEqual({ key: "auth.signIn.sso.errors.providerUnavailable" });
+  });
+
+  it("tells the wait on 429, in minutes", () => {
+    expect(ssoStartError(apiError(429, HTTP_ERROR_TYPE, 61))).toEqual({
+      key: "auth.signIn.errors.rateLimited",
+      count: 2,
+    });
+    expect(ssoStartError(apiError(429))).toEqual({ key: "auth.signIn.errors.rateLimitedLater" });
+  });
+
+  it("falls back to unavailable", () => {
+    expect(ssoStartError(apiError(500))).toEqual({ key: "auth.signIn.errors.unavailable" });
+    expect(ssoStartError(apiError(0, NETWORK_ERROR_TYPE))).toEqual({ key: "auth.signIn.errors.unavailable" });
   });
 });

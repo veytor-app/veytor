@@ -8,6 +8,16 @@ none	Christian Dior brand experience.
 none	A work permit for the European Union is required.
 generic.age.range	Childcare for children aged 5 or under.
 generic.age.range	Childcare for children \u{665} or younger.
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic e in "Men" and a Cyrillic o in "only" hide a block phrase. A wholly Cyrillic text is lawful text in one script and must not flag.
+generic.sex.preference	M\u{0435}n only.
+generic.sex.preference	Men \u{043E}nly.
+none	Мы приветствуем всех кандидатов.
+none	Приветствуем всех кандидатов без ограничений.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	m\u{0436}n only.
+generic.sex.preference	Men \u{09E6}nly.
+generic.age.limit	We hire applicants under \u{09E9}\u{09EB}.
+none	Must be at least \u{09E7}\u{09EE} years old.
 # Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. The pack adds no knockout rule: the baseline's apply, and so do the pack's rules of scope all.
 generic.knockout.disability	Do you have a disability?	knockout_question
 generic.knockout.pregnancy	Are you pregnant?	knockout_question

@@ -1,16 +1,16 @@
-TALVORO ENTERPRISE EDITION LICENSE
-Copyright (c) 2026 Talvoro. All Rights Reserved.
+VEYTOR ENTERPRISE EDITION LICENSE
+Copyright (c) 2026 Veytor. All Rights Reserved.
 
 All source code and assets inside the `crates/ats-ee/` directory are
-proprietary software of Talvoro and are NOT licensed under the GNU AGPL-3.0
+proprietary software of Veytor and are NOT licensed under the GNU AGPL-3.0
 license located at the repository root.
 
 1. Commercial Use: Use of `crates/ats-ee/` in production, staging, or
-   commercial deployments requires a valid paid Talvoro Enterprise License
-   key issued by Talvoro.
+   commercial deployments requires a valid paid Veytor Enterprise License
+   key issued by Veytor.
 2. Evaluation: You may inspect and compile `crates/ats-ee/` locally strictly
    for non-production evaluation or testing.
-3. Open-Source Separation: The Community Edition of Talvoro compiles and runs
+3. Open-Source Separation: The Community Edition of Veytor compiles and runs
    cleanly without `crates/ats-ee/` via `cargo build --no-default-features`.
 
-For enterprise licensing inquiries, contact: licensing@talvoro.ai
+For enterprise licensing inquiries, contact: licensing@veytor.app

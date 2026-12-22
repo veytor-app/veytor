@@ -65,9 +65,13 @@ async fn the_purge_job_deletes_windows_before_the_current_minute() {
     }
     assert!(store.take_rate_slot(org, current, 5).await.unwrap());
 
-    let workers = Workers::start_with_clock(pool.clone(), Arc::new(ManualClock::new(now)))
-        .await
-        .expect("start workers");
+    let workers = Workers::start_with_clock(
+        pool.clone(),
+        ats_core::testing::digest_keys(),
+        Arc::new(ManualClock::new(now)),
+    )
+    .await
+    .expect("start workers");
     let scheduled: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM underway.task_schedule WHERE task_queue_name = $1",
     )
@@ -220,10 +224,13 @@ async fn the_purge_job_also_deletes_expired_sessions_and_throttle_windows() {
     seed_auth_rows(&pool).await;
     seed_expired_rate_window(&pool).await;
 
-    let workers =
-        Workers::start_with_clock(pool.clone(), Arc::new(ManualClock::new(at("22:29:00"))))
-            .await
-            .expect("start workers");
+    let workers = Workers::start_with_clock(
+        pool.clone(),
+        ats_core::testing::digest_keys(),
+        Arc::new(ManualClock::new(at("22:29:00"))),
+    )
+    .await
+    .expect("start workers");
     workers
         .purge_rate_windows()
         .enqueue(&PurgeRateWindows {})
@@ -330,4 +337,48 @@ fn the_step_error_is_fixed_text() {
         "purging expired LLM rate windows failed; \
          purging expired sessions and login throttling windows failed"
     );
+}
+
+#[tokio::test]
+async fn periodic_maintenance_interrupts_abandoned_architect_calls() {
+    use ats_core::{
+        ai::AiCallContext,
+        ids::{JobId, UserId},
+        privacy::audit::Actor,
+    };
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let org = testing::any_organization(&pool).await;
+    let unit = testing::create_business_unit(&pool, org, "Architect").await;
+    let ctx = AiCallContext {
+        organization_id: org.as_uuid(),
+        purpose: ats_core::jobs::architect::PURPOSE,
+        request_id: "restart".into(),
+    };
+    let id = PgUsageStore::new(pool.clone())
+        .reserve_architect(
+            &ctx,
+            unit,
+            JobId::new(),
+            Actor::User(UserId::new()),
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE llm_usage_records SET pending_until = now() - interval '1 day' WHERE organization_id = $1 AND id = $2")
+        .bind(org.as_uuid()).bind(id).execute(&pool).await.unwrap();
+    purge_expired(&pool, &ManualClock::new(Timestamp::now()))
+        .await
+        .unwrap();
+    let outcome: String = sqlx::query_scalar(
+        "SELECT outcome FROM llm_usage_records WHERE organization_id=$1 AND id=$2",
+    )
+    .bind(org.as_uuid())
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "interrupted");
+    pool.close().await;
 }

@@ -1,6 +1,6 @@
 # Vendored: underway 0.2.0
 
-This directory is the published crates.io package of [Underway](https://github.com/maxcountryman/underway), unpacked as is, with one change. Its `LICENSE-MIT` and `LICENSE-APACHE` files are kept. The root `Cargo.toml` points Cargo at this copy through `[patch.crates-io]`; our crates still depend on `underway = "0.2"`.
+This directory is the published crates.io package of [Underway](https://github.com/maxcountryman/underway), with the changes listed below. Its `LICENSE-MIT` and `LICENSE-APACHE` files are kept. The root `Cargo.toml` points Cargo at this copy through `[patch.crates-io]`; our crates still depend on `underway = "0.2"`.
 
 | | |
 | :--- | :--- |
@@ -9,7 +9,7 @@ This directory is the published crates.io package of [Underway](https://github.c
 | SHA-256 of the `.crate` (matches the crates.io index `cksum`) | `23fb5ddbfb7aa972b046337c7392bd6c6f6571381bb57fb60632a1bd5573bb03` |
 | Upstream commit (`.cargo_vcs_info.json`) | `207999d3fd1d28bcf06b9222ef1659fa34cf4cef` |
 
-## The change
+## Local changes
 
 One line in `Cargo.toml`, in `[dependencies.sqlx]`:
 
@@ -18,16 +18,23 @@ One line in `Cargo.toml`, in `[dependencies.sqlx]`:
 +    "runtime-tokio",
 ```
 
-Nothing else differs from the tarball. The code is not formatted, linted, or edited, and this file is the only addition. The crate is excluded from the workspace, so `cargo fmt --all` and `cargo clippy --workspace` do not touch it.
+Two return type annotations make the borrow from `&self` explicit and resolve Rust's `mismatched_lifetime_syntaxes` warnings:
+
+- `src/queue.rs` returns `Cow<'_, str>` from `InProgressTask::lock_key`.
+- `src/scheduler.rs` returns `ZonedScheduleIterator<'_>` from `ZonedSchedule::iter`.
+
+These annotations preserve the existing lifetime inference. The crate is excluded from the workspace, so `cargo fmt --all` and `cargo clippy --workspace` do not check it as a workspace member.
+
+`src/worker.rs` exposes `current_task_id()` through a Tokio task-local scoped to the execution future. The scheduler reuses its serialized job ID across firings. Privacy sweeps need the queue row ID to persist one cutoff per firing across retries without changing payloads.
 
 ## Why
 
-`runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Talvoro trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
+`runtime-tokio-rustls` turns on SQLx's `tls-rustls-ring`, which uses the bundled `webpki-roots` certificate store. Cargo features only add up, so our crates cannot turn it off. With both that store and our `tls-rustls-ring-native-roots` on, SQLx trusts the bundled store as well as the operating system's roots. Veytor trusts only the operating system's roots, so TLS must come only from the SQLx features in the root `Cargo.toml`. This change also keeps `webpki-roots` (`CDLA-Permissive-2.0`) out of the dependency tree.
 
 ## Removal
 
-Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
+Migrate the privacy workers to an equivalent per-task ID first. Delete this directory and the `[patch.crates-io]` entry when an Underway release lets the caller choose the SQLx TLS backend (for example, by not turning on a TLS feature itself). Check with `cargo tree -i webpki-roots --all-features`, which must find nothing.
 
 ## Updating
 
-Do not edit files here by hand. To move to a new version, unpack the new `.crate`, check its SHA-256 against the crates.io index, apply only the change above, and update the table.
+Do not edit files here by hand. To move to a new version, unpack the new `.crate`, check its SHA-256 against the crates.io index, reapply the changes above if the new release still needs them, and update the table and change list.

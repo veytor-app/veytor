@@ -1,0 +1,4 @@
+Um dado de contato mudou
+
+Um endereço de e-mail no seu cadastro em {organization} foi atualizado.
+Acesse a página de privacidade para entrar em contato com a organização: {link}

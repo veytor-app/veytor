@@ -59,6 +59,9 @@ function proxyToApi(api: URL, request: IncomingMessage, response: ServerResponse
     },
     (answer) => {
       response.writeHead(answer.statusCode ?? 502, answer.headers);
+      // A proxy forwards the answer's head at once: a quiet stream (SSE) has no body chunk
+      // to carry it, and the browser would never open the stream.
+      response.flushHeaders();
       answer.pipe(response);
     },
   );
@@ -69,6 +72,8 @@ function proxyToApi(api: URL, request: IncomingMessage, response: ServerResponse
     }
     response.end("Bad Gateway\n");
   });
+  // Release the server-side subscription as soon as the browser leaves the board.
+  response.once("close", () => upstream.destroy());
   request.pipe(upstream);
 }
 

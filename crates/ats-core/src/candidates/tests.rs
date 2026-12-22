@@ -5,11 +5,34 @@ use super::*;
 fn draft(full_name: &str, email: &str) -> CandidateDraft {
     CandidateDraft {
         full_name: full_name.to_owned(),
-        email: email.to_owned(),
+        email: Some(email.to_owned()),
         phone: None,
+        phone_country_code: None,
+        tax_id: None,
+        linkedin_url: None,
         country_code: None,
         locale: None,
     }
+}
+
+fn keys() -> identity::DigestKeys {
+    identity::DigestKeys::parse_for_tests("dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=").unwrap()
+}
+
+/// Validates in a unit of `country`.
+fn validate_in(country: &str, draft: CandidateDraft) -> Result<ValidCandidate, Vec<FieldIssue>> {
+    super::validate(
+        draft,
+        &ValidationContext {
+            organization: OrganizationId::new(),
+            unit_country: code(country),
+            keys: &keys(),
+        },
+    )
+}
+
+fn validate(draft: CandidateDraft) -> Result<ValidCandidate, Vec<FieldIssue>> {
+    validate_in("US", draft)
 }
 
 fn code(country: &str) -> CountryCode {
@@ -29,7 +52,7 @@ fn a_valid_candidate_is_trimmed_lowercased_and_defaults_to_en_us() {
     })
     .unwrap();
     assert_eq!(valid.full_name, "Ana Souza");
-    assert_eq!(valid.email, "ana.souza@example.com");
+    assert_eq!(valid.email.as_deref(), Some("ana.souza@example.com"));
     assert_eq!(valid.phone.as_deref(), Some("+5511987654321"));
     assert_eq!(valid.country, Some(code("DE")));
     assert_eq!(valid.locale, NoticeLocale::EnUs);
@@ -45,10 +68,11 @@ fn a_valid_candidate_is_trimmed_lowercased_and_defaults_to_en_us() {
 fn every_invalid_field_is_reported_with_its_code_and_never_its_value() {
     let issues = validate(CandidateDraft {
         full_name: "   ".to_owned(),
-        email: "not an email".to_owned(),
-        phone: Some("0055 11 98765".to_owned()),
+        email: Some("not an email".to_owned()),
+        phone: Some("12ab34".to_owned()),
         country_code: Some("XX".to_owned()),
         locale: Some("fr-FR".to_owned()),
+        ..draft("x", "x@example.com")
     })
     .unwrap_err();
     assert_eq!(
@@ -56,13 +80,13 @@ fn every_invalid_field_is_reported_with_its_code_and_never_its_value() {
         [
             "full_name.invalid_length",
             "email.invalid",
-            "phone.invalid_format",
             "country_code.unknown",
+            "phone.invalid_format",
             "locale.unsupported",
         ]
     );
     for issue in &issues {
-        for value in ["not an email", "0055", "XX", "fr-FR"] {
+        for value in ["not an email", "12ab34", "XX", "fr-FR"] {
             assert!(!issue.message.contains(value), "{issue:?}");
         }
     }
@@ -244,12 +268,19 @@ proptest! {
         country_code in prop::option::of("[A-Za-z]{2}"),
         locale in prop::option::of(prop_oneof![Just("en-US".to_owned()), Just("pt-BR".to_owned()), any::<String>()]),
     ) {
-        let draft = CandidateDraft { full_name, email, phone, country_code, locale };
+        let draft = CandidateDraft {
+            email: Some(email),
+            phone,
+            country_code,
+            locale,
+            ..draft(&full_name, "x@example.com")
+        };
         if let Ok(valid) = validate(draft) {
             prop_assert_eq!(valid.full_name.trim(), valid.full_name.as_str());
             prop_assert!((1..=MAX_FULL_NAME_CHARS).contains(&valid.full_name.chars().count()));
-            prop_assert_eq!(valid.email.to_lowercase(), valid.email.clone());
+            prop_assert!(valid.email.iter().all(|email| email.to_lowercase() == *email));
             prop_assert!(valid.phone.as_deref().is_none_or(is_e164));
+            prop_assert!(valid.has_key());
         }
     }
 

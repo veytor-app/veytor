@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { useTranslation } from "react-i18next";
+
+import { USER_CONTENT } from "@/components/jobs/user-content";
+import { useFormatDateTime } from "@/components/privacy/portal-format";
+import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { hasUnitPermission, useMe } from "@/lib/access";
+import { isApiError } from "@/lib/api-client";
+import { refreshActive } from "@/lib/background-reads";
+import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
+import { scorecardsQuery } from "@/lib/pipeline/scorecards";
+import { shouldRetryQuery } from "@/lib/query-client";
+
+import { ApplicationScorecardsSection } from "./application-scorecards";
+import { AutomationRuns } from "./automation-runs";
+import { cardName, pipelineError, stageName } from "./labels";
+import { DrawerDraft, useScorecardDraft } from "./scorecard-sheet";
+
+export function ApplicationSheet({
+  unit,
+  job,
+  applicationId,
+  close,
+  restoreFocus,
+}: {
+  unit: string;
+  job: string;
+  applicationId?: string | undefined;
+  close: () => void;
+  restoreFocus: () => void;
+}) {
+  const { t } = useTranslation();
+  const viewer = useMe();
+  return (
+    <Sheet
+      open={Boolean(applicationId)}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <SheetContent
+        closeLabel={t("pipeline.close")}
+        closeTestId="pipeline-application-close"
+        className="w-full overflow-y-auto sm:max-w-md"
+        data-testid="pipeline-application-sheet"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <SheetHeader>
+          <SheetTitle className="font-display">{t("pipeline.application")}</SheetTitle>
+          <SheetDescription>{t("pipeline.applicationDescription")}</SheetDescription>
+        </SheetHeader>
+        {applicationId && (
+          <ApplicationDetails
+            key={`${viewer?.organization.id}:${viewer?.user?.id}:${unit}:${job}:${applicationId}`}
+            unit={unit}
+            job={job}
+            id={applicationId}
+          />
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: string }) {
+  const { t } = useTranslation();
+  const formatDate = useFormatDateTime();
+  const me = useMe();
+  const client = useQueryClient();
+  const application = useQuery(applicationQuery(unit, id));
+  const pending = application.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending");
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => {
+      const key = [...pipelineKey(unit), "application", id];
+      if (!client.isFetching({ queryKey: key })) void refreshActive(client, key).catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, unit, id, pending]);
+  const valid = application.data?.job_id === job;
+  // The drawer key scopes confirmation to this viewer, unit, job and application.
+  // A transient reset failure can outlast every retry. Keep observers active so
+  // the next live refresh supplies background metadata even after that error.
+  const [confirmed, setConfirmed] = useState(valid);
+  const recovering = application.isPending || (application.isError && shouldRetryQuery(0, application.error));
+  useEffect(() => {
+    if (!recovering) setConfirmed(valid);
+  }, [recovering, valid]);
+  const enabled = recovering ? confirmed : valid;
+  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled });
+  const stages = useQuery({ ...stagesQuery(unit, job), enabled });
+  const draft = useScorecardDraft();
+  const { open, setOpen, setDrafts, setRecommendation, setNotes } = draft;
+  const denied = [application.error, scorecards.error, stages.error].some(
+    (error) => isApiError(error) && [401, 403, 404].includes(error.status),
+  );
+  const erased = application.data?.candidate.anonymized;
+  const requested = scorecards.data?.stages
+    .find((entry) => entry.stage_id === open)
+    ?.panel.some((member) => member.user.id === me?.user?.id && member.status === "requested");
+  useEffect(() => {
+    if (denied || (application.isSuccess && !valid)) setOpen(undefined);
+    if (!open || denied || erased || (scorecards.isSuccess && !requested)) {
+      setDrafts({});
+      setRecommendation(undefined);
+      setNotes("");
+    }
+  }, [
+    open,
+    denied,
+    erased,
+    application.isSuccess,
+    valid,
+    scorecards.isSuccess,
+    requested,
+    setOpen,
+    setDrafts,
+    setRecommendation,
+    setNotes,
+  ]);
+  if (application.isPending || (valid && stages.isPending)) {
+    return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
+  }
+  if (application.isError || stages.isError) {
+    const failed = application.isError ? application : stages;
+    return (
+      <QueryError
+        error={failed.error}
+        testId="pipeline-application-error"
+        message={pipelineError(t, failed.error)}
+        retryLabel={t("pipeline.retry")}
+        onRetry={() => void failed.refetch()}
+      />
+    );
+  }
+  if (!application.data || !valid)
+    return (
+      <p className="px-4" role="alert">
+        {t("pipeline.applicationUnavailable")}
+      </p>
+    );
+  const name = (stage: string) =>
+    stageName(
+      t,
+      stages.data?.items.find(({ id }) => id === stage),
+    );
+  return (
+    <div className="space-y-5 px-4 pb-4">
+      <div>
+        <h3 className="font-display text-lg font-semibold break-words">
+          <bdi {...USER_CONTENT}>{cardName(t, application.data)}</bdi>
+        </h3>
+        <p className="text-muted-foreground text-sm" data-testid="pipeline-application-stage">
+          {t("pipeline.currentStage", { stage: name(application.data.stage_id) })}
+        </p>
+      </div>
+      <div>
+        <h3 className="font-display mb-2 text-sm font-semibold">{t("pipeline.history")}</h3>
+        <ol className="bg-card divide-y rounded-md border">
+          {application.data.history.map((entry) => (
+            <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
+              <span>
+                {entry.from_stage_id
+                  ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
+                  : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
+              </span>
+              <time dateTime={entry.moved_at} className="text-muted-foreground font-mono text-xs tabular-nums">
+                {formatDate(entry.moved_at)}
+              </time>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
+      <DrawerDraft.Provider value={draft}>
+        <ApplicationScorecardsSection
+          scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+          unit={unit}
+          applicationId={id}
+          canManage={hasUnitPermission(me, unit, "applications.manage")}
+          stageName={name}
+        />
+      </DrawerDraft.Provider>
+    </div>
+  );
+}

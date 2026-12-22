@@ -60,9 +60,10 @@ enum Answer {
 ///   first enum value, minimum lengths and values).
 /// - Token usage: `ceil(characters / 4)` for input (instructions plus content) and output.
 /// - Embeddings: a unit-length vector derived from a hash of the text.
-/// - Every request is recorded.
+/// - Requests are recorded unless history is disabled for a served instance.
 #[derive(Debug)]
 pub struct FakeProvider {
+    record: bool,
     dimensions: usize,
     embeddings: bool,
     state: Mutex<State>,
@@ -71,6 +72,7 @@ pub struct FakeProvider {
 #[derive(Debug, Default)]
 struct State {
     responses: HashMap<&'static str, Value>,
+    marker_responses: Vec<(&'static str, String, Value)>,
     completions: VecDeque<FakeStep>,
     embeds: VecDeque<LlmError>,
     requests: Vec<ProviderRequest>,
@@ -87,8 +89,17 @@ impl FakeProvider {
     pub fn new() -> Self {
         Self {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
+            record: true,
             embeddings: true,
             state: Mutex::new(State::default()),
+        }
+    }
+
+    /// Serve fixtures without retaining completion or embedding inputs.
+    pub fn non_recording() -> Self {
+        Self {
+            record: false,
+            ..Self::new()
         }
     }
 
@@ -108,6 +119,16 @@ impl FakeProvider {
     /// Always answers calls with this `purpose` with `response` (unless a step is scripted).
     pub fn respond_for(&self, purpose: &'static str, response: Value) {
         self.lock().responses.insert(purpose, response);
+    }
+
+    /// Answers calls with `purpose` whose trusted instructions contain `marker` with
+    /// `response` (ADR 0005 §5). Scripted steps keep their precedence, then the per-purpose
+    /// response, then a marker match. The marker is matched in the instructions only, which
+    /// are server text: untrusted input can never pick the answer.
+    pub fn respond_for_marker(&self, purpose: &'static str, marker: &str, response: Value) {
+        self.lock()
+            .marker_responses
+            .push((purpose, marker.to_owned(), response));
     }
 
     /// Queues the next completion answer.
@@ -137,7 +158,9 @@ impl FakeProvider {
     /// What to do with `request`: its answer with its scripted usage, a hang, or a gated answer.
     fn answer(&self, request: &ProviderRequest) -> Answer {
         let mut state = self.lock();
-        state.requests.push(request.clone());
+        if self.record {
+            state.requests.push(request.clone());
+        }
         Answer::Ready(match state.completions.pop_front() {
             Some(FakeStep::Respond(output)) => Ok((output, None)),
             Some(FakeStep::RespondBilled(output, usage)) => Ok((output, Some(usage))),
@@ -160,6 +183,16 @@ impl FakeProvider {
                     .responses
                     .get(request.purpose)
                     .cloned()
+                    .or_else(|| {
+                        state
+                            .marker_responses
+                            .iter()
+                            .find(|(purpose, marker, _)| {
+                                *purpose == request.purpose
+                                    && request.instructions.contains(marker.as_str())
+                            })
+                            .map(|(_, _, response)| response.clone())
+                    })
                     .unwrap_or_else(|| minimal_instance(&request.schema, &request.schema));
                 Ok((value.to_string(), None))
             }
@@ -222,7 +255,9 @@ impl LlmProvider for FakeProvider {
             }
             {
                 let mut state = self.lock();
-                state.embed_requests.push(request.clone());
+                if self.record {
+                    state.embed_requests.push(request.clone());
+                }
                 if let Some(error) = state.embeds.pop_front() {
                     return Err(error.into());
                 }
@@ -275,24 +310,24 @@ pub fn minimal_instance(schema: &Value, root: &Value) -> Value {
     let Value::Object(schema) = schema else {
         return Value::Null;
     };
-    if let Some(Value::String(reference)) = schema.get("$ref") {
-        if let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p)) {
-            return minimal_instance(target, root);
-        }
+    if let Some(Value::String(reference)) = schema.get("$ref")
+        && let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p))
+    {
+        return minimal_instance(target, root);
     }
     if let Some(value) = schema.get("const") {
         return value.clone();
     }
-    if let Some(Value::Array(values)) = schema.get("enum") {
-        if let Some(first) = values.first() {
-            return first.clone();
-        }
+    if let Some(Value::Array(values)) = schema.get("enum")
+        && let Some(first) = values.first()
+    {
+        return first.clone();
     }
     for key in ["anyOf", "oneOf", "allOf"] {
-        if let Some(Value::Array(options)) = schema.get(key) {
-            if let Some(first) = options.first() {
-                return minimal_instance(first, root);
-            }
+        if let Some(Value::Array(options)) = schema.get(key)
+            && let Some(first) = options.first()
+        {
+            return minimal_instance(first, root);
         }
     }
     let kind = match schema.get("type") {

@@ -1,4 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -9,9 +11,18 @@ import { type PortalLinkValues, portalLinkSchema } from "@/components/auth/auth-
 import { FormField } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
 import { requestPortalLink } from "@/lib/portal";
+import { portalCodes } from "@/lib/portal-code";
 
-/** Why the request form shows: a first visit, a refused link, a sign-out, or an ended session. */
-export type PortalRequestReason = "visit" | "invalid-link" | "signed-out" | "session-ended";
+import { CodeHelp, PortalPhone } from "./portal-phone";
+
+/** Why the request form shows: a first visit, a refused or spent link, a sign-out, or an ended session. */
+export type PortalRequestReason =
+  | "visit"
+  | "invalid-link"
+  | "link-consumed"
+  | "signed-out"
+  | "session-ended"
+  | "organization-mismatch";
 
 /**
  * `/privacy/{organization_slug}` without a portal session (spec §7.3, §9 S4 AC 1): asks for an
@@ -26,6 +37,11 @@ export function PortalRequestCard({
   reason?: PortalRequestReason;
 }) {
   const { t } = useTranslation();
+  const [phone, setPhone] = useState(false);
+  const capabilities = useQuery({
+    queryKey: ["portal-capabilities", organizationSlug],
+    queryFn: ({ signal }) => portalCodes().capabilities(organizationSlug, signal),
+  });
   const form = useForm<PortalLinkValues>({
     resolver: zodResolver(portalLinkSchema),
     defaultValues: { email: "" },
@@ -38,6 +54,16 @@ export function PortalRequestCard({
   const onSubmit = form.handleSubmit((values) => mutation.mutate(values));
   const sent = mutation.isSuccess;
 
+  if (phone && capabilities.data?.phone_sign_in)
+    return (
+      <AuthCard
+        testId="page-privacy-phone"
+        title={t("privacy.request.title")}
+        description={t("privacy.phone.description")}
+      >
+        <PortalPhone key={organizationSlug} organizationSlug={organizationSlug} onBack={() => setPhone(false)} />
+      </AuthCard>
+    );
   return (
     <AuthCard
       testId="page-privacy-request"
@@ -52,6 +78,14 @@ export function PortalRequestCard({
           </AuthNotice>
         </div>
       ) : null}
+      {reason === "link-consumed" && !sent ? (
+        <div role="alert" aria-live="assertive">
+          <AuthNotice testId="privacy-link-consumed" tone="error">
+            <p className="font-medium">{t("privacy.request.linkConsumedTitle")}</p>
+            <p>{t("privacy.request.linkConsumedDescription")}</p>
+          </AuthNotice>
+        </div>
+      ) : null}
       {reason === "signed-out" && !sent ? (
         <div role="status" aria-live="polite">
           <AuthNotice testId="privacy-signed-out">
@@ -63,6 +97,13 @@ export function PortalRequestCard({
         <div role="alert" aria-live="assertive">
           <AuthNotice testId="privacy-session-ended">
             <p>{t("privacy.request.sessionEnded")}</p>
+          </AuthNotice>
+        </div>
+      ) : null}
+      {reason === "organization-mismatch" && !sent ? (
+        <div role="alert">
+          <AuthNotice testId="privacy-organization-mismatch" tone="error">
+            <p>{t("privacy.request.organizationMismatch")}</p>
           </AuthNotice>
         </div>
       ) : null}
@@ -92,6 +133,23 @@ export function PortalRequestCard({
           </Button>
         </form>
       )}
+      {capabilities.data?.phone_sign_in ? (
+        <Button
+          variant="outline"
+          data-testid="portal-phone-option"
+          disabled={mutation.isPending}
+          onClick={() => setPhone(true)}
+        >
+          {t("privacy.phone.send")}
+        </Button>
+      ) : (
+        capabilities.data && (
+          <p className="text-muted-foreground text-sm" data-testid="portal-phone-unavailable">
+            {t("privacy.phone.unavailable")}
+          </p>
+        )
+      )}
+      <CodeHelp />
     </AuthCard>
   );
 }

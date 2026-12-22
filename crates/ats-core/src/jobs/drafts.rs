@@ -587,7 +587,7 @@ fn validate_questions(
 
 /// Spec §5.1: at most 20 attributes, each with a name, a description, and an optional criterion
 /// of the same job.
-fn validate_attributes(
+pub(crate) fn validate_attributes(
     input: Vec<AttributeInput>,
     criteria: &BTreeSet<Uuid>,
     issues: &mut Vec<JobIssue>,

@@ -6,7 +6,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use tokio::sync::Notify;
 
@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 struct Inner {
     running: AtomicUsize,
     finished: Notify,
+    delivery_failed: AtomicBool,
 }
 
 /// Tracks spawned tasks. Clones share the same count.
@@ -46,6 +47,29 @@ impl BackgroundTasks {
             let _running = running;
             task.await;
         });
+    }
+
+    /// Count a delivery as failed unless the job returns a definitive outcome.
+    /// A panic or cancellation must not look like a successful no-send.
+    pub(crate) fn spawn_delivery(&self, task: impl Future<Output = bool> + Send + 'static) {
+        struct Delivery(Arc<Inner>, bool);
+        impl Drop for Delivery {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.delivery_failed.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut delivery = Delivery(self.inner.clone(), false);
+        self.spawn(async move {
+            delivery.1 = task.await;
+            drop(delivery);
+        });
+    }
+
+    /// Whether any delivery has failed since startup. Read after `idle`.
+    pub fn delivery_failed(&self) -> bool {
+        self.inner.delivery_failed.load(Ordering::SeqCst)
     }
 
     /// How many tasks are running.
@@ -96,5 +120,13 @@ mod tests {
         tasks.spawn(async { panic!("task failed") });
         tasks.idle().await;
         assert_eq!(tasks.running(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_failed_delivery_stays_visible_after_idle() {
+        let tasks = BackgroundTasks::new();
+        tasks.spawn_delivery(async { false });
+        tasks.idle().await;
+        assert!(tasks.delivery_failed());
     }
 }

@@ -1,0 +1,4 @@
+A contact key changed
+
+An email address on your record at {organization} was updated.
+Visit the privacy page to contact the organization: {link}
