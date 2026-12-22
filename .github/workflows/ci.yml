@@ -337,9 +337,9 @@ jobs:
         if: steps.frontend.outputs.present != 'true'
         run: echo "frontend/package.json does not exist yet; skipping."
 
-  # Biome and the Playwright journeys, the same commands as the local verification gate. Not a
-  # required check yet: it becomes one only after it has proven stable on `main` and on PRs, and the
-  # attestation tooling lists it first (docs/adr/0006-merge-queue-and-verification-status.md).
+  # Biome and the Playwright journeys, and the only place where the full Playwright suite runs
+  # for a pull request (.claude/skills/verify/SKILL.md). `veytor/agent-verified`, a required status, is
+  # posted only when this job is green (docs/adr/0006-merge-queue-and-verification-status.md).
   frontend-e2e:
     name: Frontend Lint & E2E (Playwright)
     needs: [changes, frontend-e2e-part]

@@ -683,6 +683,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/career-site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        patch: operations["updateCareerSiteSettings"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["listCareerSiteRevisions"];
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["saveCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["generateCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["publishCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -702,6 +789,8 @@ export interface paths {
          * @description Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the
          *     unit's country and the currency to the unit's; the job gets one opening unless `openings`
          *     says otherwise. Records `job.created` in the audit trail, with the job's ID only.
+         *
+         *     The live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.
          */
         post: operations["createJob"];
         delete?: never;
@@ -731,6 +820,8 @@ export interface paths {
          * Update a draft job.
          * @description Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
+         *
+         *     The live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.
          */
         patch: operations["updateJob"];
         trace?: never;
@@ -2035,6 +2126,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/organizations/{organization_slug}/career-sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPublicCareerSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPublicCareerSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/organizations/{organization_slug}/jobs": {
         parameters: {
             query?: never;
@@ -2046,6 +2169,8 @@ export interface paths {
          * An organization's open jobs.
          * @description Public: no credential. Only `open` jobs exist here. An unknown organization, an organization
          *     with no open job, and anything else without a job to show all get the same `404`.
+         *
+         *     The career site filters and facets are a contract preview.
          */
         get: operations["listPublicJobs"];
         put?: never;
@@ -2700,6 +2825,177 @@ export interface components {
          * @enum {string}
          */
         CandidateLocale: "en-US" | "pt-BR";
+        CareerSiteBlock: {
+            cta_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            subheadline: string;
+            /** @enum {string} */
+            type: "hero";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteStat"][];
+            /** @enum {string} */
+            type: "stats_strip";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "culture_values";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "benefits_grid";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteTestimonial"][];
+            title: string;
+            /** @enum {string} */
+            type: "team_testimonials";
+        } | {
+            filters: components["schemas"]["CareerSiteRoleFilters"];
+            /** Format: uuid */
+            id?: string;
+            title: string;
+            /** @enum {string} */
+            type: "open_roles_board";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteQuestion"][];
+            title: string;
+            /** @enum {string} */
+            type: "faq_accordion";
+        } | {
+            button_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type: "cta_banner";
+        };
+        CareerSiteDocument: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            theme: components["schemas"]["CareerSiteTheme"];
+            /** Format: int32 */
+            version: number;
+        };
+        CareerSiteFeature: {
+            description: string;
+            icon: components["schemas"]["CareerSiteIcon"];
+            title: string;
+        };
+        /** @enum {string} */
+        CareerSiteFontPair: "veytor" | "system_sans" | "system_serif";
+        /** @enum {string} */
+        CareerSiteIcon: "award" | "book_open" | "briefcase" | "calendar" | "clock" | "coffee" | "compass" | "globe" | "graduation_cap" | "handshake" | "heart" | "heart_pulse" | "house" | "laptop" | "leaf" | "lightbulb" | "map_pin" | "rocket" | "shield" | "sparkles" | "star" | "target" | "users" | "wallet";
+        CareerSiteJobFacets: {
+            countries: string[];
+            departments: string[];
+        };
+        CareerSitePalette: {
+            adjusted: boolean;
+            on_primary: string;
+            primary: string;
+        };
+        CareerSitePromptEntry: {
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            author_user_id: string;
+            kind: components["schemas"]["CareerSitePromptKind"];
+            prompt: string;
+        };
+        /** @enum {string} */
+        CareerSitePromptKind: "generate" | "refine";
+        CareerSitePublishConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present for a stale publication expectation. Null means no publication exists.
+             */
+            current_published_revision_id?: string | null;
+        };
+        CareerSiteQuestion: {
+            answer: string;
+            question: string;
+        };
+        CareerSiteRevision: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            document: components["schemas"]["CareerSiteDocument"];
+            prompt_history: components["schemas"]["CareerSitePromptEntry"][];
+        };
+        CareerSiteRevisionListItem: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            /** @description The prompt that produced this revision. Manual saves have no prompt. */
+            prompt: string | null;
+        };
+        CareerSiteRevisionMetadata: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by: string;
+            /** Format: uuid */
+            id: string;
+            language: components["schemas"]["JobLanguageName"];
+            palette: components["schemas"]["CareerSitePalette"];
+            /** Format: uuid */
+            parent_revision_id: string | null;
+            /** Format: date-time */
+            published_at: string | null;
+            status: components["schemas"]["CareerSiteRevisionStatus"];
+        };
+        CareerSiteRevisionPage: {
+            items: components["schemas"]["CareerSiteRevisionListItem"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        CareerSiteRevisionStatus: "draft" | "published" | "archived";
+        CareerSiteRoleFilters: {
+            country: boolean;
+            department: boolean;
+        };
+        CareerSiteSettings: {
+            career_site_slug: string | null;
+            /** Format: uuid */
+            latest_revision_id: string | null;
+            /** Format: uri */
+            public_url: string | null;
+            /** Format: uuid */
+            published_revision_id: string | null;
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+        };
+        CareerSiteStat: {
+            label: string;
+            value: string;
+        };
+        CareerSiteSurface: {
+            body_text: string;
+            surface: string;
+        };
+        CareerSiteSurfaces: {
+            dark: components["schemas"]["CareerSiteSurface"];
+            light: components["schemas"]["CareerSiteSurface"];
+        };
+        CareerSiteTestimonial: {
+            author_name: string;
+            author_role: string;
+            quote: string;
+        };
+        CareerSiteTheme: {
+            brand_primary_color: string;
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /** Format: uri */
+            logo_url: string | null;
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        /** @enum {string} */
+        CareerSiteThemeMode: "light" | "dark";
         ChainHead: {
             /** Format: int64 */
             chain_seq: number;
@@ -3119,6 +3415,43 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        CreateJobCareerSitePreview: {
+            /** @description Only `off` exists. */
+            autopilot_mode?: string | null;
+            /** @description A contract type ID of the pack of `location_country_code`. */
+            contract_type?: string | null;
+            /** @description ISO 4217. Default: the business unit's currency. */
+            currency?: string | null;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
+            /** @description Plain text, at most 20,000 characters. */
+            description?: string | null;
+            /** @description At most 10. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][] | null;
+            language?: null | components["schemas"]["JobLanguageName"];
+            /** @description 1 to 120 characters after trimming. */
+            location_city?: string | null;
+            /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
+            location_country_code?: string | null;
+            /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
+            location_subdivision_code?: string | null;
+            /** @description 1 to 100 openings. Default: one opening without a target start date. */
+            openings?: components["schemas"]["OpeningRequest"][] | null;
+            requirements_json?: null | components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
+            /** @description 1 to 200 characters after trimming. */
+            title: string;
+            workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
+        };
         CreatePipelineApplication: {
             /** Format: uuid */
             candidate_id: string;
@@ -3506,6 +3839,12 @@ export interface components {
              */
             start?: number;
         };
+        GenerateCareerSiteRevision: {
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+            prompt: string;
+        };
         /** @description How one AI Job Architect call was answered. */
         GenerationBody: {
             model: string;
@@ -3627,6 +3966,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: components["schemas"]["CreatedByBody"];
+            department?: string | null;
             /**
              * @description Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
              *     Never HTML.
@@ -4512,6 +4852,33 @@ export interface components {
             /** @description The unit's `branding_config.display_name`, else the organization's name. */
             display_name: string;
         };
+        PublicCareerSite: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            career_site_slug: string;
+            display_name: string;
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: date-time */
+            published_at: string;
+            theme: components["schemas"]["PublicCareerSiteTheme"];
+        };
+        PublicCareerSiteListing: {
+            career_site_slug: string;
+            display_name: string;
+        };
+        PublicCareerSiteTheme: {
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /**
+             * Format: uri
+             * @description External image URL supplied by staff. Render only as an image with no-referrer.
+             */
+            logo_url: string | null;
+            palette: components["schemas"]["CareerSitePalette"];
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        PublicCareerSites: {
+            items: components["schemas"]["PublicCareerSiteListing"][];
+        };
         /** @description A contract type of the job's pack. */
         PublicContractTypeBody: {
             id: string;
@@ -4529,6 +4896,7 @@ export interface components {
         };
         /** @description A page of an organization's open jobs. */
         PublicJobListBody: {
+            facets?: components["schemas"]["CareerSiteJobFacets"];
             /** @description Newest `opened_at` first. */
             items: components["schemas"]["PublicJobSummaryBody"][];
             /** @description Pass it as `cursor` for the next page; `null` on the last page. */
@@ -4538,7 +4906,10 @@ export interface components {
         /** @description A job in the public list. */
         PublicJobSummaryBody: {
             business_unit: components["schemas"]["PublicBusinessUnitBody"];
+            /** @description The unit's slug if it has a published career site. */
+            career_site_slug?: string | null;
             contract_type?: null | components["schemas"]["PublicContractTypeBody"];
+            department?: string | null;
             /** Format: uuid */
             id: string;
             language: components["schemas"]["JobLanguageName"];
@@ -4561,6 +4932,13 @@ export interface components {
             description: string;
             must_have: boolean;
             name: string;
+        };
+        PublishCareerSiteRevision: {
+            /**
+             * Format: uuid
+             * @description Required. Use null before the first publication.
+             */
+            expected_published_revision_id: string | null;
         };
         /**
          * @description A consent purpose.
@@ -4846,6 +5224,12 @@ export interface components {
          * @enum {string}
          */
         SalaryPeriodName: "year" | "month" | "week" | "day" | "hour";
+        SaveCareerSiteRevision: {
+            document: components["schemas"]["CareerSiteDocument"];
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+        };
         /** @description One attribute of a scorecard template. */
         ScorecardAttribute: {
             /**
@@ -5159,6 +5543,10 @@ export interface components {
             phone_country_code?: string;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
+        UpdateCareerSiteSettings: {
+            /** @description The slug is unique per organization. The value `jobs` is reserved. */
+            career_site_slug: string;
+        };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
          *     The fields are those of `createJob`, without `openings`.
@@ -5168,6 +5556,40 @@ export interface components {
             /** @description `null` removes the contract type. */
             contract_type?: string | null;
             currency?: string;
+            description?: string;
+            /** @description Replaces every question. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
+            language?: components["schemas"]["JobLanguageName"];
+            location_city?: string | null;
+            /**
+             * @description A change keeps the contract type and the subdivision only if they belong to the new
+             *     country, unless the same request changes them too.
+             */
+            location_country_code?: string;
+            location_subdivision_code?: string | null;
+            /** @description Replaces every criterion. */
+            requirements_json?: components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description `null` on both bounds (and the period) removes the salary.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            /** @description Replaces every attribute. */
+            scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
+            title?: string;
+            workplace_type?: components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        UpdateJobCareerSitePreview: {
+            autopilot_mode?: string;
+            /** @description `null` removes the contract type. */
+            contract_type?: string | null;
+            currency?: string;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
             description?: string;
             /** @description Replaces every question. */
             knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
@@ -7981,6 +8403,552 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCareerSiteSettings"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict or slug already in use. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCareerSiteRevisions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevisionPage"];
+                };
+            };
+            /** @description Malformed cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    saveCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    generateCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AI not configured. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The rendered prompt exceeds the input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The gateway rate limit or token budget is exhausted. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Provider or structured output failure. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    publishCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict, with the current revision if the expectation was stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["CareerSitePublishConflict"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -11734,6 +12702,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Service Unavailable: a lock the change needs was not granted within the lock timeout. Nothing was written and the failed attempt stays counted; repeat the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before repeating the request. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getOrganization: {
@@ -13267,6 +14246,87 @@ export interface operations {
             };
         };
     };
+    listPublicCareerSites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCareerSites"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPublicCareerSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_slug: string;
+                career_site_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCareerSite"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listPublicJobs: {
         parameters: {
             query?: {
@@ -13274,6 +14334,11 @@ export interface operations {
                 cursor?: string;
                 /** @description 1 to 100. Default 50. */
                 limit?: number;
+                /** @description Published career site slug. When given, the response includes the site's facets. */
+                career_site?: string;
+                /** @description ISO 3166-1 alpha-2, uppercase. */
+                country_code?: string;
+                department?: string;
             };
             header?: never;
             path: {

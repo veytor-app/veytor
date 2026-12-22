@@ -301,10 +301,53 @@ async fn search_is_unavailable_to_the_client_reviewer_and_never_depends_on_a_val
         .await;
     assert_eq!(response.json["stages"][0]["matched_count"], 0);
 
+    // A new name and email leave the reviewer's filtered counts as they were.
+    let mut tx = app.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(app.organization.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let renamed = sqlx::query(
+        "UPDATE candidates SET full_name = 'Morgan Renamed', email = 'morgan@example.com'
+         WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(app.organization.as_uuid())
+    .bind(candidate.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(renamed.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    for (filter, matched) in [("none", 1), ("pending", 0)] {
+        let response = app
+            .send(
+                "GET",
+                &format!("{board}?scorecards={filter}"),
+                Some(&session),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.json["stages"][0]["application_count"], 1);
+        assert_eq!(response.json["stages"][0]["matched_count"], matched);
+        assert!(
+            !response.text.contains("Morgan Renamed"),
+            "{}",
+            response.text
+        );
+        assert!(!response.text.contains("morgan@"), "{}", response.text);
+    }
+
     // The owner of the organization sees both fields in full and can search.
     let owner = &app.owner_session;
     let response = app
-        .send("GET", &format!("{board}?q=casey"), Some(owner), Value::Null)
+        .send(
+            "GET",
+            &format!("{board}?q=morgan"),
+            Some(owner),
+            Value::Null,
+        )
         .await;
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json["stages"][0]["matched_count"], 1);
