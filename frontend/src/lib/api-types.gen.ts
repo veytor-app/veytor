@@ -264,6 +264,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete a browser OIDC flow and redirect to the application. */
+        get: operations["finishSso"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/sso/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin an OIDC sign-in for an organization and allowed email domain. */
+        post: operations["startSso"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units": {
         parameters: {
             query?: never;
@@ -346,6 +380,54 @@ export interface paths {
         put?: never;
         /** @description Move one application. Requires applications.manage. */
         post: operations["movePipelineApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/scorecards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getApplicationScorecards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setScorecardPanel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submitScorecard"];
         delete?: never;
         options?: never;
         head?: never;
@@ -949,6 +1031,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getScorecardTemplate"];
+        put: operations["putScorecardTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit": {
         parameters: {
             query?: never;
@@ -1070,6 +1168,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/scorecard-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listScorecardRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/unarchive": {
         parameters: {
             query?: never;
@@ -1182,6 +1296,23 @@ export interface paths {
          *     without notice texts. Needs no credential.
          */
         get: operations["getCountryPrivacyProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/edition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report the build's edition without requiring credentials. */
+        get: operations["getEdition"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1769,6 +1900,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sso/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the organization's OIDC configuration. Requires the Enterprise edition and an owner. */
+        get: operations["getSsoConfiguration"];
+        /**
+         * Save the organization's OIDC configuration. A new issuer or client ID requires a client
+         *     secret, even when a secret is already stored for the previous provider identity.
+         */
+        put: operations["putSsoConfiguration"];
+        post?: never;
+        /** Remove the organization's OIDC configuration. Requires the Enterprise edition and an owner. */
+        delete: operations["deleteSsoConfiguration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users": {
         parameters: {
             query?: never;
@@ -2043,6 +2196,13 @@ export interface components {
          * @enum {string}
          */
         ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
+        ApplicationScorecards: {
+            /** Format: uuid */
+            application_id: string;
+            candidate: components["schemas"]["ScorecardCandidate"];
+            job: components["schemas"]["ScorecardJob"];
+            stages: components["schemas"]["StageScorecards"][];
+        };
         /** @description One submission of a job for approval, and how it ended. */
         ApprovalBody: {
             /** @description The approver's reason; required to reject. */
@@ -2313,6 +2473,7 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             requests: components["schemas"]["ExportRequest"][];
+            scorecards: components["schemas"]["ScorecardExport"];
             /** Format: int32 */
             version: number;
         };
@@ -2617,6 +2778,8 @@ export interface components {
              * @description The `version` of the purpose's notice the candidate read.
              */
             notice_version: number;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /**
          * @description Grant or withdraw.
@@ -2920,6 +3083,11 @@ export interface components {
              */
             after_stage_id?: string | null;
             name: string;
+            /**
+             * Format: uuid
+             * @description Reuse this key to recover the stage from the same create attempt.
+             */
+            request_key?: string | null;
         };
         CreateReviewRequest: {
             /**
@@ -2929,6 +3097,8 @@ export interface components {
             ai_audit_entry_id?: string | null;
             kind: components["schemas"]["ReviewKind"];
             message: string;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
         };
         /** @description A created API key and the full key, shown this once. */
         CreatedApiKey: {
@@ -3016,6 +3186,10 @@ export interface components {
         };
         /** @enum {string} */
         DpoPack: "dpo";
+        /** @description The edition shown before sign-in. */
+        EditionInfo: {
+            edition: components["schemas"]["EditionName"];
+        };
         /**
          * @description The build's edition.
          * @enum {string}
@@ -3202,6 +3376,20 @@ export interface components {
             kind: string;
             /** @description Always `true`: the value is never stored. */
             on_file: boolean;
+        };
+        /** @description A submitted scorecard in the candidate's export, without interviewer identity. */
+        ExportedSubmission: {
+            /** Format: uuid */
+            application_id: string;
+            job_title: string;
+            notes: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
+            stage: string;
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            submitted_at: string;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -3680,6 +3868,25 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
+        PanelInput: {
+            user_ids: string[];
+        };
+        PanelMember: {
+            /** Format: date-time */
+            requested_at: string;
+            status: components["schemas"]["ScorecardStatus"];
+            /** Format: date-time */
+            submitted_at: string | null;
+            user: components["schemas"]["PanelUser"];
+        };
+        PanelResponse: {
+            panel: components["schemas"]["PanelMember"][];
+        };
+        PanelUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description A password change by the signed-in user. */
         PasswordChange: {
             current_password: string;
@@ -3907,6 +4114,13 @@ export interface components {
             /** @description `null` when the unit has none; the notices then point to the portal. */
             privacy_contact_email?: string | null;
         };
+        /** @description The candidate confirms erasure using the reference of the overview they saw. */
+        PortalErasureRequest: {
+            /** @description Must be `true`. */
+            confirm: boolean;
+            /** @description Reference from the displayed overview; required after session authentication. */
+            session_reference: string;
+        };
         /** @description A magic link request. */
         PortalLinkRequest: {
             /**
@@ -3929,6 +4143,8 @@ export interface components {
             profile: components["schemas"]["PortalProfile"];
             /** @description Privacy requests of the signed-in candidate. */
             requests: components["schemas"]["PortalPrivacyRequest"][];
+            /** @description Opaque, non-secret reference to the session that supplied this overview. */
+            session_reference: string;
         };
         /** @description The privacy notice and one notice per purpose. */
         PortalNotices: {
@@ -4197,6 +4413,17 @@ export interface components {
             provider: components["schemas"]["LlmProviderName"];
         };
         /**
+         * @description A complete OIDC provider configuration. A secret is required on the first save or when the
+         *     issuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.
+         */
+        PutSsoConfiguration: {
+            allowed_email_domains: string[];
+            client_id: string;
+            client_secret?: string | null;
+            enabled: boolean;
+            issuer: string;
+        };
+        /**
          * @description When a salary range is required.
          * @enum {string}
          */
@@ -4271,6 +4498,12 @@ export interface components {
         };
         RequestList: {
             items: components["schemas"]["RequestEntry"][];
+        };
+        RequestStage: {
+            default_key: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string | null;
         };
         /** @description The job's weighted criteria. */
         RequirementsBody: {
@@ -4389,6 +4622,20 @@ export interface components {
             /** Format: uuid */
             parent_revision_id?: string | null;
         };
+        /** @description One attribute of a scorecard template. */
+        ScorecardAttribute: {
+            /**
+             * Format: uuid
+             * @description The criterion of the same job it rates, if any.
+             */
+            criterion_id: string | null;
+            /** @description At most 500 characters. */
+            description?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 1 to 120 characters, trimmed. */
+            name: string;
+        };
         /** @description An attribute interviewers rate. */
         ScorecardAttributeBody: {
             /**
@@ -4418,6 +4665,55 @@ export interface components {
             /** @description 1 to 120 characters after trimming. */
             name: string;
         };
+        ScorecardCandidate: {
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Submitted content is projected for its authenticated export audience. */
+        ScorecardExport: {
+            omitted_stages: components["schemas"]["ScorecardOmission"][];
+            submissions: components["schemas"]["ScorecardExportItem"][];
+        };
+        ScorecardExportItem: components["schemas"]["VisibleSubmission"] | components["schemas"]["ExportedSubmission"];
+        ScorecardJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        ScorecardOmission: {
+            reason: string;
+            /** Format: uuid */
+            stage_id: string;
+        };
+        ScorecardRating: {
+            /** Format: uuid */
+            attribute_id: string;
+            note?: string | null;
+            rating?: null | components["schemas"]["ScorecardRecommendation"];
+        };
+        /** @enum {string} */
+        ScorecardRecommendation: "strong_no" | "no" | "yes" | "strong_yes";
+        ScorecardRequest: {
+            /** Format: uuid */
+            application_id: string;
+            candidate: components["schemas"]["ScorecardCandidate"];
+            /** Format: uuid */
+            id: string;
+            job: components["schemas"]["ScorecardJob"];
+            /** Format: date-time */
+            requested_at: string;
+            stage: components["schemas"]["RequestStage"];
+            status: components["schemas"]["ScorecardStatus"];
+            /** Format: date-time */
+            submitted_at: string | null;
+        };
+        ScorecardRequestPage: {
+            items: components["schemas"]["ScorecardRequest"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        ScorecardStatus: "requested" | "submitted";
         /** @description The attributes interviewers rate. */
         ScorecardTemplateBody: {
             attributes: components["schemas"]["ScorecardAttributeBody"][];
@@ -4440,6 +4736,22 @@ export interface components {
             organization_slug: string;
             /** @description Not trimmed. */
             password: string;
+        };
+        SsoAuthorization: {
+            authorization_url: string;
+        };
+        /** @description An organization's OIDC provider configuration without its client secret. */
+        SsoConfiguration: {
+            allowed_email_domains: string[];
+            client_id: string;
+            client_secret_set: boolean;
+            enabled: boolean;
+            issuer: string;
+            redirect_uri: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            updated_by: string;
         };
         StageEntryAutomation: {
             body: string;
@@ -4472,11 +4784,44 @@ export interface components {
             type: "notify_users";
             user_ids: string[];
         };
+        StageScorecardTemplate: {
+            attributes: components["schemas"]["ScorecardAttribute"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StageScorecards: {
+            locked: boolean;
+            panel: components["schemas"]["PanelMember"][];
+            /** Format: uuid */
+            stage_id: string;
+            submissions: components["schemas"]["VisibleSubmission"][];
+            template: null | components["schemas"]["StageScorecardTemplate"];
+        };
+        StageTemplateInput: {
+            attributes: components["schemas"]["ScorecardAttributeRequest"][];
+        };
         StalePipelineApplication: {
             /** Format: uuid */
             application_id: string;
             /** Format: uuid */
             current_stage_id: string;
+        };
+        StartSso: {
+            email: string;
+            organization_slug: string;
+            /** @description A path on this API's public origin. Defaults to `/`. */
+            redirect?: string | null;
+        };
+        SubmissionInput: {
+            notes?: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
         };
         /** @description A kind of tax ID. */
         TaxIdKindInfo: {
@@ -4636,6 +4981,8 @@ export interface components {
              */
             after_stage_id?: string | null;
             entry_automations?: components["schemas"]["StageEntryAutomationInput"][];
+            /** @description Compare the saved automations under the stage-write lock before replacing them. */
+            expected_entry_automations?: components["schemas"]["StageEntryAutomation"][];
             /** @description Omit to keep the name. Null restores the translated name of a default stage. */
             name?: string | null;
         };
@@ -4677,6 +5024,22 @@ export interface components {
          * @enum {string}
          */
         UserStatusName: "active" | "deactivated";
+        /** @description Submitted content can be constructed only after the blind rule permits its reader. */
+        VisibleSubmission: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: uuid */
+            id: string;
+            interviewer: components["schemas"]["PanelUser"];
+            notes: string | null;
+            ratings: components["schemas"]["ScorecardRating"][];
+            recommendation: components["schemas"]["ScorecardRecommendation"];
+            /** Format: uuid */
+            stage_id: string;
+            /** Format: date-time */
+            submitted_at: string;
+            template_snapshot: components["schemas"]["ScorecardAttribute"][];
+        };
         /** @description One criterion of an evaluation and its relative weight. */
         WeightedCriterionBody: {
             name: string;
@@ -5437,6 +5800,132 @@ export interface operations {
             };
         };
     };
+    finishSso: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirects to the sign-in destination or a sign-in result. Always clears the OIDC flow cookie. */
+            303: {
+                headers: {
+                    /** @description A same-origin redirect path. */
+                    Location?: string;
+                    /** @description Clears the flow cookie and sets a session cookie on success. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Enterprise Feature: OIDC single sign-on requires Enterprise. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    startSso: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartSso"];
+            };
+        };
+        responses: {
+            /** @description The browser must visit the authorization URL. */
+            200: {
+                headers: {
+                    /** @description The short-lived OIDC flow cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoAuthorization"];
+                };
+            };
+            /** @description SSO Not Available for this organization and email domain. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The sign-in input is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many sign-in failures for this IP address. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description SSO Provider Unavailable. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listBusinessUnits: {
         parameters: {
             query?: {
@@ -5862,6 +6351,274 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getApplicationScorecards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scorecards visible to the authenticated staff member under blind review. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationScorecards"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No scorecard read permission, or an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application is outside the scope or the interviewer is on no panel. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    setScorecardPanel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelInput"];
+            };
+        };
+        responses: {
+            /** @description The panel with status only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelResponse"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires applications.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application or stage is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No template, or a new panelist could already read a submitted scorecard. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid panel. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitScorecard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmissionInput"];
+            };
+        };
+        responses: {
+            /** @description The saved final scorecard and the unlocked stage. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationScorecards"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires a staff panelist with interviews.feedback.write. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The application is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A scorecard was already submitted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The candidate was anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid ratings or notes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7435,10 +8192,17 @@ export interface operations {
                 /** @description Opaque keyset cursor from the preceding page. */
                 cursor?: string;
                 limit?: number;
-                /** @description Search support starts with the board search feature. */
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
                 q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
                 entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
                 entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
                 scorecards?: components["schemas"]["PipelineScorecardFilter"];
             };
             header?: never;
@@ -8358,10 +9122,17 @@ export interface operations {
         parameters: {
             query?: {
                 limit_per_stage?: number;
-                /** @description Search support starts with the board search feature. */
+                /**
+                 * @description A partial match on the candidate's name or email, case- and accent-insensitive. At least
+                 *     three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+                 *     for a viewer who sees the name or the email masked.
+                 */
                 q?: string;
+                /** @description Time in the current stage: `stage_entered_at` at or after this time. */
                 entered_after?: string;
+                /** @description Time in the current stage: `stage_entered_at` before this time. */
                 entered_before?: string;
+                /** @description Scorecard status over the application's counters, every stage included. */
                 scorecards?: components["schemas"]["PipelineScorecardFilter"];
             };
             header?: never;
@@ -8616,6 +9387,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Replay of a stage creation with the same request key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStage"];
+                };
+            };
             /** @description Created. */
             201: {
                 headers: {
@@ -8867,6 +9647,157 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getScorecardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stage's current scorecard template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageScorecardTemplate"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job or stage is outside the scope, or has no template. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putScorecardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageTemplateInput"];
+            };
+        };
+        responses: {
+            /** @description The saved template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageScorecardTemplate"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job or stage is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job is closed or filled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid attributes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A required lock was unavailable; retry. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -9361,6 +10292,86 @@ export interface operations {
             };
         };
     };
+    listScorecardRequests: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ScorecardStatus"];
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticated staff member's own scorecard requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScorecardRequestPage"];
+                };
+            };
+            /** @description Invalid cursor or query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires a staff session with interviews.feedback.write. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The business unit is outside the scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid page limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     unarchiveBusinessUnit: {
         parameters: {
             query?: never;
@@ -9616,6 +10627,35 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getEdition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The build's edition. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionInfo"];
                 };
             };
             /** @description Internal Error: the server could not complete the request. */
@@ -10624,7 +11664,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10680,7 +11720,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ErasureRequest"];
+                "application/json": components["schemas"]["PortalErasureRequest"];
             };
         };
         responses: {
@@ -10711,7 +11751,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: `session_reference` is missing or empty, `confirm` is missing or not `true` (`confirm.required`), or a field is unknown. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10743,7 +11792,10 @@ export interface operations {
     downloadPortalExport: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Reference from the displayed portal overview. */
+                "Talvoro-Portal-Session-Reference": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10752,6 +11804,8 @@ export interface operations {
             /** @description The JSON candidate export. */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description An attachment. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
@@ -10771,6 +11825,26 @@ export interface operations {
             };
             /** @description The request comes from another site (`Sec-Fetch-Site` or `Origin`). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Portal Session Changed: the reference belongs to a different session. */
+            409: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed: the session reference header is missing or empty. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10984,7 +12058,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Conflict: the `Idempotency-Key` was already used for a different request. */
+            /** @description Portal Session Changed: the reference belongs to a different session. Conflict: the `Idempotency-Key` was already used for a different request. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11494,6 +12568,176 @@ export interface operations {
                 };
             };
             /** @description Forbidden: the role lacks `roles.read` (a member whose memberships are all `client_reviewer`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The OIDC configuration without the client secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoConfiguration"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No configuration exists for this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSsoConfiguration"];
+            };
+        };
+        responses: {
+            /** @description The saved configuration without the client secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoConfiguration"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, CSRF Rejected, or Enterprise Feature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The configuration or the issuer's discovery document is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteSsoConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization has no OIDC configuration. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, CSRF Rejected, or Enterprise Feature. */
             403: {
                 headers: {
                     [name: string]: unknown;

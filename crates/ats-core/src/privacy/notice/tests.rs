@@ -340,8 +340,8 @@ proptest! {
                 Step::Accept => {
                     // The provider accepts the current attempt, if the candidate still holds the
                     // email it is for.
-                    if let (Some(attempt), Some(held)) = (state.attempt.clone(), email) {
-                        if state.status == Some(NoticeStatus::Pending) && attempt.digest == digest(held) {
+                    if let (Some(attempt), Some(held)) = (state.attempt.clone(), email)
+                        && state.status == Some(NoticeStatus::Pending) && attempt.digest == digest(held) {
                             state.status = Some(NoticeStatus::Sent);
                             state.outcome = Some(NoticeOutcome::Email);
                             state.address = Some(("email".to_owned(), attempt.digest));
@@ -350,7 +350,6 @@ proptest! {
                             state.reopened_at = None;
                             state.at = Some(now);
                         }
-                    }
                 }
                 Step::Record => {
                     if state.status.is_some_and(NoticeStatus::is_owed) {
@@ -370,11 +369,10 @@ proptest! {
             assert_shape(&state)?;
             prop_assert_eq!(state.due_at, deadline, "nothing moves the legal deadline");
             // A pending attempt always targets the email the candidate holds now.
-            if let (Some(attempt), Some(held)) = (&state.attempt, email) {
-                if state.status == Some(NoticeStatus::Pending) {
+            if let (Some(attempt), Some(held)) = (&state.attempt, email)
+                && state.status == Some(NoticeStatus::Pending) {
                     prop_assert_eq!(&attempt.digest, &digest(held));
                 }
-            }
             // A sent notice covers an address the candidate may no longer hold only until the
             // change that moved it, which reopened it in the same step.
             if let (Some((_, covered)), Some(held)) = (&state.address, email) {

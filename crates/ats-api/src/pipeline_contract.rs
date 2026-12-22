@@ -138,6 +138,10 @@ pub struct ListPipelineStages {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatePipelineStage {
+    /// Reuse this key to recover the stage from the same create attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub request_key: Option<Uuid>,
     #[schema(min_length = 1, max_length = 60)]
     pub name: String,
     /// Place the stage first when omitted or null.
@@ -172,6 +176,14 @@ pub struct UpdatePipelineStage {
     )]
     #[schema(nullable = false, max_items = 5)]
     pub entry_automations: Option<Vec<StageEntryAutomationInput>>,
+    /// Compare the saved automations under the stage-write lock before replacing them.
+    #[serde(
+        default,
+        deserialize_with = "non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, max_items = 5)]
+    pub expected_entry_automations: Option<Vec<StageEntryAutomation>>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -192,14 +204,20 @@ pub enum PipelineScorecardFilter {
 #[derive(Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PipelineFilters {
-    /// Search support starts with the board search feature.
+    /// A partial match on the candidate's name or email, case- and accent-insensitive. At least
+    /// three letters or digits after folding (`422 search.too_short`); `422 search.unavailable`
+    /// for a viewer who sees the name or the email masked.
     #[param(max_length = 100)]
     pub q: Option<String>,
+    /// Time in the current stage: `stage_entered_at` at or after this time.
     #[param(format = DateTime)]
     pub entered_after: Option<String>,
+    /// Time in the current stage: `stage_entered_at` before this time.
     #[param(format = DateTime)]
     pub entered_before: Option<String>,
-    pub scorecards: Option<PipelineScorecardFilter>,
+    /// Scorecard status over the application's counters, every stage included.
+    #[param(value_type = Option<PipelineScorecardFilter>)]
+    pub scorecards: Option<String>, // text: a bad value answers 422 with a pointer
 }
 
 #[derive(Deserialize, IntoParams)]

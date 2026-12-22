@@ -291,6 +291,8 @@ pub struct PortalPrivacyRequest {
 // `Debug` never shows the name or the email (REL-08).
 #[derive(Clone, Serialize, ToSchema)]
 pub struct PortalMe {
+    /// Opaque, non-secret reference to the session that supplied this overview.
+    pub session_reference: String,
     pub candidate: PortalCandidateBody,
     pub controller: PortalController,
     pub profile: PortalProfile,
@@ -311,7 +313,7 @@ impl fmt::Debug for PortalMe {
     }
 }
 
-fn portal_me(overview: PortalOverview) -> PortalMe {
+fn portal_me(overview: PortalOverview, session_reference: String) -> PortalMe {
     let notice = |kind: NoticeKind| {
         let notice = &overview.notices[&kind];
         NoticeBody {
@@ -322,6 +324,7 @@ fn portal_me(overview: PortalOverview) -> PortalMe {
     };
     let consent = |purpose: Purpose| PortalConsentState::from(&overview.consents[&purpose]);
     PortalMe {
+        session_reference,
         candidate: PortalCandidateBody {
             full_name: overview.candidate.full_name.clone(),
             email: overview.candidate.email.clone(),
@@ -676,7 +679,11 @@ pub async fn create_portal_session(
         .map_err(after_link_consumed)?
         .ok_or(ApiError::InvalidToken)?;
     tx.commit().await.map_err(after_link_consumed)?;
-    let mut response = (StatusCode::OK, Json(portal_me(me))).into_response();
+    let mut response = (
+        StatusCode::OK,
+        Json(portal_me(me, principal.session_id.to_string())),
+    )
+        .into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(SET_COOKIE, portal_cookie(&redeemed.token));
     response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -779,7 +786,7 @@ pub async fn get_portal_me(
     .await?
     .ok_or(ApiError::Unauthenticated)?;
     tx.commit().await?;
-    Ok(Json(portal_me(me)))
+    Ok(Json(portal_me(me, ctx.principal.session_id.to_string())))
 }
 
 /// Grant or withdraw.
@@ -794,6 +801,13 @@ pub enum ConsentDecisionAction {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConsentDecision {
+    /// Reference from the displayed overview; required after session authentication.
+    #[serde(
+        default,
+        deserialize_with = "crate::auth::portal::deserialize_session_reference"
+    )]
+    #[schema(value_type = String, required = true, min_length = 1)]
+    pub session_reference: Option<String>,
     pub action: ConsentDecisionAction,
     /// The `version` of the purpose's notice the candidate read.
     pub notice_version: u32,
@@ -904,7 +918,7 @@ fn purpose(raw: &str) -> Result<Purpose, ApiError> {
         (status = 401, description = "Unauthenticated: no portal session, or it expired or ended; or the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not Found: no such purpose.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed: the reference belongs to a different session. Notice Changed: the grant names a notice version or hash that is not the current one. Erasure Scheduled: a grant while the candidate's erasure is scheduled behind a legal hold.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 410, description = "Candidate Anonymized: the candidate's personal data was erased.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed: a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -918,6 +932,8 @@ pub async fn put_portal_consent(
     ApiJson(request): ApiJson<ConsentDecision>,
 ) -> Result<Json<ConsentDecisionResult>, ApiError> {
     let ctx = session.admit(&state).await?;
+    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
+    ctx.check_session_reference(request.session_reference.as_deref())?;
     let purpose = purpose(&raw_purpose)?;
     let request = ConsentRequest {
         decision: match request.action {
@@ -927,7 +943,6 @@ pub async fn put_portal_consent(
         notice_version: request.notice_version,
         notice_sha256: request.notice_sha256,
     };
-    let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
     let outcome = consents::decide(
         &mut tx,
         &ctx.principal,

@@ -66,7 +66,7 @@ export const WORKSPACE_NAV: readonly NavItem[] = [
     to: "/pipeline",
     testId: "nav-pipeline",
     icon: KanbanSquare,
-    access: { unit: "candidates.read" },
+    access: { unit: "applications.read" },
   },
   {
     labelKey: "nav.interviews",

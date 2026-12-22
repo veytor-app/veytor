@@ -3,6 +3,7 @@
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::ids::CandidateId;
 use ats_core::portal::PortalAccess;
+use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::privacy::registry::{self, CandidateRef, PrivacyError};
 use ats_core::privacy::requests::RequestedBy;
@@ -41,6 +42,28 @@ pub struct CandidateExport {
     pub requests: Vec<ExportRequest>,
     pub files: Vec<ExportFile>,
     pub applications: Vec<ExportApplication>,
+    pub scorecards: ScorecardExport,
+}
+
+/// Submitted content is projected for its authenticated export audience.
+#[derive(ToSchema)]
+pub struct ScorecardExport {
+    pub submissions: Vec<ScorecardExportItem>,
+    pub omitted_stages: Vec<ScorecardOmission>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ScorecardExportItem {
+    Staff(ats_core::scorecards::VisibleSubmission),
+    Candidate(ats_core::scorecards::ExportedSubmission),
+}
+
+#[derive(ToSchema)]
+pub struct ScorecardOmission {
+    #[schema(format = "uuid")]
+    pub stage_id: String,
+    pub reason: String,
 }
 
 #[derive(ToSchema)]
@@ -183,11 +206,14 @@ fn attachment(document: Value) -> impl IntoResponse {
     path = "/v1/portal/export",
     tag = "portal",
     operation_id = "downloadPortalExport",
+    params(("Talvoro-Portal-Session-Reference" = String, Header, description = "Reference from the displayed portal overview.")),
     responses(
         (status = 200, description = "The JSON candidate export.", body = CandidateExport,
-            headers(("Content-Disposition" = String, description = "An attachment."))),
+            headers(("Content-Disposition" = String, description = "An attachment."), ("Cache-Control" = String, description = "private, no-store"))),
         (status = 401, description = "A valid portal session is required.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "The request comes from another site (`Sec-Fetch-Site` or `Origin`).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Portal Session Changed: the reference belongs to a different session.", body = ProblemDetails, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 422, description = "Validation Failed: the session reference header is missing or empty.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: the candidate's record stayed locked by another change, or too many portal requests are in progress. Nothing was done; retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -204,6 +230,11 @@ pub async fn portal_export(
         return Err(ApiError::CsrfRejected);
     }
     let mut tx = ctx.tenant_tx(PortalAccess::Write).await?;
+    ctx.check_session_reference(
+        headers
+            .get("Talvoro-Portal-Session-Reference")
+            .and_then(|value| value.to_str().ok()),
+    )?;
     let document = registry::export(
         &mut tx,
         &CandidateRef {
@@ -211,6 +242,7 @@ pub async fn portal_export(
             candidate_id: ctx.principal.candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Candidate(ctx.principal.clone()),
         RequestedBy::Candidate,
         Actor::Candidate(ctx.principal.candidate_id),
         TraceId::parse(trace_id(&request_id)),
@@ -265,6 +297,13 @@ pub async fn staff_export(
             candidate_id,
             at: state.clock.now(),
         },
+        &ExportAudience::Staff(
+            scope
+                .ctx
+                .staff_principal()
+                .ok_or(ApiError::Forbidden)?
+                .clone(),
+        ),
         RequestedBy::Staff,
         Actor::User(user_id),
         TraceId::parse(trace_id(&request_id)),

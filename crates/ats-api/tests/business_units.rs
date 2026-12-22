@@ -600,7 +600,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 21);
+    assert_eq!(permissions.len(), 23);
     assert_eq!(
         permissions[0],
         json!({
@@ -659,6 +659,18 @@ async fn the_role_matrix_is_published_read_only() {
         json!(["owner", "admin"])
     );
     assert_eq!(privacy("privacy.manage")["api_key_grants"], json!([]));
+    let sso = permissions
+        .iter()
+        .find(|p| p["id"] == "sso.manage")
+        .unwrap();
+    assert_eq!(
+        *sso,
+        json!({
+            "id": "sso.manage", "scope": "organization",
+            "organization_roles": ["owner"], "business_unit_roles": [],
+            "api_key_grants": [],
+        })
+    );
 
     // A member who is only a client reviewer may not read it; one with no membership may.
     let (reviewer, reviewer_token) = org.user("reviewer@example.com", OrgRole::Member).await;

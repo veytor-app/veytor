@@ -145,7 +145,7 @@ pub async fn release(
     Ok(repo::applications::release(tx, unit, application.as_uuid(), at).await?)
 }
 
-async fn record_activity(
+pub(crate) async fn record_activity(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: &Candidate,

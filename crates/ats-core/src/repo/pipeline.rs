@@ -18,6 +18,8 @@ pub struct Stage {
     pub name: Option<String>,
     pub position: String,
     pub entry_automations_json: sqlx::types::Json<Vec<crate::pipeline::stages::Automation>>,
+    #[serde(default)]
+    pub has_scorecard_template: bool,
     pub archived_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -26,6 +28,11 @@ pub struct Stage {
 macro_rules! stage_columns {
     () => {
         "id, job_id, category, default_key, name, position, entry_automations_json,
+         EXISTS (SELECT 1 FROM scorecard_templates template
+             WHERE template.organization_id = pipeline_stages.organization_id
+               AND template.business_unit_id = pipeline_stages.business_unit_id
+               AND template.job_id = pipeline_stages.job_id
+               AND template.stage_id = pipeline_stages.id) AS has_scorecard_template,
          (extract(epoch FROM archived_at) * 1000000)::bigint AS archived_at,
          (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
          (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at"
@@ -182,6 +189,7 @@ pub(crate) async fn insert_stage(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     job: JobId,
+    id: Uuid,
     name: &str,
     position: &str,
     now: Timestamp,
@@ -191,7 +199,7 @@ pub(crate) async fn insert_stage(
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(job.as_uuid())
-        .bind(Uuid::new_v4())
+        .bind(id)
         .bind(name)
         .bind(position)
         .bind(micros(now))
