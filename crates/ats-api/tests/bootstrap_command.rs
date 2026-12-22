@@ -294,3 +294,35 @@ async fn a_child_that_exits_before_reading_stdin_is_judged_by_its_exit_code() {
 
     assert_eq!(status.code(), Some(2), "{status:?}");
 }
+
+/// Enterprise license spec §7.5: `--org-id` fixes the organization's ID; with `--if-absent` the
+/// same slug and ID succeeds, and the same slug with another ID fails.
+#[tokio::test]
+async fn org_id_fixes_the_organization_id() {
+    const ID: &str = "0199c0de-0000-7000-8000-000000000001";
+    const OTHER: &str = "0199c0de-0000-7000-8000-000000000002";
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let with_id = |slug: &'static str, id: &'static str| {
+        let mut list = args(slug, "BR", "ana@example.com");
+        list.extend(["--org-id", id, "--if-absent"]);
+        run(&test_db, &list, PASSWORD)
+    };
+
+    let created = with_id("acme", ID);
+    assert_eq!(created.status.code(), Some(0), "{:?}", text(&created));
+    assert!(text(&created).0.contains(&format!("organization_id={ID}")));
+    assert_eq!(with_id("acme", ID).status.code(), Some(0));
+
+    for (slug, id, message) in [
+        ("acme", OTHER, "--org-slug is already taken"),
+        ("globex", ID, "--org-id is already taken"),
+        ("globex", "not-a-uuid", "--org-id must be a UUID"),
+    ] {
+        let refused = with_id(slug, id);
+        assert_eq!(refused.status.code(), Some(2), "{slug} {id}");
+        assert!(text(&refused).1.contains(message), "{:?}", text(&refused));
+    }
+    assert_eq!(row_counts(&pool).await, [1, 1, 1]);
+    pool.close().await;
+}

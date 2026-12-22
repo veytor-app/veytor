@@ -33,6 +33,8 @@ pub fn user_holds(
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
         OrgPermission::SsoManage => owner,
+        // Enterprise license spec §7.1.
+        OrgPermission::LicenseRead => owner_or_admin,
     }
 }
 

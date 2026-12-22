@@ -45,6 +45,8 @@ pub enum OrgPermission {
     PrivacyManage,
     /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
     SsoManage,
+    /// Read the organization's license status (enterprise license spec §7.1).
+    LicenseRead,
 }
 
 /// A permission checked in one business unit.
@@ -71,7 +73,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -84,6 +86,7 @@ impl OrgPermission {
         Self::PrivacyRead,
         Self::PrivacyManage,
         Self::SsoManage,
+        Self::LicenseRead,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -100,6 +103,7 @@ impl OrgPermission {
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
+            Self::LicenseRead => "license.read",
         }
     }
 
@@ -307,7 +311,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 26] = [
+pub const MATRIX: [MatrixRow; 27] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -332,6 +336,7 @@ pub const MATRIX: [MatrixRow; 26] = [
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
+    org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

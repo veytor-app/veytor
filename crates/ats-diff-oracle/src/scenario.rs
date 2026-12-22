@@ -443,6 +443,14 @@ pub async fn run(binary: &Binary) -> String {
         Request::default(),
     )
     .await;
+    run.call(
+        "the license status",
+        owner,
+        Method::GET,
+        "/v1/license",
+        Request::default(),
+    )
+    .await;
     let units = run
         .call(
             "the owner's business units",

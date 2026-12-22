@@ -94,3 +94,34 @@ export function ssoAccountFor(projectName: string): BootstrapAccount {
     password: E2E_PASSWORD,
   };
 }
+
+/** The owner of an Enterprise organization whose license has expired (`e2e-pt-br-dark-ee-expired`). */
+export function expiredLicenseAccountFor(projectName: string): BootstrapAccount {
+  return licenseStateAccountFor(projectName, "expired", "Vandelay Staffing");
+}
+
+/** The owner of an Enterprise organization licensed without `white_label_rpo` (`…-ee-no-rpo`). */
+export function noWhiteLabelAccountFor(projectName: string): BootstrapAccount {
+  return licenseStateAccountFor(projectName, "no-rpo", "Hooli Talent");
+}
+
+function licenseStateAccountFor(projectName: string, state: string, name: string): BootstrapAccount {
+  const account = enterpriseAccountFor(projectName);
+  const slug = `${account.organizationSlug}-${state}`;
+  return {
+    ...account,
+    organizationSlug: slug,
+    organizationName: `${name} ${projectName}`,
+    email: `owner@${slug}.example.com`,
+  };
+}
+
+/** The organizations of a phone project, which each edition's phone server owns. */
+export function phoneAccountsFor(projectName: string): BootstrapAccount[] {
+  return [
+    accountFor(projectName),
+    otherAccountFor(projectName),
+    accountFor(`check-${projectName}`),
+    accountFor(`ceiling-${projectName}`),
+  ];
+}

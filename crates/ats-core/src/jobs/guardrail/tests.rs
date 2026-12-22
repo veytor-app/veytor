@@ -1474,3 +1474,180 @@ fn knockout_block_phrases(
         .filter(|(rule_id, _)| rule_of(pack, rule_id).scope == RuleScope::KnockoutQuestion)
         .collect()
 }
+
+type RuleSpan = (&'static str, Severity, Option<(usize, usize)>);
+
+/// Rule ID, severity, and span of each finding, which `check_text` and `check` share.
+fn rules_and_spans(findings: &[Finding]) -> Vec<RuleSpan> {
+    findings
+        .iter()
+        .map(|f| {
+            let span = f.text.as_ref().map(|t| (t.start, t.end));
+            (f.rule_id, f.severity, span)
+        })
+        .collect()
+}
+
+/// The findings `check` gives `text` as the description, or as a knockout question, of a job in
+/// `code`.
+fn check_field(code: &str, language: JobLanguage, kind: FieldKind, text: &str) -> Vec<Finding> {
+    let mut content = compliant_job(code, language);
+    let pointer = match kind {
+        FieldKind::Text => {
+            content.description = text.to_owned();
+            "/description"
+        }
+        FieldKind::KnockoutQuestion => {
+            content.knockout_questions = vec![question(text)];
+            "/knockout_questions/0/question"
+        }
+    };
+    let mut findings = JobGuardrail::check(&content).findings;
+    findings.retain(|f| f.pointer == pointer);
+    findings
+}
+
+const KINDS: [FieldKind; 2] = [FieldKind::Text, FieldKind::KnockoutQuestion];
+
+/// The committed vectors of every pack and language, with the pack's first country.
+fn all_vectors() -> Vec<(&'static str, JobLanguage, job_rules::Vector)> {
+    let baseline = CountryPackRegistry::baseline_job_rules();
+    let mut all = Vec::new();
+    for pack in CountryPackRegistry::packs() {
+        let code = pack.countries()[0].as_str();
+        for &language in JobLanguage::ALL {
+            let vectors =
+                job_rules::vectors(pack.job_rule_files(), language, pack.job_rules(), baseline);
+            all.extend(vectors.into_iter().map(|v| (code, language, v)));
+        }
+    }
+    all
+}
+
+#[test]
+fn check_text_gives_every_vector_the_findings_of_check() {
+    let mut found = 0;
+    for (code, language, vector) in all_vectors() {
+        let text = format!("{PREFIX}{}{SUFFIX}", vector.text);
+        for kind in KINDS {
+            let findings = JobGuardrail::check_text(&text, country(code), kind, language);
+            assert_eq!(
+                rules_and_spans(&findings),
+                rules_and_spans(&check_field(code, language, kind, &text)),
+                "{code} {language} {kind:?} {:?}",
+                vector.text
+            );
+            for finding in &findings {
+                assert_eq!(finding.pointer, "");
+                let span = finding.text.as_ref().expect("a phrase finding");
+                assert_eq!(
+                    utf16_slice(&text, span.start, span.end).as_deref(),
+                    Some(span.excerpt.as_str())
+                );
+            }
+            found += findings.len();
+        }
+    }
+    assert!(found > 100, "{found}");
+}
+
+#[test]
+fn check_text_runs_a_knockout_rule_only_on_a_knockout_question() {
+    let (mut knockout, mut every_field) = (0, 0);
+    for (code, language, vector) in all_vectors() {
+        let Some(rule_id) = vector.expected else {
+            continue;
+        };
+        let has = |kind| {
+            JobGuardrail::check_text(&vector.text, country(code), kind, language)
+                .into_iter()
+                .find(|f| f.rule_id == rule_id)
+        };
+        let finding = has(FieldKind::KnockoutQuestion);
+        let context = format!("{code} {language} {:?}", vector.text);
+        let finding = finding.unwrap_or_else(|| panic!("{context}: not found"));
+        if is_knockout(&finding) {
+            knockout += 1;
+            assert!(has(FieldKind::Text).is_none(), "{context}");
+        } else {
+            every_field += 1;
+            assert!(has(FieldKind::Text).is_some(), "{context}");
+        }
+    }
+    assert!(knockout > 0 && every_field > 0, "{knockout} {every_field}");
+}
+
+/// The first baseline vector in `language` that a rule of scope `all` flags.
+fn flagged_baseline_vector(language: JobLanguage) -> job_rules::Vector {
+    let baseline = CountryPackRegistry::baseline_job_rules();
+    all_vectors()
+        .into_iter()
+        .filter(|(_, l, v)| *l == language && v.field == VectorField::Text)
+        .map(|(_, _, v)| v)
+        .find(|v| v.expected.is_some_and(|id| baseline.rule(id).is_some()))
+        .expect("a flagged baseline vector")
+}
+
+#[test]
+fn check_text_gives_no_pay_or_location_finding() {
+    let mut content = job("US", JobLanguage::EnUs);
+    content.location.subdivision = Some("US-CO".to_owned());
+    let of_job = JobGuardrail::check(&content).findings;
+    assert!(
+        of_job.iter().any(|f| f.pointer == PAY_POINTER),
+        "{of_job:?}"
+    );
+
+    for text in [
+        content.title.as_str(),
+        "",
+        "Remote role in Colorado, no salary.",
+    ] {
+        for kind in KINDS {
+            let findings = JobGuardrail::check_text(text, country("US"), kind, content.language);
+            assert_eq!(findings, Vec::new(), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn check_text_applies_the_generic_rules_once_without_a_country_pack() {
+    let code = CountryCode::all()
+        .find(|&code| {
+            CountryPackRegistry::for_country(code).job_rules().pack
+                == CountryPackRegistry::baseline_job_rules().pack
+        })
+        .expect("a country without its own pack");
+    for &language in JobLanguage::ALL {
+        let vector = flagged_baseline_vector(language);
+        let findings = JobGuardrail::check_text(&vector.text, code, FieldKind::Text, language);
+        let ids: Vec<_> = findings.iter().map(|f| f.rule_id).collect();
+        assert_eq!(ids, [vector.expected.unwrap()], "{:?}", vector.text);
+    }
+}
+
+proptest! {
+    /// Whatever surrounds and joins the committed texts, `check_text` and `check` agree.
+    #[test]
+    fn check_text_agrees_with_check_on_any_text(
+        parts in proptest::collection::vec(
+            prop_oneof![
+                proptest::sample::select(
+                    all_vectors().into_iter().map(|(_, _, v)| v.text).collect::<Vec<_>>(),
+                ),
+                "\\PC{0,20}",
+            ],
+            0..5,
+        ),
+        code in proptest::sample::select(vec!["BR", "DE", "US", "JP"]),
+        language in proptest::sample::select(JobLanguage::ALL.to_vec()),
+        kind in proptest::sample::select(KINDS.to_vec()),
+    ) {
+        let text = parts.join(" ");
+        let findings = JobGuardrail::check_text(&text, country(code), kind, language);
+        prop_assert_eq!(
+            rules_and_spans(&findings),
+            rules_and_spans(&check_field(code, language, kind, &text))
+        );
+    }
+}

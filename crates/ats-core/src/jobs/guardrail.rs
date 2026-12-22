@@ -23,7 +23,8 @@ use std::fmt;
 use super::{JobContent, JobLanguage, WorkplaceType};
 use crate::country_packs::job_rules::{PayFacts, PayTransparencyRule};
 use crate::country_packs::{
-    CountryPackRegistry, FieldKind, JobRule, PackJobRules, RuleCategory, Severity,
+    CountryCode, CountryPack, CountryPackRegistry, FieldKind, JobRule, PackJobRules, RuleCategory,
+    Severity,
 };
 
 /// The guardrail.
@@ -103,19 +104,31 @@ impl JobGuardrail {
     pub fn check(content: &JobContent) -> ComplianceReport {
         let country = content.location.country;
         let pack = CountryPackRegistry::for_country(country);
-        let baseline = CountryPackRegistry::baseline_job_rules();
-        let mut phrases = vec![baseline];
-        if pack.job_rules().pack != baseline.pack {
-            phrases.push(pack.job_rules());
-        }
         Self::check_with(
             content,
             &RuleSets {
-                phrases,
+                phrases: phrase_sets(pack),
                 pay: pack.pay_transparency(country),
                 rules_version: CountryPackRegistry::rules_version(),
             },
         )
+    }
+
+    /// Checks one free text that is not part of a job, such as a search query (talent search
+    /// spec C8; assessments spec §5.1.2): the phrase rules of the baseline and of `country`'s
+    /// pack whose scope applies to `kind`, in `language`. Never the pay or location rules.
+    ///
+    /// Findings are sorted by `start`, then rule ID, with `start` and `end` in `text`. Their
+    /// pointer is empty: the caller knows where the text came from and sets it.
+    pub fn check_text(
+        text: &str,
+        country: CountryCode,
+        kind: FieldKind,
+        language: JobLanguage,
+    ) -> Vec<Finding> {
+        let pack = CountryPackRegistry::for_country(country);
+        let field = CheckedField::new(String::new(), text, kind);
+        phrase_findings(&field, language, &phrase_sets(pack))
     }
 
     /// Checks `content` with `rules`.
@@ -159,6 +172,17 @@ impl JobGuardrail {
             blocking,
         }
     }
+}
+
+/// The phrase rule sets of a check in `pack`'s countries: the baseline, then the pack's own
+/// rules, unless the pack is the baseline itself.
+fn phrase_sets(pack: &dyn CountryPack) -> Vec<&PackJobRules> {
+    let baseline = CountryPackRegistry::baseline_job_rules();
+    let mut sets = vec![baseline];
+    if pack.job_rules().pack != baseline.pack {
+        sets.push(pack.job_rules());
+    }
+    sets
 }
 
 fn find_rule(sets: &[&PackJobRules], id: &str) -> Option<JobRule> {
