@@ -371,3 +371,99 @@ fn the_json_columns_reject_unknown_members_and_default_optional_ones() {
         assert!(!parses(value.clone()), "{value}");
     }
 }
+
+#[tokio::test]
+async fn a_code_challenge_names_a_submission_of_its_own_organization() {
+    let (_database, pool) = database().await;
+    let first = tenant(&pool, "first").await;
+    let second = tenant(&pool, "second").await;
+    let submission = Uuid::new_v4();
+    let mut tx = scoped(&pool, first.org).await;
+    run(&mut tx, SUBMISSION, &first, submission).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let challenge = "
+        INSERT INTO identity_challenges (id, organization_id, purpose, submission_id, phone_digest,
+            token_sha256, code_nonce, locale, created_at, expires_at)
+        SELECT gen_random_uuid(), $1, 'submission_confirm', $6, sha256('key'),
+            sha256(gen_random_uuid()::text::bytea),
+            substring(sha256(gen_random_uuid()::text::bytea) for 16), 'en-US', now(),
+            now() + interval '10 minutes'
+        WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL
+            AND $5::uuid IS NOT NULL";
+    let mut tx = scoped(&pool, first.org).await;
+    assert_eq!(
+        run(&mut tx, challenge, &first, submission).await.unwrap(),
+        1
+    );
+    for (tenant, id) in [(&first, Uuid::new_v4()), (&second, submission)] {
+        let mut tx = scoped(&pool, tenant.org).await;
+        assert_eq!(
+            code(run(&mut tx, challenge, tenant, id).await),
+            FOREIGN_KEY_VIOLATION
+        );
+    }
+}
+
+/// A confirmation email in the outbox: `$6` is its submission, and the link is that of `linked`.
+fn outbox(linked: Uuid) -> String {
+    format!(
+        "INSERT INTO confirmation_email_outbox (id, organization_id, business_unit_id,
+             application_submission_id, portal_link_id, recipient, locale, token_nonce, created_at)
+         SELECT gen_random_uuid(), $1, $2, $6, id, 'person@example.test', 'en-US',
+             substring(sha256('nonce') for 16), now()
+         FROM portal_links
+         WHERE application_submission_id = '{linked}' AND $3::uuid IS NOT NULL
+             AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL"
+    )
+}
+
+#[tokio::test]
+async fn a_queued_confirmation_email_is_bound_to_the_link_of_its_submission() {
+    let (_database, pool) = database().await;
+    let first = tenant(&pool, "first").await;
+    let second = tenant(&pool, "second").await;
+    let (submission, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = scoped(&pool, first.org).await;
+    for id in [submission, other] {
+        run(&mut tx, SUBMISSION, &first, id).await.unwrap();
+        run(&mut tx, LINK, &first, id).await.unwrap();
+    }
+    assert_eq!(
+        run(&mut tx, &outbox(submission), &first, submission)
+            .await
+            .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+
+    // The link of another submission is refused.
+    let mut tx = scoped(&pool, first.org).await;
+    assert_eq!(
+        code(run(&mut tx, &outbox(other), &first, submission).await),
+        FOREIGN_KEY_VIOLATION
+    );
+    let mut tx = scoped(&pool, second.org).await;
+    let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM confirmation_email_outbox")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(visible, 0);
+}
+
+#[tokio::test]
+async fn an_orphan_cleanup_time_is_after_its_creation() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "orphan").await;
+    let mut tx = scoped(&pool, t.org).await;
+    run(&mut tx, ORPHAN, &t, Uuid::new_v4()).await.unwrap();
+    let bound = "UPDATE upload_orphans SET writes_end_by = created_at + interval '1 minute'
+        WHERE organization_id = $1 AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL
+            AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL AND $6::uuid IS NOT NULL";
+    assert_eq!(run(&mut tx, bound, &t, Uuid::new_v4()).await.unwrap(), 1);
+    let early = bound.replace("+ interval", "- interval");
+    assert_eq!(
+        code(run(&mut tx, &early, &t, Uuid::new_v4()).await),
+        CHECK_VIOLATION
+    );
+}
