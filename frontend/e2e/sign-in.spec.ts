@@ -8,7 +8,15 @@
  * `support/target.ts`). It signs in only with the right password, and no assertion of it may print
  * the password: a failing one would put it in the run's output.
  */
-import { type Frame, type Locator, type Page, type Request, type Response, request } from "@playwright/test";
+import {
+  type Frame,
+  type Locator,
+  type Page,
+  type Request,
+  type Response,
+  type Route,
+  request,
+} from "@playwright/test";
 
 import type { Me } from "../src/lib/session";
 import { type AppDriver, expect, test } from "./support/app-test";
@@ -75,6 +83,18 @@ async function expectSignInPage(app: AppDriver): Promise<void> {
   await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
   await expect(page.getByTestId("user-menu")).toHaveCount(0);
   await expect(page.getByTestId("page-overview")).toHaveCount(0);
+}
+
+/**
+ * The expired-session contract, compared through booleans with fixed messages, so a failure never
+ * prints a response body.
+ */
+function expectUnauthenticated(label: string, status: number, contentType: unknown, body: unknown): void {
+  const problem = (body ?? {}) as { type?: unknown; status?: unknown };
+  expect(status === 401, `${label}: the status is 401`).toBe(true);
+  expect(contentType === "application/problem+json", `${label}: the content type is Problem Details`).toBe(true);
+  expect(problem.type === "urn:talvoro:problem:unauthenticated", `${label}: the problem type`).toBe(true);
+  expect(problem.status === 401, `${label}: the problem status`).toBe(true);
 }
 
 /** The pathname and the decoded `redirect` parameter of the page's URL. */
@@ -374,32 +394,32 @@ test.describe("Sign-in and sign-out", () => {
         releaseResponse = resolve;
       });
       const heldUpstream: { status: number; contentType: string | undefined; problem: unknown }[] = [];
-      let heldRequested = false;
-      let settleHeldUpstream!: () => void;
-      const heldUpstreamSettled = new Promise<void>((resolve) => {
-        settleHeldUpstream = resolve;
-      });
-      await page.route(delayedUrl, async (route) => {
-        heldRequested = true;
+      // One settle promise per handler invocation: teardown awaits every one that started.
+      const heldHandlers: Promise<void>[] = [];
+      let heldHandlerErrors = 0;
+      const holdResponse = async (route: Route) => {
+        const response = await route.fetch();
         try {
-          const response = await route.fetch();
-          try {
-            heldUpstream.push({
-              status: response.status(),
-              contentType: response.headers()["content-type"],
-              problem: await response.json().catch(() => null),
-            });
-            await redirected;
-            // Chromium can cancel the intercepted request while the response is held.
-            if (!route.request().failure()) {
-              await route.fulfill({ response });
-            }
-          } finally {
-            await response.dispose();
+          heldUpstream.push({
+            status: response.status(),
+            contentType: response.headers()["content-type"],
+            problem: await response.json().catch(() => null),
+          });
+          await redirected;
+          // Chromium can cancel the intercepted request while the response is held.
+          if (!route.request().failure()) {
+            await route.fulfill({ response });
           }
         } finally {
-          settleHeldUpstream();
+          await response.dispose();
         }
+      };
+      await page.route(delayedUrl, (route) => {
+        const settled = holdResponse(route).catch(() => {
+          heldHandlerErrors += 1;
+        });
+        heldHandlers.push(settled);
+        return settled;
       });
       let sessionRequest: Request;
       try {
@@ -419,8 +439,11 @@ test.describe("Sign-in and sign-out", () => {
         }
       } finally {
         releaseResponse();
+        await Promise.all(heldHandlers);
         await page.unroute(delayedUrl);
+        await Promise.all(heldHandlers);
       }
+      expect(heldHandlerErrors, "held-route handler errors").toBe(0);
 
       // Count browser requests before signing in again. A pending session check can be
       // canceled by the redirect, so check its terminal event instead of requiring headers.
@@ -430,12 +453,12 @@ test.describe("Sign-in and sign-out", () => {
       const sessionResponse = await sessionRequest.response();
       if (sessionResponse) {
         // Delivered to the browser: the session check itself carries the full contract.
-        expect(sessionResponse.status()).toBe(401);
-        expect(await sessionResponse.headerValue("content-type")).toBe("application/problem+json");
-        expect(await sessionResponse.json()).toMatchObject({
-          type: "urn:talvoro:problem:unauthenticated",
-          status: 401,
-        });
+        expectUnauthenticated(
+          "delivered session check",
+          sessionResponse.status(),
+          await sessionResponse.headerValue("content-type"),
+          await sessionResponse.json().catch(() => null),
+        );
       }
       if (sessionFailure || !sessionResponse) {
         expect(sessionFailure?.errorText).toBe("net::ERR_ABORTED");
@@ -444,19 +467,15 @@ test.describe("Sign-in and sign-out", () => {
       // The held attempt's upstream response, snapshotted before it was held, released or
       // discarded. This runs even when the redirect canceled browser delivery above, so the
       // expired-session contract is asserted for every fetched upstream response.
-      if (heldRequested) {
-        await heldUpstreamSettled;
-      }
       if (firstResponse === "candidates") {
         // The held session check is the one session check counted above: it always started.
-        expect(heldUpstream, "upstream responses fetched for the held session check").toHaveLength(1);
+        expect(heldHandlers.length, "held session checks").toBe(1);
       } else {
-        expect(heldUpstream.length).toBeLessThanOrEqual(1);
+        expect(heldHandlers.length, "held Candidates requests").toBeLessThanOrEqual(1);
       }
+      expect(heldUpstream.length, "upstream snapshots per held request").toBe(heldHandlers.length);
       for (const upstream of heldUpstream) {
-        expect(upstream.status).toBe(401);
-        expect(upstream.contentType).toBe("application/problem+json");
-        expect(upstream.problem).toMatchObject({ type: "urn:talvoro:problem:unauthenticated", status: 401 });
+        expectUnauthenticated("held response", upstream.status, upstream.contentType, upstream.problem);
       }
       testInfo.annotations.push({
         type: "Expired session check",
@@ -467,9 +486,12 @@ test.describe("Sign-in and sign-out", () => {
       for (const response of listResponses) {
         expect(response.request().method()).toBe("GET");
         expect(response.url()).toBe(listUrl);
-        expect(response.status()).toBe(401);
-        expect(await response.headerValue("content-type")).toBe("application/problem+json");
-        expect(await response.json()).toMatchObject({ type: "urn:talvoro:problem:unauthenticated" });
+        expectUnauthenticated(
+          "delivered Candidates response",
+          response.status(),
+          await response.headerValue("content-type"),
+          await response.json().catch(() => null),
+        );
       }
       const signInUrl = new URL("/auth/sign-in", monitor.appOrigin);
       signInUrl.searchParams.set("redirect", "/candidates");
@@ -539,14 +561,6 @@ test.describe("Sign-in and sign-out", () => {
         };
       }, listUrl);
 
-    // Live phase: the same GET succeeds while the session is live.
-    const liveRequestsBefore = listRequestCount();
-    const live = await fetchCandidates();
-    expect(live.url).toBe(listUrl);
-    expect(live.status).toBe(200);
-    await monitor.idle();
-    expect(listRequestCount() - liveRequestsBefore, "Candidates GETs in the live phase").toBe(1);
-
     // Capture the session cookie before the session ends. Only booleans derived from it are
     // asserted on below, so a failure can never print its value.
     const [sessionCookie] = (await context.cookies()).filter(({ name }) => name === SESSION_COOKIE);
@@ -556,13 +570,38 @@ test.describe("Sign-in and sign-out", () => {
       throw new Error("the browser holds a session cookie");
     }
 
+    // Each phase is bound to its own Candidates GET and to the cookie that GET really sent.
+    const fetchBoundToRequest = async () => {
+      const [sent, answer] = await Promise.all([
+        page.waitForRequest((candidate) => candidate.url() === listUrl && candidate.method() === "GET"),
+        fetchCandidates(),
+      ]);
+      const cookieHeader = (await sent.allHeaders()).cookie ?? "";
+      const sentCapturedCookie = cookieHeader.split("; ").includes(`${SESSION_COOKIE}=${sessionCookie.value}`);
+      return { answer, sentCapturedCookie };
+    };
+
+    // Live phase: the same GET succeeds while the session is live.
+    const liveRequestsBefore = listRequestCount();
+    const { answer: live, sentCapturedCookie: liveSentCookie } = await fetchBoundToRequest();
+    expect(liveSentCookie, "the live GET sends the captured session cookie").toBe(true);
+    expect(live.url).toBe(listUrl);
+    expect(live.status).toBe(200);
+    await monitor.idle();
+    expect(listRequestCount() - liveRequestsBefore, "Candidates GETs in the live phase").toBe(1);
+
     // The session ends in the API (an expiry, or a sign-out on another tab), through a separate
     // API context carrying the captured cookie, so this page's cookie jar is not cleared.
     const endingContext = await request.newContext({ baseURL: monitor.appOrigin });
     try {
-      const ended = await endingContext.delete("/v1/auth/sessions/current", {
-        headers: { Origin: monitor.appOrigin, Cookie: `${SESSION_COOKIE}=${sessionCookie.value}` },
-      });
+      const ended = await endingContext
+        .delete("/v1/auth/sessions/current", {
+          headers: { Origin: monitor.appOrigin, Cookie: `${SESSION_COOKIE}=${sessionCookie.value}` },
+        })
+        .catch(() => {
+          // A transport error's call log holds the request headers, so it is replaced.
+          throw new Error("sign-out through a separate API context did not complete");
+        });
       expect(ended.status(), "sign-out through a separate API context").toBe(204);
     } finally {
       await endingContext.dispose();
@@ -578,11 +617,10 @@ test.describe("Sign-in and sign-out", () => {
 
     // Expired phase: the same GET, carrying the revoked cookie, is refused as unauthenticated.
     const expiredRequestsBefore = listRequestCount();
-    const expired = await fetchCandidates();
+    const { answer: expired, sentCapturedCookie: expiredSentCookie } = await fetchBoundToRequest();
+    expect(expiredSentCookie, "the expired GET sends the captured session cookie").toBe(true);
     expect(expired.url).toBe(listUrl);
-    expect(expired.status).toBe(401);
-    expect(expired.contentType).toBe("application/problem+json");
-    expect(expired.problem).toMatchObject({ type: "urn:talvoro:problem:unauthenticated", status: 401 });
+    expectUnauthenticated("expired Candidates GET", expired.status, expired.contentType, expired.problem);
     await monitor.idle();
     expect(listRequestCount() - expiredRequestsBefore, "Candidates GETs in the expired phase").toBe(1);
     expect(monitor.errorResponses.filter(({ url, status }) => url === listUrl && status === 401)).toHaveLength(1);
