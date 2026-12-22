@@ -88,7 +88,15 @@ export function CareersList({ organizationSlug }: { organizationSlug: string }) 
   );
 }
 
-export function CareersJob({ organizationSlug, jobId }: { organizationSlug: string; jobId: string }) {
+export function CareersJob({
+  organizationSlug,
+  jobId,
+  attribution,
+}: {
+  organizationSlug: string;
+  jobId: string;
+  attribution: { ref?: string; utm_source?: string };
+}) {
   const { t } = useTranslation();
   const query = useQuery(publicJobQueryOptions(organizationSlug, jobId));
   if (!query.isSuccess || query.isFetching) {
@@ -109,6 +117,16 @@ export function CareersJob({ organizationSlug, jobId }: { organizationSlug: stri
           {job.title}
         </h1>
         <JobMetadata job={job} />
+        <Button asChild size="lg" className="mt-1 w-full sm:w-fit">
+          <Link
+            to="/careers/$organizationSlug/jobs/$jobId/apply"
+            params={{ organizationSlug, jobId }}
+            search={attribution}
+            data-testid="careers-apply"
+          >
+            {t("jobs.fastApply.apply")}
+          </Link>
+        </Button>
       </div>
       <section aria-labelledby="careers-description-title" className="grid max-w-prose gap-3">
         <h2 id="careers-description-title" className="text-xl font-semibold">

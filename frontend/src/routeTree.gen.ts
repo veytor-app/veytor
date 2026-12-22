@@ -53,6 +53,7 @@ import { Route as PrivacyOrganizationSlugReceiptsConsentIdRouteImport } from './
 import { Route as PrivacyOrganizationSlugRequestsRequestIdRouteImport } from './routes/privacy/$organizationSlug/requests/$requestId'
 import { Route as PrivacyOrganizationSlugRequestsNewRouteImport } from './routes/privacy/$organizationSlug/requests/new'
 import { Route as AppJobsJobIdPipelineSettingsRouteImport } from './routes/_app/jobs/$jobId_.pipeline_.settings'
+import { Route as CareersOrganizationSlugJobsJobIdApplyRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId_.apply'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -288,6 +289,12 @@ const AppJobsJobIdPipelineSettingsRoute =
     path: '/jobs/$jobId/pipeline/settings',
     getParentRoute: () => AppRoute,
   } as any)
+const CareersOrganizationSlugJobsJobIdApplyRoute =
+  CareersOrganizationSlugJobsJobIdApplyRouteImport.update({
+    id: '/jobs/$jobId_/apply',
+    path: '/jobs/$jobId/apply',
+    getParentRoute: () => CareersOrganizationSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -333,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
   '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
+  '/careers/$organizationSlug/jobs/$jobId/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
@@ -374,6 +382,7 @@ export interface FileRoutesByTo {
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
   '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
+  '/careers/$organizationSlug/jobs/$jobId/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -421,6 +430,7 @@ export interface FileRoutesById {
   '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
   '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
   '/_app/jobs/$jobId_/pipeline_/settings': typeof AppJobsJobIdPipelineSettingsRoute
+  '/careers/$organizationSlug/jobs/$jobId_/apply': typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -468,6 +478,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
     | '/jobs/$jobId/pipeline/settings'
+    | '/careers/$organizationSlug/jobs/$jobId/apply'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/$'
@@ -509,6 +520,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
     | '/jobs/$jobId/pipeline/settings'
+    | '/careers/$organizationSlug/jobs/$jobId/apply'
   id:
     | '__root__'
     | '/_app'
@@ -555,6 +567,7 @@ export interface FileRouteTypes {
     | '/privacy/$organizationSlug/requests/$requestId'
     | '/privacy/$organizationSlug/requests/new'
     | '/_app/jobs/$jobId_/pipeline_/settings'
+    | '/careers/$organizationSlug/jobs/$jobId_/apply'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -874,6 +887,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppJobsJobIdPipelineSettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/careers/$organizationSlug/jobs/$jobId_/apply': {
+      id: '/careers/$organizationSlug/jobs/$jobId_/apply'
+      path: '/jobs/$jobId/apply'
+      fullPath: '/careers/$organizationSlug/jobs/$jobId/apply'
+      preLoaderRoute: typeof CareersOrganizationSlugJobsJobIdApplyRouteImport
+      parentRoute: typeof CareersOrganizationSlugRoute
+    }
   }
 }
 
@@ -966,6 +986,7 @@ interface CareersOrganizationSlugRouteChildren {
   CareersOrganizationSlugCareerSiteSlugRoute: typeof CareersOrganizationSlugCareerSiteSlugRoute
   CareersOrganizationSlugIndexRoute: typeof CareersOrganizationSlugIndexRoute
   CareersOrganizationSlugJobsJobIdRoute: typeof CareersOrganizationSlugJobsJobIdRoute
+  CareersOrganizationSlugJobsJobIdApplyRoute: typeof CareersOrganizationSlugJobsJobIdApplyRoute
 }
 
 const CareersOrganizationSlugRouteChildren: CareersOrganizationSlugRouteChildren =
@@ -975,6 +996,8 @@ const CareersOrganizationSlugRouteChildren: CareersOrganizationSlugRouteChildren
     CareersOrganizationSlugIndexRoute: CareersOrganizationSlugIndexRoute,
     CareersOrganizationSlugJobsJobIdRoute:
       CareersOrganizationSlugJobsJobIdRoute,
+    CareersOrganizationSlugJobsJobIdApplyRoute:
+      CareersOrganizationSlugJobsJobIdApplyRoute,
   }
 
 const CareersOrganizationSlugRouteWithChildren =

@@ -6,6 +6,9 @@ import type { components } from "../../src/lib/api-types.gen";
 
 type Schema = components["schemas"];
 
+/** The one code the fixture accepts. */
+export const fastApplyFixtureCode = "123456";
+
 function id(number: number): string {
   return `30000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 }
@@ -91,16 +94,25 @@ export const fastApplyIntake: Schema["ApplicationIntake"] = {
 export type FastApplyFixtureOptions = {
   /** Which contact key the applicant used. A phone gets a confirmation token and a code. */
   contact?: "email" | "phone";
+  /** Whether the organization has a code channel. Defaults to true for a phone applicant. */
+  phoneForm?: boolean;
+  /** The first submission answers with this problem; later ones are accepted. */
+  submitProblem?: { status: number; type: "form-changed" | "notice-changed" | "rate-limited" | "service-unavailable" };
 };
 
 function problem(status: number, type: string): Response {
   return Response.json(
-    { type: `https://example.test/problems/${type}`, title: type, status },
+    { type: `urn:talvoro:problem:${type}`, title: type, status },
     { status, headers: { "content-type": "application/problem+json" } },
   );
 }
 
-export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions = {}) {
+export function fastApplyFixture({
+  contact = "email",
+  phoneForm = contact === "phone",
+  submitProblem,
+}: FastApplyFixtureOptions = {}) {
+  let refusal = submitProblem;
   let confirmed: Schema["ApplicationConfirmation"] | undefined;
   let session = false;
   let ceiling = 1000;
@@ -135,7 +147,12 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
     switch (route) {
       case `GET ${jobPath}/application-form`:
         return Response.json(form);
-      case `POST ${jobPath}/applications`:
+      case `POST ${jobPath}/applications`: {
+        if (refusal) {
+          const { status, type } = refusal;
+          refusal = undefined;
+          return problem(status, type);
+        }
         return Response.json(
           {
             reference: "0123-ABCD",
@@ -144,6 +161,19 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
           } satisfies Schema["ApplicationReceipt"],
           { status: 202 },
         );
+      }
+      case "GET /v1/portal/capabilities":
+        return Response.json({
+          phone_form: phoneForm,
+          phone_sign_in: phoneForm,
+        } satisfies Schema["PortalCapabilities"]);
+      // The code of a submission answers with its confirmation and opens no portal session.
+      case "POST /v1/portal/codes/verify": {
+        const { code }: Schema["PortalCodeVerifyRequest"] = await request.json();
+        if (code !== fastApplyFixtureCode) return problem(422, "code.invalid");
+        confirmed ??= { confirmed_at: at, consent: "none_ticked", granted: [] };
+        return Response.json(confirmed);
+      }
       case `POST ${codesPath}`:
         return Response.json(
           { challenge_token: "fixture-challenge-token" } satisfies Schema["ApplicationCodeChallenge"],
@@ -200,13 +230,15 @@ export function fastApplyFixture({ contact = "email" }: FastApplyFixtureOptions 
 }
 
 /** Intercept the fixture's Fast Apply requests. */
-export async function useFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
+export async function installFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
   const fetchFastApply = fastApplyFixture(options);
   const paths = [
     `${jobPath}/application-form`,
     `${jobPath}/applications`,
     codesPath,
     "/v1/portal/application-confirmations",
+    "/v1/portal/capabilities",
+    "/v1/portal/codes/verify",
     submissionsPath,
     `${submissionsPath}/${ids.submission}/confirmation`,
     documentsPath,

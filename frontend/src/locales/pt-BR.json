@@ -799,6 +799,92 @@
       "clearedLinks": "Esta aplicação remove o vínculo com o critério de: {{names}}.",
       "unsavedContext": "Alguns dados da vaga têm alterações não salvas. A proposta usa os dados da vaga salva. Salve as alterações antes de gerar.",
       "stale": "Alguns dados da vaga diferem dos usados para gerar e verificar esta proposta. Salve a vaga, se necessário, e gere novamente antes de aplicar."
+    },
+    "fastApply": {
+      "loading": "Carregando o formulário de candidatura",
+      "loadFailed": "Não foi possível carregar o formulário de candidatura.",
+      "backToJob": "Voltar à vaga",
+      "applyFor": "Candidatura para",
+      "apply": "Candidatar-se",
+      "optional": " (opcional)",
+      "usePhone": "Usar meu telefone",
+      "useEmail": "Usar meu e-mail",
+      "jobCountry": "País da vaga",
+      "fields": {
+        "fullName": "Nome completo",
+        "email": "E-mail",
+        "phone": "Telefone",
+        "phoneCountry": "País do telefone",
+        "linkedin": "URL do perfil no LinkedIn",
+        "resume": "Currículo"
+      },
+      "resumeHint": "PDF, DOCX, JPEG ou PNG, até {{megabytes}} MB. Uma foto nítida do currículo serve.",
+      "questions": "Perguntas da empresa",
+      "answers": {
+        "yes": "Sim",
+        "no": "Não"
+      },
+      "privacy": "Privacidade e consentimento",
+      "readNotice": "Ler o aviso de privacidade de {{organization}}",
+      "privacyContact": "Dúvidas sobre privacidade:",
+      "purposes": {
+        "ai_scoring": "Avaliação da minha candidatura com apoio de IA",
+        "talent_pool": "Manter-me no banco de talentos para futuras vagas"
+      },
+      "consentOptional": "As duas escolhas são opcionais. Você pode se candidatar sem marcá-las.",
+      "submit": "Enviar candidatura",
+      "sending": "Enviando…",
+      "errors": {
+        "invalid": "Revise os campos indicados.",
+        "nameRequired": "Informe seu nome.",
+        "nameTooLong": "Use no máximo 200 caracteres.",
+        "nameInvalid": "Revise seu nome.",
+        "emailRequired": "Informe seu e-mail.",
+        "email": "Informe um e-mail válido.",
+        "contactRequired": "Informe um e-mail: esta organização não envia códigos para telefones",
+        "phoneRequired": "Informe seu telefone.",
+        "phone": "Revise o telefone e o país.",
+        "linkedin": "Informe o endereço do seu perfil no LinkedIn.",
+        "taxId": "Revise este número.",
+        "resumeRequired": "Anexe seu currículo.",
+        "resumeType": "Use um arquivo PDF, DOCX, JPEG ou PNG.",
+        "resumeSize": "Este arquivo é grande demais.",
+        "answer": "Responda a esta pergunta.",
+        "formChanged": "A empresa alterou as perguntas. Responda novamente e envie.",
+        "noticeChanged": "O texto de privacidade mudou. Leia, escolha novamente e envie.",
+        "rateLimited": "Muitas candidaturas desta conexão. Tente mais tarde.",
+        "closed": "Esta vaga não aceita mais candidaturas.",
+        "csrf": "A página não conseguiu enviar a candidatura. Recarregue e tente de novo.",
+        "unavailable": "Sua candidatura não foi enviada. Tente novamente em alguns minutos."
+      },
+      "receipt": {
+        "emailTitle": "Verifique seu e-mail",
+        "phoneTitle": "Verifique seu telefone",
+        "email": "Um link de confirmação está a caminho. Confirme a candidatura cuja referência é igual a esta.",
+        "emailFallback": "Se nenhum e-mail chegar em uma hora, abra o link de um e-mail de confirmação que esta organização enviou antes, ou entre no portal de privacidade dela com um link por e-mail: ambos listam todas as candidaturas feitas com seu e-mail nas últimas 48 horas, incluindo esta. Caso contrário, candidate-se novamente após 24 horas ou fale com a organização.",
+        "phone": "Um código está a caminho por mensagem de texto. Digite-o aqui. Se não chegar, é possível pedir outro mais tarde ou pedir à organização.",
+        "reference": "Sua referência"
+      },
+      "code": {
+        "label": "Código de 6 dígitos",
+        "confirm": "Confirmar candidatura",
+        "resend": "Enviar novo código",
+        "resent": "Se um novo código puder ser enviado, ele está a caminho.",
+        "errors": {
+          "code": "Esse código não funcionou. Confira ou peça um novo.",
+          "rateLimited": "Muitas tentativas. Tente mais tarde.",
+          "unavailable": "Não deu certo. Tente novamente em alguns minutos.",
+          "jobClosed": "Esta vaga foi encerrada antes da sua confirmação. Sua candidatura não foi enviada, e o que você enviou para ela foi excluído.",
+          "cap": "Esta candidatura já atingiu o máximo de envios, então este não foi adicionado."
+        }
+      },
+      "outcome": {
+        "title": "Candidatura confirmada",
+        "granted": "Você deu consentimento para: {{purposes}}.",
+        "none_ticked": "Você não deu nenhum consentimento opcional.",
+        "not_recorded": "Sua candidatura está confirmada. Sua escolha de consentimento não foi registrada, porque este telefone é compartilhado com outro cadastro. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você.",
+        "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
+      }
     }
   },
   "candidates": {

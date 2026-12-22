@@ -1,0 +1,243 @@
+/**
+ * The public Fast Apply calls (career site spec §7.6) and the rules the form checks before it
+ * sends, mirroring the API's. The API stays the authority.
+ */
+import { queryOptions } from "@tanstack/react-query";
+
+import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
+import type { components } from "./api-types.gen";
+
+export type ApplicationForm = components["schemas"]["ApplicationForm"];
+export type ApplicationInput = components["schemas"]["ApplicationInput"];
+export type ApplicationReceipt = components["schemas"]["ApplicationReceipt"];
+export type ApplicationConfirmation = components["schemas"]["ApplicationConfirmation"];
+export type FormLocale = components["schemas"]["JobLanguageName"];
+
+const PROBLEM = "urn:talvoro:problem:";
+
+/** No cookie is read or set: applying and asking for a code are anonymous. */
+const publicClient = createApiClient({
+  baseUrl: import.meta.env.VITE_API_BASE_URL,
+  fetch: (request) => fetch(request, { credentials: "omit", cache: "no-store" }),
+});
+
+export function applicationFormQueryOptions(
+  organizationSlug: string,
+  jobId: string,
+  locale: FormLocale,
+  client: ApiClient = publicClient,
+) {
+  return queryOptions({
+    queryKey: ["fast-apply", "form", organizationSlug, jobId, locale],
+    queryFn: ({ signal }) =>
+      client.GET("/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form", {
+        params: { path: { organization_slug: organizationSlug, job_id: jobId }, query: { locale } },
+        signal,
+      }),
+    gcTime: 0,
+    // A refetch behind the person's back would swap the questions they are answering.
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+export function submitApplication(
+  organizationSlug: string,
+  jobId: string,
+  application: ApplicationInput,
+  resume: File,
+  client: ApiClient = publicClient,
+) {
+  return client.POST("/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications", {
+    params: { path: { organization_slug: organizationSlug, job_id: jobId } },
+    // The generated type of a binary part is `string`; the serializer sends the file itself.
+    body: { application, resume: "" },
+    bodySerializer: () => applicationBody(application, resume),
+  });
+}
+
+export function applicationBody(application: ApplicationInput, resume: File): FormData {
+  const body = new FormData();
+  body.append("application", new Blob([JSON.stringify(application)], { type: "application/json" }));
+  body.append("resume", resume, resume.name);
+  return body;
+}
+
+export function requestApplicationCode(
+  organizationSlug: string,
+  confirmationToken: string,
+  client: ApiClient = publicClient,
+) {
+  return client.POST("/v1/public/organizations/{organization_slug}/application-codes", {
+    params: { path: { organization_slug: organizationSlug } },
+    body: { confirmation_token: confirmationToken },
+  });
+}
+
+export type ApplyFields = {
+  fullName: string;
+  email: string;
+  usePhone: boolean;
+  phone: string;
+  phoneCountry: string;
+  linkedinUrl: string;
+  taxId: string;
+  website: string;
+  answers: Record<string, "yes" | "no">;
+  consents: string[];
+};
+
+export const EMPTY_FIELDS: ApplyFields = {
+  fullName: "",
+  email: "",
+  usePhone: false,
+  phone: "",
+  phoneCountry: "",
+  linkedinUrl: "",
+  taxId: "",
+  website: "",
+  answers: {},
+  consents: [],
+};
+
+/** A translation key under `fastApply.errors`. */
+export type ApplyErrorKey =
+  | "invalid"
+  | "nameRequired"
+  | "nameTooLong"
+  | "nameInvalid"
+  | "emailRequired"
+  | "email"
+  | "contactRequired"
+  | "phoneRequired"
+  | "phone"
+  | "linkedin"
+  | "taxId"
+  | "resumeRequired"
+  | "resumeType"
+  | "resumeSize"
+  | "answer"
+  | "formChanged"
+  | "noticeChanged"
+  | "rateLimited"
+  | "closed"
+  | "csrf"
+  | "unavailable";
+
+/** One message per field. Knockout questions use their own ID. */
+export type ApplyErrors = Record<string, ApplyErrorKey>;
+
+const RESUME_EXTENSION = /\.(pdf|docx|jpe?g|png)$/i;
+const RESUME_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/jpeg",
+  "image/png",
+]);
+
+export function resumeError(file: File | null, maxBytes: number): ApplyErrorKey | undefined {
+  if (!file || file.size === 0) return "resumeRequired";
+  // A phone camera can hand over a file without a useful name, so the media type counts too.
+  if (!RESUME_EXTENSION.test(file.name) && !RESUME_TYPES.has(file.type)) return "resumeType";
+  if (file.size > maxBytes) return "resumeSize";
+}
+
+export function validateApplication(fields: ApplyFields, resume: File | null, form: ApplicationForm): ApplyErrors {
+  const errors: ApplyErrors = {};
+  const name = fields.fullName.trim();
+  if (!name) errors.full_name = "nameRequired";
+  else if ([...name].length > 200) errors.full_name = "nameTooLong";
+  if (fields.usePhone) {
+    if (!fields.phone.trim()) errors.phone = "phoneRequired";
+  } else {
+    const email = fields.email.trim();
+    if (!email) errors.email = "emailRequired";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "email";
+  }
+  if (fields.linkedinUrl.trim() && !/linkedin\.com\//i.test(fields.linkedinUrl)) errors.linkedin_url = "linkedin";
+  const file = resumeError(resume, form.files.max_bytes);
+  if (file) errors.resume = file;
+  for (const question of form.knockout_questions) {
+    if (!fields.answers[question.id]) errors[question.id] = "answer";
+  }
+  return errors;
+}
+
+export function applicationInput(
+  fields: ApplyFields,
+  form: ApplicationForm,
+  locale: FormLocale,
+  attribution: { ref?: string; utm_source?: string },
+): ApplicationInput {
+  const phone = fields.phone.trim();
+  return {
+    full_name: fields.fullName.trim(),
+    email: fields.usePhone ? undefined : fields.email.trim(),
+    phone: phone || undefined,
+    phone_country_code: phone && fields.phoneCountry ? fields.phoneCountry : undefined,
+    linkedin_url: fields.linkedinUrl.trim() || undefined,
+    tax_id: (form.tax_id && fields.taxId.trim()) || undefined,
+    locale,
+    form_revision: form.form_revision,
+    knockout_answers: form.knockout_questions.flatMap(({ id }) => {
+      const answer = fields.answers[id];
+      return answer ? [{ question_id: id, answer }] : [];
+    }),
+    consents: form.privacy.purposes
+      .filter(({ purpose }) => fields.consents.includes(purpose))
+      .map(({ purpose, notice }) => ({ purpose, notice_version: notice.version, notice_sha256: notice.sha256 })),
+    privacy_notice: {
+      version: form.privacy.privacy_notice.version,
+      sha256: form.privacy.privacy_notice.sha256,
+    },
+    referral_code: attribution.ref,
+    utm_source: attribution.utm_source,
+    website: fields.website,
+  };
+}
+
+export type SubmitFailure = {
+  message: ApplyErrorKey;
+  fields: ApplyErrors;
+  /** The form on screen is out of date and is read again. */
+  reload?: "form-changed" | "notice-changed";
+};
+
+const FIELD_ERRORS: Record<string, ApplyErrorKey> = {
+  full_name: "nameInvalid",
+  email: "email",
+  phone: "phone",
+  phone_country_code: "phone",
+  linkedin_url: "linkedin",
+  tax_id: "taxId",
+  resume: "resumeType",
+};
+
+export function submitFailure(error: unknown): SubmitFailure {
+  const failure = (message: ApplyErrorKey, extra?: Partial<SubmitFailure>) => ({ message, fields: {}, ...extra });
+  if (!isApiError(error)) return failure("unavailable");
+  const type = error.type.replace(PROBLEM, "");
+  if (type === "form-changed") return failure("formChanged", { reload: "form-changed" });
+  if (type === "notice-changed") return failure("noticeChanged", { reload: "notice-changed" });
+  if (type === "unsupported-file") return failure("invalid", { fields: { resume: "resumeType" } });
+  if (error.status === 413) return failure("invalid", { fields: { resume: "resumeSize" } });
+  if (error.status === 422) return failure("invalid", { fields: fieldFailures(error) });
+  if (error.status === 429) return failure("rateLimited");
+  if (error.status === 404) return failure("closed");
+  if (type === "csrf-rejected") return failure("csrf");
+  return failure("unavailable");
+}
+
+function fieldFailures(error: ApiError): ApplyErrors {
+  const fields: ApplyErrors = {};
+  for (const { pointer, code } of error.errors ?? []) {
+    if (code === "contact.required") {
+      fields.email = "contactRequired";
+      continue;
+    }
+    // A pointer names the field last, whether or not it is under `/application`.
+    const name = pointer.split("/").findLast((part) => part in FIELD_ERRORS);
+    const message = name && FIELD_ERRORS[name];
+    if (name && message) fields[name === "phone_country_code" ? "phone" : name] = message;
+  }
+  return fields;
+}
