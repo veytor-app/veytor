@@ -376,3 +376,59 @@ pub async fn pending_for(
         next_cursor,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RANGE: Option<(i64, i64, SalaryPeriod)> = Some((1_000, 2_000, SalaryPeriod::Year));
+
+    fn codes(
+        range: Option<(i64, i64, SalaryPeriod)>,
+        currency: &str,
+        base: i64,
+        period: &str,
+    ) -> Vec<&'static str> {
+        pay_findings("USD", range, Some(currency), Some(base), Some(period))
+            .into_iter()
+            .map(PayFinding::code)
+            .collect()
+    }
+
+    #[test]
+    fn a_base_salary_outside_the_job_range_is_reported() {
+        for base in [999, 2_001] {
+            assert_eq!(
+                codes(RANGE, "USD", base, "year"),
+                ["offer.pay.outside_job_range"]
+            );
+        }
+        for base in [1_000, 2_000] {
+            assert!(codes(RANGE, "USD", base, "year").is_empty());
+        }
+    }
+
+    #[test]
+    fn another_currency_is_reported_and_not_compared() {
+        assert_eq!(
+            codes(RANGE, "BRL", 1, "month"),
+            ["offer.pay.currency_differs"]
+        );
+    }
+
+    #[test]
+    fn another_period_is_reported_and_not_compared() {
+        assert_eq!(
+            codes(RANGE, "USD", 1, "month"),
+            ["offer.pay.period_differs"]
+        );
+    }
+
+    #[test]
+    fn a_job_without_a_range_is_reported() {
+        assert_eq!(
+            codes(None, "USD", 1, "year"),
+            ["offer.pay.job_has_no_range"]
+        );
+    }
+}

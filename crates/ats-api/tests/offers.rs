@@ -215,20 +215,25 @@ impl World {
                 .await,
             201,
         );
+        self.apply_existing(text(&created["id"])).await
+    }
+
+    /// Applies an existing candidate to the current job.
+    async fn apply_existing(&self, candidate: String) -> Applied {
         let applications = format!("{}/applications", self.job_uri());
         let application = assert_status(
             &self
                 .call(
-                    owner,
+                    &self.owner.token,
                     "POST",
                     &applications,
-                    Some(json!({ "candidate_id": created["id"] })),
+                    Some(json!({ "candidate_id": candidate })),
                 )
                 .await,
             201,
         );
         Applied {
-            candidate: text(&created["id"]),
+            candidate,
             application: text(&application["id"]),
         }
     }
@@ -1024,6 +1029,148 @@ async fn the_database_refuses_a_sent_offer_without_an_approval() {
         .await
         .expect_err("refused");
         assert!(error.starts_with("23514"), "{error}");
+    }
+}
+
+/// Candidate data from S1 (spec §7.13 and §7.16): only a sent offer is exported, and erasure
+/// withdraws the live ones and leaves no text, pay, or digest of an offer that was not accepted.
+#[tokio::test]
+async fn only_a_sent_offer_is_exported_and_erasure_clears_every_offer() {
+    for contact in [
+        json!({ "email": "data@example.com", "country_code": "BR" }),
+        json!({ "phone": "+15125550100", "country_code": "BR" }),
+        json!({ "linkedin_url": "https://www.linkedin.com/in/data-canary", "country_code": "BR" }),
+    ] {
+        let mut world = World::new().await;
+        let states = ["draft", "pending", "approved", "sent", "withdrawn"];
+        let mut applied = world.apply_with(contact).await;
+        let candidate = applied.candidate.clone();
+        let mut digests = Vec::new();
+        for (index, state) in states.into_iter().enumerate() {
+            if index > 0 {
+                world.job = world.open_job(1).await;
+                applied = world.apply_existing(candidate.clone()).await;
+            }
+            let mut body = world.draft_body(0, &[world.manager.id]);
+            body["base_salary_cents"] = json!(13_111_100 + index);
+            body["additional_terms"] = json!(format!("canary-{state}"));
+            let uri = world.offers_of(&applied);
+            let recruiter = &world.recruiter.token;
+            let offer = assert_status(&world.call(recruiter, "POST", &uri, Some(body)).await, 201);
+            if state == "draft" {
+                continue;
+            }
+            if state == "withdrawn" {
+                assert_status(&world.op(recruiter, &offer, "withdraw", None).await, 200);
+                continue;
+            }
+            let pending = world.submit(&offer).await;
+            digests.push(text(&pending["letter_sha256"]));
+            if state == "pending" {
+                continue;
+            }
+            let mut decision = approval(&pending);
+            decision["comment"] = json!("canary-comment");
+            let approved = assert_status(
+                &world
+                    .op(&world.manager.token, &pending, "approve", Some(decision))
+                    .await,
+                200,
+            );
+            if state == "sent" {
+                world
+                    .send(&approved, CreatedBy::User(world.recruiter.id))
+                    .await
+                    .expect("send");
+            }
+        }
+
+        let path = format!("{}/candidates/{candidate}/export", world.base());
+        let export = world.call(&world.owner.token, "POST", &path, None).await;
+        assert_status(&export, 200);
+        for (index, state) in states.into_iter().enumerate() {
+            let pay = (13_111_100 + index).to_string();
+            assert_eq!(export.text.contains(&pay), state == "sent", "{state} pay");
+            let letter = format!("canary-{state}");
+            assert_eq!(
+                export.text.contains(&letter),
+                state == "sent",
+                "{state} letter"
+            );
+        }
+        assert!(!export.text.contains("canary-comment"));
+        assert_eq!(export.json()["offers_status"], "complete");
+
+        let path = format!("{}/candidates/{candidate}/erasure", world.base());
+        let body = json!({ "confirm": true });
+        let erased = world
+            .call(&world.owner.token, "POST", &path, Some(body))
+            .await;
+        assert_status(&erased, 200);
+
+        let offers = testing::snapshot(&world.app.pool, "job_offers").await;
+        assert_eq!(offers.len(), states.len());
+        let approvals = testing::snapshot(&world.app.pool, "offer_approvals").await;
+        let audit = testing::snapshot(&world.app.pool, "audit_logs").await;
+        let stored = [offers.join("\n"), approvals.join("\n"), audit.join("\n")].join("\n");
+        for canary in ["canary-", "Candidate 0", "1311110"] {
+            assert!(!stored.contains(canary), "{canary}");
+        }
+        for digest in &digests {
+            assert!(!stored.contains(digest), "a snapshot digest survived");
+        }
+        let count = |sql| testing::system_scalar(&world.app.pool, sql);
+        assert_eq!(
+            count(
+                "SELECT count(*)::text FROM job_offers
+                 WHERE status = 'withdrawn' AND erased_at IS NOT NULL"
+            )
+            .await
+            .as_deref(),
+            Some("5")
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*)::text FROM job_offers WHERE withdrawn_reason = 'candidate_erased'"
+            )
+            .await
+            .as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            count("SELECT count(*)::text FROM offer_approvals WHERE decision IS NULL")
+                .await
+                .as_deref(),
+            Some("0")
+        );
+    }
+}
+
+/// A candidate without an email (spec §7.16): every operation of the gate works.
+#[tokio::test]
+async fn a_candidate_without_an_email_goes_through_the_whole_gate() {
+    let world = World::new().await;
+    for (opening, contact) in [
+        json!({ "phone": "+15125550100" }),
+        json!({ "linkedin_url": "https://www.linkedin.com/in/no-email" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let applied = world.apply_with(contact).await;
+        let draft = world.draft(&applied, opening, &[world.manager.id]).await;
+        let uri = world.offer_uri(&draft);
+        let edit = json!({ "base_salary_cents": 12_500_000 });
+        let recruiter = &world.recruiter.token;
+        assert_status(&world.call(recruiter, "PATCH", &uri, Some(edit)).await, 200);
+        let pending = world.submit(&draft).await;
+        assert_eq!(pending["recipient"]["has_email"], false);
+        assert_status(&world.op(recruiter, &pending, "recall", None).await, 200);
+        let again = world.submit(&draft).await;
+        let approved = assert_status(&world.approve(&world.manager.token, &again).await, 200);
+        assert_eq!(approved["status"], "approved");
+        let withdrawn = assert_status(&world.op(recruiter, &approved, "withdraw", None).await, 200);
+        assert_eq!(withdrawn["status"], "withdrawn");
     }
 }
 

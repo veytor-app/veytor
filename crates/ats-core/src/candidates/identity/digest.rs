@@ -316,3 +316,39 @@ impl DigestKeys {
         Self::parse(&move |name| (name == KEY_VARIABLE).then(|| encoded.clone()))
     }
 }
+
+#[cfg(test)]
+mod contact_binding_tests {
+    use super::*;
+
+    /// 32 bytes of `0x07`, base64.
+    const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+    /// The committed vector of the offers spec §7.16, computed outside this code.
+    #[test]
+    fn the_contact_binding_matches_its_vector_and_changes_with_each_key() {
+        let keys = DigestKeys::parse_for_tests(KEY).unwrap();
+        let organization = OrganizationId::from_uuid(uuid::Uuid::from_u128(
+            0x0000_0000_0000_4000_8000_0000_0000_0001,
+        ));
+        let binding =
+            |phone, tax_id, linkedin| keys.contact_binding(organization, phone, tax_id, linkedin);
+        let phone = Some("+15125550100");
+        let base = binding(phone, None, None);
+        assert_eq!(
+            hex::encode(base.as_bytes()),
+            "b3b3eb676be41916549907d2bb5e26cb19c7b9bce2383da5316158aee06113b6"
+        );
+        for other in [
+            binding(Some("+15125550101"), None, None),
+            binding(phone, Some(("cpf", &[1_u8; 32][..])), None),
+            binding(phone, None, Some("https://www.linkedin.com/in/ana")),
+        ] {
+            assert_ne!(other, base);
+        }
+        assert_ne!(
+            binding(phone, Some(("cpf", &[1_u8; 32][..])), None),
+            binding(phone, Some(("cpf", &[2_u8; 32][..])), None),
+        );
+    }
+}
