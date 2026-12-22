@@ -1,0 +1,34 @@
+{
+  "hero": {
+    "headline": "Construa com a gente",
+    "subheadline": "Ajude a melhorar o trabalho",
+    "cta_label": "Veja as vagas"
+  },
+  "stats": ["Equipes", "Países"],
+  "culture": {
+    "title": "Como trabalhamos",
+    "learn_title": "Aprender em equipe",
+    "learn_description": "Compartilhe o que você aprende",
+    "open_title": "Trabalhar com transparência",
+    "open_description": "Registre as decisões"
+  },
+  "benefits": {
+    "title": "Benefícios",
+    "flexible_title": "Horário flexível",
+    "flexible_description": "Defina seu horário de trabalho",
+    "budget_title": "Verba para aprendizado",
+    "budget_description": "Reserve tempo para aprender"
+  },
+  "team": {
+    "title": "Conheça a equipe",
+    "quote": "Compartilhamos o que aprendemos.\nAjudamos uns aos outros a crescer.",
+    "author_role": "Designer"
+  },
+  "faq": {
+    "title": "Perguntas",
+    "question": "Onde posso trabalhar?",
+    "answer": "Confira o local de trabalho de cada vaga."
+  },
+  "cta": { "headline": "Encontre sua próxima vaga", "button_label": "Veja as vagas" },
+  "roles": "Vagas abertas"
+}
