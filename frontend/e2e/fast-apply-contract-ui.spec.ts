@@ -95,3 +95,32 @@ scenario("keeps the fields and the file when the questions changed", async ({ pa
   await page.getByTestId("apply-submit").click();
   await expect(page.getByTestId("apply-reference")).toBeVisible();
 });
+
+scenario("lists from the emailed link and confirms only on request", async ({ page, appLocale, baseURL }, testInfo) => {
+  const monitor = new PageMonitor(page, new URL(baseURL ?? "").origin);
+  await openForm(page, appLocale);
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toBeVisible();
+  await expect(page).not.toHaveURL(/token/);
+  await expect(page.getByTestId("submission-linked")).toBeVisible();
+  await expect(page.getByTestId("submission-reference")).toHaveText("0123-ABCD");
+  await expect(page.getByTestId("to-confirm-result")).toHaveCount(0);
+  await expectLocalizedStrings(page, appLocale);
+  await page.screenshot({ path: testInfo.outputPath("to-confirm.png"), fullPage: true });
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("confirmation-consent-granted")).toBeVisible();
+  await expect(page.getByTestId("to-confirm-done")).toBeVisible();
+  expect(monitor.consoleErrors).toEqual([]);
+  await page.getByTestId("to-confirm-sign-out").click();
+  await expect(page).toHaveURL(new RegExp(`/privacy/${ids.organizationSlug}(\\?|$)`));
+});
+
+scenario("says that a closed job deleted the submission", async ({ page, appLocale }) => {
+  await openForm(page, appLocale, { jobClosed: true });
+  await page.goto(`/privacy/${ids.organizationSlug}/confirm#token=fixture-link`);
+  await page.getByTestId(`submission-confirm-${ids.submission}`).click();
+  await expect(page.getByTestId("to-confirm-jobClosed")).toHaveText(
+    translate(appLocale, "jobs.fastApply.code.errors.jobClosed"),
+  );
+  await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+});

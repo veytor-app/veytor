@@ -238,6 +238,7 @@ const USER_CONTENT_FILES = [
   "src/components/pipeline/pipeline-index.tsx",
   "src/components/pipeline/scorecard-sheet.tsx",
   "src/components/pipeline/stage-settings.tsx",
+  "src/components/privacy/applications-to-confirm.tsx",
   "src/components/privacy/consent-card.tsx",
   "src/components/privacy/consent-receipt-page.tsx",
   "src/components/privacy/erase-page.tsx",

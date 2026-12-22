@@ -96,6 +96,8 @@ export type FastApplyFixtureOptions = {
   contact?: "email" | "phone";
   /** Whether the organization has a code channel. Defaults to true for a phone applicant. */
   phoneForm?: boolean;
+  /** Confirming a submission answers that its job closed, which deletes it. */
+  jobClosed?: boolean;
   /** The first submission answers with this problem; later ones are accepted. */
   submitProblem?: { status: number; type: "form-changed" | "notice-changed" | "rate-limited" | "service-unavailable" };
 };
@@ -111,6 +113,7 @@ export function fastApplyFixture({
   contact = "email",
   phoneForm = contact === "phone",
   submitProblem,
+  jobClosed = false,
 }: FastApplyFixtureOptions = {}) {
   let refusal = submitProblem;
   let confirmed: Schema["ApplicationConfirmation"] | undefined;
@@ -186,8 +189,15 @@ export function fastApplyFixture({
         return session ? Response.json(unconfirmed()) : problem(401, "unauthenticated");
       case `POST ${submissionsPath}/${ids.submission}/confirmation`:
         if (!session) return problem(401, "unauthenticated");
+        if (jobClosed) {
+          confirmed = { confirmed_at: at, consent: "none_ticked", granted: [] };
+          return problem(409, "job-state-conflict");
+        }
         confirmed ??= { confirmed_at: at, consent: "granted", granted: ["ai_scoring"] };
         return Response.json(confirmed);
+      case "DELETE /v1/portal/sessions/current":
+        session = false;
+        return new Response(null, { status: 204 });
       case `GET ${documentsPath}`:
         return Response.json({
           items: [
@@ -241,6 +251,7 @@ export async function installFastApplyFixture(page: Page, options?: FastApplyFix
     "/v1/portal/codes/verify",
     submissionsPath,
     `${submissionsPath}/${ids.submission}/confirmation`,
+    "/v1/portal/sessions/current",
     documentsPath,
     `${documentsPath}/${ids.document}/download`,
     dropsPath,
@@ -260,7 +271,7 @@ export async function installFastApplyFixture(page: Page, options?: FastApplyFix
       await route.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),
-        body: await response.text(),
+        body: response.status === 204 ? "" : await response.text(),
       });
     },
   );

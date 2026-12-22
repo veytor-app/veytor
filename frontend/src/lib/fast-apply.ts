@@ -6,11 +6,13 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { portalClient } from "./portal";
 
 export type ApplicationForm = components["schemas"]["ApplicationForm"];
 export type ApplicationInput = components["schemas"]["ApplicationInput"];
 export type ApplicationReceipt = components["schemas"]["ApplicationReceipt"];
 export type ApplicationConfirmation = components["schemas"]["ApplicationConfirmation"];
+export type UnconfirmedSubmission = components["schemas"]["UnconfirmedSubmission"];
 export type FormLocale = components["schemas"]["JobLanguageName"];
 
 const PROBLEM = "urn:talvoro:problem:";
@@ -52,6 +54,31 @@ export function submitApplication(
     // The generated type of a binary part is `string`; the serializer sends the file itself.
     body: { application, resume: "" },
     bodySerializer: () => applicationBody(application, resume),
+  });
+}
+
+/**
+ * The unconfirmed submissions a confirmation session, or an email-link portal session, may confirm.
+ * It uses the portal's client: a portal `401` never ends a staff session in the same browser.
+ */
+export function unconfirmedSubmissionsQueryOptions(sessionKey: string, client: ApiClient = portalClient) {
+  return queryOptions({
+    queryKey: ["portal", "application-submissions", sessionKey],
+    queryFn: ({ signal }) => client.GET("/v1/portal/application-submissions", { signal }),
+    gcTime: 0,
+    staleTime: 0,
+    retry: (count, error) => !(isApiError(error) && error.status === 401) && count < 2,
+  });
+}
+
+/** Opens the confirmation session of an emailed link. It confirms nothing. */
+export async function redeemConfirmationLink(token: string, client: ApiClient = portalClient): Promise<void> {
+  await client.POST("/v1/portal/application-confirmations", { body: { token } });
+}
+
+export function confirmSubmission(submissionId: string, client: ApiClient = portalClient) {
+  return client.POST("/v1/portal/application-submissions/{submission_id}/confirmation", {
+    params: { path: { submission_id: submissionId } },
   });
 }
 

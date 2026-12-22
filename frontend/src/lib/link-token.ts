@@ -7,7 +7,8 @@
  * - removes the fragment from the address bar and from the current history entry at once, so the
  *   token is not left in history, in the router's location, or in a `redirect` built from it;
  * - sends it to the API only in a request body (`POST /v1/invitations/lookup`, `/accept`,
- *   `/auth/password-reset/confirm`, `/v1/portal/sessions`), never in a query string, a header, or a
+ *   `/auth/password-reset/confirm`, `/v1/portal/sessions`,
+ *   `/v1/portal/application-confirmations`), never in a query string, a header, or a
  *   log line.
  */
 import { useEffect, useState } from "react";
@@ -29,6 +30,7 @@ export type LinkTokenPath =
   | "/auth/accept-invitation"
   | "/auth/reset-password"
   | "/privacy/$organizationSlug/open"
+  | "/privacy/$organizationSlug/confirm"
   | "/privacy/$organizationSlug/recover";
 
 /**

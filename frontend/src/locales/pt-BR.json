@@ -884,6 +884,33 @@
         "none_ticked": "Você não deu nenhum consentimento opcional.",
         "not_recorded": "Sua candidatura está confirmada. Sua escolha de consentimento não foi registrada, porque este telefone é compartilhado com outro cadastro. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você.",
         "portal_only": "Sua candidatura está confirmada. Não é possível consentir apenas com este telefone. Para consentir, peça a {{organization}} que verifique sua identidade, ou entre no portal de privacidade com um link enviado a um e-mail que a organização tenha de você."
+      },
+      "toConfirm": {
+        "title": "Candidaturas a confirmar",
+        "description": "Uma candidatura só chega ao empregador depois que você a confirma. Confirme apenas as que você fez: confira a referência.",
+        "loading": "Carregando suas candidaturas",
+        "loadFailed": "Não foi possível carregar suas candidaturas.",
+        "retry": "Tentar novamente",
+        "empty": "Não há mais nada para confirmar.",
+        "linked": "Do link que você abriu",
+        "reference": "Referência",
+        "submitted": "Enviada em",
+        "file": "Nome do arquivo (informado por quem enviou)",
+        "noFile": "Sem nome de arquivo",
+        "answers": "Respostas",
+        "purposes": "Consentimento marcado",
+        "noPurposes": "Nenhum consentimento opcional marcado",
+        "confirm": "Confirmar candidatura",
+        "confirming": "Confirmando…",
+        "failed": "Não deu certo. Tente novamente em alguns minutos.",
+        "invalidTitle": "Este link não pode ser usado",
+        "invalid": "Um link de confirmação funciona uma vez e por tempo limitado. Abra o link de outro e-mail de confirmação ou entre no portal de privacidade com um link por e-mail.",
+        "toPortal": "Ir para o portal de privacidade",
+        "signOut": "Sair",
+        "signOutFailed": "Não foi possível sair. Tente novamente.",
+        "opening": "Abrindo seu link",
+        "openFailed": "Não foi possível abrir o link. Tente novamente.",
+        "theOrganization": "a organização"
       }
     }
   },
