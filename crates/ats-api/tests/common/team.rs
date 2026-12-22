@@ -332,6 +332,17 @@ impl CommitFault {
     /// proxy listens on `127.0.0.1` with a port the system picks, whatever the upstream is, so a
     /// long `TMPDIR` cannot break a socket path either.
     pub async fn start(app: &AuthApp) -> Self {
+        Self::targeted(app, "", false, None).await
+    }
+
+    /// On a fresh pool, select the transaction by its first preparation of
+    /// the given SQL fragment. Disconnect before COMMIT or drop its reply.
+    pub async fn targeted(
+        app: &AuthApp,
+        statement: &'static str,
+        disconnect_before_commit: bool,
+        gateway: Option<ats_core::ai::LlmGateway>,
+    ) -> Self {
         use sqlx::postgres::{PgPoolOptions, PgSslMode};
         let target = app.test_db.connect_options();
         let port = target.get_port();
@@ -359,14 +370,26 @@ impl CommitFault {
                     match &upstream {
                         Upstream::Unix(path) => {
                             if let Ok(stream) = tokio::net::UnixStream::connect(path).await {
-                                tokio::spawn(relay(client, stream, armed.clone()));
+                                tokio::spawn(relay(
+                                    client,
+                                    stream,
+                                    armed.clone(),
+                                    statement,
+                                    disconnect_before_commit,
+                                ));
                             }
                         }
                         Upstream::Tcp(host, port) => {
                             if let Ok(stream) =
                                 tokio::net::TcpStream::connect((host.as_str(), *port)).await
                             {
-                                tokio::spawn(relay(client, stream, armed.clone()));
+                                tokio::spawn(relay(
+                                    client,
+                                    stream,
+                                    armed.clone(),
+                                    statement,
+                                    disconnect_before_commit,
+                                ));
                             }
                         }
                     }
@@ -385,7 +408,15 @@ impl CommitFault {
             .await
             .expect("connect through the proxy");
         Self {
-            router: app.router_on(&pool),
+            router: super::router_with_gateway(
+                &pool,
+                app.clock.clone(),
+                app.passwords.clone(),
+                Vec::new(),
+                app.email.clone(),
+                app.background.clone(),
+                gateway,
+            ),
             armed,
             accept,
         }
@@ -408,8 +439,13 @@ impl Drop for CommitFault {
     }
 }
 
-async fn relay<C, U>(mut client: C, mut upstream: U, armed: Arc<std::sync::atomic::AtomicBool>)
-where
+async fn relay<C, U>(
+    mut client: C,
+    mut upstream: U,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    statement: &'static str,
+    disconnect_before_commit: bool,
+) where
     C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -417,6 +453,8 @@ where
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     // A simple query `COMMIT`: `Q`, the length 11, the text, and its terminator.
     const COMMIT: &[u8] = b"Q\0\0\0\x0bCOMMIT\0";
+    let mut selected = statement.is_empty();
+    let mut tail = Vec::new();
     let mut from_client = vec![0_u8; 16 * 1024];
     let mut from_server = vec![0_u8; 16 * 1024];
     loop {
@@ -425,10 +463,18 @@ where
                 let Ok(n) = read else { return };
                 if n == 0 { return }
                 let chunk = &from_client[..n];
-                let hit = chunk.windows(COMMIT.len()).any(|window| window == COMMIT)
+                // Keep enough of the previous read for split SQL and COMMIT frames.
+                tail.extend_from_slice(chunk);
+                if !selected {
+                    selected = tail.windows(statement.len()).any(|w| w == statement.as_bytes());
+                }
+                let hit = selected && tail.windows(COMMIT.len()).any(|window| window == COMMIT)
                     && armed
                         .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
                         .is_ok();
+                let keep = if selected { COMMIT.len() } else { statement.len() };
+                tail.drain(..tail.len().saturating_sub(keep - 1));
+                if hit && disconnect_before_commit { return }
                 if upstream.write_all(chunk).await.is_err() { return }
                 if hit {
                     // The database applies the commit and answers; the answer is dropped with

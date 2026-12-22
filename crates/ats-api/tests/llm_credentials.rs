@@ -299,6 +299,7 @@ fn unkeyed_router(app: &AuthApp) -> Router {
 fn config_for(test_db: &TestDatabase, keys: Option<String>) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "SECRETS_ENCRYPTION_KEYS" => keys.clone(),
         _ => None,
@@ -357,6 +358,7 @@ fn invalid_encryption_settings_fail_without_printing_them() {
     let lookup = |keys: &'static str, fallback: &'static str| {
         move |name: &str| match name {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
             "SECRETS_ENCRYPTION_KEYS" => Some(keys.to_owned()),
             "LLM_CREDENTIALS_FALLBACK" => Some(fallback.to_owned()),
@@ -391,6 +393,7 @@ fn private_endpoints_default_to_deny_and_reject_other_values() {
     let lookup = |value: Option<&'static str>| {
         move |name: &str| match name {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
             "LLM_PRIVATE_ENDPOINTS" => value.map(str::to_owned),
             _ => None,

@@ -44,7 +44,13 @@ export const PRIVACY_REQUEST_KINDS = ["export", "erasure", "human_review", "disp
 export type PrivacyRequestKind = (typeof PRIVACY_REQUEST_KINDS)[number];
 
 /** The request statuses (spec §5.6). */
-export const PRIVACY_REQUEST_STATUSES = ["open", "scheduled", "completed", "rejected"] as const;
+export const PRIVACY_REQUEST_STATUSES = [
+  "awaiting_identity_check",
+  "open",
+  "scheduled",
+  "completed",
+  "rejected",
+] as const;
 export type PrivacyRequestStatus = (typeof PRIVACY_REQUEST_STATUSES)[number];
 
 /** The longest answer to a review request (spec §5.6). */

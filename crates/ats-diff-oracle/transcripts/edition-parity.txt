@@ -869,6 +869,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -943,6 +945,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550188",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1100,6 +1104,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+14155550188",
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
 <       "privacy_notice": {
 <         "at": null,
 <         "due_at": "<timestamp>",
@@ -1140,6 +1146,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+14155550123",
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
 <       "privacy_notice": {
 <         "at": "<timestamp>",
 <         "due_at": "<timestamp>",
@@ -1189,6 +1197,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+14155550123",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": "<timestamp>",
 <     "due_at": "<timestamp>",
@@ -1240,6 +1250,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "pt-BR",
 <   "masked_fields": [],
 <   "phone": null,
+<   "phone_enrolled_at": null,
+<   "phone_revision": 1,
 <   "privacy_notice": {
 <     "at": "<timestamp>",
 <     "due_at": "<timestamp>",
@@ -1291,6 +1303,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": "+5511987654321",
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1339,6 +1353,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "locale": "en-US",
 <       "masked_fields": [],
 <       "phone": "+5511987654321",
+<       "phone_enrolled_at": null,
+<       "phone_revision": 0,
 <       "privacy_notice": {
 <         "at": "<timestamp>",
 <         "due_at": "<timestamp>",
@@ -1845,6 +1861,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": null,
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",
@@ -1876,10 +1894,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-talvoro_portal=<cookie>; HttpOnly; Secure; SameSite=Lax; Path=/
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1907,6 +1927,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
@@ -1939,7 +1960,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>"
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
 ## 54. the candidate reads the privacy portal
@@ -1949,10 +1971,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "ai_evaluations": [],
+<   "can_grant_consent": true,
 <   "candidate": {
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "locale": "en-US"
+<     "locale": "en-US",
+<     "phone": null
 <   },
 <   "consents": {
 <     "ai_scoring": {
@@ -1980,6 +2004,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "organization_name": "Acme Recruiting",
 <     "privacy_contact_email": null
 <   },
+<   "grant_blocked_reason": null,
 <   "notices": {
 <     "ai_scoring": {
 <       "sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
@@ -2012,7 +2037,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>"
+<   "session_reference": "<id-36>",
+<   "signed_in_with": "email_link"
 < }
 
 ## 55. the candidate requests a human review
@@ -2034,9 +2060,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
 <   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": null,
 <   "resolved_by": null,
@@ -2061,9 +2089,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
 <   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": "confirmed",
 <   "resolved_by": "<id-7>",
@@ -2084,9 +2114,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
 <   "id": "<id-37>",
+<   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
 <   "overdue": false,
+<   "received_via": null,
 <   "requested_by": "candidate",
 <   "resolution": "confirmed",
 <   "resolved_by": "<id-7>",
@@ -2110,9 +2142,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "id": "<id-37>",
+<       "identity_confirmed_via": null,
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "overdue": false,
+<       "received_via": null,
 <       "requested_by": "candidate",
 <       "resolution": "confirmed",
 <       "resolved_by": "<id-7>",
@@ -2415,6 +2449,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "locale": "en-US",
 <   "masked_fields": [],
 <   "phone": null,
+<   "phone_enrolled_at": null,
+<   "phone_revision": 0,
 <   "privacy_notice": {
 <     "at": null,
 <     "due_at": "<timestamp>",

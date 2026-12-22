@@ -133,3 +133,69 @@ async fn acceptance_grants_client_reviewer_only_in_a_unit_that_is_still_an_exter
     assert!(memberships[0].contains(&client.to_string()));
     app.pool.close().await;
 }
+
+/// ADR 0003 A4: a reviewer-only invitation whose only grant went stale (its unit archived, or no
+/// longer an external client) is refused at acceptance. It creates no user and no session, so no
+/// member with an empty membership map ever holds the `member` row (`users.read`), and
+/// `GET /v1/users` stays closed. The invitation stays valid.
+#[tokio::test]
+async fn a_reviewer_invitation_that_lost_its_only_grant_is_refused_at_acceptance() {
+    for archive in [true, false] {
+        let app = EnterpriseApp::new().await;
+        let client = testing::create_business_unit(&app.pool, app.organization, "Client").await;
+        testing::set_business_unit_state(&app.pool, client, false, true).await;
+        let (_, token) = testing::insert_invitation(
+            &app.pool,
+            app.organization,
+            app.owner,
+            "stale@example.com",
+            OrgRole::Member,
+            &[(client, BusinessUnitRole::ClientReviewer)],
+            now(),
+        )
+        .await;
+        // The unit is archived, or stops being an external client, before acceptance.
+        if archive {
+            testing::set_business_unit_state(&app.pool, client, true, true).await;
+        } else {
+            testing::set_business_unit_state(&app.pool, client, false, false).await;
+        }
+        let users = testing::snapshot(&app.pool, "users").await;
+        let sessions = testing::snapshot(&app.pool, "sessions").await;
+        let invitations = testing::snapshot(&app.pool, "invitations").await;
+
+        let body = json!({
+            "token": token.expose(),
+            "display_name": "Stale Reviewer",
+            "password": "stale long password",
+        });
+        let refused = app
+            .send("POST", "/v1/invitations/accept", None, body.clone())
+            .await;
+        let session = refused
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .find_map(|value| {
+                value
+                    .to_str()
+                    .unwrap()
+                    .split(';')
+                    .next()?
+                    .strip_prefix("__Host-talvoro_session=")
+            });
+        let directory = app.send("GET", "/v1/users", session, Value::Null).await;
+        assert_problem(&directory, 401, "unauthenticated");
+        assert_problem(&refused, 422, "validation-failed");
+        assert_eq!(error_codes(&refused), ["memberships.archived_unit"]);
+        assert!(refused.headers.get("set-cookie").is_none());
+        assert_eq!(testing::snapshot(&app.pool, "users").await, users);
+        assert_eq!(testing::snapshot(&app.pool, "sessions").await, sessions);
+        assert_eq!(
+            testing::snapshot(&app.pool, "invitations").await,
+            invitations,
+            "the invitation stays valid"
+        );
+        app.pool.close().await;
+    }
+}

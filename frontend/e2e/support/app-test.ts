@@ -3,8 +3,10 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { accountFor, type E2eAccount } from "./accounts";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures, PageMonitor } from "./audits";
 import { type AppLocale, translate } from "./locale-bundles";
+import { phoneDirectory, phoneEdition } from "./phone-launch";
 import { signInThroughApi } from "./session";
 import { e2eTarget } from "./target";
+import { join } from "node:path";
 
 const target = e2eTarget();
 
@@ -19,6 +21,7 @@ export type AppOptions = {
 };
 
 type AppFixtures = {
+  phoneEnvironment: undefined;
   monitor: PageMonitor;
   account: E2eAccount;
   app: AppDriver;
@@ -180,6 +183,22 @@ export class AppDriver {
 }
 
 export const test = base.extend<AppOptions & AppFixtures>({
+  phoneEnvironment: [
+    // biome-ignore lint/correctness/noEmptyPattern: Automatic fixture with no dependencies.
+    async ({}, use, testInfo) => {
+      const edition = phoneEdition(testInfo.project.name);
+      if (!edition || target.kind !== "local") return use(undefined);
+      process.env.VEYTOR_E2E_PHONE_DIR = phoneDirectory(edition);
+      process.env.VEYTOR_E2E_PHONE_DRAIN = join(import.meta.dirname, "phone-drain.mjs");
+      try {
+        await use(undefined);
+      } finally {
+        delete process.env.VEYTOR_E2E_PHONE_DIR;
+        delete process.env.VEYTOR_E2E_PHONE_DRAIN;
+      }
+    },
+    { auto: true },
+  ],
   appLocale: ["en-US", { option: true }],
   appTheme: ["light", { option: true }],
   monitor: async ({ page, baseURL }, use, testInfo) => {

@@ -10,9 +10,9 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { readPreference, STORAGE_KEYS, writePreference } from "@/lib/preferences";
-import { safeRedirectPath } from "@/lib/safe-redirect";
+import { safeRedirectPath, ssoRedirectPath } from "@/lib/safe-redirect";
 import { signIn } from "@/lib/session";
-import { editionQueryOptions, parseSsoError, type SsoErrorResult, startSso } from "@/lib/sso";
+import { editionQueryOptions, type SsoErrorResult, startSso } from "@/lib/sso";
 
 import { AuthCard, AuthNotice } from "./auth-card";
 import { AuthLink } from "./auth-link";
@@ -30,9 +30,7 @@ export function SignInPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { redirect, notice, sso_error: rawSsoError } = useSearch({ from: "/auth/sign-in" });
-  // Only the four results of the callback count; anything else in the address is ignored.
-  const ssoErrorParam = parseSsoError(rawSsoError);
+  const { redirect, notice, sso_error: ssoErrorParam } = useSearch({ from: "/auth/sign-in" });
   const form = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
     defaultValues: { organization: readPreference(STORAGE_KEYS.organization) ?? "", email: "", password: "" },
@@ -76,17 +74,27 @@ export function SignInPage() {
 
   const ssoMutation = useMutation({
     mutationFn: (values: Pick<SignInValues, "organization" | "email">) => {
-      const target = safeRedirectPath(redirect);
+      const target = ssoRedirectPath(redirect);
       return startSso({
         organization_slug: values.organization,
         email: values.email,
         ...(target ? { redirect: target } : {}),
       });
     },
-    onSuccess: (authorizationUrl) => {
+    onSuccess: (authorizationUrl, { organization }) => {
+      writePreference(STORAGE_KEYS.organization, organization);
       window.location.assign(authorizationUrl);
     },
   });
+
+  const resetSso = ssoMutation.reset;
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) resetSso();
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, [resetSso]);
 
   // SSO needs only the organization and the email: the password is not checked.
   const onSsoClick = async () => {

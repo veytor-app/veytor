@@ -7,7 +7,7 @@ use crate::candidates;
 use crate::country_packs::{CountryCode, RightsDeadlines};
 use crate::db::DbError;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
-use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
 use crate::repo;
 use crate::tenancy::TenantTx;
 
@@ -42,6 +42,7 @@ request_values! {
 
 request_values! {
     RequestStatus {
+        AwaitingIdentityCheck => "awaiting_identity_check",
         Open => "open",
         Scheduled => "scheduled",
         Completed => "completed",
@@ -54,6 +55,13 @@ request_values! {
         Confirmed => "confirmed",
         Changed => "changed",
         NotApplicable => "not_applicable",
+    }
+}
+
+request_values! {
+    IdentityConfirmedVia {
+        StaffCheck => "staff_check",
+        EmailLink => "email_link",
     }
 }
 
@@ -80,6 +88,19 @@ impl RequestKind {
     }
 }
 
+/// How a request reached the organization and how the person was checked (ADR 0010 section 5).
+/// Every field is empty for a request the candidate filed and nobody checked yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Intake {
+    /// For a request staff recorded: how it arrived.
+    pub received_via: Option<ReceivedVia>,
+    /// The user who stated that they checked the person's identity.
+    pub identity_checked_by: Option<UserId>,
+    pub identity_confirmed_via: Option<IdentityConfirmedVia>,
+    /// The phone revision a statement that named the phone was bound to.
+    pub identity_checked_phone_revision: Option<i32>,
+}
+
 /// A stored request. The message and response may contain personal data.
 #[derive(Clone)]
 pub struct PrivacyRequest {
@@ -98,11 +119,15 @@ pub struct PrivacyRequest {
     pub execute_after: Option<Timestamp>,
     pub created_at: Timestamp,
     pub completed_at: Option<Timestamp>,
+    pub intake: Intake,
 }
 
 impl PrivacyRequest {
     pub fn overdue(&self, now: Timestamp) -> bool {
-        matches!(self.status, RequestStatus::Open | RequestStatus::Scheduled) && self.due_at < now
+        matches!(
+            self.status,
+            RequestStatus::AwaitingIdentityCheck | RequestStatus::Open | RequestStatus::Scheduled
+        ) && self.due_at < now
     }
 
     pub async fn audit(

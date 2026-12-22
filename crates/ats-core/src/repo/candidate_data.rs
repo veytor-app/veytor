@@ -3,9 +3,10 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::candidates::identity::Digest;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
-use crate::repo::{micros, tenant_sql};
+use crate::repo::{micros, phone_state, tenant_sql};
 use crate::tenancy::TenantTx;
 
 #[derive(sqlx::FromRow)]
@@ -56,7 +57,9 @@ pub(crate) async fn anonymize(
     now: Timestamp,
 ) -> Result<(), DbError> {
     const ANONYMIZE: &str = "UPDATE candidates
-SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
+SET full_name = NULL, email = NULL, phone = NULL, phone_digest = NULL,
+    phone_revision = phone_revision + (phone IS NOT NULL)::int,
+    phone_enrolled_at = NULL, phone_enrollment_seq = NULL, tax_id_kind = NULL, tax_id_digest = NULL,
     linkedin_url = NULL, country_code = NULL, locale = DEFAULT,
     privacy_notice_status = NULL, privacy_notice_outcome = NULL, privacy_notice_due_at = NULL,
     privacy_notice_at = NULL, privacy_notice_address_kind = NULL,
@@ -67,6 +70,14 @@ SET full_name = NULL, email = NULL, phone = NULL, tax_id_kind = NULL, tax_id_dig
     privacy_notice_last_rejected_at_micros = NULL,
     anonymized_at = to_timestamp($4::float8 / 1000000)
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
+    const DIGEST: &str = "SELECT phone_digest FROM candidates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND anonymized_at IS NULL";
+    let held: Option<Option<Vec<u8>>> = sqlx::query_scalar(&tenant_sql(DIGEST))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
     sqlx::query(&tenant_sql(ANONYMIZE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -74,6 +85,13 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND a
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
+    // The erasure deletes the candidate's phone notice rows (ADR 0010 section 7): a notice queued
+    // for the number is never sent after it, and a late provider outcome finds no row.
+    phone_state::delete_notice_rows(tx, unit, candidate).await?;
+    if let Some(digest) = held.flatten().and_then(|bytes| Digest::from_bytes(&bytes)) {
+        phone_state::lost(tx, unit, candidate, &digest, now).await?;
+        phone_state::delete_sign_in_challenges_if_unheld(tx, &digest).await?;
+    }
     Ok(())
 }
 

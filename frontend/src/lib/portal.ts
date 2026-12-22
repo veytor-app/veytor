@@ -8,14 +8,50 @@
  * - `POST /v1/portal/links` answers the same `202` whatever the account (decision B1), so the page
  *   shows the same confirmation whatever happens and this call never rejects.
  */
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
+
+import { z } from "zod";
 
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
 import { bindToIdentity } from "./session";
 
-export type PortalMe = components["schemas"]["PortalMe"];
+export type ApiPortalMe = components["schemas"]["PortalMe"];
+type ApiPortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
+/** A privacy request as an email-link session reads it: it always carries its deadline. */
+export type PortalPrivacyRequest = Omit<ApiPortalPrivacyRequest, "due_at"> & { due_at: string };
+/**
+ * The overview of an email-link session. A phone session reads less (no candidate on an
+ * unenrolled phone, no AI evaluations, no retention date, no deadlines); the email-only
+ * pages require the narrower shape returned by `linkSession`.
+ */
+export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profile" | "requests"> & {
+  candidate: NonNullable<ApiPortalMe["candidate"]>;
+  ai_evaluations: NonNullable<ApiPortalMe["ai_evaluations"]>;
+  profile: Omit<ApiPortalMe["profile"], "retention_until"> & { retention_until: string };
+  requests: PortalPrivacyRequest[];
+};
+
+/** Narrows an overview to an email-link session, for email-only pages. */
+export function linkSession(me: ApiPortalMe): PortalMe {
+  const { candidate, ai_evaluations: evaluations, profile } = me;
+  if (me.signed_in_with !== "email_link" || !candidate || !evaluations || !profile.retention_until) {
+    throw new Error("This page needs a session opened by an email link.");
+  }
+  return {
+    ...me,
+    candidate,
+    ai_evaluations: evaluations,
+    profile: { ...profile, retention_until: profile.retention_until },
+    requests: me.requests.map((request) => {
+      if (request.due_at == null) {
+        throw new Error("This page needs a session opened by an email link.");
+      }
+      return { ...request, due_at: request.due_at };
+    }),
+  };
+}
 export type PortalNotice = components["schemas"]["NoticeBody"];
 export type ConsentPurpose = components["schemas"]["PurposeBody"];
 export type PortalConsentState = components["schemas"]["PortalConsentState"];
@@ -24,9 +60,32 @@ export type ConsentDecisionAction = components["schemas"]["ConsentDecisionAction
 export type ConsentDecisionResult = components["schemas"]["ConsentDecisionResult"];
 export type ConsentReceipt = components["schemas"]["ConsentReceipt"];
 export type PortalAiEvaluation = components["schemas"]["PortalAiEvaluation"];
-export type PortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
 export type ErasureReceipt = components["schemas"]["ErasureBody"];
-export type PortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+type ApiPortalRequestDetail = components["schemas"]["PortalRequestDetail"];
+type ApiRequestEntry = components["schemas"]["RequestEntry"];
+/**
+ * A request as an email-link session reads it: the full entry with its deadline, its message and
+ * the staff answer. A phone session reads its status only; its pages come with the phone sign-in
+ * screens, so this portal shows only link sessions (`linkRequest`).
+ */
+export type PortalRequestDetail = ApiRequestEntry & { response?: string | null };
+
+/** Narrows a request detail to an email-link session, for email-only pages. */
+export function linkRequest(detail: ApiPortalRequestDetail): PortalRequestDetail {
+  if (!("business_unit_id" in detail)) {
+    throw new Error("This page needs a session opened by an email link.");
+  }
+  return detail;
+}
+export type PortalRequestEntry = components["schemas"]["RequestEntry"];
+export type ReviewKind = components["schemas"]["ReviewKind"];
+export type CreateReviewRequest = components["schemas"]["CreateReviewRequest"];
+
+/** The kinds of request a candidate files in the portal (spec §7.5), in the order the form offers them. */
+export const REVIEW_KINDS = ["human_review", "dispute"] as const satisfies readonly ReviewKind[];
+
+/** A review request's message: 1 to 2,000 characters (spec §5.6). */
+export const REVIEW_MESSAGE_MAX = 2000;
 export type CandidateExport = components["schemas"]["CandidateExport"];
 
 /** The consent purposes, in the order the portal shows them (spec §6.1). */
@@ -71,6 +130,14 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
 
+// A locale switch may have started its first read before the write committed.
+// Invalidation alone would reuse that in-flight read when it has no data yet.
+export async function refreshPhoneOverview(client: QueryClient) {
+  const filters = { queryKey: PORTAL_ME_QUERY_KEY };
+  await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
+}
+
 export function portalRequestQueryKey(requestId: string) {
   return ["portal", "request", requestId] as const;
 }
@@ -102,6 +169,24 @@ export function isPortalOutcomeUnknown(error: unknown): error is ApiError {
 /** A new `Idempotency-Key`: one per submission of a privacy write, reused on each retry of it. */
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
+}
+
+/**
+ * Whether a failed review or dispute submission may have been saved: the connection was lost, the
+ * API answered `outcome-unknown`, or it failed with a status that says nothing about the write.
+ * A refusal (`4xx`) or a known rollback (`service-unavailable`) certainly saved nothing.
+ */
+export function isReviewOutcomeUncertain(error: unknown): boolean {
+  if (!isApiError(error)) {
+    return true;
+  }
+  if (error.type === OUTCOME_UNKNOWN_TYPE) {
+    return true;
+  }
+  if (error.type === SERVICE_UNAVAILABLE_TYPE) {
+    return false;
+  }
+  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 /** Whether the displayed overview belongs to another session. */
@@ -161,7 +246,7 @@ export async function openPortalSession(
   client: ApiClient = portalClient,
 ): Promise<PortalMe> {
   const sameIdentity = bindToIdentity();
-  const me = await client.POST("/v1/portal/sessions", { body: { token } });
+  const me = linkSession(await client.POST("/v1/portal/sessions", { body: { token } }));
   sameIdentity(() => queryClient.setQueryData<PortalMe>(PORTAL_ME_QUERY_KEY, me));
   recordPortalSession({
     organizationSlug,
@@ -173,8 +258,20 @@ export async function openPortalSession(
 
 /** `GET /v1/portal/me`. A `401` means there is no portal session, and its record goes with it. */
 export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
+  return linkSession(await fetchPortalOverview(signal, client));
+}
+
+export async function fetchPortalOverview(
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+  locale?: string,
+): Promise<ApiPortalMe> {
   try {
-    return await client.GET("/v1/portal/me", signal ? { signal } : {});
+    const me = await client.GET("/v1/portal/me", {
+      ...(signal ? { signal } : {}),
+      ...(locale ? { params: { query: { locale } } } : {}),
+    });
+    return me.signed_in_with === "email_link" ? linkSession(me) : me;
   } catch (error) {
     if (isSignedOutOfPortal(error)) {
       clearPortalSessionRecord();
@@ -189,22 +286,35 @@ export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = po
  * and a failed read hides it: the error is checked before the data.
  */
 export function currentPortalMe(
-  query: { isError: boolean; dataUpdatedAt: number; data: PortalMe | undefined },
+  query: { isError: boolean; dataUpdatedAt: number; data: ApiPortalMe | undefined },
   mountedAt: number,
-): PortalMe | undefined {
+): ApiPortalMe | undefined {
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
+/**
+ * The overview of this page's mount even when the latest read failed: data read after the page
+ * opened (`mountedAt`) only. A page that holds a form keeps it, and the idempotency key of its
+ * submission, through a failed refetch; data from before the mount still never shows.
+ */
+export function lastPortalMe(
+  query: { dataUpdatedAt: number; data: ApiPortalMe | undefined },
+  mountedAt: number,
+): ApiPortalMe | undefined {
+  return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
+}
+
 /** `GET /v1/portal/requests/{id}`: the request itself, the one source of its `execute_after` date. */
-export function fetchPortalRequest(
+export async function fetchPortalRequest(
   requestId: string,
   signal?: AbortSignal,
   client: ApiClient = portalClient,
 ): Promise<PortalRequestDetail> {
-  return client.GET("/v1/portal/requests/{id}", {
+  const detail = await client.GET("/v1/portal/requests/{id}", {
     params: { path: { id: requestId } },
     ...(signal ? { signal } : {}),
   });
+  return linkRequest(detail);
 }
 
 /**
@@ -242,6 +352,34 @@ export function fetchConsentReceipt(
   return client.GET("/v1/portal/consents/receipts/{consent_id}", {
     params: { path: { consent_id: consentId } },
     ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * `POST /v1/portal/requests`: a human review or a dispute (spec §7.5). The body carries the session
+ * reference of the overview the form was opened from, and `idempotencyKey` is the submission's own:
+ * the API stores one request per key, so sending the same submission again cannot make a second.
+ */
+export function createReviewRequest(
+  body: CreateReviewRequest,
+  idempotencyKey: string,
+  client: ApiClient = portalClient,
+): Promise<PortalRequestEntry> {
+  return client.POST("/v1/portal/requests", { body, params: { header: { "Idempotency-Key": idempotencyKey } } });
+}
+
+/**
+ * A privacy request, read again each time its page opens or the tab regains focus: an answer can
+ * arrive at any time and who may read it can change. It leaves the cache as soon as no page shows it.
+ */
+export function portalRequestQuery(requestId: string, client: ApiClient = portalClient) {
+  return queryOptions({
+    queryKey: portalRequestQueryKey(requestId),
+    queryFn: ({ signal }) => fetchPortalRequest(requestId, signal, client),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
   });
 }
 
@@ -305,4 +443,87 @@ export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+}
+
+type Confirmation = { kind: "export"; file: PortalExportFile } | { kind: "erasure"; receipt: ErasureReceipt };
+
+const timestamp = z.iso.datetime({ offset: true });
+const rows = z.array(z.record(z.string(), z.unknown()));
+// Validate the envelope without stripping fields from the downloaded document.
+const exportEnvelope = z.strictObject({
+  format: z.literal("talvoro.candidate-export"),
+  version: z.literal(1),
+  generated_at: timestamp,
+  candidate: z.object({
+    id: z.uuid(),
+    business_unit_id: z.uuid(),
+    full_name: z.string(),
+    locale: z.string(),
+    created_at: timestamp,
+    last_activity_at: timestamp,
+    retention_until: timestamp,
+  }),
+  controller: z.object({ business_unit_name: z.string(), country_code: z.string(), organization_name: z.string() }),
+  scorecards: z.object({ submissions: rows, omitted_stages: rows }),
+  ai_evaluations: rows,
+  applications: rows,
+  consents: rows,
+  files: rows,
+  requests: rows,
+});
+const receiptEnvelope = z.discriminatedUnion("status", [
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("completed"),
+    erased_at: timestamp,
+    execute_after: z.null().optional(),
+  }),
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("scheduled"),
+    execute_after: timestamp,
+    erased_at: z.null().optional(),
+  }),
+]);
+
+function confirmationResult(
+  id: string,
+  kind: Confirmation["kind"],
+  data: components["schemas"]["PortalConfirmation"],
+  disposition: string | null,
+): Confirmation {
+  if (kind === "export") {
+    if (exportEnvelope.safeParse(data).success && "format" in data) {
+      return { kind, file: { data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME } };
+    }
+  } else {
+    const receipt = receiptEnvelope.safeParse(data);
+    if (receipt.success && receipt.data.request_id === id) return { kind, receipt: receipt.data };
+  }
+  throw new Error("Unexpected portal confirmation response");
+}
+
+export async function confirmPortalRequest(
+  id: string,
+  kind: Confirmation["kind"],
+  sessionReference: string,
+  signal: AbortSignal,
+  fetchImpl: (request: Request) => Promise<Response> = (request) => globalThis.fetch(request),
+): Promise<Confirmation> {
+  let disposition: string | null = null;
+  const client = createApiClient({
+    baseUrl: import.meta.env.VITE_API_BASE_URL,
+    fetch: async (request) => {
+      const response = await fetchImpl(request);
+      disposition = response.headers.get("content-disposition");
+      return response;
+    },
+  });
+  const data = await client.POST("/v1/portal/requests/{id}/confirm", {
+    params: { path: { id } },
+    body: { confirm: true, session_reference: sessionReference },
+    signal,
+  });
+  signal.throwIfAborted();
+  return confirmationResult(id, kind, data, disposition);
 }

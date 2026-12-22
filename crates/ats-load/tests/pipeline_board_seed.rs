@@ -55,10 +55,19 @@ async fn the_seed_builds_the_reference_dataset() {
         count("SELECT count(*) FROM applications").await,
         120_000 + 50 * 1_000
     );
-    assert_eq!(count("SELECT count(*) FROM candidates").await, 170_000);
+    assert_eq!(
+        count("SELECT count(*) FROM candidates WHERE organization_id = md5('ats-load:org')::uuid")
+            .await,
+        170_000
+    );
+    assert_eq!(count("SELECT count(*) FROM candidates").await, 270_000);
+    assert_eq!(count("SELECT count(*) FROM (
+        SELECT organization_id FROM candidates WHERE organization_id <> md5('ats-load:org')::uuid
+        GROUP BY organization_id HAVING count(*) = 5000 AND count(*) FILTER (WHERE talvoro_search_fold(full_name) LIKE '%jose%') > 400
+    ) peers").await,20);
     assert_eq!(
         count("SELECT count(DISTINCT lower(email)) FROM candidates").await,
-        170_000
+        270_000
     );
     assert_eq!(count("SELECT count(*) FROM jobs").await, 51);
     assert_eq!(count("SELECT count(*) FROM pipeline_stages").await, 51 * 6);

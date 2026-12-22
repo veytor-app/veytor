@@ -154,6 +154,7 @@
   --accent-foreground: #5EEAD4; /* High-contrast teal on dark */
 
   --destructive: #EF4444;
+  --destructive-hover: #C53030;
   --destructive-foreground: #FFFFFF;
 
   --border: #27272A;

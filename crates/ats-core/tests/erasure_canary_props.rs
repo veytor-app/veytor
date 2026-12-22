@@ -189,6 +189,7 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
             &audience,
             RequestedBy::Staff,
             Actor::User(world.owner),
+            ats_core::privacy::registry::ExportFor::NewRequest,
             None,
         )
         .await

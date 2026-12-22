@@ -60,9 +60,10 @@ enum Answer {
 ///   first enum value, minimum lengths and values).
 /// - Token usage: `ceil(characters / 4)` for input (instructions plus content) and output.
 /// - Embeddings: a unit-length vector derived from a hash of the text.
-/// - Every request is recorded.
+/// - Requests are recorded unless history is disabled for a served instance.
 #[derive(Debug)]
 pub struct FakeProvider {
+    record: bool,
     dimensions: usize,
     embeddings: bool,
     state: Mutex<State>,
@@ -88,8 +89,17 @@ impl FakeProvider {
     pub fn new() -> Self {
         Self {
             dimensions: DEFAULT_FAKE_DIMENSIONS,
+            record: true,
             embeddings: true,
             state: Mutex::new(State::default()),
+        }
+    }
+
+    /// Serve fixtures without retaining completion or embedding inputs.
+    pub fn non_recording() -> Self {
+        Self {
+            record: false,
+            ..Self::new()
         }
     }
 
@@ -148,7 +158,9 @@ impl FakeProvider {
     /// What to do with `request`: its answer with its scripted usage, a hang, or a gated answer.
     fn answer(&self, request: &ProviderRequest) -> Answer {
         let mut state = self.lock();
-        state.requests.push(request.clone());
+        if self.record {
+            state.requests.push(request.clone());
+        }
         Answer::Ready(match state.completions.pop_front() {
             Some(FakeStep::Respond(output)) => Ok((output, None)),
             Some(FakeStep::RespondBilled(output, usage)) => Ok((output, Some(usage))),
@@ -243,7 +255,9 @@ impl LlmProvider for FakeProvider {
             }
             {
                 let mut state = self.lock();
-                state.embed_requests.push(request.clone());
+                if self.record {
+                    state.embed_requests.push(request.clone());
+                }
                 if let Some(error) = state.embeds.pop_front() {
                     return Err(error.into());
                 }

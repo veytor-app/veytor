@@ -224,6 +224,7 @@ pub async fn set_panel(
     .await
     .map_err(|error| scorecard_error(error, &state))?;
     tx.commit().await?;
+    state.live.notify_poll();
     Ok(Json(PanelResponse { panel }))
 }
 
@@ -306,6 +307,7 @@ pub async fn submit_scorecard(
     .map_err(|error| scorecard_error(error, &state))?;
     mask_candidate(&state, &scope, &mut result.candidate);
     tx.commit().await?;
+    state.live.notify_poll();
     Ok((StatusCode::CREATED, Json(result)))
 }
 
