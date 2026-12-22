@@ -911,6 +911,71 @@
         "opening": "Opening your link",
         "openFailed": "The link could not be opened. Try again.",
         "theOrganization": "the organization"
+      },
+      "documents": {
+        "title": "Documents",
+        "loading": "Loading documents",
+        "loadFailed": "The documents could not be loaded.",
+        "empty": "No documents yet.",
+        "resume": "Resume",
+        "download": "Download",
+        "downloadFailed": "The download failed. Try again."
+      },
+      "intake": {
+        "title": "Application intake",
+        "knockoutFlag": "Knockout answer",
+        "source": "Source",
+        "referrer": "Referred by",
+        "sources": {
+          "staff": "Added by staff",
+          "talent_rediscovery": "Talent rediscovery",
+          "career_site": "Career site",
+          "job_board": "Job board",
+          "referral": "Referral"
+        },
+        "kinds": {
+          "initial": "First submission",
+          "resubmission": "Resubmission"
+        },
+        "confirmedVia": {
+          "email_link": "Confirmed by email link",
+          "phone_code": "Confirmed by phone code"
+        },
+        "fields": {
+          "full_name": "Full name",
+          "email": "Email",
+          "phone": "Phone",
+          "linkedin_url": "LinkedIn profile",
+          "country": "Country",
+          "tax_id": "Tax ID"
+        },
+        "question": "Question",
+        "mismatch": "Differs from the candidate record",
+        "duplicates": "Possible duplicates",
+        "otherCandidate": "Candidate",
+        "shares": "shares: {{keys}}",
+        "notice": "Privacy notice"
+      },
+      "drops": {
+        "loadFailed": "The dropped submissions could not be loaded.",
+        "ceiling": "The confirmation email limit was reached. Applicants get no confirmation email until 00:00 UTC. Reached:",
+        "reasons": {
+          "limit_one": "{{count}} submission dropped over an intake limit",
+          "limit_other": "{{count}} submissions dropped over an intake limit",
+          "cap_one": "{{count}} submission dropped at the per-application cap",
+          "cap_other": "{{count}} submissions dropped at the per-application cap",
+          "expired_one": "{{count}} unconfirmed submission expired",
+          "expired_other": "{{count}} unconfirmed submissions expired"
+        }
+      },
+      "emails": {
+        "title": "Confirmation emails",
+        "description": "The most confirmation emails the organization sends in a UTC day, across all business units.",
+        "loadFailed": "The email limit could not be loaded.",
+        "sent": "Sent today:",
+        "ceiling": "Daily limit (100 to 100,000)",
+        "save": "Save limit",
+        "saveFailed": "The limit could not be saved."
       }
     }
   },

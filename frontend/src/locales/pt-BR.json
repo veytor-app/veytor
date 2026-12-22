@@ -911,6 +911,71 @@
         "opening": "Abrindo seu link",
         "openFailed": "Não foi possível abrir o link. Tente novamente.",
         "theOrganization": "a organização"
+      },
+      "documents": {
+        "title": "Documentos",
+        "loading": "Carregando documentos",
+        "loadFailed": "Não foi possível carregar os documentos.",
+        "empty": "Nenhum documento ainda.",
+        "resume": "Currículo",
+        "download": "Baixar",
+        "downloadFailed": "O download falhou. Tente novamente."
+      },
+      "intake": {
+        "title": "Dados da candidatura",
+        "knockoutFlag": "Resposta eliminatória",
+        "source": "Origem",
+        "referrer": "Indicado por",
+        "sources": {
+          "staff": "Adicionada pela equipe",
+          "talent_rediscovery": "Redescoberta de talentos",
+          "career_site": "Site de carreiras",
+          "job_board": "Portal de vagas",
+          "referral": "Indicação"
+        },
+        "kinds": {
+          "initial": "Primeiro envio",
+          "resubmission": "Reenvio"
+        },
+        "confirmedVia": {
+          "email_link": "Confirmado por link de e-mail",
+          "phone_code": "Confirmado por código no telefone"
+        },
+        "fields": {
+          "full_name": "Nome completo",
+          "email": "E-mail",
+          "phone": "Telefone",
+          "linkedin_url": "Perfil do LinkedIn",
+          "country": "País",
+          "tax_id": "Documento fiscal"
+        },
+        "question": "Pergunta",
+        "mismatch": "Difere do cadastro do candidato",
+        "duplicates": "Possíveis duplicados",
+        "otherCandidate": "Candidato",
+        "shares": "em comum: {{keys}}",
+        "notice": "Aviso de privacidade"
+      },
+      "drops": {
+        "loadFailed": "Não foi possível carregar os envios descartados.",
+        "ceiling": "O limite de e-mails de confirmação foi atingido. Os candidatos não recebem e-mail de confirmação até 00:00 UTC. Atingido em:",
+        "reasons": {
+          "limit_one": "{{count}} envio descartado por limite de recebimento",
+          "limit_other": "{{count}} envios descartados por limite de recebimento",
+          "cap_one": "{{count}} envio descartado no teto por candidatura",
+          "cap_other": "{{count}} envios descartados no teto por candidatura",
+          "expired_one": "{{count}} envio não confirmado expirou",
+          "expired_other": "{{count}} envios não confirmados expiraram"
+        }
+      },
+      "emails": {
+        "title": "E-mails de confirmação",
+        "description": "O máximo de e-mails de confirmação que a organização envia por dia UTC, somando todas as unidades de negócio.",
+        "loadFailed": "Não foi possível carregar o limite de e-mails.",
+        "sent": "Enviados hoje:",
+        "ceiling": "Limite diário (100 a 100.000)",
+        "save": "Salvar limite",
+        "saveFailed": "Não foi possível salvar o limite."
       }
     }
   },

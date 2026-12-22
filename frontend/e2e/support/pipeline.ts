@@ -217,6 +217,12 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
     const path = url.pathname.slice(scope.length);
     const method = request.method;
 
+    if (path === `${jobPath}/intake-drops`) {
+      return Response.json({
+        items: [],
+        confirmation_email_ceiling_reached_at: null,
+      } satisfies Schema["JobIntakeDrops"]);
+    }
     if (path === `${jobPath}/stages`) {
       if (method === "GET") {
         const includeArchived = url.searchParams.get("include_archived") === "true";
@@ -400,7 +406,7 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
 /** Intercept pipeline requests only, leaving every other fixture and real request alone. */
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
-    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
+    /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications|intake-drops)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
   await page.route(
     (url) => matcher.test(url.pathname),
     async (route) => {

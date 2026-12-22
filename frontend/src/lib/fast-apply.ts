@@ -4,8 +4,10 @@
  */
 import { queryOptions } from "@tanstack/react-query";
 
-import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
+import { type ApiClient, type ApiError, apiClient, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
+import { pipelineKey } from "./pipeline/api";
 import { portalClient } from "./portal";
 
 export type ApplicationForm = components["schemas"]["ApplicationForm"];
@@ -267,4 +269,53 @@ function fieldFailures(error: ApiError): ApplyErrors {
     if (name && message) fields[name === "phone_country_code" ? "phone" : name] = message;
   }
   return fields;
+}
+
+export type ApplicationIntake = components["schemas"]["ApplicationIntake"];
+export type CandidateDocument = components["schemas"]["CandidateDocumentItem"];
+
+export function candidateDocumentsQueryOptions(unit: string, candidate: string) {
+  return queryOptions({
+    queryKey: [...pipelineKey(unit), "documents", candidate],
+    queryFn: ({ signal }) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents", {
+        params: { path: { business_unit_id: unit, candidate_id: candidate } },
+        signal,
+      }),
+  });
+}
+
+/** A signed URL of the file, valid for five minutes, so it is asked for only on a click. */
+export function documentDownload(unit: string, candidate: string, document: string) {
+  return apiClient.POST(
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+    {
+      params: { path: { business_unit_id: unit, candidate_id: candidate, document_id: document } },
+    },
+  );
+}
+
+/** The dropped and expired submissions of a job. It names no person (spec §7.6). */
+export function intakeDropsQueryOptions(unit: string, job: string) {
+  return queryOptions({
+    ...liveReads,
+    queryKey: [...pipelineKey(unit), "intake-drops", job],
+    queryFn: (context) =>
+      apiClient.GET("/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops", {
+        params: { path: { business_unit_id: unit, job_id: job } },
+        signal: context.signal,
+        ...backgroundHeaders(context),
+      }),
+  });
+}
+
+export function confirmationEmailsQueryOptions(organization: string) {
+  return queryOptions({
+    queryKey: ["confirmation-emails", organization],
+    queryFn: ({ signal }) => apiClient.GET("/v1/privacy/confirmation-emails", { signal }),
+  });
+}
+
+export function updateConfirmationEmails(daily_ceiling: number) {
+  return apiClient.PUT("/v1/privacy/confirmation-emails", { body: { daily_ceiling } });
 }

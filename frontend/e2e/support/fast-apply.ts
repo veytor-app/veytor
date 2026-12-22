@@ -239,6 +239,9 @@ export function fastApplyFixture({
   };
 }
 
+/** The fixture's staff reads, for a page whose unit, job, and candidate come from another fixture. */
+export const fastApplyStaffPaths = { documents: documentsPath, drops: dropsPath };
+
 /** Intercept the fixture's Fast Apply requests. */
 export async function installFastApplyFixture(page: Page, options?: FastApplyFixtureOptions) {
   const fetchFastApply = fastApplyFixture(options);

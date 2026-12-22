@@ -1,14 +1,19 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { expectLocalizedStrings, PageMonitor } from "./support/audits";
 import {
   type FastApplyFixtureOptions,
+  fastApplyFixture,
   fastApplyFixtureCode,
+  fastApplyIntake,
+  fastApplyStaffPaths,
   fastApplyFixtureIds as ids,
   installFastApplyFixture,
 } from "./support/fast-apply";
 import { translate } from "./support/locale-bundles";
+import { installPipelineFixture, pipelineFixtureIds as pipeline, pipelineFixture } from "./support/pipeline";
 
 const scenario = test.extend<AppOptions>({
   appLocale: ["en-US", { option: true }],
@@ -123,4 +128,67 @@ scenario("says that a closed job deleted the submission", async ({ page, appLoca
     translate(appLocale, "jobs.fastApply.code.errors.jobClosed"),
   );
   await expect(page.getByTestId(`submission-${ids.submission}`)).toHaveCount(0);
+});
+
+scenario.describe("for staff", () => {
+  scenario.use({ viewport: { width: 1440, height: 900 } });
+
+  scenario("shows the intake drops, the intake details, and the resume", async ({ page, appLocale }, testInfo) => {
+    const fetchPipeline = pipelineFixture(1);
+    const fetchFastApply = fastApplyFixture();
+    const staff = async (path: string) => {
+      const response = await fetchFastApply(new Request(new URL(path, "http://fixture.test")));
+      return response.json();
+    };
+    const me: components["schemas"]["Me"] = {
+      business_units: [
+        {
+          id: pipeline.businessUnit,
+          name: "Engineering",
+          archived: false,
+          country_code: "US",
+          currency_code: "USD",
+          distance_unit: "mi",
+          is_external_client: false,
+        },
+      ],
+      organization: { id: pipeline.businessUnit, name: "Example", slug: "example" },
+      edition: "community",
+      permissions: {
+        organization: ["organization.read"],
+        business_units: { [pipeline.businessUnit]: ["applications.read", "candidates.read", "jobs.read"] },
+      },
+      user: { id: pipeline.candidate, org_role: "owner", display_name: "Example Recruiter", email: "r@example.test" },
+    };
+    await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+    await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+    await installPipelineFixture(page, async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname.endsWith("/intake-drops")) return Response.json(await staff(fastApplyStaffPaths.drops));
+      const response = await fetchPipeline(request);
+      if (!pathname.endsWith(`/applications/${pipeline.application}`)) return response;
+      return Response.json({ ...(await response.json()), intake: { ...fastApplyIntake, knockout_flagged: true } });
+    });
+    await page.route("**/candidates/*/documents", async (route) =>
+      route.fulfill({ json: await staff(fastApplyStaffPaths.documents) }),
+    );
+    await page.goto(`/jobs/${pipeline.job}/pipeline`);
+    await expect(page.getByTestId("pipeline-board")).toBeVisible();
+    if (appLocale !== "en-US") {
+      await page.getByTestId("locale-switcher").click();
+      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+    }
+    await expect(page.getByTestId("intake-drop-expired")).toHaveText(
+      translate(appLocale, "jobs.fastApply.drops.reasons.expired_other").replace("{{count}}", "2"),
+    );
+    await page.goto(`/jobs/${pipeline.job}/pipeline?application=${pipeline.application}`);
+    await expect(page.getByTestId("application-intake")).toBeVisible();
+    await expect(page.getByTestId("intake-knockout-flag")).toBeVisible();
+    await expect(page.getByTestId("intake-source")).toContainText(
+      translate(appLocale, "jobs.fastApply.intake.sources.career_site"),
+    );
+    await expect(page.getByTestId(`document-download-${ids.document}`)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("intake-drawer.png") });
+  });
 });
