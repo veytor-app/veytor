@@ -89,6 +89,8 @@ typed_ids! {
     StageTransitionId;
     /// One run of a stage-entry automation, for one recipient.
     StageAutomationRunId;
+    /// One immutable block-document revision of a business unit's career site.
+    CareerSiteRevisionId;
     /// The scorecard template for one job stage.
     ScorecardTemplateId;
     /// One requested or submitted scorecard of an application stage.

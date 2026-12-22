@@ -14,8 +14,13 @@ fail-fast = false
 # Tests that start the job workers hold their idle notification listeners and scheduler locks
 # (`ats_workers::IDLE_CONNECTIONS`) on top of their own pool. Run them one at a time, so the
 # connections they hold together stay below the test database role's connection limit.
+#
+# Tests that raise a consent notice minimum write one global row
+# (`ats_core::testing::notice_minimums::raised_min_notice_version`, ADR 0012 section 5). Run
+# them one at a time, so no other test reads a raised minimum.
 [test-groups]
 job-workers = { max-threads = 1 }
+consent-minimums = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = """
@@ -24,6 +29,14 @@ binary_id(ats-workers::noop) | binary_id(ats-workers::privacy_jobs)
 | (binary_id(ats-api::startup) & test(=serving_runs_the_job_workers_and_stops_them_on_shutdown))
 """
 test-group = "job-workers"
+
+[[profile.default.overrides]]
+filter = "binary_id(ats-core::consent_predicate) | binary_id(ats-core::ai_consent_props)"
+test-group = "consent-minimums"
+
+[[profile.default.overrides]]
+filter = "binary_id(ats-core::ai_audit) & test(=without_an_active_consent_nothing_is_sent_and_the_skip_is_recorded)"
+test-group = "consent-minimums"
 
 # These cases measure real database deadlines (guard renewal, poll recovery and
 # competing 100-item moves). Reserve the runner while each executes. The races
