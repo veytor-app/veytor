@@ -19510,6 +19510,26 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock the change needs was not granted within the lock timeout. Nothing was written and the failed attempt stays counted; repeat the request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before repeating the request.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Change the password.",
