@@ -1,0 +1,12 @@
+Confirme sua candidatura para {job_title}
+---
+Olá,
+
+Recebemos uma candidatura para {job_title} em {unit_name}. A referência é {reference}.
+
+{purposes}
+
+Abra este link para ver a candidatura e confirmá-la:
+{link}
+
+Nada é enviado e nenhum consentimento é registrado até você confirmar. Este link funciona uma única vez e expira em {expires} (UTC). Se você não se candidatou, ignore este e-mail.

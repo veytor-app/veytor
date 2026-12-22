@@ -255,6 +255,22 @@ impl DigestKeys {
         ))
     }
 
+    /// The token of a queued confirmation email's link, derived from the link's ID and the
+    /// outbox row's nonce (ADR 0014 A1). Neither row stores it; the link stores its SHA-256.
+    pub fn confirmation_token(
+        &self,
+        organization: OrganizationId,
+        link_id: uuid::Uuid,
+        nonce: &[u8],
+    ) -> crate::auth::link_token::LinkToken {
+        crate::auth::link_token::LinkToken::from_bytes(self.challenge_mac(
+            "confirmation-link",
+            organization,
+            link_id,
+            nonce,
+        ))
+    }
+
     fn challenge_mac(
         &self,
         label: &str,
