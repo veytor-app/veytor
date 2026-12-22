@@ -22,10 +22,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::{
-    AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, FakeStep, ManualClock,
+    AiCallContext, CandidateCallError, CandidateRequest, Clock, FakeProvider, FakeStep,
+    ManualClock, NoFurtherCheck,
 };
 use ats_core::auth::OrgRole;
-use ats_core::country_packs::Purpose;
+use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::db;
 use ats_core::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, OrganizationId};
 use ats_core::privacy::ai_audit::{
@@ -41,6 +42,7 @@ use ats_core::testing::ai_feature::{
     self, FEATURE, ScoreOutcome, ScoringFeature, append_consent, fake_gateway,
     try_insert_ai_audit_row,
 };
+use ats_core::testing::notice_minimums::raised_min_notice_version;
 use ats_core::testing::{self, TestDatabase};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -310,7 +312,13 @@ async fn without_an_active_consent_nothing_is_sent_and_the_skip_is_recorded() {
     assert_eq!(w.score(w.other).await, ScoreOutcome::Skipped);
     // A grant for a notice older than the minimum.
     w.consent(w.candidate, ConsentAction::Granted).await;
-    ai_feature::raise_min_notice_version(w.org, Purpose::AiScoring, 2);
+    let _raised = raised_min_notice_version(
+        &w.pool,
+        CountryCode::parse("US").expect("US is a country"),
+        Purpose::AiScoring,
+        2,
+    )
+    .await;
     assert_eq!(w.score(w.candidate).await, ScoreOutcome::Skipped);
 
     assert!(
@@ -356,6 +364,7 @@ async fn a_proof_is_refused_in_another_transaction() {
         request_id: String::new(),
     };
     let completion = fake_gateway(w.fake.clone(), w.clock.clone())
+        .with_authorization_pool(w.pool.clone())
         .complete_for_candidate::<Value>(
             &ctx,
             &ticket,
@@ -365,6 +374,7 @@ async fn a_proof_is_refused_in_another_transaction() {
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
+            &NoFurtherCheck,
         )
         .await
         .unwrap();
@@ -415,7 +425,8 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     let ticket = proof.ticket();
     tx.commit().await.unwrap();
 
-    let gateway = fake_gateway(w.fake.clone(), w.clock.clone());
+    let gateway =
+        fake_gateway(w.fake.clone(), w.clock.clone()).with_authorization_pool(w.pool.clone());
     let request = |inputs| CandidateRequest {
         instructions: "Score.".to_owned(),
         inputs,
@@ -429,7 +440,12 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     };
     // An input of another candidate under this candidate's ticket.
     let refused = gateway
-        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own.clone(), foreign]))
+        .complete_for_candidate::<Value>(
+            &ctx(w.org),
+            &ticket,
+            request(vec![own.clone(), foreign]),
+            &NoFurtherCheck,
+        )
         .await;
     assert!(
         matches!(refused, Err(CandidateCallError::TicketMismatch)),
@@ -437,7 +453,12 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     );
     // The ticket in a call of another organization.
     let refused = gateway
-        .complete_for_candidate::<Value>(&ctx(globex), &ticket, request(vec![own.clone()]))
+        .complete_for_candidate::<Value>(
+            &ctx(globex),
+            &ticket,
+            request(vec![own.clone()]),
+            &NoFurtherCheck,
+        )
         .await;
     assert!(
         matches!(refused, Err(CandidateCallError::TicketMismatch)),
@@ -446,7 +467,7 @@ async fn a_ticket_of_another_organization_or_candidate_is_refused_before_any_cal
     assert!(w.fake.requests().is_empty(), "nothing was sent");
 
     gateway
-        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own]))
+        .complete_for_candidate::<Value>(&ctx(w.org), &ticket, request(vec![own]), &NoFurtherCheck)
         .await
         .expect("its own call");
     assert_eq!(w.fake.requests().len(), 1);
@@ -723,6 +744,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
         request_id: String::new(),
     };
     let completion = fake_gateway(w.fake.clone(), w.clock.clone())
+        .with_authorization_pool(w.pool.clone())
         .complete_for_candidate::<Value>(
             &ctx,
             &proof.ticket(),
@@ -732,6 +754,7 @@ async fn append_in_flight(w: &World, candidate: CandidateId) -> TenantTx {
                 schema: ai_feature::schema(),
                 max_output_tokens: 100,
             },
+            &NoFurtherCheck,
         )
         .await
         .unwrap();

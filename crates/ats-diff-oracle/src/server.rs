@@ -1,4 +1,4 @@
-//! Runs a Talvoro binary (`ats-api` or the Enterprise binary) for the parity scenario: its
+//! Runs a Veytor binary (`ats-api` or the Enterprise binary) for the parity scenario: its
 //! `bootstrap` command, and its `serve` command on a loopback port, with a loopback stand-in for
 //! the email provider so the scenario can read invitation links.
 //!
@@ -20,7 +20,7 @@ use axum::routing::post;
 use serde_json::{Value, json};
 
 /// The public origin the server is configured with, sent as `Origin`.
-pub const ORIGIN: &str = "https://ats.talvoro.test";
+pub const ORIGIN: &str = "https://ats.veytor.test";
 
 /// How long the server may take to migrate the database and start serving.
 const STARTUP: Duration = Duration::from_secs(120);
@@ -38,14 +38,23 @@ impl Binary {
         command
             .env_clear()
             .env("DATABASE_URL", &self.database_url)
-            .env("TALVORO_LISTEN_ADDR", "127.0.0.1:0")
+            .env("VEYTOR_LISTEN_ADDR", "127.0.0.1:0")
             .env("PUBLIC_ORIGIN", ORIGIN)
+            .env(
+                "PIPELINE_CURSOR_KEY",
+                "ERERERERERERERERERERERERERERERERERERERERERE",
+            )
+            // 32 bytes, base64: the key of ADR 0010 section 2, the same for both editions.
+            .env(
+                "IDENTITY_DIGEST_KEY",
+                "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=",
+            )
             .env("RUST_LOG", "info")
             .env("NO_COLOR", "1");
         if let Some(base_url) = email_api {
             command
                 .env("EMAIL_BACKEND", "resend")
-                .env("EMAIL_FROM", "Talvoro <no-reply@talvoro.test>")
+                .env("EMAIL_FROM", "Veytor <no-reply@veytor.test>")
                 .env("RESEND_API_KEY", "parity-test-key")
                 .env("RESEND_BASE_URL", base_url);
         }

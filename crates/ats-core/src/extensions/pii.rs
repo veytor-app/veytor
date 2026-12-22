@@ -101,6 +101,19 @@ pub trait PiiMasker: Send + Sync + fmt::Debug {
         field: PiiField,
         value: &str,
     ) -> FieldView;
+
+    /// Whether `viewer` sees every one of `fields` of a person shown in `business_unit` in full:
+    /// a value-free question, so a search over those fields answers the same whatever the
+    /// stored values are (spec `pipeline-and-scorecards` §7.11, ADR 0008 §6). It fails closed:
+    /// a masker that does not answer it reveals nothing.
+    fn reveals(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        _fields: &[PiiField],
+    ) -> bool {
+        false
+    }
 }
 
 /// The Community masker: every value is visible, unchanged.
@@ -116,6 +129,15 @@ impl PiiMasker for CommunityMasker {
         value: &str,
     ) -> FieldView {
         FieldView::Visible(value.to_owned())
+    }
+
+    fn reveals(
+        &self,
+        _viewer: Viewer<'_>,
+        _business_unit: BusinessUnitId,
+        _fields: &[PiiField],
+    ) -> bool {
+        true
     }
 }
 
@@ -150,6 +172,40 @@ mod tests {
             }
             let view = CommunityMasker.mask(Viewer::new(&roles), unit, field, &value);
             prop_assert_eq!(view, FieldView::Visible(value));
+        }
+    }
+
+    /// A masker that implements only `mask` reveals nothing: the default answer fails closed.
+    #[derive(Debug)]
+    struct MaskOnly;
+
+    impl PiiMasker for MaskOnly {
+        fn mask(
+            &self,
+            _viewer: Viewer<'_>,
+            _business_unit: BusinessUnitId,
+            _field: PiiField,
+            value: &str,
+        ) -> FieldView {
+            FieldView::Visible(value.to_owned())
+        }
+    }
+
+    proptest! {
+        /// Spec §7.11: the Community masker reveals every field to every viewer, and a masker
+        /// that does not answer the question reveals none, whatever it shows.
+        #[test]
+        fn reveals_is_true_for_the_community_masker_and_false_by_default(
+            role in unit_role(),
+            fields in prop::collection::vec(prop::sample::select(PiiField::ALL.to_vec()), 0..4),
+        ) {
+            let unit = BusinessUnitId::new();
+            let mut roles = BTreeMap::new();
+            if let Some(role) = role {
+                roles.insert(unit, role);
+            }
+            prop_assert!(CommunityMasker.reveals(Viewer::new(&roles), unit, &fields));
+            prop_assert!(!MaskOnly.reveals(Viewer::new(&roles), unit, &fields));
         }
     }
 

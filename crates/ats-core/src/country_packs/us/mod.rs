@@ -14,7 +14,8 @@ use super::job_rules::{
 };
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, PackId, TaxId, TaxIdError, TaxIdKind, TaxIdSubject,
+    ContractType, CountryCode, CountryPack, PackId, PhonePlan, TaxId, TaxIdError, TaxIdKind,
+    TaxIdSubject,
 };
 use crate::jobs::JobLanguage;
 
@@ -134,6 +135,10 @@ static PAY_TRANSPARENCY_SUBDIVISIONS: LazyLock<Vec<&'static str>> = LazyLock::ne
     job_rules::pay_transparency_subdivisions(JOB_RULE_FILES.data[0], &SUBDIVISIONS)
 });
 
+/// The pack's national phone plans (ADR 0010 section 2).
+static PHONE_PLANS: LazyLock<std::collections::BTreeMap<CountryCode, super::phone::PhonePlan>> =
+    LazyLock::new(|| super::phone::parse("us/phone.tsv", include_str!("phone.tsv"), &COUNTRIES));
+
 pub(super) struct UsPack;
 
 impl CountryPack for UsPack {
@@ -165,6 +170,10 @@ impl CountryPack for UsPack {
 
     fn countries(&self) -> &'static [CountryCode] {
         &COUNTRIES
+    }
+
+    fn phone_plan(&self, country: CountryCode) -> Option<PhonePlan> {
+        PHONE_PLANS.get(&country).copied()
     }
 
     fn privacy_profile(&self, _country: CountryCode) -> PrivacyProfile {

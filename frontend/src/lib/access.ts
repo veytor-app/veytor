@@ -19,6 +19,7 @@ export type OrgPermission =
   | "roles.read"
   | "api_keys.manage"
   | "llm_credentials.manage"
+  | "sso.manage"
   | "privacy.read"
   | "privacy.manage";
 
@@ -27,6 +28,9 @@ export type UnitPermission =
   | "business_unit.read"
   | "jobs.read"
   | "jobs.manage"
+  | "applications.read"
+  | "applications.manage"
+  | "jobs.approve"
   | "candidates.read"
   | "candidates.manage"
   | "candidates.pii.read"

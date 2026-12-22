@@ -128,6 +128,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+const GET_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM jobs
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE"
+);
+
 const LIST: &str = concat!(
     "SELECT ",
     columns!(),
@@ -140,7 +149,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT $6"
 );
 
+// These defaults match the backfill in the pipeline contract migration (ADR 0008 §5).
 const INSERT: &str = "\
+WITH created_job AS (
 INSERT INTO jobs (
     id, organization_id, business_unit_id, title, language, contract_type, workplace_type,
     location_country_code, location_subdivision_code, location_city, salary_min_cents,
@@ -148,7 +159,24 @@ INSERT INTO jobs (
     knockout_questions, scorecard_template, autopilot_mode, created_by, created_at, updated_at
 ) VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb,
     $17::jsonb, $18::jsonb, $19, $20::jsonb, to_timestamp($21::float8 / 1000000),
-    to_timestamp($21::float8 / 1000000))";
+    to_timestamp($21::float8 / 1000000))
+RETURNING id, organization_id, business_unit_id, created_at
+)
+INSERT INTO pipeline_stages (
+    id, organization_id, business_unit_id, job_id, category, default_key, position,
+    created_at, updated_at
+)
+SELECT gen_random_uuid(), job.organization_id, job.business_unit_id, job.id,
+       defaults.category, defaults.default_key, defaults.position, job.created_at, job.created_at
+FROM created_job AS job
+CROSS JOIN (VALUES
+    ('active', 'applied', 'C'),
+    ('active', 'screening', 'O'),
+    ('active', 'interview', 'b'),
+    ('active', 'offer', 'n'),
+    ('hired', 'hired', 'x'),
+    ('rejected', 'rejected', 'y')
+) AS defaults (category, default_key, position)";
 
 /// Replaces the content of a draft. The status condition is a backstop: the caller checked the
 /// status under the row lock.
@@ -274,7 +302,7 @@ fn read(row: PgRow) -> Result<Job, DbError> {
     })
 }
 
-fn read_opening(row: PgRow) -> Result<Opening, DbError> {
+pub(crate) fn read_opening(row: PgRow) -> Result<Opening, DbError> {
     let status: String = row.try_get("status")?;
     let date: Option<String> = row.try_get("target_start_date")?;
     let filled_at: Option<i64> = row.try_get("filled_at")?;
@@ -311,6 +339,15 @@ pub async fn get_for_update(
     id: JobId,
 ) -> Result<Option<Job>, DbError> {
     fetch_one(tx, GET_FOR_UPDATE, unit, id).await
+}
+
+/// Reads the row under a shared lock until the transaction ends.
+pub async fn get_for_share(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: JobId,
+) -> Result<Option<Job>, DbError> {
+    fetch_one(tx, GET_FOR_SHARE, unit, id).await
 }
 
 async fn fetch_one(
@@ -395,7 +432,7 @@ fn bind_content<'q>(
         .bind(content.autopilot_mode.as_str()))
 }
 
-/// Creates a draft job of `unit` in the transaction's organization at `now`.
+/// Creates a draft job of `unit` with its default pipeline at `now`.
 pub async fn create(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

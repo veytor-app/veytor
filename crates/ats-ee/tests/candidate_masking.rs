@@ -1,7 +1,7 @@
 //! ATS-002 S2 AC 5, consent and privacy spec §4 and §7.1, in the Enterprise build: on the
 //! candidate list and the candidate read, a `client_reviewer` of an external-client unit sees
 //! each candidate's full name shortened to the given name and the last name's initial, and
-//! `email` and `phone` as `null`, listed in `masked_fields`; owners, admins, recruiters, and
+//! `email`, `phone`, `tax_id` and `linkedin_url` as `null`, listed in `masked_fields`; owners, admins, recruiters, and
 //! hiring managers of the same unit see every value with `masked_fields` empty. The unmasked
 //! values appear in no response body the reviewer receives and in no log line.
 //!
@@ -121,6 +121,8 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         ids.push(created.json["id"].as_str().unwrap().to_owned());
     }
 
+    app.background.idle().await;
+
     // The owner, the admin, the recruiter, and the hiring manager see every value.
     for session in [&app.owner_session, &admin, &recruiter, &hiring] {
         let listed = items(&app.send("GET", &list, Some(session), Value::Null).await);
@@ -156,7 +158,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
         assert_eq!(candidate["phone"], Value::Null, "{candidate}");
         assert_eq!(
             candidate["masked_fields"],
-            json!(["email", "phone"]),
+            json!(["email", "phone", "tax_id", "linkedin_url"]),
             "{candidate}"
         );
     }
@@ -176,7 +178,7 @@ async fn a_client_reviewer_sees_shortened_names_and_no_contact_details() {
     assert_eq!(seen_by_reviewer.json["full_name"], Value::Null);
     assert_eq!(
         seen_by_reviewer.json["masked_fields"],
-        json!(["email", "phone"])
+        json!(["email", "phone", "tax_id", "linkedin_url"])
     );
     let seen_by_owner = app
         .send("GET", &anonymized, Some(&app.owner_session), Value::Null)

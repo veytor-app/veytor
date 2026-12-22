@@ -285,7 +285,7 @@ async fn without_encryption_keys_a_key_is_refused_and_nothing_is_stored() {
 
 /// The same database and clock as `app`, without `SECRETS_ENCRYPTION_KEYS`.
 fn unkeyed_router(app: &AuthApp) -> Router {
-    let state = AppState::new(app.pool.clone())
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
         .with_clock(Arc::new(ManualClock::new(common::start_time())))
         .with_auth(AuthConfig {
             public_origin: Some(ORIGIN.to_owned()),
@@ -298,6 +298,8 @@ fn unkeyed_router(app: &AuthApp) -> Router {
 
 fn config_for(test_db: &TestDatabase, keys: Option<String>) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| match name {
+        "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),
         "SECRETS_ENCRYPTION_KEYS" => keys.clone(),
         _ => None,
@@ -355,6 +357,8 @@ async fn startup_refuses_a_stored_key_whose_version_is_not_configured() {
 fn invalid_encryption_settings_fail_without_printing_them() {
     let lookup = |keys: &'static str, fallback: &'static str| {
         move |name: &str| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
             "SECRETS_ENCRYPTION_KEYS" => Some(keys.to_owned()),
             "LLM_CREDENTIALS_FALLBACK" => Some(fallback.to_owned()),
@@ -382,6 +386,29 @@ fn invalid_encryption_settings_fail_without_printing_them() {
         Some(1)
     );
     assert!(!format!("{config:?}").contains(&good[2..]));
+}
+
+#[test]
+fn private_endpoints_default_to_deny_and_reject_other_values() {
+    let lookup = |value: Option<&'static str>| {
+        move |name: &str| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "LLM_PRIVATE_ENDPOINTS" => value.map(str::to_owned),
+            _ => None,
+        }
+    };
+    use ats_core::llm_credentials::PrivateEndpoints;
+    let config = ApiConfig::from_lookup(lookup(None)).unwrap();
+    assert_eq!(config.llm_private_endpoints, PrivateEndpoints::Deny);
+    let config = ApiConfig::from_lookup(lookup(Some("allow"))).unwrap();
+    assert_eq!(config.llm_private_endpoints, PrivateEndpoints::Allow);
+    let err = ApiConfig::from_lookup(lookup(Some("maybe"))).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "LLM_PRIVATE_ENDPOINTS has an invalid value"
+    );
 }
 
 /// S9c: a stored key is only ever sent to the endpoint it was saved for.
@@ -466,4 +493,54 @@ async fn changing_the_endpoint_requires_the_key_again() {
     let read = call(&app.router, "GET", PATH, &owner, None).await;
     assert_eq!(read.json()["api_key_set"], false);
     assert_eq!(ciphertext(&rows(&app.pool).await), ["null"]);
+}
+
+#[tokio::test]
+async fn startup_requires_the_key_version_used_by_a_stored_oidc_secret() {
+    let test_db = TestDatabase::create().await;
+    let pool = ats_core::db::connect(&test_db.settings()).await.unwrap();
+    ats_core::db::migrate(&pool).await.unwrap();
+
+    let tenant = org(&pool, "oidc-startup").await;
+    let oidc_key = test_key_entry(5, 9);
+    let keys =
+        ats_core::secrets::SecretKeys::parse(&ats_core::secret::Secret::new(oidc_key.clone()))
+            .unwrap();
+    let mut tx = testing::tenant_tx(&pool, tenant.id).await;
+    ats_core::repo::sso::save(
+        &mut tx,
+        &ats_core::auth::sso::OidcConfiguration {
+            issuer: "https://identity.example.com/".into(),
+            client_id: "oidc-client".into(),
+            client_secret: Some(ats_core::secret::Secret::new(
+                "synthetic-oidc-secret".into(),
+            )),
+            allowed_email_domains: vec!["example.com".into()],
+            enabled: true,
+        },
+        tenant.owner,
+        common::start_time(),
+        Some(&keys),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    pool.close().await;
+
+    for configured in [None, Some(test_key_entry(6, 1))] {
+        let result = PreparedApi::prepare(&config_for(&test_db, configured)).await;
+        assert!(
+            matches!(
+                result,
+                Err(StartupError::SecretKeyMissing(MissingKeyVersion {
+                    version: 5
+                }))
+            ),
+            "startup must refuse the missing OIDC key version"
+        );
+    }
+    let rotated = format!("{},{}", test_key_entry(6, 1), oidc_key);
+    PreparedApi::prepare(&config_for(&test_db, Some(rotated)))
+        .await
+        .expect("retaining the old OIDC key version allows startup");
 }

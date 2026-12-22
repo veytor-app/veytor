@@ -367,11 +367,21 @@ async fn memberships_are_replaced_as_a_set_with_their_rules() {
         .call(
             "PUT",
             &uri(t.member),
-            &t.recruiter_token,
+            &t.admin_token,
             set(json!([{ "business_unit_id": other.unit, "role": "recruiter" }])),
         )
         .await;
     assert_problem(&foreign, 404, "not-found");
+    // A caller without `users.manage` is refused before any lookup (ADR 0007 §1).
+    let refused = t
+        .call(
+            "PUT",
+            &uri(t.member),
+            &t.recruiter_token,
+            set(json!([{ "business_unit_id": other.unit, "role": "recruiter" }])),
+        )
+        .await;
+    assert_problem(&refused, 403, "forbidden");
     assert_problem(
         &t.call("PUT", &uri(other.owner), &t.admin_token, set(json!([])))
             .await,
@@ -420,11 +430,23 @@ async fn deactivation_ends_every_session_before_the_response() {
         let response = common::me(&t.app.router, token).await;
         assert_problem(&response, 401, "unauthenticated");
     }
+    // The sessions are revoked: their rows stay for the purge, flagged, and no
+    // other user's session is flagged.
     let rows = testing::snapshot(&t.app.pool, "sessions").await;
-    assert!(
-        !rows
-            .iter()
-            .any(|row| row.contains(&t.recruiter.to_string())),
+    for row in rows
+        .iter()
+        .filter(|row| row.contains(&t.recruiter.to_string()))
+    {
+        assert!(
+            !row.contains("\"revoked_at\":null"),
+            "a deactivated user's session is not revoked: {row}"
+        );
+    }
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.contains(&t.recruiter.to_string()))
+            .count(),
+        2,
         "{rows:?}"
     );
     let sign_in = common::sign_in(&t.app.router, "acme", "rec@example.com", PASSWORD).await;

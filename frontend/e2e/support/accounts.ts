@@ -49,6 +49,18 @@ export function otherAccountFor(projectName: string): BootstrapAccount {
   };
 }
 
+/** The owner of the organization whose provider settings the credentials scenarios change. */
+export function llmCredentialsAccountFor(projectName: string): BootstrapAccount {
+  const account = accountFor(projectName);
+  const slug = `${account.organizationSlug}-llm-settings`;
+  return {
+    ...account,
+    organizationSlug: slug,
+    organizationName: `Stark Talent ${projectName}`,
+    email: `owner@${slug}.example.com`,
+  };
+}
+
 /**
  * The owner of an organization for the Enterprise Edition scenarios of a project
  * (`e2e-pt-br-dark-ee`), served by the Enterprise API (`editions.ts`). It lives in the same test
@@ -62,6 +74,23 @@ export function enterpriseAccountFor(projectName: string): BootstrapAccount {
     organizationName: `Initech Staffing ${projectName}`,
     email: `owner@${slug}.example.com`,
     displayName: "Katherine Johnson",
+    password: E2E_PASSWORD,
+  };
+}
+
+/**
+ * The owner of the organization whose single sign-on configuration the SSO scenarios change
+ * (`e2e-pt-br-dark-sso`), served by the Enterprise API. It has its own organization because the
+ * configuration belongs to the organization, and the SSO scenarios of a project run one after another.
+ */
+export function ssoAccountFor(projectName: string): BootstrapAccount {
+  const account = accountFor(projectName);
+  const slug = `${account.organizationSlug}-sso`;
+  return {
+    organizationSlug: slug,
+    organizationName: `Umbrella Recruiting ${projectName}`,
+    email: `owner@${slug}.example.com`,
+    displayName: "Margaret Hamilton",
     password: E2E_PASSWORD,
   };
 }

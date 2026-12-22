@@ -1,4 +1,4 @@
-# Talvoro frontend
+# Veytor frontend
 
 The recruiter app: React 19, TypeScript (`strict`), TanStack Start in SPA/static mode, TanStack Router, Tailwind CSS v4, `shadcn/ui` (`new-york`), `i18next`, Biome, Vitest, and Playwright. It follows `docs/design/FRONTEND_GUIDELINES.md`, `docs/design/BRAND_GUIDELINES.md`, and the spec in `docs/specs/frontend-bootstrap.md`.
 
@@ -26,7 +26,7 @@ E2E runs every scenario in four projects: `en-US-light`, `en-US-dark`, `pt-BR-li
 
 ## Configuration
 
-Copy `.env.example` to `.env.local` to override it. `VITE_API_BASE_URL` is the base URL of the Talvoro API, absolute or a path on the app's origin. When it is unset, the API client sends requests to the app's own origin. Vite inlines it at build time.
+Copy `.env.example` to `.env.local` to override it. `VITE_API_BASE_URL` is the base URL of the Veytor API, absolute or a path on the app's origin. When it is unset, the API client sends requests to the app's own origin. Vite inlines it at build time.
 
 The app and the API share one origin (ADR 0003 §3): `vite dev` and `vite preview` forward `/v1` and everything under it, `/healthz`, `/readyz`, and `/openapi.json` to the API at `API_BASE_URL`, or at `http://127.0.0.1:$API_PORT` (default port `8080`), with `Origin`, `Cookie`, and `Set-Cookie` unchanged and CORS off (`scripts/api-proxy.ts`). Set the API's `PUBLIC_ORIGIN` to the Vite server's origin, for example `http://localhost:3000`, so its `Origin` check accepts sign-in.
 
@@ -55,4 +55,4 @@ Brand assets are served from `../assets/brand/` (Vite `publicDir`) exactly as sh
 
 Bootstrapped from [`arhamkhnz/tanstack-shadcn-admin-dashboard`](https://github.com/arhamkhnz/tanstack-shadcn-admin-dashboard) (MIT) at commit `868b59e5bab6beec29c7a5841261099250cd5604`.
 
-What was kept: the TanStack Start + Vite + Tailwind CSS v4 project setup, the router setup, the file-route layout pattern, and the Biome configuration (moved to the repository root). What was removed: every demo page, chart, mock dataset, demo user, logo, name, and sample copy, the theme presets and font registry, the devtools, and the Nitro server. The template's UI primitives use the `base-nova` style (Base UI); Talvoro keeps `components.json` on `new-york`, so the primitives were added fresh through the `shadcn` CLI. `e2e/fixtures/legacy-strings.ts` lists the template strings that must never appear.
+What was kept: the TanStack Start + Vite + Tailwind CSS v4 project setup, the router setup, the file-route layout pattern, and the Biome configuration (moved to the repository root). What was removed: every demo page, chart, mock dataset, demo user, logo, name, and sample copy, the theme presets and font registry, the devtools, and the Nitro server. The template's UI primitives use the `base-nova` style (Base UI); Veytor keeps `components.json` on `new-york`, so the primitives were added fresh through the `shadcn` CLI. `e2e/fixtures/legacy-strings.ts` lists the template strings that must never appear.

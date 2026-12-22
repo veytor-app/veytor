@@ -4,7 +4,7 @@
 //! is built from an [`AuditEvent`], whose variants carry only IDs and closed-set values, so the
 //! `details` column can never hold a name, an email, a phone number, an IP address, a user
 //! agent, or free text (decision B2). The trace ID is kept only when it is a UUID, the form
-//! Talvoro generates: a client may send its own request ID, which is free text.
+//! Veytor generates: a client may send its own request ID, which is free text.
 
 use std::fmt;
 
@@ -13,23 +13,55 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::country_packs::Purpose;
+use crate::extensions::compliance::Pack;
 use crate::ids::{
-    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobId,
-    OrganizationId, PortalLinkId, PortalSessionId, UserId,
+    AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
+    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
 };
+use crate::jobs::JobStatus;
+use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
 
 /// Every action the trail records (spec §7.7). Later slices write the ones this slice does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuditAction {
     CandidateCreated,
     CandidateUpdated,
+    /// A write added, changed or cleared a candidate's email or phone (ADR 0010 section 5): the
+    /// key kind and the change, never a value.
+    CandidateContactKeyChanged,
+    /// The privacy notice was accepted by the provider (consent and privacy spec §7.12): the
+    /// channel only.
+    PrivacyNoticeSent,
+    /// A send that may or may not have reached the person: never retried, staff give the notice
+    /// another way.
+    PrivacyNoticeAmbiguous,
+    /// No address, or no channel for it: the closed outcome only.
+    PrivacyNoticeUndelivered,
+    /// A correction of the covered address reopened the notice: the address kind only.
+    PrivacyNoticeReopened,
+    /// Staff recorded that the notice was given outside Veytor: `received_via` only.
+    PrivacyNoticeRecorded,
+    /// A user with `privacy.manage` checked the person and the phone, which enrolled it:
+    /// `received_via` only, never the number (ADR 0010 section 5).
+    CandidatePhoneEnrolled,
+    PortalRecoveryCodeSent,
+    /// The notice of a change of a contact key reached the person's other contact key.
+    KeyNoticeSent,
+    /// A change of a contact key had no reachable contact key to announce it to.
+    KeyNoticeUndelivered,
+    /// The send may have been accepted, but its outcome could not be confirmed.
+    KeyNoticeAmbiguous,
     ConsentGranted,
     ConsentWithdrawn,
     ConsentExpired,
     PortalLinkSent,
     PortalSignedIn,
     ExportGenerated,
+    ComplianceExportGenerated,
     PrivacyRequestCreated,
+    /// A user with `privacy.manage` recorded that they checked the person of a request filed in
+    /// a phone session (ADR 0010 section 5), or the person confirmed it by an email link.
+    PrivacyRequestIdentityChecked,
     PrivacyRequestResolved,
     ErasureScheduled,
     ErasureCompleted,
@@ -39,19 +71,67 @@ pub enum AuditAction {
     AiAuditChainVerified,
     BusinessUnitRetentionChanged,
     JobCreated,
+    PipelineStageCreated,
+    PipelineStageUpdated,
+    PipelineStageArchived,
+    ApplicationCreated,
+    ApplicationStageMoved,
+    AutomationEmailSent,
+    ScorecardPanelChanged,
+    ScorecardSubmitted,
+    /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
+    /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
+    JobAiDraftGenerated,
+    /// A job was submitted for approval (job requisitions spec §7.4).
+    JobSubmitted,
+    /// A submission was withdrawn before it was decided.
+    JobWithdrawn,
+    /// A submission was approved and the job opened.
+    JobApproved,
+    /// A submission was rejected; the comment is never recorded here.
+    JobRejected,
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed.
+    JobClosed,
+    /// An opening was filled.
+    JobOpeningFilled,
+    /// An opening was cancelled.
+    JobOpeningCancelled,
+    /// A filled opening was reopened.
+    JobOpeningReopened,
+    /// The last open opening was filled and the job became filled.
+    JobFilled,
+    /// A `privacy.manage` user changed the daily code send ceiling (consent spec §7.13).
+    CodeChannelCeilingChanged,
+    /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
+    CodeChannelCeilingRaisedToday,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 52] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
+        Self::CandidateContactKeyChanged,
+        Self::PrivacyNoticeSent,
+        Self::PrivacyNoticeAmbiguous,
+        Self::PrivacyNoticeUndelivered,
+        Self::PrivacyNoticeReopened,
+        Self::PrivacyNoticeRecorded,
+        Self::CandidatePhoneEnrolled,
+        Self::PortalRecoveryCodeSent,
+        Self::KeyNoticeSent,
+        Self::KeyNoticeUndelivered,
+        Self::KeyNoticeAmbiguous,
         Self::ConsentGranted,
         Self::ConsentWithdrawn,
         Self::ConsentExpired,
         Self::PortalLinkSent,
         Self::PortalSignedIn,
         Self::ExportGenerated,
+        Self::ComplianceExportGenerated,
         Self::PrivacyRequestCreated,
+        Self::PrivacyRequestIdentityChecked,
         Self::PrivacyRequestResolved,
         Self::ErasureScheduled,
         Self::ErasureCompleted,
@@ -61,6 +141,27 @@ impl AuditAction {
         Self::AiAuditChainVerified,
         Self::BusinessUnitRetentionChanged,
         Self::JobCreated,
+        Self::PipelineStageCreated,
+        Self::PipelineStageUpdated,
+        Self::PipelineStageArchived,
+        Self::ApplicationCreated,
+        Self::ApplicationStageMoved,
+        Self::AutomationEmailSent,
+        Self::ScorecardPanelChanged,
+        Self::ScorecardSubmitted,
+        Self::JobAiDraftGenerated,
+        Self::JobSubmitted,
+        Self::JobWithdrawn,
+        Self::JobApproved,
+        Self::JobRejected,
+        Self::JobUnpublished,
+        Self::JobClosed,
+        Self::JobOpeningFilled,
+        Self::JobOpeningCancelled,
+        Self::JobOpeningReopened,
+        Self::JobFilled,
+        Self::CodeChannelCeilingChanged,
+        Self::CodeChannelCeilingRaisedToday,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -68,13 +169,26 @@ impl AuditAction {
         match self {
             Self::CandidateCreated => "candidate.created",
             Self::CandidateUpdated => "candidate.updated",
+            Self::CandidateContactKeyChanged => "candidate.contact_key_changed",
+            Self::PrivacyNoticeSent => "privacy_notice.sent",
+            Self::PrivacyNoticeAmbiguous => "privacy_notice.ambiguous",
+            Self::PrivacyNoticeUndelivered => "privacy_notice.undelivered",
+            Self::PrivacyNoticeReopened => "privacy_notice.reopened",
+            Self::PrivacyNoticeRecorded => "privacy_notice.recorded",
+            Self::CandidatePhoneEnrolled => "candidate.phone_enrolled",
+            Self::PortalRecoveryCodeSent => "portal.recovery_code_sent",
+            Self::KeyNoticeSent => "key_notice.sent",
+            Self::KeyNoticeUndelivered => "key_notice.undelivered",
+            Self::KeyNoticeAmbiguous => "key_notice.ambiguous",
             Self::ConsentGranted => "consent.granted",
             Self::ConsentWithdrawn => "consent.withdrawn",
             Self::ConsentExpired => "consent.expired",
             Self::PortalLinkSent => "portal.link_sent",
             Self::PortalSignedIn => "portal.signed_in",
             Self::ExportGenerated => "export.generated",
+            Self::ComplianceExportGenerated => "compliance_export.generated",
             Self::PrivacyRequestCreated => "privacy_request.created",
+            Self::PrivacyRequestIdentityChecked => "privacy_request.identity_checked",
             Self::PrivacyRequestResolved => "privacy_request.resolved",
             Self::ErasureScheduled => "erasure.scheduled",
             Self::ErasureCompleted => "erasure.completed",
@@ -84,6 +198,27 @@ impl AuditAction {
             Self::AiAuditChainVerified => "ai_audit.chain_verified",
             Self::BusinessUnitRetentionChanged => "business_unit.retention_changed",
             Self::JobCreated => "job.created",
+            Self::PipelineStageCreated => "pipeline.stage_created",
+            Self::PipelineStageUpdated => "pipeline.stage_updated",
+            Self::PipelineStageArchived => "pipeline.stage_archived",
+            Self::ApplicationCreated => "application.created",
+            Self::ApplicationStageMoved => "application.stage_moved",
+            Self::AutomationEmailSent => "automation.email_sent",
+            Self::ScorecardPanelChanged => "scorecard.panel_changed",
+            Self::ScorecardSubmitted => "scorecard.submitted",
+            Self::JobAiDraftGenerated => "job.ai_draft_generated",
+            Self::JobSubmitted => "job.submitted",
+            Self::JobWithdrawn => "job.withdrawn",
+            Self::JobApproved => "job.approved",
+            Self::JobRejected => "job.rejected",
+            Self::JobUnpublished => "job.unpublished",
+            Self::JobClosed => "job.closed",
+            Self::JobOpeningFilled => "job.opening_filled",
+            Self::JobOpeningCancelled => "job.opening_cancelled",
+            Self::JobOpeningReopened => "job.opening_reopened",
+            Self::JobFilled => "job.filled",
+            Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
+            Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
         }
     }
 
@@ -107,7 +242,7 @@ pub enum Actor {
     ApiKey(ApiKeyId),
     /// A candidate, through the privacy portal.
     Candidate(CandidateId),
-    /// Talvoro itself, such as a request nobody signed in to make, or a job.
+    /// Veytor itself, such as a request nobody signed in to make, or a job.
     System,
 }
 
@@ -213,6 +348,97 @@ pub enum CandidateField {
     Phone,
     CountryCode,
     Locale,
+    TaxId,
+    LinkedinUrl,
+}
+
+/// How the person was told, outside Veytor, that the privacy notice was given: the closed values
+/// of `received_via` (consent and privacy spec §7.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedVia {
+    InPerson,
+    PhoneCall,
+    Letter,
+    Other,
+}
+
+impl ReceivedVia {
+    pub const ALL: [Self; 4] = [Self::InPerson, Self::PhoneCall, Self::Letter, Self::Other];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InPerson => "in_person",
+            Self::PhoneCall => "phone_call",
+            Self::Letter => "letter",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|via| via.as_str() == value)
+    }
+}
+
+/// Why a notice reached nobody: the closed outcome of an undelivered notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undelivered {
+    /// The candidate holds no email and no phone.
+    NoAddress,
+    /// The candidate holds a phone, and no code channel exists to reach it.
+    ChannelUnavailable,
+}
+
+impl Undelivered {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoAddress => "no_address",
+            Self::ChannelUnavailable => "channel_unavailable",
+        }
+    }
+}
+
+/// How a write changed one contact key (ADR 0010 section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKeyChange {
+    Added,
+    Changed,
+    Cleared,
+}
+
+impl ContactKeyChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Changed => "changed",
+            Self::Cleared => "cleared",
+        }
+    }
+
+    /// How a key went from `before` to `after`, or `None` when it did not change.
+    pub fn between<T: PartialEq>(before: Option<&T>, after: Option<&T>) -> Option<Self> {
+        match (before, after) {
+            (None, None) => None,
+            (None, Some(_)) => Some(Self::Added),
+            (Some(_), None) => Some(Self::Cleared),
+            (Some(before), Some(after)) => (before != after).then_some(Self::Changed),
+        }
+    }
+}
+
+/// The two keys whose change is audited and announced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKey {
+    Email,
+    Phone,
+}
+
+impl ContactKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Phone => "phone",
+        }
+    }
 }
 
 impl CandidateField {
@@ -223,8 +449,28 @@ impl CandidateField {
             Self::Phone => "phone",
             Self::CountryCode => "country_code",
             Self::Locale => "locale",
+            Self::TaxId => "tax_id",
+            Self::LinkedinUrl => "linkedin_url",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineStageField {
+    Name,
+    Position,
+    EntryAutomations,
+}
+
+/// The closed delivery outcomes of stage-entry email audits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationEmailOutcome {
+    Sent,
+    SentAfterErasure,
+    SentSuperseded,
+    PossiblySentAfterErasure,
 }
 
 /// One action and its details. Every value is an ID or a closed-set value.
@@ -234,9 +480,147 @@ pub enum AuditEvent {
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
     JobCreated,
+    PipelineStageCreated {
+        stage_id: Uuid,
+    },
+    PipelineStageUpdated {
+        stage_id: Uuid,
+        changed_fields: Vec<PipelineStageField>,
+    },
+    PipelineStageArchived {
+        stage_id: Uuid,
+    },
+    ApplicationCreated {
+        application_id: Uuid,
+        job_id: JobId,
+    },
+    AutomationEmailSent {
+        run_id: Uuid,
+        transition_id: Uuid,
+        automation_id: Uuid,
+        outcome: AutomationEmailOutcome,
+    },
+    ApplicationStageMoved {
+        application_id: Uuid,
+        job_id: JobId,
+        from_stage_id: Uuid,
+        to_stage_id: Uuid,
+        bulk_move_id: Option<Uuid>,
+    },
+    ScorecardPanelChanged {
+        application_id: Uuid,
+        stage_id: Uuid,
+        added: Vec<UserId>,
+        removed: Vec<UserId>,
+    },
+    ScorecardSubmitted {
+        application_id: Uuid,
+        stage_id: Uuid,
+        submission_id: Uuid,
+    },
+    /// The AI Job Architect generated a draft proposal for a job (ADR 0005 §3). `provider` is
+    /// the provider kind name, `model` the model name, `outcome` the gateway outcome name
+    /// (`success`, `not_configured`, ...), and `finding_rule_ids` the guardrail rules the
+    /// proposal broke. The brief and the proposal text never appear.
+    JobAiDraftGenerated {
+        provider: Option<&'static str>,
+        model: Option<String>,
+        prompt_version: String,
+        usage_record_id: Uuid,
+        outcome: &'static str,
+        finding_rule_ids: Vec<String>,
+    },
+    /// A job was submitted for approval (job requisitions spec §7.4): the approval's ID, the
+    /// headcount, the rule set version, and the `warn` rule IDs the approver sees.
+    JobSubmitted {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+    },
+    /// A pending submission was withdrawn.
+    JobWithdrawn {
+        approval_id: JobApprovalId,
+    },
+    /// A submission was approved. `self_approved` is true when an owner approved their own
+    /// submission (Q1).
+    JobApproved {
+        approval_id: JobApprovalId,
+        headcount: u32,
+        rules_version: String,
+        warning_rule_ids: Vec<String>,
+        self_approved: bool,
+    },
+    /// A submission was rejected. The comment is staff free text and never appears.
+    JobRejected {
+        approval_id: JobApprovalId,
+    },
+    /// An open job went back to draft.
+    JobUnpublished,
+    /// A draft or open job was closed from `previous_status`, which cancelled
+    /// `cancelled_openings` open openings.
+    JobClosed {
+        previous_status: JobStatus,
+        cancelled_openings: u32,
+    },
+    /// An opening was filled.
+    JobOpeningFilled {
+        opening_id: JobOpeningId,
+    },
+    /// An opening was cancelled.
+    JobOpeningCancelled {
+        opening_id: JobOpeningId,
+    },
+    /// A filled opening was reopened.
+    JobOpeningReopened {
+        opening_id: JobOpeningId,
+    },
+    /// The job's last open opening was filled, so the job is `filled`.
+    JobFilled,
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
+    },
+    /// The key kind and how it changed. The actor is the row's actor.
+    CandidateContactKeyChanged {
+        key: ContactKey,
+        change: ContactKeyChange,
+    },
+    PrivacyNoticeSent {
+        /// `email`: the only channel before the code channel of ADR 0010 section 5.
+        channel: &'static str,
+    },
+    PrivacyNoticeAmbiguous {
+        channel: &'static str,
+    },
+    PrivacyNoticeUndelivered {
+        outcome: Undelivered,
+    },
+    PrivacyNoticeReopened {
+        /// The kind of the address that was covered.
+        address: ContactKey,
+    },
+    PrivacyNoticeRecorded {
+        received_via: ReceivedVia,
+    },
+    CandidatePhoneEnrolled {
+        received_via: ReceivedVia,
+    },
+    /// Staff sent a recovery code to the candidate's phone (ADR 0010 section 5). Never the number,
+    /// the code or the handle.
+    PortalRecoveryCodeSent {
+        received_via: ReceivedVia,
+    },
+    KeyNoticeSent {
+        key: ContactKey,
+        channel: &'static str,
+    },
+    KeyNoticeUndelivered {
+        key: ContactKey,
+        reason: Undelivered,
+    },
+    KeyNoticeAmbiguous {
+        key: ContactKey,
     },
     ConsentGranted {
         purpose: Purpose,
@@ -269,6 +653,12 @@ pub enum AuditEvent {
         portal_session_id: PortalSessionId,
         link_id: PortalLinkId,
     },
+    /// A portal session opened by a one-time code (ADR 0010 section 5). `method` is
+    /// `phone_code`; the code, the number and the challenge are never recorded.
+    PortalSignedInByCode {
+        portal_session_id: PortalSessionId,
+        method: &'static str,
+    },
     /// An AI job found no active consent and ended without calling the gateway (spec §7.2).
     /// `feature` is the feature's stable name, such as `resume.score`.
     AiSkippedNoConsent {
@@ -296,8 +686,24 @@ pub enum AuditEvent {
     ExportGenerated {
         request_id: Uuid,
     },
+    /// A generated compliance pack, identified by its kind and requested time window.
+    ComplianceExportGenerated {
+        pack: Pack,
+        from: Timestamp,
+        to: Timestamp,
+    },
     PrivacyRequestCreated {
         request_id: Uuid,
+    },
+    /// A request staff recorded: IDs and closed values only, never the staff summary.
+    PrivacyRequestRecorded {
+        request_id: Uuid,
+        kind: RequestKind,
+        received_via: ReceivedVia,
+    },
+    PrivacyRequestIdentityChecked {
+        request_id: Uuid,
+        via: IdentityConfirmedVia,
     },
     PrivacyRequestResolved {
         request_id: Uuid,
@@ -306,6 +712,7 @@ pub enum AuditEvent {
     ErasureScheduled {
         request_id: Uuid,
         execute_after: Timestamp,
+        previous_execute_after: Option<Timestamp>,
     },
     /// The candidate's personal data was erased on request; `objects` stored objects were queued
     /// for deletion.
@@ -325,6 +732,25 @@ pub enum AuditEvent {
         retention_days: Option<u32>,
         candidates: u64,
     },
+    /// A staff-recorded consent withdrawal (consent spec §7.11): the user is the actor, and the
+    /// details carry how the person asked and that the user checked the identity, never a value.
+    ConsentWithdrawnByStaff {
+        purpose: Purpose,
+        consent_id: ConsentId,
+        notice_version: u32,
+        received_via: ReceivedVia,
+    },
+    /// The daily code send ceiling changed (consent spec §7.13): the old and the new value.
+    CodeChannelCeilingChanged {
+        previous: i64,
+        ceiling: i64,
+    },
+    /// Today's code send ceiling was raised (consent spec §7.13): the old and the new value.
+    /// The difference adds to the recovery lane only.
+    CodeChannelCeilingRaisedToday {
+        previous: i64,
+        today_ceiling: i64,
+    },
 }
 
 impl AuditEvent {
@@ -332,22 +758,65 @@ impl AuditEvent {
         match self {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::PipelineStageCreated { .. } => AuditAction::PipelineStageCreated,
+            Self::PipelineStageUpdated { .. } => AuditAction::PipelineStageUpdated,
+            Self::PipelineStageArchived { .. } => AuditAction::PipelineStageArchived,
+            Self::ApplicationCreated { .. } => AuditAction::ApplicationCreated,
+            Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
+            Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
+            Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
+            Self::ScorecardSubmitted { .. } => AuditAction::ScorecardSubmitted,
+            Self::JobAiDraftGenerated { .. } => AuditAction::JobAiDraftGenerated,
+            Self::JobSubmitted { .. } => AuditAction::JobSubmitted,
+            Self::JobWithdrawn { .. } => AuditAction::JobWithdrawn,
+            Self::JobApproved { .. } => AuditAction::JobApproved,
+            Self::JobRejected { .. } => AuditAction::JobRejected,
+            Self::JobUnpublished => AuditAction::JobUnpublished,
+            Self::JobClosed { .. } => AuditAction::JobClosed,
+            Self::JobOpeningFilled { .. } => AuditAction::JobOpeningFilled,
+            Self::JobOpeningCancelled { .. } => AuditAction::JobOpeningCancelled,
+            Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
+            Self::JobFilled => AuditAction::JobFilled,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
+            Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
+            Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
+            Self::PrivacyNoticeAmbiguous { .. } => AuditAction::PrivacyNoticeAmbiguous,
+            Self::PrivacyNoticeUndelivered { .. } => AuditAction::PrivacyNoticeUndelivered,
+            Self::PrivacyNoticeReopened { .. } => AuditAction::PrivacyNoticeReopened,
+            Self::PrivacyNoticeRecorded { .. } => AuditAction::PrivacyNoticeRecorded,
+            Self::CandidatePhoneEnrolled { .. } => AuditAction::CandidatePhoneEnrolled,
+            Self::PortalRecoveryCodeSent { .. } => AuditAction::PortalRecoveryCodeSent,
+            Self::KeyNoticeSent { .. } => AuditAction::KeyNoticeSent,
+            Self::KeyNoticeUndelivered { .. } => AuditAction::KeyNoticeUndelivered,
+            Self::KeyNoticeAmbiguous { .. } => AuditAction::KeyNoticeAmbiguous,
             Self::ConsentGranted { .. } => AuditAction::ConsentGranted,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::ConsentExpired { .. } => AuditAction::ConsentExpired,
             Self::PortalLinkSent { .. } => AuditAction::PortalLinkSent,
-            Self::PortalSignedIn { .. } => AuditAction::PortalSignedIn,
+            Self::PortalSignedIn { .. } | Self::PortalSignedInByCode { .. } => {
+                AuditAction::PortalSignedIn
+            }
             Self::AiSkippedNoConsent { .. } => AuditAction::AiSkippedNoConsent,
             Self::AiDiscardedConsentChanged { .. } => AuditAction::AiDiscardedConsentChanged,
             Self::AiAuditChainVerified { .. } => AuditAction::AiAuditChainVerified,
             Self::ExportGenerated { .. } => AuditAction::ExportGenerated,
-            Self::PrivacyRequestCreated { .. } => AuditAction::PrivacyRequestCreated,
+            Self::ComplianceExportGenerated { .. } => AuditAction::ComplianceExportGenerated,
+            Self::PrivacyRequestCreated { .. } | Self::PrivacyRequestRecorded { .. } => {
+                AuditAction::PrivacyRequestCreated
+            }
+            Self::PrivacyRequestIdentityChecked { .. } => {
+                AuditAction::PrivacyRequestIdentityChecked
+            }
             Self::PrivacyRequestResolved { .. } => AuditAction::PrivacyRequestResolved,
             Self::ErasureScheduled { .. } => AuditAction::ErasureScheduled,
             Self::ErasureCompleted { .. } => AuditAction::ErasureCompleted,
             Self::RetentionAnonymized { .. } => AuditAction::RetentionAnonymized,
             Self::BusinessUnitRetentionChanged { .. } => AuditAction::BusinessUnitRetentionChanged,
+            Self::ConsentWithdrawnByStaff { .. } => AuditAction::ConsentWithdrawn,
+            Self::CodeChannelCeilingChanged { .. } => AuditAction::CodeChannelCeilingChanged,
+            Self::CodeChannelCeilingRaisedToday { .. } => {
+                AuditAction::CodeChannelCeilingRaisedToday
+            }
         }
     }
 
@@ -355,8 +824,132 @@ impl AuditEvent {
     pub fn details(&self) -> Value {
         match self {
             Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::PipelineStageCreated { stage_id } | Self::PipelineStageArchived { stage_id } => {
+                json!({ "stage_id": stage_id })
+            }
+            Self::PipelineStageUpdated {
+                stage_id,
+                changed_fields,
+            } => {
+                json!({ "stage_id": stage_id, "changed_fields": changed_fields })
+            }
+            Self::ApplicationCreated {
+                application_id,
+                job_id,
+            } => {
+                json!({ "application_id": application_id, "job_id": job_id })
+            }
+            Self::AutomationEmailSent {
+                run_id,
+                transition_id,
+                automation_id,
+                outcome,
+            } => json!({
+                "run_id": run_id, "transition_id": transition_id, "automation_id": automation_id, "outcome": outcome,
+            }),
+            Self::ScorecardPanelChanged {
+                application_id,
+                stage_id,
+                added,
+                removed,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "added": added, "removed": removed })
+            }
+            Self::ScorecardSubmitted {
+                application_id,
+                stage_id,
+                submission_id,
+            } => {
+                json!({ "application_id": application_id, "stage_id": stage_id, "submission_id": submission_id })
+            }
+            Self::ApplicationStageMoved {
+                application_id,
+                job_id,
+                from_stage_id,
+                to_stage_id,
+                bulk_move_id,
+            } => {
+                json!({
+                    "application_id": application_id, "job_id": job_id, "from_stage_id": from_stage_id,
+                    "to_stage_id": to_stage_id, "bulk_move_id": bulk_move_id,
+                })
+            }
+            Self::JobAiDraftGenerated {
+                provider,
+                model,
+                prompt_version,
+                usage_record_id,
+                outcome,
+                finding_rule_ids,
+            } => json!({
+                "llm_purpose": crate::jobs::architect::PURPOSE,
+                "provider": provider,
+                "model": model,
+                "prompt_version": prompt_version,
+                "usage_record_id": usage_record_id,
+                "outcome": outcome,
+                "finding_rule_ids": finding_rule_ids,
+            }),
+            Self::JobUnpublished | Self::JobFilled => json!({}),
+            Self::JobSubmitted {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+            }),
+            Self::JobWithdrawn { approval_id } | Self::JobRejected { approval_id } => {
+                json!({ "approval_id": approval_id })
+            }
+            Self::JobApproved {
+                approval_id,
+                headcount,
+                rules_version,
+                warning_rule_ids,
+                self_approved,
+            } => json!({
+                "approval_id": approval_id,
+                "headcount": headcount,
+                "rules_version": rules_version,
+                "warning_rule_ids": warning_rule_ids,
+                "self_approved": self_approved,
+            }),
+            Self::JobClosed {
+                previous_status,
+                cancelled_openings,
+            } => json!({
+                "previous_status": previous_status.as_str(),
+                "cancelled_openings": cancelled_openings,
+            }),
+            Self::JobOpeningFilled { opening_id }
+            | Self::JobOpeningCancelled { opening_id }
+            | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
+            }
+            Self::CandidateContactKeyChanged { key, change } => {
+                json!({ "key": key.as_str(), "change": change.as_str() })
+            }
+            Self::PrivacyNoticeSent { channel } | Self::PrivacyNoticeAmbiguous { channel } => {
+                json!({ "channel": channel })
+            }
+            Self::PrivacyNoticeUndelivered { outcome } => json!({ "outcome": outcome.as_str() }),
+            Self::PrivacyNoticeReopened { address } => json!({ "address": address.as_str() }),
+            Self::PrivacyNoticeRecorded { received_via }
+            | Self::CandidatePhoneEnrolled { received_via }
+            | Self::PortalRecoveryCodeSent { received_via } => {
+                json!({ "received_via": received_via.as_str() })
+            }
+            Self::KeyNoticeSent { key, channel } => {
+                json!({ "key": key.as_str(), "channel": channel })
+            }
+            Self::KeyNoticeAmbiguous { key } => json!({ "key": key.as_str() }),
+            Self::KeyNoticeUndelivered { key, reason } => {
+                json!({ "key": key.as_str(), "reason": reason.as_str() })
             }
             Self::ConsentGranted {
                 purpose,
@@ -387,6 +980,10 @@ impl AuditEvent {
                 portal_session_id,
                 link_id,
             } => json!({ "portal_session_id": portal_session_id, "link_id": link_id }),
+            Self::PortalSignedInByCode {
+                portal_session_id,
+                method,
+            } => json!({ "portal_session_id": portal_session_id, "method": method }),
             Self::AiSkippedNoConsent { purpose, feature } => {
                 json!({ "purpose": purpose.as_str(), "feature": feature })
             }
@@ -417,7 +1014,26 @@ impl AuditEvent {
                 "first_broken_entry_id": first_broken_entry_id,
             }),
             Self::ExportGenerated { request_id } => json!({ "request_id": request_id }),
+            Self::ComplianceExportGenerated { pack, from, to } => json!({
+                "pack": pack.as_str(),
+                "from": from.to_string(),
+                "to": to.to_string(),
+            }),
             Self::PrivacyRequestCreated { request_id } => json!({ "request_id": request_id }),
+            Self::PrivacyRequestRecorded {
+                request_id,
+                kind,
+                received_via,
+            } => json!({
+                "request_id": request_id,
+                "kind": kind.as_str(),
+                "received_via": received_via.as_str(),
+                "requested_by": "staff",
+                "identity_checked": true,
+            }),
+            Self::PrivacyRequestIdentityChecked { request_id, via } => {
+                json!({ "request_id": request_id, "identity_confirmed_via": via.as_str() })
+            }
             Self::PrivacyRequestResolved { request_id } => json!({ "request_id": request_id }),
             Self::ConsentExpired {
                 purpose,
@@ -433,7 +1049,15 @@ impl AuditEvent {
             Self::ErasureScheduled {
                 request_id,
                 execute_after,
-            } => json!({ "request_id": request_id, "execute_after": execute_after.to_string() }),
+                previous_execute_after,
+            } => {
+                let mut details =
+                    json!({ "request_id": request_id, "execute_after": execute_after.to_string() });
+                if let Some(previous) = previous_execute_after {
+                    details["previous_execute_after"] = json!(previous.to_string());
+                }
+                details
+            }
             Self::ErasureCompleted {
                 request_id,
                 objects,
@@ -442,6 +1066,25 @@ impl AuditEvent {
                 request_id,
                 objects,
             } => json!({ "request_id": request_id, "objects": objects }),
+            Self::ConsentWithdrawnByStaff {
+                purpose,
+                consent_id,
+                notice_version,
+                received_via,
+            } => json!({
+                "purpose": purpose.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "received_via": received_via.as_str(),
+                "identity_checked": true,
+            }),
+            Self::CodeChannelCeilingChanged { previous, ceiling } => {
+                json!({ "previous": previous, "ceiling": ceiling })
+            }
+            Self::CodeChannelCeilingRaisedToday {
+                previous,
+                today_ceiling,
+            } => json!({ "previous": previous, "today_ceiling": today_ceiling }),
             Self::BusinessUnitRetentionChanged {
                 previous_days,
                 retention_days,
@@ -455,7 +1098,7 @@ impl AuditEvent {
     }
 }
 
-/// A request ID that Talvoro generated: a lowercase, hyphenated UUID. Anything else may be text
+/// A request ID that Veytor generated: a lowercase, hyphenated UUID. Anything else may be text
 /// a client chose, so it is never stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceId(String);
@@ -593,37 +1236,60 @@ mod tests {
         fn details_hold_ids_and_closed_values_only(
             version in 1u32..1000,
             purpose in prop::sample::select(Purpose::ALL.to_vec()),
+            pack in prop::sample::select(Pack::ALL.to_vec()),
         ) {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
                 AuditEvent::CandidateUpdated { fields: vec![CandidateField::Email, CandidateField::Phone] },
+                AuditEvent::CandidateContactKeyChanged { key: ContactKey::Phone, change: ContactKeyChange::Changed },
+                AuditEvent::PrivacyNoticeSent { channel: "email" },
+                AuditEvent::PrivacyNoticeAmbiguous { channel: "email" },
+                AuditEvent::PrivacyNoticeUndelivered { outcome: Undelivered::NoAddress },
+                AuditEvent::PrivacyNoticeReopened { address: ContactKey::Email },
+                AuditEvent::PrivacyNoticeRecorded { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::CandidatePhoneEnrolled { received_via: ReceivedVia::InPerson },
+                AuditEvent::PortalRecoveryCodeSent { received_via: ReceivedVia::PhoneCall },
+                AuditEvent::KeyNoticeSent { key: ContactKey::Phone, channel: "email" },
+                AuditEvent::KeyNoticeUndelivered { key: ContactKey::Email, reason: Undelivered::ChannelUnavailable },
+                AuditEvent::KeyNoticeAmbiguous { key: ContactKey::Email },
                 AuditEvent::ConsentGranted { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: PortalSessionId::new() },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: Some(PortalSessionId::new()) },
                 AuditEvent::ConsentWithdrawn { purpose, consent_id: ConsentId::new(), notice_version: version, portal_session_id: None },
                 AuditEvent::ConsentExpired { purpose, consent_id: ConsentId::new(), grant_id: ConsentId::new(), notice_version: version },
-                AuditEvent::ErasureScheduled { request_id: Uuid::new_v4(), execute_after: Timestamp::UNIX_EPOCH },
+                AuditEvent::ErasureScheduled { request_id: Uuid::new_v4(), execute_after: Timestamp::UNIX_EPOCH, previous_execute_after: None },
                 AuditEvent::ErasureCompleted { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::RetentionAnonymized { request_id: Uuid::new_v4(), objects: u64::from(version) },
                 AuditEvent::BusinessUnitRetentionChanged { previous_days: None, retention_days: Some(version), candidates: u64::from(version) },
                 AuditEvent::PortalLinkSent { link_id: PortalLinkId::new(), reason: LinkReason::SignIn },
                 AuditEvent::PortalSignedIn { portal_session_id: PortalSessionId::new(), link_id: PortalLinkId::new() },
                 AuditEvent::ExportGenerated { request_id: Uuid::new_v4() },
+                AuditEvent::ComplianceExportGenerated {
+                    pack,
+                    from: Timestamp::UNIX_EPOCH,
+                    to: Timestamp::from_second(i64::from(version)).unwrap(),
+                },
                 AuditEvent::PrivacyRequestCreated { request_id: Uuid::new_v4() },
+                AuditEvent::PrivacyRequestRecorded { request_id: Uuid::new_v4(), kind: RequestKind::Erasure, received_via: ReceivedVia::Letter },
+                AuditEvent::PrivacyRequestIdentityChecked { request_id: Uuid::new_v4(), via: IdentityConfirmedVia::StaffCheck },
                 AuditEvent::PrivacyRequestResolved { request_id: Uuid::new_v4() },
+                AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
+                AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
+                AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()
                     || Purpose::parse(text).is_some()
+                    || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person"].contains(&text)
             };
             for event in events {
                 let details = event.details();
                 prop_assert!(details.is_object());
                 for value in details.as_object().unwrap().values() {
                     match value {
-                        Value::Null => {}
+                        Value::Null | Value::Bool(_) => {}
                         Value::String(text) => prop_assert!(allowed(text), "{text}"),
                         Value::Number(n) => prop_assert_eq!(n.as_u64(), Some(u64::from(version))),
                         Value::Array(items) => {

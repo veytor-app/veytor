@@ -191,12 +191,12 @@ async fn the_log_lists_entries_and_an_intact_chain_verifies() {
     assert_eq!(chain_verified_rows(&app, &acme).await, 1);
 
     // The portal shows the candidate their own evaluations.
-    let (_, token) = ats_core::testing::insert_portal_session(
+    let (_, token) = common::portal::insert_portal_session(
         &app.pool,
         acme.id,
         acme.unit,
         ana,
-        "evidence@ats.talvoro.test",
+        "evidence@ats.veytor.test",
         app.clock.now(),
     )
     .await;
@@ -433,7 +433,7 @@ fn the_document_calls_the_input_digest_comparison_only() {
         .unwrap();
     assert!(
         description.contains(
-            "comparison only: the inputs are not stored, so this cannot be recomputed from Talvoro's data"
+            "comparison only: the inputs are not stored, so this cannot be recomputed from Veytor's data"
         ),
         "{description}"
     );

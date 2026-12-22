@@ -181,7 +181,11 @@ fn api_keys_follow_the_spec_rules() {
         );
     }
     for permission in UnitPermission::ALL {
-        assert!(admin_key.has_in(unit, permission));
+        assert_eq!(
+            admin_key.has_in(unit, permission),
+            spec_matrix::key_may_hold_unit(permission),
+            "{permission:?}"
+        );
     }
     for role in [Recruiter, HiringManager, Interviewer] {
         let key = Permissions::for_api_key(&ApiKeyGrant::BusinessUnit {
@@ -199,6 +203,8 @@ fn api_keys_follow_the_spec_rules() {
             assert_eq!(
                 key.has_in(unit, permission),
                 spec_matrix::unit_role_holds(role, permission)
+                    && spec_matrix::key_may_hold_unit(permission),
+                "{role:?} {permission:?}"
             );
             assert!(!key.has_in(other, permission));
         }
@@ -273,6 +279,28 @@ fn client_reviewer_is_granted_only_by_the_enterprise_build_in_an_external_client
 }
 
 proptest! {
+    /// No key grant can carry the permission that unlocks another panelist's evaluation.
+    #[test]
+    fn scorecard_content_permission_is_user_only(
+        org_role in role(),
+        role in unit_role(),
+        organization_key in any::<bool>(),
+    ) {
+        let unit = BusinessUnitId::new();
+        let grant = if organization_key {
+            ApiKeyGrant::OrganizationAdmin
+        } else {
+            ApiKeyGrant::BusinessUnit { business_unit_id: unit, role }
+        };
+        prop_assert!(!Permissions::for_api_key(&grant).has_in(unit, UnitPermission::ScorecardsReadAll));
+        let user = Permissions::for_user(org_role, &BTreeMap::from([(unit, role)]));
+        prop_assert_eq!(
+            user.has_in(unit, UnitPermission::ScorecardsReadAll),
+            org_role != OrgRole::Member || matches!(role, Recruiter | HiringManager)
+        );
+        prop_assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::ScorecardsReadAll)).is_empty());
+    }
+
     /// For random members with random memberships, every permission in every unit (their own
     /// and others) agrees with the spec's table.
     #[test]
@@ -333,5 +361,41 @@ fn no_api_key_role_carries_privacy_manage() {
             role,
         });
         assert!(!key.has(OrgPermission::PrivacyManage), "{role:?}");
+    }
+}
+
+/// Job requisitions spec §7.2, S3 criterion 3: no API key grant carries `jobs.approve`, so a
+/// person always opens the approval gate.
+#[test]
+fn no_api_key_grant_carries_jobs_approve() {
+    let unit = BusinessUnitId::new();
+    let mut grants = vec![ApiKeyGrant::OrganizationAdmin];
+    grants.extend(BusinessUnitRole::ALL.map(|role| ApiKeyGrant::BusinessUnit {
+        business_unit_id: unit,
+        role,
+    }));
+    for grant in grants {
+        let key = Permissions::for_api_key(&grant);
+        assert!(!key.has_in(unit, UnitPermission::JobsApprove), "{grant:?}");
+        assert!(
+            !key.in_unit(unit).contains(&UnitPermission::JobsApprove),
+            "{grant:?}"
+        );
+    }
+    assert!(api_key_grants(Permission::BusinessUnit(UnitPermission::JobsApprove)).is_empty());
+    assert!(!UnitPermission::JobsApprove.available_to_api_keys());
+    // Users: owners, admins, and hiring managers hold it, in their units only.
+    assert!(
+        Permissions::for_user(OrgRole::Owner, &BTreeMap::new())
+            .has_in(unit, UnitPermission::JobsApprove)
+    );
+    for role in BusinessUnitRole::ALL {
+        let memberships = BTreeMap::from([(unit, role)]);
+        let user = Permissions::for_user(OrgRole::Member, &memberships);
+        assert_eq!(
+            user.has_in(unit, UnitPermission::JobsApprove),
+            role == HiringManager,
+            "{role:?}"
+        );
     }
 }

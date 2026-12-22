@@ -14,8 +14,9 @@
 //!   one `ai.discarded_consent_changed`;
 //! - the organization's chain verifies after every case.
 //!
-//! The minimum notice version is raised per organization, and each case has its own
-//! organization, so this binary may run its cases in one process.
+//! A raised minimum notice version is one global row: each case raises it and restores it when
+//! it ends, and this binary runs in the `consent-minimums` nextest group with every other test
+//! that raises one.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 use ats_core::ai::{Clock, FakeProvider, FakeStep, GatewaySettings, ManualClock};
 use ats_core::auth::OrgRole;
-use ats_core::country_packs::Purpose;
+use ats_core::country_packs::{CountryCode, Purpose};
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use ats_core::privacy::ai_audit::{self, AiAuditFilter};
@@ -31,8 +32,9 @@ use ats_core::privacy::audit::{Actor, AuditAction, AuditFilter};
 use ats_core::privacy::consents::ConsentAction;
 use ats_core::repo;
 use ats_core::testing::ai_feature::{
-    self, ScoreOutcome, ScoringFeature, append_consent, fake_gateway, raise_min_notice_version,
+    self, ScoreOutcome, ScoringFeature, append_consent, fake_gateway,
 };
+use ats_core::testing::notice_minimums::{RaisedMinimum, raised_min_notice_version};
 use ats_core::testing::{self, TestDatabase};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
@@ -119,7 +121,13 @@ struct Subject {
 }
 
 impl Harness {
-    async fn apply(&self, s: &Subject, model: &mut Model, change: Change) {
+    async fn apply(
+        &self,
+        s: &Subject,
+        model: &mut Model,
+        raised: &mut Option<RaisedMinimum>,
+        change: Change,
+    ) {
         let now = self.clock.now();
         let append = |action, version, expires_at| {
             append_consent(
@@ -155,7 +163,23 @@ impl Harness {
             }
             Change::RaiseMin(version) => {
                 model.min_version = model.min_version.max(version);
-                raise_min_notice_version(s.org, Purpose::AiScoring, model.min_version);
+                // The unit's country (create_organization makes a US unit): a minimum is one
+                // global row, restored when the case ends.
+                let country = CountryCode::parse("US").expect("US is a country");
+                match raised {
+                    Some(guard) => guard.raise(&self.pool, model.min_version).await,
+                    None => {
+                        *raised = Some(
+                            raised_min_notice_version(
+                                &self.pool,
+                                country,
+                                Purpose::AiScoring,
+                                model.min_version,
+                            )
+                            .await,
+                        );
+                    }
+                }
             }
             Change::Advance(secs) => {
                 self.clock
@@ -217,11 +241,12 @@ async fn run_case(h: &Harness, steps: Vec<Step>, n: u32) {
         canary,
     };
     let mut model = Model::default();
+    let mut raised: Option<RaisedMinimum> = None;
     let mut expected = Expected::default();
 
     for step in steps {
         match step {
-            Step::Change(change) => h.apply(&s, &mut model, change).await,
+            Step::Change(change) => h.apply(&s, &mut model, &mut raised, change).await,
             Step::Score => {
                 let active = model.active(h.clock.now());
                 let outcome = h.score(&s).await;
@@ -244,7 +269,7 @@ async fn run_case(h: &Harness, steps: Vec<Step>, n: u32) {
                 let Some(consent) = model.active(h.clock.now()) else {
                     assert_eq!(h.score(&s).await, ScoreOutcome::Skipped);
                     expected.skipped += 1;
-                    h.apply(&s, &mut model, change).await;
+                    h.apply(&s, &mut model, &mut raised, change).await;
                     continue;
                 };
                 let started = Arc::new(Notify::new());
@@ -260,7 +285,7 @@ async fn run_case(h: &Harness, steps: Vec<Step>, n: u32) {
                 tokio::time::timeout(BOUND, started.notified())
                     .await
                     .expect("call started");
-                h.apply(&s, &mut model, change).await;
+                h.apply(&s, &mut model, &mut raised, change).await;
                 release.notify_one();
                 let outcome = tokio::time::timeout(BOUND, task)
                     .await

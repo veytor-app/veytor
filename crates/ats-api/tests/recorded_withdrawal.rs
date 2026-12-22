@@ -1,0 +1,158 @@
+//! ATS-002 I3, staff-recorded consent withdrawal (consent spec §7.11): the route writes
+//! `withdrawn` with `source: staff_recorded` under `privacy.manage`, idempotently, and never a
+//! grant.
+
+mod common;
+
+use ats_core::ai::Clock;
+use ats_core::country_packs::Purpose;
+use ats_core::privacy::consents::ConsentAction;
+use ats_core::testing;
+use ats_core::testing::ai_feature::append_consent;
+use common::team::{Org, assert_problem, org};
+use common::{AuthApp, TestResponse, call};
+use serde_json::{Value, json};
+
+struct Fixture {
+    app: AuthApp,
+    org: Org,
+    candidate: String,
+}
+
+async fn fixture() -> Fixture {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let created = common::portal::create_candidate(
+        &app,
+        &org.owner_token,
+        org.unit,
+        json!({ "full_name": "Ana Souza", "email": "ana@example.com" }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let candidate = created.json()["id"].as_str().unwrap().to_owned();
+    append_consent(
+        &app.pool,
+        org.id,
+        org.unit,
+        ats_core::ids::CandidateId::from_uuid(uuid::Uuid::parse_str(&candidate).unwrap()),
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        999,
+        None,
+        app.clock.now(),
+    )
+    .await;
+    Fixture {
+        app,
+        org,
+        candidate,
+    }
+}
+
+impl Fixture {
+    async fn withdraw(&self, body: Value) -> TestResponse {
+        call(
+            &self.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{}/consents/ai_scoring/withdrawal",
+                self.org.unit, self.candidate
+            ),
+            &self.org.owner_token,
+            Some(body),
+        )
+        .await
+    }
+
+    fn body(identity_checked: bool) -> Value {
+        json!({
+            "received_via": "in_person",
+            "received_on": "2026-11-30",
+            "identity_checked": identity_checked,
+        })
+    }
+
+    /// The candidate's ledger rows holding `action`, as text.
+    async fn rows(&self, action: &str) -> Vec<String> {
+        testing::snapshot(&self.app.pool, "privacy_consents")
+            .await
+            .into_iter()
+            .filter(|row| row.contains(&self.candidate) && row.contains(action))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_staff_withdrawal_writes_staff_recorded_once_and_needs_the_statement() {
+    let f = fixture().await;
+    let refused = f.withdraw(Fixture::body(false)).await;
+    assert_problem(&refused, 422, "validation-failed");
+    assert!(f.rows("withdrawn").await.is_empty());
+
+    let done = f.withdraw(Fixture::body(true)).await;
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(done.json()["status"], "withdrawn");
+    let rows = f.rows("withdrawn").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("staff_recorded"), "{}", rows[0]);
+
+    // Idempotent: the purpose is no longer active.
+    let again = f.withdraw(Fixture::body(true)).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.json()["status"], "withdrawn");
+    assert_eq!(f.rows("withdrawn").await.len(), 1);
+
+    // The staff candidate summary follows the ledger.
+    let candidate = call(
+        &f.app.router,
+        "GET",
+        &format!(
+            "/v1/business-units/{}/candidates/{}",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(
+        candidate.json()["consents"]["ai_scoring"]["status"],
+        "withdrawn"
+    );
+
+    // After the erasure the candidate answers `410`.
+    let erased = call(
+        &f.app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{}/erasure",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_problem(
+        &f.withdraw(Fixture::body(true)).await,
+        410,
+        "candidate-anonymized",
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_purpose_is_not_found() {
+    let f = fixture().await;
+    let response = call(
+        &f.app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{}/consents/marketing/withdrawal",
+            f.org.unit, f.candidate
+        ),
+        &f.org.owner_token,
+        Some(Fixture::body(true)),
+    )
+    .await;
+    assert_problem(&response, 404, "not-found");
+}

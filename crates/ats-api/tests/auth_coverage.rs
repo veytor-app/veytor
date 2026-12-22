@@ -7,29 +7,41 @@ use ats_api::app::{AuthConfig, LayerConfig};
 use ats_api::openapi;
 use axum::body::Body;
 use axum::http::{Method, Request};
-use serde_json::Value;
 
 /// Spec §7.1: the operations that need no credential. `DELETE /v1/auth/sessions/current` is
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 26] = [
     ("get", "/healthz"),
     ("get", "/readyz"),
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
     ("post", "/v1/auth/sessions"),
+    ("post", "/v1/auth/sso/start"),
+    ("get", "/v1/auth/sso/callback"),
     ("delete", "/v1/auth/sessions/current"),
     ("post", "/v1/auth/password-reset"),
     ("post", "/v1/auth/password-reset/confirm"),
     ("post", "/v1/invitations/lookup"),
     ("post", "/v1/invitations/accept"),
+    ("get", "/v1/edition"),
     ("get", "/v1/countries"),
     ("get", "/v1/countries/{country_code}/privacy-profile"),
     ("get", "/v1/countries/{country_code}/job-profile"),
     ("post", "/v1/portal/links"),
     ("post", "/v1/portal/sessions"),
+    ("post", "/v1/portal/codes"),
+    ("post", "/v1/portal/codes/verify"),
+    ("post", "/v1/portal/codes/recover"),
+    ("post", "/v1/portal/codes/select"),
+    ("get", "/v1/portal/capabilities"),
     ("delete", "/v1/portal/sessions/current"),
+    ("get", "/v1/public/organizations/{organization_slug}/jobs"),
+    (
+        "get",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}",
+    ),
 ];
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
@@ -37,7 +49,7 @@ const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 #[tokio::test]
 async fn every_operation_outside_the_allowlist_requires_credentials() {
     let app = common::AuthApp::new().await;
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     let mut checked = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         for method in METHODS {
@@ -79,7 +91,7 @@ async fn every_operation_outside_the_allowlist_requires_credentials() {
 /// The allowlist names only documented operations, so it cannot hide a route.
 #[test]
 fn the_allowlist_matches_the_document() {
-    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let doc = serde_json::to_value(openapi::served_document()).unwrap();
     for (method, path) in PUBLIC {
         assert!(doc["paths"][path][method].is_object(), "{method} {path}");
     }
@@ -97,4 +109,14 @@ async fn without_a_public_origin_every_unsafe_request_is_rejected() {
         .unwrap();
     let response = common::send(&router, request).await;
     assert_eq!(response.status, 403, "{}", response.text);
+}
+
+#[tokio::test]
+async fn edition_is_public_in_the_community_build() {
+    let state = common::state(common::unreachable_pool());
+    let router = ats_api::app::router(state, LayerConfig::default());
+    let request = Request::get("/v1/edition").body(Body::empty()).unwrap();
+    let response = common::send(&router, request).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    assert_eq!(response.json(), serde_json::json!({"edition": "community"}));
 }

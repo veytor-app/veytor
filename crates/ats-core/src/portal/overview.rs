@@ -9,17 +9,20 @@ use uuid::Uuid;
 
 use crate::candidates::{self, effective_profile};
 use crate::country_packs::{
-    CountryCode, NoticeKind, NoticeLocale, NoticeValues, PrivacyProfile, Purpose, RightsDeadlines,
+    CountryCode, CountryPackRegistry, NoticeKind, NoticeLocale, NoticeValues, PrivacyProfile,
+    Purpose, RightsDeadlines,
 };
 use crate::db::DbError;
-use crate::portal::{PortalPrincipal, portal_path};
+use crate::portal::{PortalPrincipal, ProofGrade, portal_path};
 use crate::privacy::ai_audit::{self, AiEvaluationSummary};
+use crate::privacy::audit::ReceivedVia;
 use crate::privacy::consents::ConsentState;
 use crate::privacy::requests::{RequestKind, RequestStatus};
 use crate::repo;
 use crate::repo::business_units::BusinessUnit;
 use crate::repo::candidates::Candidate;
 use crate::repo::organizations::Organization;
+use crate::repo::phone_state::GrantRefusal;
 use crate::repo::privacy_requests;
 use crate::tenancy::TenantTx;
 
@@ -77,11 +80,7 @@ impl PortalContext {
         NoticeValues {
             organization_name: self.organization.name.clone(),
             business_unit_name: self.unit.name.clone(),
-            privacy_contact: self
-                .unit
-                .privacy_contact_email
-                .clone()
-                .unwrap_or_else(|| portal_url.clone()),
+            privacy_contact: self.unit.privacy_contact_email.clone().unwrap_or_default(),
             retention_days: candidates::retention_days(&self.profile, self.unit.retention_days),
             portal_url,
         }
@@ -119,8 +118,9 @@ pub struct Controller {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProfileSummary {
     pub response_days: RightsDeadlines,
-    pub retention_until: Timestamp,
-    /// `None` when the profile has no legal hold.
+    /// `None` in a phone session, at every tier (ADR 0010 section 5).
+    pub retention_until: Option<Timestamp>,
+    /// `None` when the profile has no legal hold, and in a phone session.
     pub legal_hold_until: Option<Timestamp>,
 }
 
@@ -128,7 +128,9 @@ pub struct ProfileSummary {
 #[derive(Clone, PartialEq, Eq)]
 pub struct PortalCandidate {
     pub full_name: String,
-    pub email: String,
+    /// `None` for a candidate who holds no email (ADR 0010 section 1).
+    pub email: Option<String>,
+    pub phone: Option<String>,
     pub locale: NoticeLocale,
 }
 
@@ -146,32 +148,53 @@ pub struct RequestSummary {
     pub id: Uuid,
     pub kind: RequestKind,
     pub status: RequestStatus,
+    /// How a request staff recorded arrived; `None` for one filed in the portal.
+    pub received_via: Option<ReceivedVia>,
     pub created_at: Timestamp,
-    pub due_at: Timestamp,
+    /// `None` in a phone session: a date computed from the unit's profile alone would differ
+    /// from the date the organization works to.
+    pub due_at: Option<Timestamp>,
     pub completed_at: Option<Timestamp>,
-    pub has_response: bool,
+    /// `None` in a phone session, which learns neither that an answer exists nor its text.
+    pub has_response: Option<bool>,
 }
 
 /// Everything the portal home shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalOverview {
-    pub candidate: PortalCandidate,
+    /// `link` (`email_link`), `phone_code` or `recovery_code`.
+    pub signed_in_with: &'static str,
+    /// Whether the portal should offer the grant (the grant gate would not refuse it now).
+    pub can_grant_consent: bool,
+    /// `not_enrolled`, `sign_in_again` or `shared_number`; `None` when a grant is possible.
+    pub grant_blocked_reason: Option<&'static str>,
+    /// `None` on an unenrolled phone: a stranger who holds a typed or reassigned number sees no
+    /// name, email or phone.
+    pub candidate: Option<PortalCandidate>,
     pub controller: Controller,
     pub profile: ProfileSummary,
     pub notices: BTreeMap<NoticeKind, RenderedNotice>,
     pub consents: BTreeMap<Purpose, ConsentState>,
-    /// The AI evaluations of the candidate's data, newest first (from the AI audit log).
-    pub ai_evaluations: Vec<AiEvaluationSummary>,
+    /// The AI evaluations of the candidate's data, newest first (from the AI audit log). `None` in
+    /// a phone session.
+    pub ai_evaluations: Option<Vec<AiEvaluationSummary>>,
     pub requests: Vec<RequestSummary>,
 }
 
 /// The overview of the principal's candidate at `now`, with links under `public_origin`.
 /// `None` when the candidate is gone or anonymized.
+///
+/// What it holds follows the session's proof (ADR 0010 section 5): a link session reads all of
+/// it; a phone session reads the unit's own policy only, the notices in `phone_locale` with the
+/// neutral retention sentence, no AI evaluations, no retention date, no request deadline or
+/// text, and its candidate fields only on an enrolled phone. `phone_locale` is ignored in a link
+/// session.
 pub async fn overview(
     tx: &mut TenantTx,
     principal: &PortalPrincipal,
     now: Timestamp,
     public_origin: &str,
+    phone_locale: Option<NoticeLocale>,
 ) -> Result<Option<PortalOverview>, DbError> {
     let Some(context) = PortalContext::load(tx, principal, false).await? else {
         return Ok(None);
@@ -179,21 +202,52 @@ pub async fn overview(
     let Some(fields) = context.candidate.fields() else {
         return Ok(None);
     };
+    let phone_proof = principal.proof.phone_issue_seq();
+    // A phone session knows the business unit's own profile only, never what staff set for the
+    // candidate (the residence).
+    let unit_profile = phone_proof.map(|_| {
+        let country = CountryCode::parse(&context.unit.country_code)
+            .expect("the context loaded this unit's country");
+        CountryPackRegistry::privacy_profile(country)
+    });
+    let profile = unit_profile.as_ref().unwrap_or(&context.profile);
+    let locale = match phone_proof {
+        Some(_) => phone_locale.unwrap_or(NoticeLocale::EnUs),
+        None => fields.locale,
+    };
     let values = context.notice_values(public_origin);
     let notices = NoticeKind::ALL
         .into_iter()
         .map(|kind| {
-            let notice = context.profile.notices.get(kind, fields.locale);
+            let notice = profile.notices.get(kind, locale);
+            let text = match phone_proof {
+                Some(_) => notice.render_neutral(&values),
+                None => notice.render(&values),
+            };
             (
                 kind,
                 RenderedNotice {
                     version: notice.version(),
                     sha256: notice.sha256_hex(),
-                    text: notice.render(&values),
+                    text,
                 },
             )
         })
         .collect();
+    let standing = match phone_proof {
+        Some(issue_seq) => Some(
+            repo::phone_state::standing(
+                tx,
+                principal.business_unit_id,
+                principal.candidate_id,
+                issue_seq,
+                now,
+                false,
+            )
+            .await?,
+        ),
+        None => None,
+    };
     let mut consents = BTreeMap::new();
     for purpose in Purpose::ALL {
         let latest = repo::privacy_consents::latest(
@@ -206,13 +260,21 @@ pub async fn overview(
         let state = ConsentState::of(
             latest.as_ref(),
             now,
-            context.min_valid_version(purpose),
+            profile
+                .min_valid_notice_version
+                .get(&purpose)
+                .copied()
+                .unwrap_or(1),
             false,
         );
         consents.insert(purpose, state);
     }
-    let ai_evaluations =
-        ai_audit::for_candidate(tx, principal.business_unit_id, principal.candidate_id).await?;
+    let ai_evaluations = match phone_proof {
+        Some(_) => None,
+        None => Some(
+            ai_audit::for_candidate(tx, principal.business_unit_id, principal.candidate_id).await?,
+        ),
+    };
     let requests = privacy_requests::list(
         tx,
         privacy_requests::Filter {
@@ -228,19 +290,47 @@ pub async fn overview(
         id: request.id,
         kind: request.kind,
         status: request.status,
+        received_via: request.intake.received_via,
         created_at: request.created_at,
-        due_at: request.due_at,
+        due_at: phone_proof.is_none().then_some(request.due_at),
         completed_at: request.completed_at,
-        has_response: request.response.is_some(),
+        has_response: phone_proof.is_none().then(|| request.response.is_some()),
     })
     .collect();
     let legal_hold_days = context.profile.legal_hold_days;
+    let (signed_in_with, can_grant_consent, grant_blocked_reason) =
+        match (principal.proof, standing) {
+            (ProofGrade::EmailLink, _) | (_, None) => ("email_link", true, None),
+            (grade, Some(standing)) => {
+                let reason = standing.refusal.map(|refusal| match refusal {
+                    GrantRefusal::SharedNumber
+                        if !matches!(grade, ProofGrade::RecoveryCode { .. }) =>
+                    {
+                        "shared_number"
+                    }
+                    _ if !standing.enrolled => "not_enrolled",
+                    GrantRefusal::NotEnrolled => "sign_in_again",
+                    GrantRefusal::SharedNumber => "not_enrolled",
+                });
+                let method = if matches!(grade, ProofGrade::RecoveryCode { .. }) {
+                    "recovery_code"
+                } else {
+                    "phone_code"
+                };
+                (method, reason.is_none(), reason)
+            }
+        };
+    let candidate_visible = standing.is_none_or(|standing| standing.enrolled);
     Ok(Some(PortalOverview {
-        candidate: PortalCandidate {
+        signed_in_with,
+        can_grant_consent,
+        grant_blocked_reason,
+        candidate: candidate_visible.then_some(PortalCandidate {
             full_name: fields.full_name,
             email: fields.email,
+            phone: fields.phone,
             locale: fields.locale,
-        },
+        }),
         controller: Controller {
             organization_name: context.organization.name.clone(),
             business_unit_name: context.unit.name.clone(),
@@ -248,9 +338,11 @@ pub async fn overview(
             privacy_contact_email: context.unit.privacy_contact_email.clone(),
         },
         profile: ProfileSummary {
-            response_days: context.profile.response_days,
-            retention_until: context.candidate.retention_until,
-            legal_hold_until: (legal_hold_days > 0).then(|| {
+            response_days: profile.response_days,
+            retention_until: phone_proof
+                .is_none()
+                .then_some(context.candidate.retention_until),
+            legal_hold_until: (phone_proof.is_none() && legal_hold_days > 0).then(|| {
                 candidates::retention_until(context.candidate.last_activity_at, legal_hold_days)
             }),
         },

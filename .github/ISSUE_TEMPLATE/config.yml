@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Feature Ideas & Country Pack Discussions
-    url: https://github.com/talvoro/talvoro/discussions
+    url: https://github.com/veytor-app/veytor/discussions
     about: Propose new features, discuss architecture, or share regional compliance requirements.
   - name: Report a Security Vulnerability
-    url: https://github.com/talvoro/talvoro/security/advisories/new
-    about: Privately disclose security vulnerabilities to the Talvoro team.
+    url: https://github.com/veytor-app/veytor/security/advisories/new
+    about: Privately disclose security vulnerabilities to the Veytor team.

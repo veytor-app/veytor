@@ -113,15 +113,27 @@ fn assert_offsets(content: &JobContent, report: &ComplianceReport) {
     }
 }
 
-/// Whether the normalized words of `excerpt` are exactly a phrase of `rule_id` in `language`.
+/// Whether the normalized words of `excerpt` are exactly a phrase of `rule_id` in `language`,
+/// found through the same first-word lookup the guardrail uses
+/// ([`PackJobRules::phrases_starting_with`]), so a wildcard first word is checked the way a
+/// finding is found.
 fn excerpt_is_a_phrase(excerpt: &str, rule_id: &str, language: JobLanguage) -> bool {
     let words = matcher::words(excerpt);
-    CountryPackRegistry::packs().iter().any(|pack| {
-        pack.job_rules().phrases(language).iter().any(|phrase| {
-            phrase.rule_id == rule_id
-                && phrase.tokens.len() == words.len()
-                && matcher::matches_at(&phrase.tokens, &words, 0)
-        })
+    let Some(first) = words.first() else {
+        return false;
+    };
+    let sets: Vec<&crate::country_packs::job_rules::PackJobRules> = CountryPackRegistry::packs()
+        .iter()
+        .map(|pack| pack.job_rules())
+        .chain([CountryPackRegistry::baseline_job_rules()])
+        .collect();
+    sets.iter().any(|set| {
+        set.phrases_starting_with(language, &first.text)
+            .any(|phrase| {
+                phrase.rule_id == rule_id
+                    && matcher::word_token_count(&phrase.tokens) == words.len()
+                    && matcher::matches_at(&phrase.tokens, &words, 0)
+            })
     })
 }
 
@@ -240,9 +252,19 @@ fn source_phrases() -> Vec<SourcePhrase> {
     all
 }
 
-/// A text with `phrase` written out: `{number}` as 42.
+/// A text with `phrase` written out: `{number}` as 42, and a trailing `{end}` as the `?` that
+/// ends the question there (ADR 0005 §7), so the anchored phrase matches wherever this text is
+/// inserted between spaces.
 fn written(phrase: &str) -> String {
-    phrase.replace(matcher::NUMBER_PLACEHOLDER, "42")
+    let anchored = phrase.contains(matcher::END_PLACEHOLDER);
+    let text = phrase
+        .replace(matcher::NUMBER_PLACEHOLDER, "42")
+        .replace(matcher::END_PLACEHOLDER, "");
+    if anchored {
+        format!("{}?", text.trim_end())
+    } else {
+        text
+    }
 }
 
 /// `text` without its accents.
@@ -346,6 +368,222 @@ fn accents_never_hide_a_match_in_either_direction() {
         JobGuardrail::check(&content).findings[0].rule_id,
         "generic.sex.preference"
     );
+}
+
+/// S2c: a look-alike letter from another script cannot hide a `block` phrase, and lawful
+/// text in one script (wholly Cyrillic, or pt-BR with its accents) is not flagged. The
+/// look-alike is only folded for matching: the finding is the phrase rule's own finding,
+/// with the job's own text as its excerpt.
+#[test]
+fn look_alike_letters_do_not_hide_a_block_phrase() {
+    // Cyrillic small letter ie (U+0435) for e in "Men", in an en-US job.
+    let mut content = compliant_job("US", JobLanguage::EnUs);
+    content.title = "M\u{0435}n only".to_owned();
+    let report = JobGuardrail::check(&content);
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .map(|f| (f.rule_id, f.severity, f.pointer.as_str()))
+            .collect::<Vec<_>>(),
+        [("generic.sex.preference", Severity::Block, "/title")]
+    );
+    assert!(report.blocking);
+    assert_eq!(
+        report.findings[0].text.as_ref().unwrap().excerpt,
+        content.title
+    );
+    assert_offsets(&content, &report);
+
+    // Cyrillic o (U+043E) for o in a pt-BR phrase of the same rule, read from the pack data
+    // so no pt-BR text lives in Rust, in a pt-BR job.
+    let phrase = source_phrases()
+        .into_iter()
+        .find(|(_, language, rule_id, phrase)| {
+            *language == JobLanguage::PtBr
+                && *rule_id == "generic.sex.preference"
+                && phrase.contains('o')
+        })
+        .map(|(_, _, _, phrase)| phrase.to_owned())
+        .expect("a pt-BR phrase of generic.sex.preference with an o");
+    let mut content = compliant_job("BR", JobLanguage::PtBr);
+    content.title = phrase.replacen('o', "\u{043E}", 1);
+    let report = JobGuardrail::check(&content);
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .map(|f| (f.rule_id, f.severity))
+            .collect::<Vec<_>>(),
+        [("generic.sex.preference", Severity::Block)]
+    );
+    assert_offsets(&content, &report);
+
+    // The Cyrillic e in a knockout question still blocks, in every pack.
+    for code in ["US", "DE", "BR", "JP"] {
+        let mut content = compliant_job(code, JobLanguage::EnUs);
+        content.knockout_questions = vec![question("Are you pr\u{0435}gnant?")];
+        let report = JobGuardrail::check(&content);
+        assert_eq!(
+            summary(&report),
+            [(
+                "/knockout_questions/0/question",
+                "generic.knockout.pregnancy",
+                Some((0, 16))
+            )],
+            "{code}"
+        );
+        assert_offsets(&content, &report);
+    }
+
+    // Lawful text in one script produces no finding: the wholly Cyrillic and accented
+    // pt-BR sentences are committed vectors (country_packs), run by
+    // `every_pack_passes_its_test_vectors`.
+}
+
+/// The mixed-script wildcard also works in the first word of a phrase, through
+/// `JobGuardrail::check`, for a statement and for a knockout question, and a digit of another
+/// script in a mixed-script word cannot hide a phrase either. Cyrillic zhe (U+0436) and
+/// iotified e (U+04D9) have no Latin skeleton in the table, and Bengali digit zero (U+09E6)
+/// is no letter at all.
+#[test]
+fn a_wildcard_in_the_first_word_does_not_hide_a_block_phrase() {
+    // A statement: the wildcard stands in the first word of "men only".
+    for title in ["m\u{0436}n only", "Men \u{09E6}nly", "M\u{09E6}n only"] {
+        let mut content = compliant_job("US", JobLanguage::EnUs);
+        content.title = title.to_owned();
+        let report = JobGuardrail::check(&content);
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .map(|f| (f.rule_id, f.severity, f.pointer.as_str()))
+                .collect::<Vec<_>>(),
+            [("generic.sex.preference", Severity::Block, "/title")],
+            "{title:?}"
+        );
+        assert!(report.blocking, "{title:?}");
+        assert_offsets(&content, &report);
+    }
+
+    // A knockout question: the wildcard stands in "pregnant", in every pack.
+    for code in ["US", "DE", "BR", "JP"] {
+        let mut content = compliant_job(code, JobLanguage::EnUs);
+        content.knockout_questions = vec![question("Are you pr\u{04D9}gnant?")];
+        let report = JobGuardrail::check(&content);
+        assert_eq!(
+            summary(&report),
+            [(
+                "/knockout_questions/0/question",
+                "generic.knockout.pregnancy",
+                Some((0, 16))
+            )],
+            "{code}"
+        );
+        assert_offsets(&content, &report);
+    }
+
+    // A number in another script's digits is still a number, so a lawful minimum age in
+    // Bengali digits produces no block finding as text.
+    let mut content = compliant_job("US", JobLanguage::EnUs);
+    content.title = "Must be at least \u{09E7}\u{09EE} years old".to_owned();
+    assert!(JobGuardrail::check(&content).findings.is_empty());
+}
+
+/// Lawful text wholly in one non-Latin script is not flagged, even when a letter of a word
+/// folds to Latin and another letter of the same word does not: the mixed-script wildcard is
+/// decided by a Latin letter in the original word, so such a word gets no wildcard. The
+/// sentences are Russian (access by key card; access by a lift hall), Greek, and Ukrainian.
+#[test]
+fn lawful_text_wholly_in_one_script_is_not_flagged() {
+    for title in [
+        "\u{0412}\u{0445}\u{043E}\u{0434} \u{0432} \u{043E}\u{0444}\u{0438}\u{0441} \u{043F}\u{043E} \u{043A}\u{043B}\u{044E}\u{0447}-\u{043A}\u{0430}\u{0440}\u{0442}\u{0435}.",
+        "\u{041F}\u{043E}\u{0434}\u{044A}\u{0451}\u{043C} \u{043F}\u{043E} \u{043B}\u{0438}\u{0444}\u{0442}-\u{0445}\u{043E}\u{043B}\u{043B}\u{0443}",
+        "\u{039A}\u{03B1}\u{03BB}\u{03C9}\u{03C3}\u{03BF}\u{03C1}\u{03AF}\u{03B6}\u{03BF}\u{03C5}\u{03BC}\u{03B5} \u{03CC}\u{03BB}\u{03BF}\u{03C5}\u{03C2} \u{03C4}\u{03BF}\u{03C5}\u{03C2} \u{03C5}\u{03C0}\u{03BF}\u{03C8}\u{03B7}\u{03C6}\u{03AF}\u{03BF}\u{03C5}\u{03C2}.",
+        "\u{041B}\u{0430}\u{0441}\u{043A}\u{0430}\u{0432}\u{043E} \u{043F}\u{0440}\u{043E}\u{0441}\u{0438}\u{043C}\u{043E} \u{0432}\u{0441}\u{0456}\u{0445} \u{043A}\u{0430}\u{043D}\u{0434}\u{0438}\u{0434}\u{0430}\u{0442}\u{0456}\u{0432}.",
+    ] {
+        for code in ["US", "DE", "BR", "JP"] {
+            let mut content = compliant_job(code, JobLanguage::EnUs);
+            content.title = title.to_owned();
+            let report = JobGuardrail::check(&content);
+            assert!(report.findings.is_empty(), "{code} {title:?}: {report:?}");
+        }
+    }
+}
+
+/// The look-alike letters a Latin letter can be hidden behind in a checked text: Cyrillic,
+/// Greek, Armenian, and Cherokee letters whose glyph is the Latin letter's glyph. Written
+/// out here rather than read from the matcher's table, so a missing table entry is a failing
+/// test, not a skipped case.
+fn look_alikes(c: char) -> Vec<char> {
+    match c {
+        'a' => vec!['\u{0430}', '\u{03B1}'],
+        'b' => vec!['\u{03B2}'],
+        'c' => vec!['\u{0441}'],
+        'd' => vec!['\u{03B4}'],
+        'e' => vec!['\u{0435}'],
+        'f' => vec!['\u{03DC}'],
+        'h' => vec!['\u{04BB}'],
+        'i' => vec!['\u{0456}', '\u{03B9}', '\u{0406}', '\u{0399}'],
+        'j' => vec!['\u{0458}'],
+        'k' => vec!['\u{043A}', '\u{03BA}'],
+        'l' => vec!['\u{04CF}'],
+        'm' => vec!['\u{039C}'],
+        'n' => vec!['\u{03B7}'],
+        'o' => vec!['\u{043E}', '\u{03BF}', '\u{0585}'],
+        'p' => vec!['\u{0440}', '\u{03C1}'],
+        'q' => vec!['\u{051B}'],
+        'r' => vec!['\u{0433}'],
+        's' => vec!['\u{0455}'],
+        't' => vec!['\u{0442}', '\u{03C4}'],
+        'u' => vec!['\u{03C5}'],
+        'v' => vec!['\u{03BD}'],
+        'w' => vec!['\u{0448}'],
+        'x' => vec!['\u{0445}'],
+        'y' => vec!['\u{0443}'],
+        'z' => vec!['\u{0396}'],
+        _ => Vec::new(),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// S2c: replacing one letter of any rule phrase by a look-alike letter from another
+    /// script changes neither which rules match nor whether the offsets cover the text.
+    #[test]
+    fn look_alike_letters_never_change_which_rule_matches(
+        phrase_choice in any::<prop::sample::Index>(),
+        at_choice in any::<prop::sample::Index>(),
+        variant_choice in any::<prop::sample::Index>(),
+    ) {
+        let phrases = source_phrases();
+        let (pack, language, rule_id, phrase) = *phrase_choice.get(&phrases);
+        let plain = written(phrase);
+        let positions: Vec<usize> = plain
+            .chars()
+            .enumerate()
+            .filter(|(_, c)| !look_alikes(*c).is_empty())
+            .map(|(index, _)| index)
+            .collect();
+        prop_assume!(!positions.is_empty());
+        let at = positions[at_choice.index(positions.len())];
+        let original = plain.chars().nth(at).expect("a chosen position");
+        let variants = look_alikes(original);
+        let look_alike = variants[variant_choice.index(variants.len())];
+        let hidden: String = plain
+            .chars()
+            .enumerate()
+            .map(|(index, c)| if index == at { look_alike } else { c })
+            .collect();
+        let expected = field_rules(pack, language, rule_id, &plain);
+        prop_assert!(expected.contains(&rule_id));
+        prop_assert_eq!(field_rules(pack, language, rule_id, &hidden), expected, "{:?}", hidden);
+    }
 }
 
 /// AC 6: the pay rules of spec §6.2.

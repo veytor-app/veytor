@@ -1,0 +1,33 @@
+# The national phone plan of the 27 member states (ADR 0010 section 2). Columns: ISO 3166-1
+# alpha-2 code, the calling code without `+`, and the national trunk prefix a number may be
+# dialed with inside the country (`-` when there is none).
+# Source: ITU-T E.164 assigned country calling codes and the national trunk prefixes of the ITU
+# operational bulletin.
+# One tab between columns.
+AT	43	0
+BE	32	0
+BG	359	0
+CY	357	-
+CZ	420	-
+DE	49	0
+DK	45	-
+EE	372	-
+ES	34	-
+FI	358	0
+FR	33	0
+GR	30	-
+HR	385	0
+HU	36	06
+IE	353	0
+IT	39	-
+LT	370	8
+LU	352	-
+LV	371	-
+MT	356	-
+NL	31	0
+PL	48	-
+PT	351	-
+RO	40	0
+SE	46	0
+SI	386	0
+SK	421	0

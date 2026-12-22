@@ -12,6 +12,8 @@ ats-workers = { path = "../ats-workers", version = "0.1.0" }
 axum = { workspace = true }
 # `TRUSTED_PROXY_CIDRS`. Already in the tree through reqwest.
 ipnet = "2"
+# Stream the private compliance export spool. Both crates are already in the tree.
+futures-util = { version = "0.3", default-features = false }
 # Timestamps from the injectable clock. Already in the tree through Underway.
 jiff = "0.1"
 serde = { workspace = true }
@@ -34,6 +36,8 @@ ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
 # Decoding and hashing link tokens in the invitation tests. Already in the tree through ats-core.
 base64 = "0.22"
+# A request body that never finishes, for the admission test. Already in the tree through axum.
+http-body = "1"
 http-body-util = { workspace = true }
 proptest = { workspace = true }
 serde = { workspace = true }

@@ -1,0 +1,152 @@
+import { useState } from "react";
+
+import { useTranslation } from "react-i18next";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import type { components } from "@/lib/api-types.gen";
+import { portalCodes } from "@/lib/portal-code";
+import { recordPortalSession } from "@/lib/portal-session";
+
+const api = portalCodes();
+
+export function CodeHelp({ controller }: { controller?: components["schemas"]["PortalController"] }) {
+  const contact = controller?.privacy_contact_email?.trim();
+  const { t } = useTranslation();
+  return (
+    <section className="space-y-2 border-t pt-4 text-sm" data-testid="portal-code-help">
+      <h2 className="font-display font-semibold">{t("privacy.phone.help")}</h2>
+      <ul className="text-muted-foreground list-disc space-y-1 pl-5">
+        <li>{t("privacy.phone.requestHelp")}</li>
+        <li>{t("privacy.phone.recoveryHelp")}</li>
+      </ul>
+      {contact && (
+        <a
+          data-testid="privacy-controller-contact"
+          className="break-all underline underline-offset-4"
+          href={`mailto:${contact}`}
+        >
+          {contact}
+        </a>
+      )}
+    </section>
+  );
+}
+
+export function PortalPhone({
+  organizationSlug,
+  recoveryHandle,
+  onBack,
+}: {
+  organizationSlug: string;
+  recoveryHandle?: string;
+  onBack: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [challenge, setChallenge] = useState("");
+  const enteringCode = Boolean(recoveryHandle || challenge);
+  const [units, setUnits] = useState<components["schemas"]["PortalUnitChoice"][]>([]);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function submit(value: string) {
+    if (pending) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      let me: components["schemas"]["PortalMe"];
+      if (recoveryHandle) {
+        me = await api.recover(recoveryHandle, value);
+      } else if (units.length) {
+        me = await api.select(value);
+      } else if (challenge) {
+        const result = await api.verify(challenge, value);
+        if ("units" in result) {
+          setUnits(result.units);
+          setPending(false);
+          return;
+        }
+        me = result;
+      } else {
+        const result = await api.request(organizationSlug, value.trim(), i18n.resolvedLanguage ?? i18n.language);
+        setChallenge(result.challenge_token);
+        setPending(false);
+        return;
+      }
+      recordPortalSession({
+        phoneSession: true,
+        organizationSlug,
+        organizationName: me.controller.organization_name,
+        businessUnitName: me.controller.business_unit_name,
+      });
+      window.location.replace(`/privacy/${encodeURIComponent(organizationSlug)}`);
+    } catch {
+      setFailed(true);
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      {units.length ? (
+        <fieldset className="grid gap-2" disabled={pending}>
+          <legend className="mb-2 text-sm">{t("privacy.phone.choose")}</legend>
+          {units.map((unit, index) => (
+            <Button
+              key={unit.selection_token}
+              variant="outline"
+              className="h-auto wrap-anywhere whitespace-normal"
+              data-testid={`portal-unit-${index}`}
+              onClick={() => void submit(unit.selection_token)}
+            >
+              {unit.business_unit_name}
+            </Button>
+          ))}
+        </fieldset>
+      ) : (
+        <form
+          key={challenge || "phone"}
+          className="grid gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = String(new FormData(event.currentTarget).get("value"));
+            if (enteringCode && !/^\d{6}$/.test(value)) {
+              setFailed(true);
+              return;
+            }
+            void submit(value);
+          }}
+          noValidate={enteringCode}
+        >
+          <Label htmlFor="portal-value">{enteringCode ? t("privacy.phone.code") : t("privacy.phone.number")}</Label>
+          <Input
+            className="font-mono"
+            id="portal-value"
+            name="value"
+            required
+            disabled={pending}
+            type={enteringCode ? "password" : "tel"}
+            inputMode={enteringCode ? "numeric" : "tel"}
+            autoComplete={enteringCode ? "one-time-code" : "tel"}
+            data-testid={enteringCode ? "portal-code" : "portal-phone"}
+          />
+          <Button
+            type="submit"
+            disabled={pending}
+            data-testid={enteringCode ? "portal-code-verify" : "portal-code-request"}
+          >
+            {enteringCode ? t("privacy.phone.verify") : t("privacy.phone.send")}
+          </Button>
+        </form>
+      )}
+      {failed && (
+        <p role="alert" className="text-destructive text-sm" data-testid="portal-code-error">
+          {t("privacy.phone.error")}
+        </p>
+      )}
+      <Button variant="outline" disabled={pending} onClick={onBack} data-testid="portal-email-option">
+        {t("privacy.request.submit")}
+      </Button>
+      <CodeHelp />
+    </>
+  );
+}

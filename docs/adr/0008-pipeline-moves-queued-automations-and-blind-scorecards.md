@@ -28,6 +28,7 @@ This ADR decides how stages are ordered and serialized (A1), how a move enqueues
   - `ats-workers` builds the Underway `Job` (queue name, retry policy, the step) with `EmailSender`, the clock, and the public base URL as the job's state, and implements `StageEntryQueue` for it with `Job::enqueue_using`.
   - `ats-api` builds that `Job` once at start-up, hands one clone to `Workers::start` and puts another in `AppState` as `Arc<dyn StageEntryQueue>`. Both build the queue by name, which registers it once.
 - **The enqueue joins the move's transaction.** `enqueue_using` writes the `underway.task` row on the move's own connection, so a rollback removes the task and a commit makes it visible to the worker. The move function writes the runs first and enqueues last, inside the one `TenantTx`.
+- **Protected database layout.** The queue adapter uses the fixed operations in the [database runbook](../deployment/database.md#setting-up-the-two-roles) for the protected layout. Enqueue still writes to Underway on the original tenant connection and commits with the move. Worker changes require the current active attempt and unexpired lease. Closing the attempt invalidates its lease in the same transaction. The installer binds registration and each enabled queue operation to the authenticated database login and its allowed queues. The protected routines check that binding along with the task and lease. For claim, reclaim, and each lease-holder transition, they apply configured organization and queue scope before taking task or attempt row locks and recheck the locked task before proceeding. For tenant enqueue the protected routine also checks the organization's authority against the typed business identity. A shared producer must carry authority established by the trusted tenant operation in that same transaction. The routine constructs worker input from the authorized organization and typed work identity. The database runbook defines per-dispatch verification of legacy identity, producer authority, scheduling, and retry state. Protected startup and fixed queue operations require committed cutover completion for the local installation, even with the assessment runner disabled.
 - **Tests inspect the queue in SQL.** `ats_core::testing::queued_stage_entry_jobs(pool)` reads `underway.task` filtered on `task_queue_name = 'pipeline.stage_entry'` and returns the transition IDs in the `input` column. The atomicity tests count it after a commit, after a rollback, and after a bulk move of 100.
 - **The worker's scope.** `ats-core` has one named function, `pipeline::automations::run_transition(pool, clock, sender, input)`, which mints a `TenantScope` for `input.organization_id` as the retention sweeper does (ADR 0004 §7) and runs everything below in `TenantTx`s. The job holds no other path to tenant data. A payload that names a transition of another organization finds no row under row-level security and does nothing.
 - **One run per email.** A move writes one run row for each email it will send: a `send_candidate_email` automation writes one run, and a `notify_users` automation writes one run for each recipient (at most 20). The run's ID is therefore the idempotency key of exactly one message, and a failure of one recipient never repeats the emails to the others. Spec §7.5 follows this.
@@ -40,6 +41,49 @@ This ADR decides how stages are ordered and serialized (A1), how a move enqueues
 - **Retry.** The run row counts attempts, and a claim counts one (step 2). A failed send, written with the claim's token, puts the run back to `pending`, or ends it `failed` with `send_failed` when `attempts` is 5. A claim that expired with no result written (a crash, a dropped future, a result write that keeps failing) counts like a failed send, because its attempt was counted at the claim, so no run sends more than 5 times. The function goes through **every** pending run on each attempt, never stops at the first failure, and returns `Retryable` once at the end when any run is still `pending` or was skipped by `SKIP LOCKED`, and success only when none is. So one failing run neither blocks the others nor is left behind when the job's attempts run out. The job's own `RetryPolicy` is `max_attempts` 6, with exponential backoff from 30 seconds to 15 minutes. A step 3 write that updates no row (the run left `sending`, for example because erasure skipped it) is not an error: it leaves the run as it is, and records the delivery when the send succeeded (section 3).
 - **The sweeper.** A crash, a timeout that Underway counts, or an exhausted job can still leave a `pending` run. A sweep, started like the retention sweeper of ADR 0004 §7 and scoped to one tenant at a time, finds transitions that have a deliverable run (`pending`, or `sending` with an expired claim) older than 15 minutes and no live `pipeline.stage_entry` task, and enqueues the job again for each. The check and the enqueue are **not atomic, and need not be**: two overlapping sweeps can enqueue two tasks for one transition, and the claim makes the second delivery a no-op (above). The retry above covers a failing send. The sweep covers a lost job. The tests are: two failing runs and a job that ends before the second one reaches 5 attempts; **two concurrent deliveries of one transition with the first send held, which assert exactly one email** (the fake sender counts them); a fake sender that accepts the message while the step 3 write fails every time, which asserts at most 5 emails and then a `failed` run; and a delivery whose claim expires before its send, which asserts that it sends nothing and that a later delivery with a new token is not overwritten by its late write.
 - **No email under a lock.** The send happens after the guard transaction has committed. The idempotency key is the run's ID. This is the shape of ADR 0007: guard, claim, release, send, write.
+
+**Assessment capability (added by ATS-011 S3).** Ordinary
+`pipeline.stage_entry` work processes ordinary automation runs, including
+when an older transition-wide task is delivered after upgrade. A pending
+`send_assessment` run is excluded from that task's completion and retry
+decision and from ordinary sweeper eligibility. Ordinary live tasks cannot
+cover it. In the move transaction, queue assessment dispatch separately
+when enabled and preserve its run row when dispatch is disabled. This work
+is keyed by organization, transition, and the original run ID and is
+consumed only by capable workers (ADR 0013 A1). An assessment recovery
+sweep selects eligible pending runs for capable workers using the normal
+recovery schedule, considering only live assessment dispatch for that run. In the protected
+layout, each sweep uses the database guide's fixed eligibility operation for
+its authorized queue and organization scope, using the typed work
+identity. Serving logins have no direct read
+access to protected queue data.
+It resumes work from before disablement or upgrade without creating another
+run row. The assessment guard fences duplicate dispatch and preserves
+normal eligibility checks. While no capable worker is available, assessment
+dispatch is parked without charging an attempt or refreshing ordinary jobs.
+
+If a worker loses capability after leasing an assessment task and before the
+domain claim or issuance, complete that delivery as deferred through an
+assessment-specific queue operation. In one transaction it verifies the queue
+and task ID, exact attempt identity, unexpired lease, and current in-progress
+state before closing the dispatch. Check expiry against the live database
+clock after taking the locks that serialize the task and attempt. Ordinary
+task-ID-only success handling
+does not provide this guarantee. A stale or expired lease leaves the queue
+unchanged. Keep the pending run or invitation issuance as the durable recovery
+record. Deferral never claims domain work, increments its counters, or
+returns a retryable job failure.
+
+An acknowledged deferral leaves the live set. For the original business
+identity, a queued dispatch is live while eligible to run later. An
+in-progress dispatch is live only while its current lease remains valid or
+the queue can reclaim it with remaining attempts. An expired lease with no
+attempt left is dead even if its delivery row still reads in progress. If
+the deferral cannot commit, a capable sweep can therefore recover the pending
+record after the final lease expires. The domain claim fences duplicate
+dispatches. Apply the same rule to invitation dispatch using the original
+generation and link version (ADR 0013 A1).
+
 
 ### 3. Lock order for moves, bulk moves, intake and stage changes (A3)
 
@@ -116,6 +160,10 @@ The board is a read path that must stay fast with 100,000 applications in one co
   - **One folding implementation.** Both the indexed key and the term are folded by those SQL functions; Rust never folds. A page query matches `talvoro_candidate_search_key(c.full_name, c.email) LIKE '%' || escaped || '%'`, with the same function call as the index, where `escaped` is `replace(replace(replace(talvoro_search_fold($q), '\', '\\'), '%', '\%'), '_', '\_')`, so the user's `%` and `_` are literal. The transaction sets `plan_cache_mode = force_custom_plan` for these statements, because a generic plan cannot see the term. The plan test asserts that the index is used, which also proves that the two expressions match.
   - **A term has a usable trigram, checked in SQL.** A trigram index serves a `LIKE` only when the pattern holds a run of at least 3 letters or digits. Otherwise `pg_trgm` scans every entry of the unit and rechecks the heap, on each keystroke. So the read answers `422 search.too_short` when `talvoro_search_fold($q) !~ '[[:alnum:]]{3}'`, evaluated in the same statement and before any scan, never by the client or in Rust (the client sends no request below 3 characters only as a courtesy). The length is counted after folding, so `e` followed by U+0301 twice is 2 characters and is refused, and `q=@@@` and `q=-.-` are refused. The parameter is `q` on the board read and on the column page read alike.
   - **Erasure needs no new write.** The key is computed from the two columns that erasure already clears, so the update of an anonymized candidate writes index entries for the empty key and the old entries die with the old row version. `talvoro_candidate_search_key` appears only in a `WHERE` and in the migration, and a source test fails on any other use.
+  - **Amendment (2026-12-19): the searched read matches inside one `SECURITY DEFINER` function.** Measured on PostgreSQL 17 under forced row-level security as a non-owner role, the `LIKE` above never reaches `candidates_search_idx` past its two tenant columns. The policy's condition runs first, and PostgreSQL moves a user's condition below it only when every function in that condition is leakproof. `textlike`, `lower`, `unaccent` and `talvoro_search_fold` are not, and only a superuser can change that. So a rare term read every candidate of the unit: 690 to 810 ms at 170,000 candidates, against the 200 ms budget. The match above therefore runs inside `talvoro_search_candidates(organization, business_unit, term)`. ADR 0003 §7 defines its role, its checks, its privileges and its tests.
+    - **The board statements.** Each board statement calls the function once, in a materialized CTE, and joins its candidate IDs to `applications` under the policy. No row data crosses the boundary. The statements run unnamed, so each is planned with its actual parameters, and the function runs its match as dynamic SQL, so it is planned with the actual pattern. For the searched read this replaces `plan_cache_mode = force_custom_plan`.
+    - **What stays in front of it.** The `reveals` gate (`422 search.unavailable`) and the 3-character check (`422 search.too_short`) both answer before the call.
+    - **What does not change.** No folded value is stored, and the rest of this section is unchanged.
   - **Tests (S1):** `José`, `JOSÉ`, `jose` and a decomposed `e` with U+0301 find the same candidate; `%` and `_` match literally; a name that exists only in another organization or unit is never returned; a 2-character term, a punctuation-only term and a decomposed term that is 2 characters folded each answer `422 search.too_short`; the re-fold test above; and the plan on the seeded dataset uses `candidates_search_idx` for a rare term. The volume profile also seeds 20 other organizations of 5,000 candidates each whose names share the common trigrams of the first organization's, and the search budget is measured with them.
 - **Search is not an oracle.** The index holds the unmasked name and email, so only a viewer who sees both unmasked may search. `PiiMasker` gets a provided method `reveals(viewer, business_unit, fields) -> bool` whose **default is `false`**, so a masker that does not implement it fails closed; `CommunityMasker` returns `true`, and the Enterprise masker returns `true` only for the viewers it shows in full. For any other viewer a search parameter answers `422 search.unavailable` whatever the term, so the answer carries no information about any value, and the client hides the field. The same applies to a count that follows a search. **Tests:** for every viewer kind that the Enterprise masker table lists, a proptest over sample values asserts `reveals == true` exactly when `mask` returns the value unchanged for both fields, and the board test for each viewer that does not reveal asserts `422` for a term that would match, a term that would not, and a term of 2 characters, with the same body whatever the term.
 - **Filters are predicates on columns the application already holds.** `entered_before` and `entered_after` on `stage_entered_at`, served by the board index. `scorecards=pending` is `scorecards_requested > 0`, `scorecards=complete` is `scorecards_requested = 0 AND scorecards_submitted > 0`, and `scorecards=none` is both zero. Two partial indexes serve the two selective cases: `(organization_id, business_unit_id, job_id, current_stage_id, stage_entered_at, id) WHERE scorecards_requested > 0` and the same columns `WHERE scorecards_submitted > 0`. No further filter is proposed: `source` has one value in this epic, and the other fields are masked or personal data. The filters combine with `q` and with each other, with `AND`.
@@ -143,6 +191,11 @@ The board is a read path that must stay fast with 100,000 applications in one co
 - **Folding the search term in Rust and the key in SQL.** Rejected: two implementations drift apart and a non-matching rule is a silent miss. One SQL function folds both.
 - **A full-text search (`tsvector`) for names and emails.** Rejected: it matches words and stems, and a recruiter types part of a name or an address.
 - **Masking the search results instead of refusing the search.** Rejected: a result that changes with a hidden value is an oracle. A viewer who cannot see a field cannot search by it.
+- **For the searched read under row-level security (amendment of 2026-12-19):**
+  - **Declaring the search functions leakproof.** Rejected: it needs a superuser at every upgrade, and it also needs `textlike`, a catalog function, declared leakproof, which changes it for every database on the server.
+  - **Keeping the policy and raising the budget.** Rejected: a rare term would cost a read of every candidate of the unit, which grows with the customer.
+  - **A stored search structure.** Rejected: it stores a folded copy of the name and email that erasure must also clear, which this section ruled out.
+  - **Dropping `FORCE` on `candidates`.** Rejected: the table owner would skip the policy everywhere, not in one function.
 - **A trait on every response type that marks it as scorecard-free.** Rejected: it fails open when someone forgets it. The route test fails closed.
 
 ## Consequences

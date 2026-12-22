@@ -91,13 +91,23 @@ FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2"
 );
 
-const GET_FOR_UPDATE: &str = concat!(
+// Retention updates hold this lock while waiting for candidates. Key-share locks for
+// references to the unit (such as portal audit rows) must be able to proceed.
+const GET_FOR_NO_KEY_UPDATE: &str = concat!(
     "SELECT ",
     columns!(),
     "
 FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2
-FOR UPDATE"
+FOR NO KEY UPDATE"
+);
+
+const GET_MANY: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = ANY($2)"
 );
 
 const INSERT: &str = "\
@@ -143,7 +153,7 @@ WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 /// module's functions and proves they filter on both the organization and the unit.
 pub const UNIT_QUERIES: [&str; 9] = [
     GET,
-    GET_FOR_UPDATE,
+    GET_FOR_NO_KEY_UPDATE,
     INSERT,
     UPDATE,
     ARCHIVE,
@@ -206,13 +216,33 @@ pub async fn get(tx: &mut TenantTx, id: BusinessUnitId) -> Result<Option<Busines
     fetch_unit(tx, GET, id).await
 }
 
-/// [`get`], with the unit's row locked until the transaction ends: it waits for an uncommitted
-/// change of the unit and reads the unit as that change left it.
+/// The units of the transaction's organization among `ids`, archived or not, in one statement
+/// whatever the number of IDs. An ID that is unknown, or belongs to another organization, is
+/// missing from the result.
+pub async fn get_many(
+    tx: &mut TenantTx,
+    ids: &[BusinessUnitId],
+) -> Result<Vec<BusinessUnit>, DbError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let organization_id = tx.organization_id();
+    let ids: Vec<uuid::Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
+    let rows = sqlx::query(&tenant_sql(GET_MANY))
+        .bind(organization_id.as_uuid())
+        .bind(&ids)
+        .fetch_all(tx.conn())
+        .await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// [`get`] with a `FOR NO KEY UPDATE` lock held until the transaction ends. This waits for
+/// an uncommitted change to the unit while allowing foreign-key checks to reference it.
 pub async fn get_for_update(
     tx: &mut TenantTx,
     id: BusinessUnitId,
 ) -> Result<Option<BusinessUnit>, DbError> {
-    fetch_unit(tx, GET_FOR_UPDATE, id).await
+    fetch_unit(tx, GET_FOR_NO_KEY_UPDATE, id).await
 }
 
 async fn fetch_unit(

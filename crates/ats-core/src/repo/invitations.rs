@@ -29,6 +29,9 @@ pub struct Invitation {
     /// The memberships the invited person gets on acceptance (`member` invitations only).
     pub memberships: BTreeMap<BusinessUnitId, BusinessUnitRole>,
     pub invited_by: UserId,
+    /// The SHA-256 of the current link's token: the invitation's version (ADR 0007 §2). Never
+    /// shown by `Debug`.
+    pub token_hash: [u8; 32],
     pub created_at: Timestamp,
     pub sent_at: Timestamp,
     pub expires_at: Timestamp,
@@ -75,7 +78,7 @@ pub struct NewInvitation<'a> {
 
 macro_rules! columns {
     () => {
-        "id, email, org_role, invited_by,
+        "id, email, org_role, invited_by, token_hash,
        (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
        (extract(epoch FROM sent_at) * 1000000)::bigint AS sent_at,
        (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
@@ -119,9 +122,36 @@ INSERT INTO invitations (
     to_timestamp($7::float8 / 1000000), to_timestamp($8::float8 / 1000000)
 )";
 
-const INSERT_MEMBERSHIP: &str = "\
+// One statement for the whole list (spec §7.5, bounded work under the locks).
+const INSERT_MEMBERSHIPS: &str = "\
 INSERT INTO invitation_memberships (organization_id, invitation_id, business_unit_id, role)
-VALUES ($1, $2, $3, $4)";
+SELECT $1, $2, unit, role FROM UNNEST($3::uuid[], $4::text[]) AS granted(unit, role)";
+
+// The newest row of an address in any status: an index scan with a limit of one row on
+// `invitations_address_history_idx` (ADR 0007 §2).
+const NEWEST_FOR_ADDRESS: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM invitations
+WHERE /*tenant*/organization_id = $1 AND email = $2
+ORDER BY created_at DESC
+LIMIT 1"
+);
+
+// The observed version rides in the statement itself (ADR 0007 §2 step 3): under READ COMMITTED
+// a statement that waited on a locked row re-evaluates this `WHERE` on the committed version.
+const RESEND_OBSERVED: &str = "\
+UPDATE invitations
+SET token_hash = $4, sent_at = to_timestamp($5::float8 / 1000000),
+    expires_at = to_timestamp($6::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND token_hash = $3
+  AND accepted_at IS NULL AND revoked_at IS NULL";
+
+const REVOKE_OBSERVED: &str = "\
+UPDATE invitations SET revoked_at = to_timestamp($4::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND id = $2 AND token_hash = $3
+  AND accepted_at IS NULL AND revoked_at IS NULL";
 
 const RESEND: &str = "\
 UPDATE invitations
@@ -151,6 +181,10 @@ fn read(row: &PgRow) -> Result<Invitation, DbError> {
         org_role: OrgRole::parse(&role).ok_or_else(|| unknown("org_role"))?,
         memberships: BTreeMap::new(),
         invited_by: UserId::from_uuid(row.try_get("invited_by")?),
+        token_hash: {
+            let hash: Vec<u8> = row.try_get("token_hash")?;
+            hash.try_into().map_err(|_| unknown("token_hash"))?
+        },
         created_at: from_micros(row.try_get("created_at")?),
         sent_at: from_micros(row.try_get("sent_at")?),
         expires_at: from_micros(row.try_get("expires_at")?),
@@ -222,6 +256,14 @@ pub async fn create(tx: &mut TenantTx, new: &NewInvitation<'_>) -> Result<Invita
         .bind(micros(new.now))
         .execute(tx.conn())
         .await?;
+    insert(tx, new).await
+}
+
+/// Stores a new pending invitation and its memberships (two statements, whatever the number of
+/// units), `created_at` and `sent_at` at `new.now`. A pending invitation to the same address
+/// must already be revoked: the table allows one.
+pub async fn insert(tx: &mut TenantTx, new: &NewInvitation<'_>) -> Result<Invitation, DbError> {
+    let organization_id = tx.organization_id();
     sqlx::query(INSERT)
         .bind(organization_id.as_uuid())
         .bind(new.id.as_uuid())
@@ -233,16 +275,82 @@ pub async fn create(tx: &mut TenantTx, new: &NewInvitation<'_>) -> Result<Invita
         .bind(micros(new.expires_at))
         .execute(tx.conn())
         .await?;
-    for (unit, role) in new.memberships {
-        sqlx::query(INSERT_MEMBERSHIP)
+    if !new.memberships.is_empty() {
+        let units: Vec<Uuid> = new.memberships.keys().map(|unit| unit.as_uuid()).collect();
+        let roles: Vec<&str> = new.memberships.values().map(|role| role.as_str()).collect();
+        sqlx::query(INSERT_MEMBERSHIPS)
             .bind(organization_id.as_uuid())
             .bind(new.id.as_uuid())
-            .bind(unit.as_uuid())
-            .bind(role.as_str())
+            .bind(&units)
+            .bind(&roles)
             .execute(tx.conn())
             .await?;
     }
     get(tx, new.id).await?.ok_or_else(|| unknown("id"))
+}
+
+/// The newest invitation row of the transaction's organization for `email` (already
+/// normalized), in any status, by `created_at`, without its memberships; `None` when the address
+/// has no row. One index scan with a limit of one row, so an address with many revoked
+/// invitations does not lengthen the organization lock.
+pub async fn newest_for_address(
+    tx: &mut TenantTx,
+    email: &str,
+) -> Result<Option<Invitation>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(NEWEST_FOR_ADDRESS))
+        .bind(organization_id.as_uuid())
+        .bind(email)
+        .fetch_optional(tx.conn())
+        .await?;
+    row.as_ref().map(read).transpose()
+}
+
+/// Gives the pending invitation `id` whose token hash is still `observed` a new token, sent at
+/// `sent_at` and valid until `expires_at`. `None` when no row matches: another writer resent,
+/// replaced, revoked, or accepted it first. The match is part of the statement, so a row that
+/// another transaction changed and committed meanwhile is not overwritten.
+pub async fn resend_observed(
+    tx: &mut TenantTx,
+    id: InvitationId,
+    observed: [u8; 32],
+    new_hash: [u8; 32],
+    sent_at: Timestamp,
+    expires_at: Timestamp,
+) -> Result<Option<Invitation>, DbError> {
+    let organization_id = tx.organization_id();
+    let result = sqlx::query(&tenant_sql(RESEND_OBSERVED))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .bind(&observed[..])
+        .bind(&new_hash[..])
+        .bind(micros(sent_at))
+        .bind(micros(expires_at))
+        .execute(tx.conn())
+        .await?;
+    if result.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get(tx, id).await
+}
+
+/// Revokes the pending invitation `id` whose token hash is still `observed`. Returns whether a
+/// row changed; `false` is a conflict, never a success.
+pub async fn revoke_observed(
+    tx: &mut TenantTx,
+    id: InvitationId,
+    observed: [u8; 32],
+    now: Timestamp,
+) -> Result<bool, DbError> {
+    let organization_id = tx.organization_id();
+    let result = sqlx::query(&tenant_sql(REVOKE_OBSERVED))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .bind(&observed[..])
+        .bind(micros(now))
+        .execute(tx.conn())
+        .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// Gives a pending invitation a new token, sent at `now` and valid until `expires_at`; the

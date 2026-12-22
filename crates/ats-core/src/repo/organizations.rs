@@ -74,7 +74,8 @@ pub async fn rename(tx: &mut TenantTx, name: &str) -> Result<bool, DbError> {
 ///
 /// The lock is `FOR NO KEY UPDATE` (ADR 0007 §1): it conflicts with every other holder of this
 /// lock, but not with the `FOR KEY SHARE` that an insert referencing the organization takes, so a
-/// sign-in or a password reset request never waits for a team or key write.
+/// sign-in or a password reset request never waits for a team or key write. Foreign-key checks
+/// can also take key-share locks while an organization writer waits on a candidate.
 pub async fn lock(tx: &mut TenantTx) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
     sqlx::query(&tenant_sql(LOCK))
@@ -98,4 +99,35 @@ pub async fn key_share(tx: &mut TenantTx) -> Result<bool, DbError> {
         .fetch_optional(tx.conn())
         .await?;
     Ok(row.is_some())
+}
+
+/// The organization's daily code send ceiling; `None` when it uses the default
+/// (consent spec §7.13).
+pub async fn code_send_ceiling(tx: &mut TenantTx) -> Result<Option<i32>, DbError> {
+    let organization_id = tx.organization_id();
+    let ceiling = sqlx::query_scalar(&tenant_sql(
+        "SELECT daily_code_send_ceiling FROM organizations WHERE /*tenant*/id = $1",
+    ))
+    .bind(organization_id.as_uuid())
+    .fetch_one(tx.conn())
+    .await?;
+    Ok(ceiling)
+}
+
+/// Sets the organization's daily code send ceiling and returns the previous value (`None` when it
+/// was the default). The caller validates the range and holds the organization lock.
+pub async fn set_code_send_ceiling(
+    tx: &mut TenantTx,
+    ceiling: i32,
+) -> Result<Option<i32>, DbError> {
+    let previous = code_send_ceiling(tx).await?;
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(
+        "UPDATE organizations SET daily_code_send_ceiling = $2 WHERE /*tenant*/id = $1",
+    ))
+    .bind(organization_id.as_uuid())
+    .bind(ceiling)
+    .execute(tx.conn())
+    .await?;
+    Ok(previous)
 }

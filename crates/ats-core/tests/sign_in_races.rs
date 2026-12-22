@@ -11,6 +11,10 @@
 //! - A deactivation or role change that holds the organization row, as the team writers do,
 //!   while the sign-in stores its session commits without a deadlock: the sign-in waits for it,
 //!   and then is refused or gets the new role.
+//! - A sign-in whose hash was rehashed meanwhile by another sign-in of the same password is
+//!   not refused; a changed password is, and the refusal charges its reservation once.
+//! - A reset, password change or deactivation that reaches the user row after the sign-in
+//!   locked it waits, and then ends the new session.
 //! - Every refusal is the wrong-password outcome, and keeps the reset's hash.
 
 use std::sync::mpsc;
@@ -70,6 +74,11 @@ struct HeldSignIn {
 impl HeldSignIn {
     /// Starts a sign-in with `password` and returns once its verification is done.
     async fn start(pool: &PgPool, password: &str) -> Self {
+        Self::start_at(pool, password, now()).await
+    }
+
+    /// Like `start`, for a sign-in made at `at`.
+    async fn start_at(pool: &PgPool, password: &str, at: Timestamp) -> Self {
         let (reached_tx, reached_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let passwords = Arc::new(GatedPasswords {
@@ -87,7 +96,7 @@ impl HeldSignIn {
                         password: Secret::new(password),
                         client_ip: "192.0.2.1".parse().unwrap(),
                     },
-                    now(),
+                    at,
                 )
                 .await
         });
@@ -167,6 +176,66 @@ async fn sessions_of(pool: &PgPool, created: &Bootstrapped) -> i64 {
     count
 }
 
+/// The failure counters left in the login throttle, sorted: one per counter (the pair, the IP).
+async fn throttle_failures(pool: &PgPool) -> Vec<i32> {
+    let mut failures: Vec<i32> = sqlx::query_scalar("SELECT failures FROM login_throttle_windows")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    failures.sort_unstable();
+    failures
+}
+
+/// A sign-in made at `at` that runs to its end, with the production hasher.
+async fn plain_sign_in_at(
+    pool: &PgPool,
+    password: &str,
+    at: Timestamp,
+) -> Result<SignedIn, SignInError> {
+    SignInService::new(
+        pool.clone(),
+        Arc::new(Argon2Passwords::new()),
+        SessionSettings::default(),
+    )
+    .sign_in(
+        SignInAttempt {
+            organization_slug: SLUG.to_owned(),
+            email: EMAIL.to_owned(),
+            password: Secret::new(password.to_owned()),
+            client_ip: "192.0.2.1".parse().unwrap(),
+        },
+        at,
+    )
+    .await
+}
+
+/// The owner's `last_sign_in_at`, as the users list shows it.
+async fn last_sign_in_at(pool: &PgPool, created: &Bootstrapped) -> Timestamp {
+    let mut tx = system_tx(pool).await;
+    let micros: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM last_sign_in_at) * 1000000)::bigint FROM users WHERE id = $1",
+    )
+    .bind(created.owner_id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    Timestamp::from_microsecond(micros).unwrap()
+}
+
+/// Replaces the owner's hash of `PASSWORD` with one below the policy, so a sign-in rehashes it.
+async fn weaken_owner_hash(pool: &PgPool, created: &Bootstrapped) {
+    let weak = ats_core::auth::password::hash_with_params(PASSWORD, 4 * 1024, 1, 1);
+    let mut tx = system_tx(pool).await;
+    sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+        .bind(created.owner_id.as_uuid())
+        .bind(&weak)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Starts a team write as `routes/users.rs` runs one: the organization row `FOR UPDATE` first
 /// (`repo::organizations::lock`), the user's row later. Returns the transaction and its
 /// backend's process ID.
@@ -223,6 +292,11 @@ async fn a_reset_committed_while_the_sign_in_verifies_refuses_the_sign_in() {
 
     assert_invalid_credentials(result, &created);
     assert_eq!(sessions_of(&pool, &created).await, 0);
+    assert_eq!(
+        throttle_failures(&pool).await,
+        [1, 1],
+        "the refusal charges its one reservation once"
+    );
     assert_reset_hash_kept(testing::password_hash(&pool, created.owner_id).await);
     pool.close().await;
 }
@@ -238,12 +312,13 @@ async fn a_reset_in_flight_makes_the_sign_in_wait_on_the_user_row_and_then_refus
         .unwrap()
         .expect("an active owner gets a link");
 
-    let held = HeldSignIn::start(&pool, PASSWORD).await;
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
 
     // A transaction that holds the earlier session's row keeps the reset confirmation in flight
-    // after it changed the user's hash: its delete of the user's sessions waits here.
+    // after it changed the user's hash: its revocation of the user's sessions waits here.
+    // `FOR UPDATE` conflicts with the revocation's update; `FOR SHARE` would not.
     let mut blocker = system_tx(&pool).await;
-    sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR SHARE")
+    sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE")
         .bind(&earlier.hash()[..])
         .fetch_one(&mut *blocker)
         .await
@@ -252,16 +327,16 @@ async fn a_reset_in_flight_makes_the_sign_in_wait_on_the_user_row_and_then_refus
         .fetch_one(&mut *blocker)
         .await
         .unwrap();
-    let confirming = {
+    let mut confirming = {
         let pool = pool.clone();
         let token = link.token;
         tokio::spawn(async move { confirm_reset(&pool, &token).await })
     };
-    testing::until_waiters_on(&pool, blocker_pid, 1).await;
+    testing::until_waiters_on_or_done(&pool, blocker_pid, 1, &mut confirming).await;
 
     // The sign-in now stores its session: it waits for the reset, which holds the user row.
     held.release();
-    testing::until_waiters_on(&pool, blocker_pid, 2).await;
+    testing::until_waiters_on_or_done(&pool, blocker_pid, 2, &mut held.task).await;
     blocker.commit().await.unwrap();
 
     assert_eq!(
@@ -272,7 +347,14 @@ async fn a_reset_in_flight_makes_the_sign_in_wait_on_the_user_row_and_then_refus
     assert_invalid_credentials(held.task.await.unwrap(), &created);
     assert_eq!(
         sessions_of(&pool, &created).await,
-        0,
+        1,
+        "the earlier session is revoked (its row stays for the purge)"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &earlier, now())
+            .await
+            .unwrap()
+            .is_none(),
         "no session outlives the reset"
     );
     assert_reset_hash_kept(testing::password_hash(&pool, created.owner_id).await);
@@ -308,8 +390,8 @@ async fn a_role_change_committed_while_the_sign_in_verifies_is_the_session_role(
     tx.commit().await.unwrap();
     let signed_in = held.finish().await.expect("the password still matches");
 
-    assert_eq!(signed_in.principal.org_role, OrgRole::Admin);
-    assert_eq!(signed_in.principal.user_id, created.owner_id);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Admin);
+    assert_eq!(signed_in.principal.user_id(), created.owner_id);
     assert_eq!(sessions_of(&pool, &created).await, 1);
     pool.close().await;
 }
@@ -322,7 +404,7 @@ async fn a_sign_in_with_nothing_changed_while_it_verifies_succeeds() {
     let held = HeldSignIn::start(&pool, PASSWORD).await;
     let signed_in = held.finish().await.expect("the sign-in succeeds");
 
-    assert_eq!(signed_in.principal.org_role, OrgRole::Owner);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Owner);
     assert_eq!(sessions_of(&pool, &created).await, 1);
     pool.close().await;
 }
@@ -331,15 +413,16 @@ async fn a_sign_in_with_nothing_changed_while_it_verifies_succeeds() {
 async fn a_deactivation_holding_the_organization_row_commits_and_refuses_the_sign_in() {
     let test_db = TestDatabase::create().await;
     let (pool, created) = setup(&test_db).await;
-    testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
+    let earlier =
+        testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
 
-    let held = HeldSignIn::start(&pool, PASSWORD).await;
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
     let (mut deactivation, deactivation_pid) =
         lock_organization_as_team_writers_do(&pool, &created).await;
 
     // The sign-in now stores its session: it waits for the deactivation's organization lock.
     held.release();
-    testing::until_waiters_on(&pool, deactivation_pid, 1).await;
+    testing::until_waiters_on_or_done(&pool, deactivation_pid, 1, &mut held.task).await;
 
     // The deactivation goes on to the user row, which the waiting sign-in must not hold.
     sqlx::query("UPDATE users SET status = 'deactivated' WHERE id = $1")
@@ -347,12 +430,15 @@ async fn a_deactivation_holding_the_organization_row_commits_and_refuses_the_sig
         .execute(&mut *deactivation)
         .await
         .expect("the deactivation updates the user without a deadlock");
-    let ended = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-        .bind(created.owner_id.as_uuid())
-        .execute(&mut *deactivation)
-        .await
-        .expect("the deactivation ends the sessions")
-        .rows_affected();
+    let ended = sqlx::query(
+        "UPDATE sessions SET revoked_at = to_timestamp($2::float8 / 1000000) WHERE user_id = $1",
+    )
+    .bind(created.owner_id.as_uuid())
+    .bind(now().as_microsecond())
+    .execute(&mut *deactivation)
+    .await
+    .expect("the deactivation revokes the sessions")
+    .rows_affected();
     deactivation
         .commit()
         .await
@@ -362,7 +448,14 @@ async fn a_deactivation_holding_the_organization_row_commits_and_refuses_the_sig
     assert_invalid_credentials(held.task.await.unwrap(), &created);
     assert_eq!(
         sessions_of(&pool, &created).await,
-        0,
+        1,
+        "the earlier session is revoked (its row stays for the purge)"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &earlier, now())
+            .await
+            .unwrap()
+            .is_none(),
         "no session outlives the deactivation"
     );
     pool.close().await;
@@ -373,12 +466,12 @@ async fn a_role_change_holding_the_organization_row_commits_and_is_the_session_r
     let test_db = TestDatabase::create().await;
     let (pool, created) = setup(&test_db).await;
 
-    let held = HeldSignIn::start(&pool, PASSWORD).await;
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
     let (mut role_change, role_change_pid) =
         lock_organization_as_team_writers_do(&pool, &created).await;
 
     held.release();
-    testing::until_waiters_on(&pool, role_change_pid, 1).await;
+    testing::until_waiters_on_or_done(&pool, role_change_pid, 1, &mut held.task).await;
 
     sqlx::query("UPDATE users SET org_role = 'admin' WHERE id = $1")
         .bind(created.owner_id.as_uuid())
@@ -392,7 +485,321 @@ async fn a_role_change_holding_the_organization_row_commits_and_is_the_session_r
         .await
         .unwrap()
         .expect("the password still matches");
-    assert_eq!(signed_in.principal.org_role, OrgRole::Admin);
+    assert_eq!(signed_in.principal.org_role(), OrgRole::Admin);
     assert_eq!(sessions_of(&pool, &created).await, 1);
+    pool.close().await;
+}
+
+/// A password change from another session, written as the route writes it:
+/// the authorization lock, the user row lock, the hash, then revocation of
+/// every session but the caller's own.
+async fn change_password_as_the_route_does(
+    pool: &PgPool,
+    created: &Bootstrapped,
+    keep_session_id: ats_core::ids::SessionId,
+    new_password: &str,
+) {
+    let hash = Argon2Passwords::new().hash(new_password).unwrap();
+    let mut tx = testing::tenant_tx(pool, created.organization_id).await;
+    ats_core::repo::authorization::lock_user(&mut tx, created.owner_id)
+        .await
+        .unwrap();
+    ats_core::repo::users::lock_for_sign_in(&mut tx, created.owner_id)
+        .await
+        .unwrap();
+    ats_core::repo::users::set_password_hash(&mut tx, created.owner_id, &hash)
+        .await
+        .unwrap();
+    ats_core::repo::sessions::revoke_for_user(
+        &mut tx,
+        created.owner_id,
+        Some(keep_session_id),
+        now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_password_change_committed_while_the_sign_in_verifies_refuses_the_sign_in() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    let other =
+        testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
+    let other_id = ats_core::auth::sessions::resolve(&pool, &other, now())
+        .await
+        .unwrap()
+        .expect("the other session")
+        .0
+        .session_id();
+
+    let held = HeldSignIn::start(&pool, PASSWORD).await;
+    change_password_as_the_route_does(&pool, &created, other_id, NEW_PASSWORD).await;
+    let result = held.finish().await;
+
+    assert_invalid_credentials(result, &created);
+    assert_eq!(
+        throttle_failures(&pool).await,
+        [1, 1],
+        "the refusal charges its one reservation once"
+    );
+    assert_eq!(
+        sessions_of(&pool, &created).await,
+        1,
+        "only the caller's session stays"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &other, now())
+            .await
+            .unwrap()
+            .is_some(),
+        "the password-changing session was kept"
+    );
+    assert_reset_hash_kept(testing::password_hash(&pool, created.owner_id).await);
+    pool.close().await;
+}
+
+/// Test-only advisory-lock key pausing session inserts: no production lock takes it.
+const SESSION_INSERT_PAUSE_KEY: i64 = 987_654_321;
+
+/// Pauses every session insert on an advisory lock the test holds, so a
+/// sign-in can be held after it locked the user row and before it commits.
+/// Returns the holding transaction and its backend PID.
+async fn pause_session_inserts(pool: &PgPool) -> (Transaction<'static, Postgres>, i32) {
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION pause_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM pg_advisory_xact_lock({SESSION_INSERT_PAUSE_KEY});
+             RETURN NEW;
+         END
+         $$",
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER pause_session_insert BEFORE INSERT ON sessions \
+         FOR EACH ROW EXECUTE FUNCTION pause_session_insert()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut holder = system_tx(pool).await;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(SESSION_INSERT_PAUSE_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    (holder, pid)
+}
+
+#[tokio::test]
+async fn a_sign_in_past_the_user_lock_is_revoked_by_a_reset_confirmation() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    let link = password_reset::prepare(&pool, SLUG, EMAIL, now())
+        .await
+        .unwrap()
+        .expect("an active owner gets a link");
+    let (holder, holder_pid) = pause_session_inserts(&pool).await;
+
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
+    held.release();
+    // The sign-in holds the user row and waits at its session insert.
+    testing::until_waiters_on_or_done(&pool, holder_pid, 1, &mut held.task).await;
+
+    let mut confirming = {
+        let pool = pool.clone();
+        let token = link.token;
+        tokio::spawn(async move { confirm_reset(&pool, &token).await })
+    };
+    // The reset waits on the user row behind the sign-in.
+    testing::until_waiters_on_or_done(&pool, holder_pid, 2, &mut confirming).await;
+    holder.commit().await.unwrap();
+
+    let signed_in = held
+        .task
+        .await
+        .unwrap()
+        .expect("the sign-in signed in with the old password");
+    assert_eq!(
+        confirming.await.unwrap(),
+        1,
+        "the reset revoked the new session"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &signed_in.token, now())
+            .await
+            .unwrap()
+            .is_none(),
+        "no session started with the old password stays live"
+    );
+    assert_eq!(
+        sessions_of(&pool, &created).await,
+        1,
+        "its row stays, revoked"
+    );
+    assert_reset_hash_kept(testing::password_hash(&pool, created.owner_id).await);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_sign_in_past_the_user_lock_is_revoked_by_a_password_change() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    let other =
+        testing::insert_session(&pool, created.organization_id, created.owner_id, now()).await;
+    let other_id = ats_core::auth::sessions::resolve(&pool, &other, now())
+        .await
+        .unwrap()
+        .expect("the other session")
+        .0
+        .session_id();
+    let (holder, holder_pid) = pause_session_inserts(&pool).await;
+
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
+    held.release();
+    testing::until_waiters_on_or_done(&pool, holder_pid, 1, &mut held.task).await;
+
+    let mut changing = {
+        let pool = pool.clone();
+        let created = created.clone();
+        tokio::spawn(async move {
+            change_password_as_the_route_does(&pool, &created, other_id, NEW_PASSWORD).await
+        })
+    };
+    testing::until_waiters_on_or_done(&pool, holder_pid, 2, &mut changing).await;
+    holder.commit().await.unwrap();
+
+    let signed_in = held
+        .task
+        .await
+        .unwrap()
+        .expect("the sign-in signed in with the old password");
+    changing.await.unwrap();
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &signed_in.token, now())
+            .await
+            .unwrap()
+            .is_none(),
+        "no session started with the old password stays live"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &other, now())
+            .await
+            .unwrap()
+            .is_some(),
+        "the password-changing session was kept"
+    );
+    assert_reset_hash_kept(testing::password_hash(&pool, created.owner_id).await);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_concurrent_rehash_of_the_same_password_does_not_refuse_the_sign_in() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    weaken_owner_hash(&pool, &created).await;
+
+    // The first sign-in verified the weak hash and waits; a second one verifies the same
+    // hash, rehashes it and commits: the stored hash is now another salted hash of the password.
+    // The held one is the earlier sign-in and commits last.
+    let earlier = Timestamp::from_second(now().as_second() + 60).unwrap();
+    let later = Timestamp::from_second(now().as_second() + 120).unwrap();
+    let held = HeldSignIn::start_at(&pool, PASSWORD, earlier).await;
+    let second = plain_sign_in_at(&pool, PASSWORD, later)
+        .await
+        .expect("the second sign-in succeeds");
+    assert!(second.rehashed);
+    let rehashed = testing::password_hash(&pool, created.owner_id).await;
+    let signed_in = held
+        .finish()
+        .await
+        .expect("the correct password is not refused by a concurrent rehash");
+
+    assert_eq!(signed_in.principal.user_id(), created.owner_id);
+    assert_eq!(sessions_of(&pool, &created).await, 2);
+    assert_eq!(
+        last_sign_in_at(&pool, &created).await,
+        later,
+        "the earlier sign-in, committing last, does not move the last sign-in back"
+    );
+    assert_eq!(
+        testing::password_hash(&pool, created.owner_id).await,
+        rehashed,
+        "the retry keeps the hash the other sign-in wrote"
+    );
+    assert_eq!(
+        throttle_failures(&pool).await,
+        [0],
+        "both sign-ins gave their reservation back; the pair's failures are cleared"
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_deactivation_waits_for_a_sign_in_past_the_user_lock_and_then_ends_its_session() {
+    let test_db = TestDatabase::create().await;
+    let (pool, created) = setup(&test_db).await;
+    let (holder, holder_pid) = pause_session_inserts(&pool).await;
+
+    let mut held = HeldSignIn::start(&pool, PASSWORD).await;
+    held.release();
+    // The sign-in holds the user row and waits at its session insert.
+    testing::until_waiters_on_or_done(&pool, holder_pid, 1, &mut held.task).await;
+
+    // The deactivation, as `routes/users.rs` writes it: the authorization lock, the
+    // organization row, the status, then every session of the user.
+    let mut deactivating = {
+        let pool = pool.clone();
+        let created = created.clone();
+        tokio::spawn(async move {
+            let mut tx = testing::tenant_tx(&pool, created.organization_id).await;
+            ats_core::repo::authorization::lock_user(&mut tx, created.owner_id)
+                .await
+                .unwrap();
+            ats_core::repo::organizations::lock(&mut tx).await.unwrap();
+            ats_core::repo::users::set_status(&mut tx, created.owner_id, UserStatus::Deactivated)
+                .await
+                .unwrap();
+            let ended =
+                ats_core::repo::sessions::revoke_for_user(&mut tx, created.owner_id, None, now())
+                    .await
+                    .unwrap();
+            tx.commit().await.unwrap();
+            ended
+        })
+    };
+    // The deactivation waits on the user row behind the sign-in.
+    testing::until_waiters_on_or_done(&pool, holder_pid, 2, &mut deactivating).await;
+    holder.commit().await.unwrap();
+
+    let signed_in = held
+        .task
+        .await
+        .unwrap()
+        .expect("the sign-in held the user row first");
+    assert_eq!(
+        deactivating.await.unwrap(),
+        1,
+        "the deactivation revoked the new session"
+    );
+    assert!(
+        ats_core::auth::sessions::resolve(&pool, &signed_in.token, now())
+            .await
+            .unwrap()
+            .is_none(),
+        "no session started before the deactivation stays live"
+    );
+    assert_eq!(
+        sessions_of(&pool, &created).await,
+        1,
+        "its row stays, revoked"
+    );
     pool.close().await;
 }

@@ -55,6 +55,99 @@ pub struct HttpClientError;
 pub struct ProviderHttp {
     client: reqwest::Client,
     clock: Arc<dyn Clock>,
+    private_http: reqwest::Client,
+    egress: Option<Arc<Egress>>,
+}
+
+/// The egress policy for an endpoint an organization stored (`LLM_PRIVATE_ENDPOINTS=deny`).
+///
+/// The policy is decided by where the endpoint came from, never by comparing URLs: a request
+/// for a stored `base_url` ([`ProviderConfig::has_stored_endpoint`]) connects directly, with no
+/// proxy, through a resolver that drops every non-public address, and an IP-literal host gets
+/// the same check before any connection. The operator's `LLM_BASE_URL` and a provider default
+/// use the shared client.
+struct Egress {
+    restricted: reqwest::Client,
+}
+
+/// Whether `ip` is not a public unicast address: loopback, private, link-local, shared
+/// (`100.64.0.0/10`), unique-local, multicast, or unspecified. An IPv4-mapped IPv6 address is
+/// checked as its IPv4 address.
+pub fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AddressPolicy {
+    Public,
+    Private,
+}
+
+impl AddressPolicy {
+    fn filter_answers(
+        self,
+        answers: impl IntoIterator<Item = std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        answers
+            .into_iter()
+            .filter(|addr| self.permits(addr.ip()))
+            .collect()
+    }
+
+    fn permits(self, ip: std::net::IpAddr) -> bool {
+        if matches!(self, Self::Public) {
+            return !is_non_public_ip(ip);
+        }
+        match ip.to_canonical() {
+            std::net::IpAddr::V4(v) => {
+                v.is_private()
+                    || v.is_loopback()
+                    || v.is_link_local()
+                    || (v.octets()[0] == 100 && v.octets()[1] & 0xc0 == 64)
+            }
+            std::net::IpAddr::V6(v) => {
+                v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
+            }
+        }
+    }
+}
+
+impl reqwest::dns::Resolve for AddressPolicy {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let policy = *self;
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let kept = policy.filter_answers(found);
+            if kept.is_empty() {
+                return Err("no permitted address".into());
+            }
+            Ok(Box::new(kept.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 impl fmt::Debug for ProviderHttp {
@@ -83,16 +176,71 @@ impl ProviderHttp {
         let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("talvoro/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| HttpClientError)?;
-        Ok(Self { client, clock })
+        Ok(Self {
+            client,
+            clock,
+            private_http: Self::restricted(AddressPolicy::Private)?,
+            egress: None,
+        })
+    }
+
+    /// Applies `LLM_PRIVATE_ENDPOINTS=deny` to stored endpoints.
+    pub fn deny_private_endpoints(mut self) -> Result<Self, HttpClientError> {
+        self.egress = Some(Arc::new(Egress {
+            restricted: Self::restricted(AddressPolicy::Public)?,
+        }));
+        Ok(self)
+    }
+
+    fn restricted(policy: AddressPolicy) -> Result<reqwest::Client, HttpClientError> {
+        reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(policy))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| HttpClientError)
+    }
+
+    /// The client for `url`; a refused endpoint fails before any connection. `stored` is
+    /// whether an organization stored the endpoint.
+    fn client_for(&self, url: &str, stored: bool) -> Result<&reqwest::Client, LlmError> {
+        if !stored {
+            return Ok(&self.client);
+        };
+        let parsed = reqwest::Url::parse(url).map_err(|_| LlmError::NotConfigured)?;
+        let literal = parsed
+            .host_str()
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+            .and_then(|host| host.parse::<std::net::IpAddr>().ok());
+        // Keep plaintext off proxies and filter the actual connection addresses, even
+        // when the operator permits private endpoints and DNS changes between calls.
+        if parsed.scheme() == "http" {
+            if self.egress.is_some()
+                || literal.is_some_and(|ip| !AddressPolicy::Private.permits(ip))
+            {
+                return Err(LlmError::ProviderUnavailable);
+            }
+            return Ok(&self.private_http);
+        }
+        let Some(egress) = &self.egress else {
+            return Ok(&self.client);
+        };
+        if literal.is_some_and(is_non_public_ip) {
+            return Err(LlmError::ProviderUnavailable);
+        }
+        Ok(&egress.restricted)
     }
 
     /// Posts `body` as JSON and reads the reply, at most [`MAX_RESPONSE_BYTES`].
     pub(crate) async fn post_json(
         &self,
         url: &str,
+        stored: bool,
         mut headers: HeaderMap,
         body: &Value,
     ) -> Result<Reply, LlmError> {
@@ -100,7 +248,7 @@ impl ProviderHttp {
         let body =
             serde_json::to_vec(body).map_err(|_| LlmError::ProviderRejected { status: 0 })?;
         let mut response = self
-            .client
+            .client_for(url, stored)?
             .post(url)
             .headers(headers)
             .body(body)
@@ -290,7 +438,7 @@ pub fn adapter_for(kind: ProviderKind, http: &ProviderHttp) -> Arc<dyn LlmProvid
 }
 
 /// The base URL each adapter uses when the configuration has none: the provider's documented
-/// endpoint. Ollama runs next to Talvoro, so its documented default is local plain HTTP.
+/// endpoint. Ollama runs next to Veytor, so its documented default is local plain HTTP.
 pub fn default_base_url(kind: ProviderKind) -> Option<&'static str> {
     match kind {
         ProviderKind::OpenAiCompatible => Some(openai::DEFAULT_BASE_URL),
@@ -306,6 +454,62 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn stored_plaintext_never_selects_a_public_transport() {
+        let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock)).unwrap();
+        for client in [http.clone(), http.deny_private_endpoints().unwrap()] {
+            for url in [
+                "http://192.0.2.1/v1",
+                "http://[2001:db8::1]/",
+                "http://[::ffff:192.0.2.1]/",
+            ] {
+                assert!(matches!(
+                    client.client_for(url, true),
+                    Err(LlmError::ProviderUnavailable)
+                ));
+                assert!(client.client_for(url, false).is_ok());
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn stored_plaintext_rejects_public_literals_even_with_private_opt_in(
+            suffix in proptest::prelude::any::<[u8; 3]>(),
+            port in 1u16..=u16::MAX,
+        ) {
+            let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock)).unwrap();
+            let [a,b,c] = suffix;
+            let ip = format!("8.{a}.{b}.{c}");
+            for host in [ip.clone(), format!("[::ffff:{ip}]")] {
+                let url = format!("http://{host}:{port}/v1");
+                proptest::prop_assert!(matches!(http.client_for(&url, true), Err(LlmError::ProviderUnavailable)));
+            }
+        }
+    }
+
+    #[test]
+    fn public_dns_answers_exclude_private_and_mapped_private_addresses() {
+        let public = "8.8.8.8:443".parse().unwrap();
+        let private = "10.1.2.3:443".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:443".parse().unwrap();
+        let loopback = "[::ffff:127.0.0.1]:443".parse().unwrap();
+        assert_eq!(
+            AddressPolicy::Public.filter_answers([private, public, loopback, mapped]),
+            [public, mapped]
+        );
+    }
+
+    #[test]
+    fn plaintext_dns_answers_never_include_a_public_fallback() {
+        let public = "8.8.8.8:80".parse().unwrap();
+        let private = "10.1.2.3:80".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:80".parse().unwrap();
+        let policy = AddressPolicy::Private;
+        assert!(policy.filter_answers([public, mapped]).is_empty());
+        assert_eq!(policy.filter_answers([public, private, mapped]), [private]);
+    }
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()

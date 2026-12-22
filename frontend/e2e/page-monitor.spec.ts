@@ -161,6 +161,46 @@ test.describe("Page monitor", () => {
     await expect.poll(() => monitor.consoleErrors).toContain("a real console error");
   });
 
+  test("accepts the console line of a request with no response only for the URL the test declared", async ({
+    page,
+    baseURL,
+  }) => {
+    const origin = appOrigin(baseURL);
+    const monitor = new PageMonitor(page, origin);
+    await openApp(page, origin);
+    await monitor.idle();
+    await page.route(`${origin}${MISSING}`, (route) => route.abort("connectionclosed"));
+    await page.route(`${origin}${BROKEN}`, (route) => route.abort("connectionclosed"));
+    const dropFromPage = (path: string) =>
+      page.evaluate(
+        (url) =>
+          fetch(url).then(
+            () => "answered",
+            () => "dropped",
+          ),
+        path,
+      );
+
+    // The browser's console line for a dropped request names that request's URL.
+    const consoleLineFor = (path: string) =>
+      page.waitForEvent(
+        "console",
+        (message) => message.type() === "error" && message.location().url === `${origin}${path}`,
+      );
+
+    // Declared: the browser's console line for that URL is not a console error.
+    monitor.expectFailedRequest(`${origin}${MISSING}`);
+    let line = consoleLineFor(MISSING);
+    expect(await dropFromPage(MISSING)).toBe("dropped");
+    await line;
+    expect(monitor.consoleErrors).toEqual([]);
+    // Undeclared: the same failure on another URL is one.
+    line = consoleLineFor(BROKEN);
+    expect(await dropFromPage(BROKEN)).toBe("dropped");
+    await line;
+    expect(monitor.consoleErrors).toEqual(["Failed to load resource: net::ERR_CONNECTION_CLOSED"]);
+  });
+
   test("accepts the session check's 401 only once the test says the browser is signed out", async ({
     page,
     baseURL,

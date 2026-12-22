@@ -1,4 +1,4 @@
-//! The LLM gateway: the only way Talvoro code calls an LLM (spec §5.6).
+//! The LLM gateway: the only way Veytor code calls an LLM (spec §5.6).
 //!
 //! [`LlmGateway`] owns the guardrails (per-organization rate and token budget), the delimiting
 //! and sanitization of untrusted input (REL-05), and the validation of structured output. It
@@ -28,14 +28,18 @@ use std::pin::Pin;
 use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
-pub use candidate::{CandidateCallError, CandidateCompletion, CandidateRequest};
+pub use candidate::{
+    AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateRequest,
+    NoFurtherCheck, RefusalReason,
+};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use credentials::{
-    CredentialResolver, EnvCredentialResolver, ProviderConfig, StaticCredentialResolver,
+    CredentialResolver, EndpointSource, EnvCredentialResolver, ProviderConfig,
+    StaticCredentialResolver,
 };
 pub use error::LlmError;
 pub use fake::{FakeProvider, FakeStep};
-pub use gateway::{GatewaySettings, LlmGateway};
+pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
 pub use pg_usage::PgUsageStore;
 pub use provider::{LlmProvider, ProviderError, ProviderKind};
 pub use schema::JsonSchema;
@@ -137,7 +141,7 @@ impl TokenUsage {
 /// A structured completion: the model must answer with JSON that satisfies `schema`.
 #[derive(Clone)]
 pub struct StructuredRequest {
-    /// Trusted text written by Talvoro developers (the system prompt).
+    /// Trusted text written by Veytor developers (the system prompt).
     pub instructions: String,
     /// Every piece of candidate-, recruiter-, or third-party-supplied text, and nothing else.
     pub untrusted: Vec<UntrustedInput>,
@@ -166,6 +170,9 @@ pub struct StructuredResponse<T> {
     pub usage: TokenUsage,
     pub model: String,
     pub provider: ProviderKind,
+    /// The ID of the usage record this call wrote, when the gateway assigns one (always, for
+    /// calls through [`LlmGateway::complete`]). `Uuid::nil()` only in hand-built test values.
+    pub usage_record_id: Uuid,
 }
 
 impl<T> fmt::Debug for StructuredResponse<T> {
@@ -233,6 +240,7 @@ mod tests {
             },
             model: "m-1".to_owned(),
             provider: ProviderKind::Fake,
+            usage_record_id: Uuid::nil(),
         };
         let shown = format!("{response:?} {response:#?}");
         assert!(!shown.contains("Ana"), "{shown}");

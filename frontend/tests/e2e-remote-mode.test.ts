@@ -1,7 +1,7 @@
 /**
  * The remote E2E mode (spec §11 S2s): selected only by its account variables, it starts no server,
  * runs no `bootstrap`, runs only the `@remote` scenarios, records no trace, and fails a run whose
- * output holds the password. The default local run keeps its servers, bootstrap, and four projects.
+ * output holds the password. The default local run keeps its servers, bootstrap, and separate phone projects.
  */
 
 import type { FullConfig, FullResult } from "@playwright/test/reporter";
@@ -54,6 +54,20 @@ describe("e2eTarget", () => {
     expect(message).not.toContain(PASSWORD);
   });
 
+  it("reads the legacy TALVORO_E2E_* names when the VEYTOR_E2E_* ones are unset (ADR 0019)", () => {
+    const legacy = {
+      TALVORO_E2E_ORG_SLUG: "board-demo",
+      TALVORO_E2E_EMAIL: "owner@board-demo.example",
+      TALVORO_E2E_PASSWORD: PASSWORD,
+      [REMOTE_VARIABLES.email]: "new-owner@board-demo.example",
+      PLAYWRIGHT_BASE_URL: "https://staging.example:8443/",
+    };
+    expect(e2eTarget(legacy)).toMatchObject({
+      kind: "remote",
+      account: { organizationSlug: "board-demo", email: "new-owner@board-demo.example", password: PASSWORD },
+    });
+  });
+
   it("rejects a base URL that is not absolute", () => {
     expect(() => e2eTarget({ ...REMOTE_ENV, PLAYWRIGHT_BASE_URL: "staging.example" })).toThrow(/absolute URL/);
   });
@@ -72,6 +86,7 @@ describe("playwright.config.ts", () => {
       "DATABASE_URL",
       "MAILPIT_SMTP_PORT",
       "MAILPIT_HTTP_PORT",
+      "VEYTOR_E2E_RUN_ID",
       "API_PORT",
       "WEB_PORT",
     ]) {
@@ -83,35 +98,65 @@ describe("playwright.config.ts", () => {
 
   const LOCAL_ENV = { DATABASE_URL: "postgres://localhost/e2e", MAILPIT_SMTP_PORT: "1025", MAILPIT_HTTP_PORT: "8025" };
 
-  it("keeps the local run unchanged: servers, bootstrap, four projects, every scenario, traces on failure", async () => {
+  const variants = ["en-US-light", "en-US-dark", "pt-BR-light", "pt-BR-dark"];
+  const phoneSpecs = /\/(?:phone-launch|privacy-(?:portal-phone|recorded-requests))\.spec\.ts$/;
+
+  it("keeps four ordinary local projects with bootstrap and traces on failure", async () => {
     const config = await loadConfig(LOCAL_ENV);
-    // The Community API and its static server, then the Enterprise pair.
-    expect(config.webServer).toHaveLength(4);
+    expect(config.webServer).toHaveLength(5);
     expect(config.globalSetup).toBe("./e2e/support/global-setup.ts");
-    expect(config.projects?.map((project) => project.name)).toEqual([
-      "en-US-light",
-      "en-US-dark",
-      "pt-BR-light",
-      "pt-BR-dark",
-    ]);
+    const ordinary = config.projects?.filter((project) => !project.name?.startsWith("phone-"));
+    expect(ordinary?.map((project) => project.name)).toEqual(variants);
+    for (const project of ordinary ?? []) {
+      expect(project.testIgnore).toEqual(phoneSpecs);
+      expect(project.testMatch).toBeUndefined();
+    }
     expect(config.grep).toBeUndefined();
     expect(config.testMatch).toBeUndefined();
     expect(config.use?.trace).toBe("retain-on-failure");
   });
 
+  it("runs only phone specs in isolated local launchers with traces disabled", async () => {
+    const config = await loadConfig({ ...LOCAL_ENV, WEB_PORT: "3102" });
+    const phone = config.projects?.filter((project) => project.name?.startsWith("phone-"));
+    expect(phone).toHaveLength(8);
+    for (const [edition, port] of [
+      ["ce", 3102],
+      ["ee", 3202],
+    ] as const) {
+      for (const variant of variants) {
+        expect(phone).toContainEqual(
+          expect.objectContaining({
+            name: `phone-${edition}-${variant}`,
+            testMatch: phoneSpecs,
+            use: expect.objectContaining({ baseURL: `http://127.0.0.1:${port}`, trace: "off" }),
+          }),
+        );
+      }
+    }
+    const [ce, writer, , ee] = config.webServer as { command: string; env: Record<string, string> }[];
+    expect(ce?.command).toContain("-p ats-api --no-default-features --example phone_ce");
+    expect(writer?.command).toContain("-p ats-api --no-default-features --example board_writer");
+    expect(writer?.env.VEYTOR_E2E_PHONE_DIR).toBe(ce?.env.VEYTOR_E2E_PHONE_DIR);
+    expect(ee?.command).toContain("-p ats-ee --features enterprise --example phone_ee");
+    expect(ce?.env.VEYTOR_E2E_PHONE_DIR).toMatch(/-ce$/);
+    expect(ee?.env.VEYTOR_E2E_PHONE_DIR).toMatch(/-ee$/);
+  });
+
   it("starts the Enterprise API and its static server on the Community ports plus 100, with the same email", async () => {
     const config = await loadConfig({ ...LOCAL_ENV, API_PORT: "8102", WEB_PORT: "3102" });
-    const [api, web, enterpriseApi, enterpriseWeb] = config.webServer as {
+    const [api, writer, web, enterpriseApi, enterpriseWeb] = config.webServer as {
       command: string;
       url: string;
       env?: Record<string, string>;
     }[];
-    expect(api?.env?.TALVORO_LISTEN_ADDR).toBe("127.0.0.1:8102");
+    expect(api?.env?.VEYTOR_LISTEN_ADDR).toBe("127.0.0.1:8102");
+    expect(writer?.url).toBe("http://127.0.0.1:8402/healthz");
+    expect(writer?.env).toMatchObject({ VEYTOR_LISTEN_ADDR: "127.0.0.1:8402", PUBLIC_ORIGIN: "http://127.0.0.1:8402" });
     expect(web?.url).toBe("http://127.0.0.1:3102");
-    expect(enterpriseApi?.command).toContain("-p ats-ee --features enterprise --bin talvoro-ee");
     expect(enterpriseApi?.url).toBe("http://127.0.0.1:8202/healthz");
     expect(enterpriseApi?.env).toMatchObject({
-      TALVORO_LISTEN_ADDR: "127.0.0.1:8202",
+      VEYTOR_LISTEN_ADDR: "127.0.0.1:8202",
       PUBLIC_ORIGIN: "http://127.0.0.1:3202",
       EMAIL_BACKEND: "smtp",
       SMTP_PORT: "1025",
@@ -141,7 +186,7 @@ describe("playwright.config.ts", () => {
     const config = await loadConfig(REMOTE_ENV);
     expect(config.webServer).toBeUndefined();
     expect(config.globalSetup).toBeUndefined();
-    expect(config.projects).toHaveLength(4);
+    expect(config.projects?.map((project) => project.name)).toEqual(variants);
     expect(config.testMatch).toBe("sign-in.spec.ts");
     expect(config.grep).toEqual(new RegExp(REMOTE_TAG));
     expect(config.workers).toBe(1);
@@ -183,6 +228,26 @@ describe("SecretScanReporter", () => {
 
   it("fails on an archive, which it cannot read", async () => {
     const reporter = scanner({ "a/trace.zip": "compressed" });
+    expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
+  });
+
+  it("finds the password set only under its legacy TALVORO_E2E_PASSWORD name", async () => {
+    const reporter = new SecretScanReporter(
+      { variable: REMOTE_VARIABLES.password },
+      { TALVORO_E2E_PASSWORD: PASSWORD },
+    );
+    reporter.onBegin({ rootDir: tmpdir(), projects: [] } as unknown as FullConfig);
+    reporter.onStdOut(`typed ${PASSWORD}\n`);
+    expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
+  });
+
+  it("finds the legacy TALVORO_E2E_PASSWORD value when both names hold different passwords", async () => {
+    const reporter = new SecretScanReporter(
+      { variable: REMOTE_VARIABLES.password },
+      { [REMOTE_VARIABLES.password]: "veytor-name-password", TALVORO_E2E_PASSWORD: PASSWORD },
+    );
+    reporter.onBegin({ rootDir: tmpdir(), projects: [] } as unknown as FullConfig);
+    reporter.onStdOut(`typed ${PASSWORD}\n`);
     expect(await reporter.onEnd(result)).toEqual({ status: "failed" });
   });
 

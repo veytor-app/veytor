@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { type ApiClient, type ApiError, createApiClient, HTTP_ERROR_TYPE } from "./api-client";
 import {
+  bindToIdentity,
   endSession,
+  getIdentityEpoch,
   INVALID_CREDENTIALS_TYPE,
   loadSession,
   type Me,
@@ -14,8 +16,10 @@ import {
   sessionQueryOptions,
   signIn,
   signOut,
+  subscribeIdentityEpoch,
   UNAUTHENTICATED_TYPE,
   watchSessionExpiry,
+  watchSessionIdentity,
 } from "./session";
 
 const ORIGIN = "http://app.test";
@@ -222,5 +226,90 @@ describe("session expiry (AC 6)", () => {
     watchSessionExpiry(client, onExpired, api.subscribe)();
     await Promise.allSettled([api.client.GET("/v1/me")]);
     expect(onExpired).not.toHaveBeenCalled();
+  });
+});
+
+describe("identity change", () => {
+  const OTHER: Me = {
+    ...ME,
+    user: {
+      email: "grace@example.com",
+      display_name: "Grace",
+      org_role: "owner",
+      id: "8b0d8d3e-0000-4000-8000-000000000011",
+    },
+    organization: { id: "8b0d8d3e-0000-4000-8000-000000000012", slug: "globex", name: "Globex" },
+  };
+
+  it("clears user-scoped data and advances the epoch when one signed-in account becomes another", async () => {
+    const client = queryClient();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    client.setQueryData(["api-keys"], ["key of Acme"]);
+    const stop = watchSessionIdentity(client);
+    const listener = vi.fn();
+    const unsubscribe = subscribeIdentityEpoch(listener);
+    const before = getIdentityEpoch();
+
+    client.setQueryData(SESSION_QUERY_KEY, { ...ME });
+    expect(getIdentityEpoch()).toBe(before);
+    expect(client.getQueryData(["api-keys"])).toEqual(["key of Acme"]);
+
+    client.setQueryData(SESSION_QUERY_KEY, OTHER);
+    await Promise.resolve();
+    expect(getIdentityEpoch()).toBe(before + 1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(["api-keys"])).toBeUndefined();
+    expect(client.getQueryData(SESSION_QUERY_KEY)).toEqual(OTHER);
+    unsubscribe();
+    stop();
+  });
+
+  it("bindToIdentity runs a write while the identity is the same and skips it after a change", () => {
+    const client = queryClient();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    const stop = watchSessionIdentity(client);
+
+    const sameIdentity = bindToIdentity();
+    expect(sameIdentity(() => "written")).toBe("written");
+
+    client.setQueryData(SESSION_QUERY_KEY, OTHER);
+    const write = vi.fn(() => "written");
+    expect(sameIdentity(write)).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+    expect(bindToIdentity()(write)).toBe("written");
+    stop();
+  });
+
+  it("ignores the first answer, and a sign-in after a signed-out state", () => {
+    const client = queryClient();
+    const stop = watchSessionIdentity(client);
+    const before = getIdentityEpoch();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    expect(getIdentityEpoch()).toBe(before);
+    client.setQueryData(SESSION_QUERY_KEY, null);
+    expect(getIdentityEpoch()).toBe(before + 1);
+    client.setQueryData(SESSION_QUERY_KEY, OTHER);
+    expect(getIdentityEpoch()).toBe(before + 1);
+    stop();
+  });
+
+  it("advances the epoch and clears user-scoped data when a staff session ends", () => {
+    const client = queryClient();
+    client.setQueryData(SESSION_QUERY_KEY, ME);
+    client.setQueryData(["api-keys"], ["key of Acme"]);
+    const stop = watchSessionIdentity(client);
+    const listener = vi.fn();
+    const unsubscribe = subscribeIdentityEpoch(listener);
+    const before = getIdentityEpoch();
+    const sameIdentity = bindToIdentity();
+
+    client.setQueryData(SESSION_QUERY_KEY, null);
+
+    expect(getIdentityEpoch()).toBe(before + 1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(["api-keys"])).toBeUndefined();
+    expect(sameIdentity(() => "written")).toBeUndefined();
+    unsubscribe();
+    stop();
   });
 });

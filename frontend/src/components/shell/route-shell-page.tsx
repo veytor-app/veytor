@@ -7,7 +7,7 @@ import { PageHeader } from "./page-header";
 import type { PageMeta } from "./page-meta";
 
 /** The slug of a route shell: also the prefix of its `<slug>.empty.*` translation keys. */
-export type ShellPageSlug = "jobs" | "candidates" | "pipeline" | "interviews" | "inbox" | "documents";
+export type ShellPageSlug = "jobs" | "candidates" | "pipeline" | "inbox" | "documents";
 
 /** Everything a route shell renders, derived from its slug and the nav item that links to it. */
 export type ShellPage = {

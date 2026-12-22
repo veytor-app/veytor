@@ -44,7 +44,7 @@ async fn ready_checks(storage: ConfiguredStore) -> (u16, serde_json::Value, Stri
     let pool = db::connect(&test_db.settings()).await.expect("connect");
     db::migrate(&pool).await.expect("migrate");
     let router = app::router(
-        AppState::new(pool.clone()).with_storage(storage),
+        AppState::new(pool.clone(), ats_core::testing::digest_keys()).with_storage(storage),
         LayerConfig::default(),
     );
     let response = get(&router, "/readyz").await;

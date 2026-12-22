@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Talvoro Design System — Option 2: Nordic Precision (Dev-First & Open-Source)
+   Veytor Design System — Option 2: Nordic Precision (Dev-First & Open-Source)
    Compatible with Tailwind CSS v4 + shadcn/ui (New York style)
    ========================================================================== */
 
@@ -33,6 +33,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -49,7 +50,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  /* Talvoro ATS domain semantic tokens */
+  /* Veytor ATS domain semantic tokens */
   --color-signal: var(--signal);
   --color-signal-foreground: var(--signal-foreground);
   --color-signal-subtle: var(--signal-subtle);
@@ -94,6 +95,7 @@
   --accent-foreground: #115E59; /* Deep Signal Teal text >= 7.5:1 */
 
   --destructive: #DC2626;
+  --destructive-hover: #B91C1C;
   --destructive-foreground: #FFFFFF;
 
   --border: #E2E8F0;
@@ -152,6 +154,7 @@
   --accent-foreground: #5EEAD4; /* High-contrast teal on dark */
 
   --destructive: #EF4444;
+  --destructive-hover: #C53030;
   --destructive-foreground: #FFFFFF;
 
   --border: #27272A;
