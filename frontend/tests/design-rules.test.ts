@@ -215,6 +215,7 @@ const USER_CONTENT_FILES = [
   "src/components/jobs/job-workflow.tsx",
   "src/components/jobs/jobs-page.tsx",
   "src/components/jobs/user-content.ts",
+  "src/components/license/license-page.tsx",
   "src/components/pipeline/application-scorecards.tsx",
   "src/components/pipeline/application-sheet.tsx",
   "src/components/pipeline/automation-editor.tsx",
