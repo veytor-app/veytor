@@ -417,6 +417,7 @@ fn audit_actor(actor: CreatedBy) -> Actor {
     match actor {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => Actor::Candidate(id),
     }
 }
 

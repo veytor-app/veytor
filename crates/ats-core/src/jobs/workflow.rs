@@ -158,6 +158,7 @@ pub(crate) fn actor(by: CreatedBy) -> Actor {
     match by {
         CreatedBy::User(id) => Actor::User(id),
         CreatedBy::ApiKey(id) => Actor::ApiKey(id),
+        CreatedBy::Candidate(id) => Actor::Candidate(id),
     }
 }
 
