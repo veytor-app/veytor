@@ -191,4 +191,68 @@ scenario.describe("for staff", () => {
     await expect(page.getByTestId(`document-download-${ids.document}`)).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("intake-drawer.png") });
   });
+
+  scenario("lists the resume on the candidate page", async ({ page, appLocale }, testInfo) => {
+    const me: components["schemas"]["Me"] = {
+      business_units: [
+        {
+          id: ids.businessUnit,
+          name: "Engineering",
+          archived: false,
+          country_code: "US",
+          currency_code: "USD",
+          distance_unit: "mi",
+          is_external_client: false,
+        },
+      ],
+      organization: { id: ids.businessUnit, name: "Example", slug: "example" },
+      edition: "community",
+      permissions: {
+        organization: ["organization.read"],
+        business_units: { [ids.businessUnit]: ["candidates.read"] },
+      },
+      user: { id: ids.candidate, org_role: "member", display_name: "Example Recruiter", email: "r@example.test" },
+    };
+    const none: components["schemas"]["ConsentStateBody"] = { status: "none" };
+    const candidate: components["schemas"]["CandidateBody"] = {
+      id: ids.candidate,
+      business_unit_id: ids.businessUnit,
+      full_name: "Example Candidate",
+      email: "candidate@example.test",
+      locale: "en-US",
+      consents: { ai_scoring: none, interview_recording: none, talent_pool: none },
+      masked_fields: [],
+      phone_revision: 0,
+      created_at: "2026-01-01T09:00:00Z",
+      last_activity_at: "2026-01-01T09:00:00Z",
+      retention_until: "2028-01-01T09:00:00Z",
+    };
+    await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
+    await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
+    await installFastApplyFixture(page);
+    await page.route(
+      ({ pathname }) => pathname === `/v1/business-units/${ids.businessUnit}/candidates/${ids.candidate}`,
+      (route) => route.fulfill({ json: candidate }),
+    );
+    await page.goto(`/candidates/${ids.candidate}`);
+    await expect(page.getByTestId("candidate-documents")).toBeVisible();
+    if (appLocale !== "en-US") {
+      await page.getByTestId("locale-switcher").click();
+      await page.getByTestId(`locale-option-${appLocale}`).click();
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+    }
+    await expect(page.getByTestId("candidate-documents")).toContainText(
+      translate(appLocale, "jobs.fastApply.documents.title"),
+    );
+    await expect(page.getByTestId(`candidate-document-${ids.document}`)).toContainText("resume.pdf");
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.getByTestId("candidate-documents").scrollIntoViewIfNeeded();
+      await expect(page.getByTestId(`document-download-${ids.document}`)).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath(`candidate-documents-${width}.png`) });
+    }
+    const download = page.waitForRequest((request) => request.url().endsWith(`/documents/${ids.document}/download`));
+    await page.getByTestId(`document-download-${ids.document}`).click();
+    expect((await download).method()).toBe("POST");
+  });
 });
