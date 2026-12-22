@@ -600,7 +600,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 24);
+    assert_eq!(permissions.len(), 25);
     assert_eq!(
         permissions[0],
         json!({
