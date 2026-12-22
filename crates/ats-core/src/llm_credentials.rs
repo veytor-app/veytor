@@ -472,14 +472,19 @@ const STORED_OIDC_KEY_HEADERS: &str = "\
 SELECT DISTINCT substring(client_secret_ciphertext FROM 1 FOR 5)
 FROM sso_oidc_configurations";
 
+const STORED_WEBHOOK_KEY_HEADERS: &str = "\
+SELECT DISTINCT substring(secret_ciphertext FROM 1 FOR 5)
+FROM webhook_endpoints";
+
 /// System scope (ADR 0003 §1 and §6): key versions named by encrypted credentials across
 /// organizations. Tables that have not been migrated yet contribute no versions. An unknown
 /// ciphertext format fails to decrypt when it is read.
 pub async fn stored_key_versions(pool: &PgPool) -> Result<BTreeSet<u32>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
-    let (llm_exists, oidc_exists): (bool, bool) = sqlx::query_as(
+    let (llm_exists, oidc_exists, webhooks_exist): (bool, bool, bool) = sqlx::query_as(
         "SELECT to_regclass('llm_credentials') IS NOT NULL,
-                to_regclass('sso_oidc_configurations') IS NOT NULL",
+                to_regclass('sso_oidc_configurations') IS NOT NULL,
+                to_regclass('webhook_endpoints') IS NOT NULL",
     )
     .fetch_one(tx.conn())
     .await?;
@@ -487,6 +492,7 @@ pub async fn stored_key_versions(pool: &PgPool) -> Result<BTreeSet<u32>, DbError
     for (exists, sql) in [
         (llm_exists, STORED_LLM_KEY_HEADERS),
         (oidc_exists, STORED_OIDC_KEY_HEADERS),
+        (webhooks_exist, STORED_WEBHOOK_KEY_HEADERS),
     ] {
         if exists {
             headers.extend(
