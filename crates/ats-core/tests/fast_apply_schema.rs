@@ -133,6 +133,18 @@ INSERT INTO upload_orphans (id, organization_id, business_unit_id, object_key, c
 SELECT $6, $1, $2, 'orphan/' || $6::text, now()
 WHERE $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL";
 
+const EMAIL_WINDOW: &str = "
+INSERT INTO confirmation_email_windows (organization_id, business_unit_id, contact_key_digest,
+    day, sent)
+SELECT $1, $2, sha256($6::text::bytea), current_date, 1
+WHERE $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL";
+
+const EMAIL_DAY: &str = "
+INSERT INTO confirmation_email_days (organization_id, day, sent)
+SELECT $1, current_date, 1
+WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL
+    AND $5::uuid IS NOT NULL AND $6::uuid IS NOT NULL";
+
 const CONFIRM: &str = "
 UPDATE application_submissions
 SET confirmed_at = now(), confirmed_via = 'email_link', kind = 'initial', candidate_id = $3,
@@ -152,6 +164,8 @@ async fn every_new_table_isolates_organizations() {
         (LINK, submission),
         (DROP, submission),
         (ORPHAN, orphan),
+        (EMAIL_WINDOW, orphan),
+        (EMAIL_DAY, orphan),
     ];
 
     let mut tx = scoped(&pool, first.org).await;
@@ -166,6 +180,8 @@ async fn every_new_table_isolates_organizations() {
         "application_confirmation_sessions",
         "job_intake_drops",
         "upload_orphans",
+        "confirmation_email_windows",
+        "confirmation_email_days",
     ] {
         let mut tx = scoped(&pool, second.org).await;
         let visible: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))

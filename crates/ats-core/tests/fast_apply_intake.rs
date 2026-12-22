@@ -18,6 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const AT: &str = "2026-01-01T09:00:00Z";
+const ORIGIN: &str = "https://ats.example.test";
 const QUESTION: Uuid = Uuid::from_u128(7);
 
 struct Fixture {
@@ -157,7 +158,7 @@ impl Fixture {
         at: Timestamp,
     ) -> Result<Outcome, IntakeError> {
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, ip));
-        intake::store(&self.pool, &self.keys, self.org, new, ip, at).await
+        intake::store(&self.pool, &self.keys, self.org, new, ip, ORIGIN, at).await
     }
 
     async fn count(&self, sql: &str) -> i64 {
@@ -307,4 +308,62 @@ async fn five_an_hour_from_one_ip_and_twenty_from_all_are_stored_per_contact_key
     let later = now() + SignedDuration::from_hours(1);
     let next = f.submission(1).await;
     assert_eq!(f.store(&next, 9, later).await.unwrap(), Outcome::Stored);
+}
+
+const QUEUED: &str = "SELECT count(*) FROM confirmation_email_outbox o
+    JOIN portal_links l ON l.organization_id = o.organization_id AND l.id = o.portal_link_id
+        AND l.application_submission_id = o.application_submission_id
+    WHERE l.kind = 'application_confirmation' AND l.candidate_id IS NULL";
+
+#[tokio::test]
+async fn an_address_gets_three_confirmation_emails_a_day_and_later_submissions_are_stored() {
+    let f = fixture().await;
+    for _ in 0..4 {
+        let new = f.submission(1).await;
+        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+    }
+    assert_eq!((f.submissions().await, f.count(QUEUED).await), (4, 3));
+
+    let next_day = now() + SignedDuration::from_hours(24);
+    let new = f.submission(1).await;
+    f.store(&new, 1, next_day).await.unwrap();
+    assert_eq!(f.count(QUEUED).await, 4);
+}
+
+#[tokio::test]
+async fn at_the_daily_ceiling_nothing_is_queued_and_the_day_is_audited_once() {
+    let f = fixture().await;
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO confirmation_email_days (organization_id, day, sent)
+         VALUES ($1, '2026-01-01', 1000)",
+    )
+    .bind(f.org.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for digest in [1, 2] {
+        let new = f.submission(digest).await;
+        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+    }
+    assert_eq!(f.count(QUEUED).await, 0);
+    // A refusal at the ceiling does not use up the address's allowance.
+    assert_eq!(
+        f.count("SELECT count(*) FROM confirmation_email_windows")
+            .await,
+        0
+    );
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM audit_logs WHERE action = 'confirmation_email.ceiling_reached'"
+        )
+        .await,
+        1
+    );
 }

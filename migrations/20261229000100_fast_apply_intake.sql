@@ -58,3 +58,42 @@ CREATE POLICY tenant_isolation ON confirmation_email_outbox
 ALTER TABLE upload_orphans
     ADD COLUMN writes_end_by timestamptz,
     ADD CONSTRAINT upload_orphans_writes_end_after_creation CHECK (writes_end_by >= created_at);
+
+-- The confirmation email allowances (§§5.12, 7.6). Both count per UTC day, so they cannot use
+-- the hourly counter table, whose rows are purged as soon as their hour ends.
+CREATE TABLE confirmation_email_windows (
+    organization_id uuid NOT NULL,
+    business_unit_id uuid NOT NULL,
+    contact_key_digest bytea NOT NULL CHECK (octet_length(contact_key_digest) = 32),
+    day date NOT NULL,
+    sent integer NOT NULL CHECK (sent > 0),
+    PRIMARY KEY (organization_id, business_unit_id, contact_key_digest, day),
+    FOREIGN KEY (organization_id, business_unit_id)
+        REFERENCES business_units (organization_id, id)
+);
+
+CREATE TABLE confirmation_email_days (
+    organization_id uuid NOT NULL REFERENCES organizations (id),
+    day date NOT NULL,
+    sent integer NOT NULL CHECK (sent > 0),
+    -- When the day's first email was refused at the organization's ceiling.
+    reached_at timestamptz,
+    PRIMARY KEY (organization_id, day)
+);
+
+DO $$
+DECLARE
+    counter text;
+BEGIN
+    FOREACH counter IN ARRAY ARRAY['confirmation_email_windows', 'confirmation_email_days']
+    LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', counter);
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', counter);
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation ON %I
+                 USING (organization_id = (SELECT talvoro_current_organization())
+                     OR (SELECT talvoro_system_access()))
+                 WITH CHECK (organization_id = (SELECT talvoro_current_organization())
+                     OR (SELECT talvoro_system_access()))', counter);
+    END LOOP;
+END $$;

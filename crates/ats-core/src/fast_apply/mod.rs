@@ -4,6 +4,7 @@
 //! The JSON columns reject unknown members, and every optional member has a default, so a row
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 
+pub mod confirmation_queue;
 pub mod email;
 pub mod form;
 pub mod intake;

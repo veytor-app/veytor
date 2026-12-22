@@ -107,10 +107,13 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// The first confirmation email of a day refused at the organization's ceiling
+    /// (career-site spec §7.6).
+    ConfirmationEmailCeilingReached,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -163,6 +166,7 @@ impl AuditAction {
         Self::JobFilled,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::ConfirmationEmailCeilingReached,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -220,6 +224,7 @@ impl AuditAction {
             Self::JobFilled => "job.filled",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::ConfirmationEmailCeilingReached => "confirmation_email.ceiling_reached",
         }
     }
 
@@ -752,6 +757,8 @@ pub enum AuditEvent {
         previous: i64,
         today_ceiling: i64,
     },
+    /// The row says only which organization and when.
+    ConfirmationEmailCeilingReached,
 }
 
 impl AuditEvent {
@@ -818,6 +825,7 @@ impl AuditEvent {
             Self::CodeChannelCeilingRaisedToday { .. } => {
                 AuditAction::CodeChannelCeilingRaisedToday
             }
+            Self::ConfirmationEmailCeilingReached => AuditAction::ConfirmationEmailCeilingReached,
         }
     }
 
@@ -1079,6 +1087,7 @@ impl AuditEvent {
                 "received_via": received_via.as_str(),
                 "identity_checked": true,
             }),
+            Self::ConfirmationEmailCeilingReached => json!({}),
             Self::CodeChannelCeilingChanged { previous, ceiling } => {
                 json!({ "previous": previous, "ceiling": ceiling })
             }
@@ -1277,6 +1286,7 @@ mod tests {
                 AuditEvent::ConsentWithdrawnByStaff { purpose, consent_id: ConsentId::new(), notice_version: version, received_via: ReceivedVia::InPerson },
                 AuditEvent::CodeChannelCeilingChanged { previous: i64::from(version), ceiling: i64::from(version) },
                 AuditEvent::CodeChannelCeilingRaisedToday { previous: i64::from(version), today_ceiling: i64::from(version) },
+                AuditEvent::ConfirmationEmailCeilingReached,
             ];
             let allowed = |text: &str| {
                 Uuid::try_parse(text).is_ok()

@@ -13,6 +13,7 @@ use crate::auth::password_reset::{take_window, window_start};
 use crate::auth::throttle::ip_key;
 use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
+use crate::fast_apply::confirmation_queue::{self, QueuedConfirmation};
 use crate::fast_apply::{
     ContactKeyKind, IntakeDropReason, KnockoutAnswer, PendingConsent, ShownPrivacyNotice,
     SubmissionSource, SubmissionUpload, SubmittedContact,
@@ -137,6 +138,7 @@ pub async fn store(
     organization: OrganizationId,
     new: &NewSubmission,
     ip: IpAddr,
+    public_origin: &str,
     now: Timestamp,
 ) -> Result<Outcome, IntakeError> {
     let scope = TenantScope::new(organization);
@@ -150,7 +152,7 @@ pub async fn store(
     if object_key.as_deref() != Some(new.upload.object_key.as_str()) {
         return Err(IntakeError::UploadLost);
     }
-    let result = record(&mut tx, keys, new, ip, now).await;
+    let result = record(&mut tx, keys, new, ip, public_origin, now).await;
     match result {
         Ok(Outcome::Stored) => {}
         Ok(Outcome::Dropped) | Err(IntakeError::NotFound | IntakeError::FormChanged) => {
@@ -192,6 +194,7 @@ async fn record(
     keys: &DigestKeys,
     new: &NewSubmission,
     ip: IpAddr,
+    public_origin: &str,
     now: Timestamp,
 ) -> Result<Outcome, IntakeError> {
     let organization = tx.organization_id();
@@ -241,6 +244,21 @@ async fn record(
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
+    if new.contact_key_kind == ContactKeyKind::Email {
+        let recipient =
+            new.submitted_contact.email.as_deref().ok_or_else(|| {
+                DbError::Query("an email submission holds no email address".into())
+            })?;
+        let email = QueuedConfirmation {
+            submission_id: new.id,
+            business_unit_id: new.business_unit_id,
+            recipient,
+            contact_key_digest: &new.contact_key_digest,
+            locale: new.privacy_notice.locale,
+            public_origin,
+        };
+        confirmation_queue::enqueue(tx, keys, &email, now).await?;
+    }
     Ok(Outcome::Stored)
 }
 
