@@ -2321,6 +2321,7 @@ async fn cancelled_start(guard_check: bool) {
             board.unit,
             JobId::from_uuid(Uuid::parse_str(&board.job).unwrap()),
             board.app.clock.clone(),
+            ats_core::extensions::Extensions::community().license,
         );
         let app = router(
             common::state(pool.clone()).with_clock(board.app.clock.clone()),

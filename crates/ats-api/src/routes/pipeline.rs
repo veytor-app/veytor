@@ -890,7 +890,10 @@ pub async fn get_pipeline_events(
     let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let ctx = AuthContext::for_session(session, staff, state.pool.clone()).await?;
+    let ctx = {
+        let license = state.license_status(session.organization_id());
+        AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+    };
     let unit = Uuid::parse_str(&raw_unit)
         .map(BusinessUnitId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
@@ -919,7 +922,14 @@ pub async fn get_pipeline_events(
         .map(str::to_owned)
         .or(query.after);
     let after = cursor.and_then(|cursor| state.live.open(ctx.organization_id, job, &cursor));
-    let guard = StreamGuard::new(state.pool.clone(), token, unit.id, job, state.clock.clone());
+    let guard = StreamGuard::new(
+        state.pool.clone(),
+        token,
+        unit.id,
+        job,
+        state.clock.clone(),
+        state.extensions.license.clone(),
+    );
     let receiver = live::open_stream(
         &state,
         &state.live,

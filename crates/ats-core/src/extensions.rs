@@ -8,6 +8,7 @@
 //! sign-in ([`sso::SsoProvider`]).
 
 pub mod compliance;
+pub mod license;
 pub mod pii;
 pub mod sso;
 
@@ -16,6 +17,7 @@ use std::sync::Arc;
 
 use crate::identity::{CodeChannel, UnavailableCodeChannel};
 use compliance::{CommunityExporter, ComplianceExporter};
+use license::{CommunityLicenseGate, LicenseGate};
 use pii::{CommunityMasker, PiiMasker};
 
 /// The build's edition, reported as `edition` in `Me`.
@@ -55,6 +57,8 @@ pub struct Extensions {
     pub sso_provider: Option<Arc<dyn sso::SsoProvider>>,
     /// Sends one-time codes and phone notices (ADR 0010 section 5).
     pub code_channel: Arc<dyn CodeChannel>,
+    /// What each organization's license unlocks (spec enterprise-license §6).
+    pub license: Arc<dyn LicenseGate>,
 }
 
 impl Extensions {
@@ -63,6 +67,7 @@ impl Extensions {
         if let Some(provider) = &self.sso_provider {
             provider.log_startup_warnings();
         }
+        self.license.log_startup_events();
     }
 
     /// The Community Edition: no PII is masked, as no role that triggers masking can be granted.
@@ -73,6 +78,7 @@ impl Extensions {
             compliance_exporter: Arc::new(CommunityExporter),
             sso_provider: None,
             code_channel: Arc::new(UnavailableCodeChannel),
+            license: Arc::new(CommunityLicenseGate),
         }
     }
 }
@@ -84,6 +90,7 @@ impl fmt::Debug for Extensions {
             .field("pii_masker", &self.pii_masker)
             .field("compliance_exporter", &self.compliance_exporter)
             .field("code_channel", &self.code_channel)
+            .field("license", &self.license)
             .finish()
     }
 }
@@ -101,7 +108,7 @@ mod tests {
             format!("{extensions:?}"),
             "Extensions { edition: Community, pii_masker: CommunityMasker, \
              compliance_exporter: CommunityExporter, \
-             code_channel: UnavailableCodeChannel }"
+             code_channel: UnavailableCodeChannel, license: CommunityLicenseGate }"
         );
     }
 }

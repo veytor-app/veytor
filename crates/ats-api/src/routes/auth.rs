@@ -26,6 +26,7 @@ use crate::auth::{
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::business_units::distance_name;
+use crate::routes::license::{ModuleName, module_names};
 use crate::routes::roles::{edition_name, org_role_name, unit_role_name};
 
 /// Sign-in credentials.
@@ -176,6 +177,9 @@ pub struct MeApiKey {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
     pub edition: EditionName,
+    /// The Enterprise modules the organization's license allows now; empty in the Community
+    /// Edition.
+    pub enterprise_modules: Vec<ModuleName>,
     /// The signed-in user; `null` for a request authenticated by an API key (§7.3).
     pub user: Option<MeUser>,
     /// The API key of a request authenticated with one; absent for a signed-in user.
@@ -283,7 +287,10 @@ pub async fn create_session(
         "security event"
     );
     let ctx =
-        AuthContext::for_session(principal, signed_in.staff_principal, state.pool.clone()).await?;
+        {
+        let license = state.license_status(principal.organization_id());
+        AuthContext::for_session(principal, signed_in.staff_principal, state.pool.clone(), license).await?
+    };
     let me = load_me(&ctx, state.extensions.edition).await?;
     let mut response = (StatusCode::OK, axum::Json(me)).into_response();
     let headers = response.headers_mut();
@@ -408,6 +415,7 @@ pub(crate) async fn load_me(ctx: &AuthContext, edition: Edition) -> Result<Me, A
         .collect();
     Ok(Me {
         edition: edition_name(edition),
+        enterprise_modules: module_names(ctx.license().active_modules()),
         user: user.map(|user| MeUser {
             id: user.id.as_uuid(),
             email: user.email,
@@ -459,6 +467,7 @@ mod tests {
         let unit_id = Uuid::new_v4();
         Me {
             edition: EditionName::Community,
+            enterprise_modules: Vec::new(),
             user: Some(MeUser {
                 id: Uuid::new_v4(),
                 email: EMAIL.to_owned(),

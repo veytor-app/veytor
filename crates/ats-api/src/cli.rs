@@ -7,7 +7,7 @@
 //! - `migrate`: applies the migrations and exits.
 //! - `openapi`: prints the OpenAPI document and exits; it reads no configuration.
 //! - `bootstrap --org-slug <slug> --org-name <name> --country <ISO> --owner-email <email>
-//!   --owner-name <name> [--if-absent]`: creates an organization, its first business unit, and
+//!   --owner-name <name> [--org-id <uuid>] [--if-absent]`: creates an organization, its first business unit, and
 //!   its owner. The owner's password is read from standard input only.
 
 use std::io::{Read, Write};
@@ -20,6 +20,7 @@ use ats_core::auth::password::Argon2Passwords;
 use ats_core::config::DatabaseSettings;
 use ats_core::db;
 use ats_core::extensions::Extensions;
+use ats_core::ids::OrganizationId;
 use ats_core::secret::Secret;
 
 use crate::app::{self, ApiConfig};
@@ -29,7 +30,7 @@ const EXIT_CONFIG: u8 = 2;
 
 const USAGE: &str = "[serve | migrate | openapi | bootstrap --org-slug <slug> \
 --org-name <name> --country <ISO 3166-1 code> --owner-email <email> --owner-name <name> \
-[--if-absent]]; bootstrap reads the owner's password from standard input";
+[--org-id <uuid>] [--if-absent]]; bootstrap reads the owner's password from standard input";
 
 /// Runs the command named by the process arguments.
 pub fn main(extensions: Extensions) -> ExitCode {
@@ -125,6 +126,7 @@ struct BootstrapArgs {
     country: Option<String>,
     owner_email: Option<String>,
     owner_name: Option<String>,
+    org_id: Option<String>,
     if_absent: bool,
 }
 
@@ -137,6 +139,7 @@ impl std::fmt::Debug for BootstrapArgs {
             .field("country", &redacted(&self.country))
             .field("owner_email", &redacted(&self.owner_email))
             .field("owner_name", &redacted(&self.owner_name))
+            .field("org_id", &redacted(&self.org_id))
             .field("if_absent", &self.if_absent)
             .finish()
     }
@@ -165,6 +168,7 @@ impl BootstrapArgs {
                 "--country" => &mut parsed.country,
                 "--owner-email" => &mut parsed.owner_email,
                 "--owner-name" => &mut parsed.owner_name,
+                "--org-id" => &mut parsed.org_id,
                 _ if name.starts_with("--") => {
                     return Err(format!(
                         "unknown option {name} (the password is read from standard input only)"
@@ -225,6 +229,14 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
             return ExitCode::from(EXIT_CONFIG);
         }
     };
+    let org_id = match args.org_id.as_deref().map(uuid::Uuid::try_parse) {
+        None => None,
+        Some(Ok(id)) => Some(OrganizationId::from_uuid(id)),
+        Some(Err(_)) => {
+            eprintln!("{}: --org-id must be a UUID; nothing was written", program());
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
     let input = BootstrapInput {
         org_slug: args.org_slug.unwrap_or_default(),
         org_name: args.org_name.unwrap_or_default(),
@@ -242,10 +254,11 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
         let current = db::latest_applied_version(&pool).await;
         let result = match current {
             Ok(Some(version)) if version >= db::latest_embedded_version() => {
-                bootstrap::bootstrap(
+                bootstrap::bootstrap_with_id(
                     &pool,
                     Arc::new(Argon2Passwords::new()),
                     input,
+                    org_id,
                     SystemClock.now(),
                 )
                 .await
@@ -272,7 +285,12 @@ fn run_bootstrap(runtime: &tokio::runtime::Runtime, args: BootstrapArgs) -> Exit
             );
             ExitCode::SUCCESS
         }
-        Err(err @ (BootstrapError::Invalid { .. } | BootstrapError::SlugTaken)) => {
+        Err(
+            err @ (BootstrapError::Invalid { .. }
+            | BootstrapError::SlugTaken
+            | BootstrapError::SlugTakenByAnotherId
+            | BootstrapError::OrgIdTaken),
+        ) => {
             eprintln!("{}: {err}; nothing was written", program());
             ExitCode::from(EXIT_CONFIG)
         }

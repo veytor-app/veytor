@@ -42,6 +42,11 @@ pub enum BootstrapError {
     },
     #[error("--org-slug is already taken")]
     SlugTaken,
+    /// The slug belongs to an organization with another ID than the one asked for.
+    #[error("--org-slug is already taken")]
+    SlugTakenByAnotherId,
+    #[error("--org-id is already taken")]
+    OrgIdTaken,
     #[error("the password could not be hashed")]
     Hashing,
     #[error(transparent)]
@@ -96,8 +101,10 @@ fn validate(input: &BootstrapInput) -> Result<Valid, BootstrapError> {
 const INSERT_ORGANIZATION: &str = "\
 INSERT INTO organizations (id, slug, name, created_at)
 VALUES ($1, $2, $3, to_timestamp($4::float8 / 1000000))
-ON CONFLICT (slug) DO NOTHING
+ON CONFLICT DO NOTHING
 RETURNING id";
+
+const ORGANIZATION_ID_OF_SLUG: &str = "SELECT id FROM organizations WHERE slug = $1";
 
 const INSERT_BUSINESS_UNIT: &str = "\
 INSERT INTO business_units (
@@ -117,6 +124,18 @@ pub async fn bootstrap(
     input: BootstrapInput,
     now: Timestamp,
 ) -> Result<Bootstrapped, BootstrapError> {
+    bootstrap_with_id(pool, passwords, input, None, now).await
+}
+
+/// [`bootstrap`], creating the organization with `requested_id` when one is given, such as the
+/// organization a license was issued for.
+pub async fn bootstrap_with_id(
+    pool: &PgPool,
+    passwords: Arc<dyn PasswordHasher>,
+    input: BootstrapInput,
+    requested_id: Option<OrganizationId>,
+    now: Timestamp,
+) -> Result<Bootstrapped, BootstrapError> {
     let valid = validate(&input)?;
     let password = input.password;
     let password_hash = tokio::task::spawn_blocking(move || passwords.hash(password.expose()))
@@ -124,7 +143,7 @@ pub async fn bootstrap(
         .map_err(|_| BootstrapError::Hashing)?
         .map_err(|_| BootstrapError::Hashing)?;
 
-    let organization_id = OrganizationId::new();
+    let organization_id = requested_id.unwrap_or_else(OrganizationId::new);
     let business_unit_id = BusinessUnitId::new();
     let owner_id = UserId::new();
     let defaults = CountryPackRegistry::for_country(valid.country).defaults(valid.country);
@@ -137,8 +156,18 @@ pub async fn bootstrap(
         .fetch_optional(tx.conn())
         .await?;
     if inserted.is_none() {
+        let holder: Option<uuid::Uuid> = sqlx::query_scalar(ORGANIZATION_ID_OF_SLUG)
+            .bind(&valid.slug)
+            .fetch_optional(tx.conn())
+            .await?;
         // Dropping the transaction rolls it back: nothing was written.
-        return Err(BootstrapError::SlugTaken);
+        return Err(match (holder, requested_id) {
+            (None, _) => BootstrapError::OrgIdTaken,
+            (Some(holder), Some(id)) if holder != id.as_uuid() => {
+                BootstrapError::SlugTakenByAnotherId
+            }
+            (Some(_), _) => BootstrapError::SlugTaken,
+        });
     }
     sqlx::query(INSERT_BUSINESS_UNIT)
         .bind(business_unit_id.as_uuid())

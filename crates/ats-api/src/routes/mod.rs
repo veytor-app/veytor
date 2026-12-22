@@ -15,6 +15,7 @@ pub mod files;
 pub mod invitations;
 pub mod job_workflow;
 pub mod jobs;
+pub mod license;
 pub mod llm_credentials;
 pub(crate) mod masking;
 pub mod organization;
