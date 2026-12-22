@@ -16,7 +16,6 @@ import { isApiError } from "@/lib/api-client";
 import { CONFLICT_TYPE } from "@/lib/business-units";
 import { isTranslationKey } from "@/lib/i18n";
 import { fieldErrorKey, serverFieldErrors } from "@/lib/server-errors";
-import type { Me } from "@/lib/session";
 import {
   type Invitation,
   invite,
@@ -48,14 +47,12 @@ export function InviteDialog({
   onOpenChange,
   roles,
   units,
-  edition,
   onInvited,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   roles: readonly OrgRole[];
   units: readonly MeBusinessUnit[];
-  edition: Me["edition"] | undefined;
   onInvited: (invitation: Invitation) => void;
 }) {
   return (
@@ -64,7 +61,6 @@ export function InviteDialog({
         <InviteForm
           roles={roles}
           units={units}
-          edition={edition}
           onDone={(invitation) => {
             onOpenChange(false);
             if (invitation) {
@@ -80,12 +76,10 @@ export function InviteDialog({
 function InviteForm({
   roles,
   units,
-  edition,
   onDone,
 }: {
   roles: readonly OrgRole[];
   units: readonly MeBusinessUnit[];
-  edition: Me["edition"] | undefined;
   onDone: (invitation: Invitation | null) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -154,7 +148,6 @@ function InviteForm({
           role={role}
           onRoleChange={setRole}
           units={units}
-          edition={edition}
           memberships={memberships}
           onMembershipsChange={setMemberships}
         />

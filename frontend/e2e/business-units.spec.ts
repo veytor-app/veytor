@@ -329,16 +329,11 @@ test.describe("Business units", () => {
       await expect(page.getByTestId(`role-column-${role}`)).toContainText(app.t(`settings.roles.roleNames.${role}`));
     }
     // AC 4: the E2E API is the Community Edition (`Me.edition`), so client reviewer is Enterprise only.
-    await expect(page.getByTestId("role-enterprise-badge-client_reviewer")).toHaveText(
-      app.t("settings.roles.enterpriseUnavailable"),
+    await expect(page.getByTestId("role-enterprise-badge-client_reviewer")).toContainText(
+      app.t("settings.roles.enterprise"),
     );
-    await expect(page.getByTestId("role-enterprise-badge-client_reviewer")).toHaveAttribute(
-      "data-edition",
-      "community",
-    );
-    await expect(page.getByTestId("roles-enterprise-note")).toHaveText(
-      app.t("settings.roles.enterpriseUnavailableNote"),
-    );
+    await expect(page.getByTestId("role-inactive-badge-client_reviewer")).toHaveText(app.t("settings.roles.inactive"));
+    await expect(page.getByTestId("roles-enterprise-note")).toHaveText(app.t("settings.roles.inactiveNote"));
     await expect(page.locator('[data-testid^="role-enterprise-badge-"]')).toHaveCount(1);
 
     // The matrix of spec §6.2: a few grants and refusals.
