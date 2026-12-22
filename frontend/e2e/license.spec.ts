@@ -14,7 +14,7 @@
  * Runs in every project: `en-US` and `pt-BR`, Light and Dark.
  */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { E2E_LICENSE_KEY } from "./fixtures/licenses";
@@ -114,12 +114,29 @@ async function openTeamWithClientReviewer(app: AppDriver): Promise<{ unit: strin
   return { unit, member };
 }
 
-/** Opens the member's access dialog and the role list of the unit. */
-async function openRoleList(page: Page, { unit, member }: { unit: string; member: string }): Promise<void> {
+/** How much of a select's closed value is cut off: its overflow, or what spills out of the control. */
+async function clippedPixels(trigger: Locator): Promise<number> {
+  return trigger.evaluate((control) => {
+    const value = control.querySelector('[data-slot="select-value"]') as HTMLElement;
+    const overflow = value.scrollWidth - value.clientWidth;
+    const spill = value.getBoundingClientRect().right - control.getBoundingClientRect().right;
+    const outside =
+      control.getBoundingClientRect().right - (control.closest("ul") as HTMLElement).getBoundingClientRect().right;
+    return Math.ceil(Math.max(overflow, spill, outside));
+  });
+}
+
+/** Opens the member's access dialog. */
+async function openAccessDialog(page: Page, { member }: { member: string }): Promise<void> {
   await page.getByTestId(`user-row-${member}`).getByTestId("user-actions").click();
   await page.getByTestId("user-action-edit").click();
   await expect(page.getByTestId("edit-access-dialog")).toBeVisible();
-  await page.getByTestId(`membership-role-${unit}`).click();
+}
+
+/** Opens the member's access dialog and the role list of the unit. */
+async function openRoleList(page: Page, reviewer: { unit: string; member: string }): Promise<void> {
+  await openAccessDialog(page, reviewer);
+  await page.getByTestId(`membership-role-${reviewer.unit}`).click();
 }
 
 const licensedTest = appTest.extend({
@@ -309,12 +326,28 @@ noWhiteLabelTest.describe("License (Enterprise, without white label)", () => {
     await expect(row.getByTestId("membership-inactive")).toHaveText(app.t("settings.team.access.inactive"));
     await screenshot(page, "license-inactive-membership.png", (name) => testInfo.outputPath(name));
 
-    await openRoleList(page, reviewer);
+    await openAccessDialog(page, reviewer);
+    const trigger = page.getByTestId(`membership-role-${reviewer.unit}`);
+    const inactiveRole = app.t("settings.team.access.inactiveRole", {
+      role: app.t("settings.roles.roleNames.client_reviewer"),
+    });
+    // The closed control shows the whole value, on a wide screen and on a phone.
+    const desktop = page.viewportSize() ?? { width: 1280, height: 720 };
+    for (const [name, viewport] of [
+      ["desktop", desktop],
+      ["phone", { width: 390, height: 844 }],
+    ] as const) {
+      await page.setViewportSize(viewport);
+      await expect(trigger).toHaveText(inactiveRole);
+      expect(await clippedPixels(trigger)).toBeLessThanOrEqual(0);
+      await screenshot(page, `license-inactive-access-${name}.png`, (file) => testInfo.outputPath(file));
+    }
+    await page.setViewportSize(desktop);
+
+    await trigger.click();
     const kept = page.getByTestId(`membership-option-${reviewer.unit}-client_reviewer`);
     await expect(kept).toBeDisabled();
-    await expect(kept).toHaveText(
-      app.t("settings.team.access.inactiveRole", { role: app.t("settings.roles.roleNames.client_reviewer") }),
-    );
+    await expect(kept).toHaveText(inactiveRole);
   });
 });
 

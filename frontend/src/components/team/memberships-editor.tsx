@@ -64,9 +64,9 @@ export function MembershipsEditor({
           <li
             key={unit.id}
             data-testid={`membership-${unit.id}`}
-            className="flex items-center justify-between gap-3 px-3 py-2"
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2"
           >
-            <span className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+            <span className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-sm">
               <span className="truncate font-medium" data-testid="membership-unit-name" {...USER_CONTENT}>
                 {unit.name}
               </span>
@@ -81,7 +81,7 @@ export function MembershipsEditor({
             >
               <SelectTrigger
                 size="sm"
-                className="w-44 shrink-0"
+                className="ml-auto min-w-44 shrink-0"
                 aria-label={t("settings.team.memberships.roleIn", { name: unit.name })}
                 data-testid={`membership-role-${unit.id}`}
               >
