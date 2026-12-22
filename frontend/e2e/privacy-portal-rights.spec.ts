@@ -15,6 +15,7 @@ import { messageCount, waitForMessages } from "./support/mailpit";
 import {
   answerTo,
   apiUrl,
+  capabilitiesUrl,
   type PortalMe,
   replacePortalSession,
   screenshot,
@@ -89,7 +90,12 @@ test.describe("Privacy portal export", () => {
     const meUrl = apiUrl(app, "v1/portal/me");
     const consentUrl = apiUrl(app, "v1/portal/consents/ai_scoring");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -221,7 +227,12 @@ test.describe("Privacy portal export", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -253,7 +264,12 @@ test.describe("Privacy portal export", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -315,7 +331,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { unitId, email, me } = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
 
@@ -422,7 +443,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { email, me } = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
     const message = "Please review how my application was handled.";
@@ -641,7 +667,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
       await useOwnClientAddress(page);
       const meUrl = apiUrl(app, "v1/portal/me");
       const requestsUrl = apiUrl(app, "v1/portal/requests");
-      const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+      const baseRequests = [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+      ];
       const shown = await signInToPortal(app, account);
       const submitted = watchSubmissions(page, requestsUrl);
       await page.getByTestId("privacy-review-new").click();
@@ -700,7 +731,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
     const message = "Please review how my application was handled.";

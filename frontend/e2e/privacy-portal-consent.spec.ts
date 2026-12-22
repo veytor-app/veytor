@@ -16,7 +16,7 @@ import type { E2eAccount } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { testClientAddress, useOwnClientAddress } from "./support/client-address";
 import { emailedPortalLink, linkToken } from "./support/mailpit";
-import { answerTo, apiUrl, type PortalMe, screenshot, signInToPortal } from "./support/portal";
+import { answerTo, apiUrl, capabilitiesUrl, type PortalMe, screenshot, signInToPortal } from "./support/portal";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
 
@@ -142,7 +142,9 @@ test.describe("Privacy portal consent", () => {
     // AC 1: the request page asks for an email and shows the confirmation.
     await openRequestPage(app, slug);
     await requestLink(app, slug, email);
-    await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl] });
+    await app.expectGlobalCriteria("privacy.home.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug), meUrl, linksUrl],
+    });
     await screenshot(page, `privacy-request-sent`);
 
     // AC 1: the emailed link opens the portal; the token leaves the address bar at once and
@@ -184,7 +186,9 @@ test.describe("Privacy portal consent", () => {
       await expect(card.getByTestId(`consent-grant-${purpose}`)).toHaveText(app.t("privacy.consents.grant"));
       await expect(card.getByTestId(`consent-receipt-link-${purpose}`)).toHaveCount(0);
     }
-    await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl] });
+    await app.expectGlobalCriteria("privacy.home.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug), meUrl, linksUrl, sessionsUrl],
+    });
     await screenshot(page, `privacy-portal`);
 
     // AC 4: grant `ai_scoring`, naming the notice shown on the card.
@@ -208,7 +212,9 @@ test.describe("Privacy portal consent", () => {
       app.t("privacy.consents.status.none"),
     );
     await expect(page.getByTestId("consent-status-talent_pool")).toHaveText(app.t("privacy.consents.status.none"));
-    await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl] });
+    await app.expectGlobalCriteria("privacy.home.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug), meUrl, linksUrl, sessionsUrl, consentUrl],
+    });
     await screenshot(page, `privacy-consent-granted`);
 
     // AC 2 and AC 4: the receipt of the grant, with the notice as shown and its hash. Loaded again
@@ -251,7 +257,14 @@ test.describe("Privacy portal consent", () => {
     await expect(page.getByTestId("consent-receipt-notice-text")).toBeVisible();
     await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.receipt.title", {
-      apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl, receiptUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+        consentUrl,
+        receiptUrl,
+      ],
     });
     await screenshot(page, `privacy-receipt`);
 
@@ -279,7 +292,14 @@ test.describe("Privacy portal consent", () => {
       app.t("privacy.consents.status.withdrawn"),
     );
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl, receiptUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+        consentUrl,
+        receiptUrl,
+      ],
     });
     await screenshot(page, `privacy-consent-withdrawn`);
 
@@ -291,7 +311,15 @@ test.describe("Privacy portal consent", () => {
     await expect(portal).toHaveCount(0);
     await expect(page).toHaveURL(new URL(`/privacy/${slug}?notice=signed-out`, app.monitor.appOrigin).toString());
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl, receiptUrl, signOutUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+        consentUrl,
+        receiptUrl,
+        signOutUrl,
+      ],
     });
     await screenshot(page, `privacy-signed-out`);
 
@@ -305,7 +333,15 @@ test.describe("Privacy portal consent", () => {
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
     await expectTokenKeptOutOfUrls(app, `/privacy/${slug}/open`, token, console);
     await app.expectGlobalCriteria("privacy.open.title", {
-      apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl, receiptUrl, signOutUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        linksUrl,
+        sessionsUrl,
+        consentUrl,
+        receiptUrl,
+        signOutUrl,
+      ],
     });
     await screenshot(page, `privacy-invalid-link`);
   });
@@ -326,6 +362,7 @@ test.describe("Privacy portal consent", () => {
     );
 
     await expectSessionEndedPage(app, slug, [
+      capabilitiesUrl(app, account.organizationSlug),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -363,6 +400,7 @@ test.describe("Privacy portal consent", () => {
     expect(body(await withdraw)).toMatchObject({ action: "withdraw" });
 
     await expectSessionEndedPage(app, slug, [
+      capabilitiesUrl(app, account.organizationSlug),
       meUrl,
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -423,7 +461,9 @@ test.describe("Privacy portal consent", () => {
       const after = await page.request.get(meUrl, { headers });
       expect(after.status()).toBe(200);
       expect(((await after.json()) as PortalMe).consents.ai_scoring).toEqual(before);
-      await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl] });
+      await app.expectGlobalCriteria("privacy.home.title", {
+        apiRequests: [capabilitiesUrl(app, account.organizationSlug), meUrl, linksUrl, sessionsUrl, consentUrl],
+      });
       await screenshot(page, `privacy-${decision}-session-changed`);
       await page.getByTestId("privacy-refresh-overview").click();
       await expect(card).toBeVisible();
@@ -434,7 +474,9 @@ test.describe("Privacy portal consent", () => {
       expect(submitted).toHaveLength(2);
       expect(submitted[1]).toMatchObject({ action: decision, session_reference: replacement.session_reference });
       await expect(card).toHaveAttribute("data-status", decision === "grant" ? "active" : "withdrawn");
-      await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [meUrl, linksUrl, sessionsUrl, consentUrl] });
+      await app.expectGlobalCriteria("privacy.home.title", {
+        apiRequests: [capabilitiesUrl(app, account.organizationSlug), meUrl, linksUrl, sessionsUrl, consentUrl],
+      });
     });
   }
 
@@ -486,7 +528,13 @@ test.describe("Privacy portal consent", () => {
     await expect(card.getByTestId("consent-status-ai_scoring")).toHaveText(app.t("privacy.consents.status.active"));
     await expect(card.getByTestId("consent-notice-changed-ai_scoring")).toHaveCount(0);
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions"), consentUrl],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+        consentUrl,
+      ],
     });
   });
 
@@ -534,6 +582,7 @@ test.describe("Privacy portal consent", () => {
     await screenshot(page, `privacy-grant-erasure-scheduled`);
     await app.expectGlobalCriteria("privacy.home.title", {
       apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
         apiUrl(app, "v1/portal/me"),
         apiUrl(app, "v1/portal/links"),
         apiUrl(app, "v1/portal/sessions"),
@@ -553,7 +602,11 @@ test.describe("Privacy portal consent", () => {
     await openRequestPage(app, account.organizationSlug);
     await requestLink(app, account.organizationSlug, email);
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [apiUrl(app, "v1/portal/me"), apiUrl(app, "v1/portal/links")],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        apiUrl(app, "v1/portal/me"),
+        apiUrl(app, "v1/portal/links"),
+      ],
     });
   });
 
@@ -566,7 +619,9 @@ test.describe("Privacy portal consent", () => {
     await expect(page.getByTestId("privacy-invalid-link")).toContainText(app.t("privacy.request.invalidLinkTitle"));
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
     await expect(page.getByTestId("app-sidebar")).toHaveCount(0);
-    await app.expectGlobalCriteria("privacy.open.title");
+    await app.expectGlobalCriteria("privacy.open.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug)],
+    });
   });
   test("a retryable sign-in failure keeps the link usable and the retry opens the portal", async ({
     app,
@@ -588,7 +643,9 @@ test.describe("Privacy portal consent", () => {
     app.monitor.expectErrorResponse({ url: sessionsUrl, status: 503 });
     await page.goto(link.toString());
     await expect(page.getByTestId("privacy-open-error")).toContainText(app.t("privacy.open.failed"));
-    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
+    await app.expectGlobalCriteria("privacy.open.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug), apiUrl(app, "v1/portal/me"), sessionsUrl],
+    });
     await screenshot(page, `privacy-open-retry`);
 
     expect(await answerTo(page, "POST", sessionsUrl, () => page.getByTestId("privacy-open-retry").click())).toBe(200);
@@ -610,7 +667,9 @@ test.describe("Privacy portal consent", () => {
     await expect(consumed).toContainText(app.t("privacy.request.linkConsumedDescription"));
     await expect(page.getByTestId("privacy-open-retry")).toHaveCount(0);
     await expect(page.getByTestId("privacy-request-form")).toBeVisible();
-    await app.expectGlobalCriteria("privacy.open.title", { apiRequests: [apiUrl(app, "v1/portal/me"), sessionsUrl] });
+    await app.expectGlobalCriteria("privacy.open.title", {
+      apiRequests: [capabilitiesUrl(app, account.organizationSlug), apiUrl(app, "v1/portal/me"), sessionsUrl],
+    });
     await screenshot(page, `privacy-link-consumed`);
 
     await requestLink(app, account.organizationSlug, email);
