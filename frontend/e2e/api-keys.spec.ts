@@ -5,8 +5,11 @@
  * file run one after another and each arranges its own key. Runs in every project: `en-US` and
  * `pt-BR`, Light and Dark.
  *
- * A full key is shown once, at creation. The test reads it from that one response and uses it
- * only for a plain HTTP request to `GET /v1/me`; it never prints or asserts on the key value.
+ * A full key is shown once, at creation. Videos, screenshots, and page snapshots are uploaded as
+ * evidence, so the page never receives it: the test takes it from the create response and hands the
+ * page a placeholder instead. The real key is used only for a plain HTTP request to `GET /v1/me`,
+ * on a loopback address; it is never printed or asserted on. Traces are off for this file, because
+ * they record request headers and response bodies.
  */
 import { type APIRequestContext, type Locator, type Page, request } from "@playwright/test";
 
@@ -17,6 +20,30 @@ import { randomUUID } from "node:crypto";
 
 /** The client deadline of the create request (`CREATE_API_KEY_DEADLINE_MS`), in milliseconds. */
 const CREATE_DEADLINE_MS = 15_000;
+
+/** What the page receives and shows in place of a full key. */
+const REDACTED_KEY = "redacted-by-the-e2e-test";
+
+/** The full keys the page's creates returned, by key id, kept out of the page. */
+const createdKeys = new Map<string, string>();
+
+/** Answers the page's create requests with the API's response, the full key replaced. */
+async function redactCreatedKeys(page: Page): Promise<void> {
+  await page.route("**/v1/api-keys", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 201) {
+      await route.fulfill({ response });
+      return;
+    }
+    const body = (await response.json()) as CreatedKeyBody;
+    createdKeys.set(body.api_key.id, body.key);
+    await route.fulfill({ response, json: { ...body, key: REDACTED_KEY } });
+  });
+}
 
 /** Arranges and reads keys through the API, as the owner, in an API context of its own. */
 class KeysApi {
@@ -45,9 +72,9 @@ class KeysApi {
     return body.api_keys;
   }
 
-  /** Revokes a key (idempotent), for cleanup after a scenario. */
+  /** Revokes a key (idempotent). A refusal fails the test without hiding an earlier failure. */
   async revoke(apiKeyId: string): Promise<void> {
-    expect((await this.context.delete(`/v1/api-keys/${apiKeyId}`)).status(), "revoke the key").toBe(204);
+    expect.soft((await this.context.delete(`/v1/api-keys/${apiKeyId}`)).status(), "revoke the key").toBe(204);
   }
 
   /** Revokes every earlier scenario key of this file, so a rerun starts from the same state. */
@@ -80,16 +107,26 @@ type CreatedKeyBody = {
   key: string;
 };
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
 /**
  * Uses a created key with a plain HTTP request to `GET /v1/me`, in a context of its own (no
- * cookies). The key is used here and nowhere else: never printed, never asserted on.
+ * cookies). The request carries the key in clear text, so it goes only to a loopback address and
+ * follows no redirect. The key is used here and nowhere else: never printed, never asserted on.
  */
-async function meWithKey(app: AppDriver, key: string): Promise<{ status: number; body: Record<string, unknown> }> {
+async function meWithKey(apiBase: string, key: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const url = new URL("v1/me", apiBase);
+  if (url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw new Error("the plain HTTP key check needs a loopback API address");
+  }
   const context = await request.newContext({
     extraHTTPHeaders: { Authorization: `Bearer ${key}` },
   });
   try {
-    const response = await context.get(new URL("v1/me", app.monitor.apiBase).toString());
+    const response = await context.get(url.toString(), { maxRedirects: 0 }).catch(() => {
+      // A transport error's call log holds the request headers, so it is replaced.
+      throw new Error("GET /v1/me with a key did not complete");
+    });
     return { status: response.status(), body: (await response.json()) as Record<string, unknown> };
   } finally {
     await context.dispose();
@@ -134,7 +171,10 @@ async function submitCreate(app: AppDriver): Promise<CreatedKeyBody> {
   await page.getByTestId("api-key-create-submit").click();
   const response = await answer;
   expect(response.status(), "create the key").toBe(201);
-  return (await response.json()) as CreatedKeyBody;
+  const body = (await response.json()) as CreatedKeyBody;
+  const key = createdKeys.get(body.api_key.id);
+  expect(key !== undefined, "the full key was taken from the create response").toBe(true);
+  return { ...body, key: key as string };
 }
 
 /** A gate a route handler holds a request at until the test releases it explicitly. */
@@ -177,9 +217,20 @@ async function revokeByUi(app: AppDriver, name: string): Promise<void> {
   await expect(row.getByTestId("api-key-revoke")).toHaveCount(0);
 }
 
+test.use({ trace: "off" });
+
 test.describe("API keys page", () => {
   // One shared key list per organization: the scenarios must not change it at the same time.
   test.describe.configure({ mode: "serial" });
+  test.beforeEach(async ({ page }) => {
+    await redactCreatedKeys(page);
+  });
+
+  test("the plain HTTP key check refuses an address that is not loopback", async () => {
+    for (const apiBase of ["http://api.example.test/", "http://127.0.0.1.example.test/", "http://10.0.0.1/"]) {
+      await expect(meWithKey(apiBase, "not-a-key")).rejects.toThrow("needs a loopback API address");
+    }
+  });
 
   test("creates an organization-wide admin key, uses it on GET /v1/me, revokes it, and the next request fails", async ({
     app,
@@ -215,12 +266,12 @@ test.describe("API keys page", () => {
       expect(created.api_key.expires_at ?? null).toBeNull();
       await expect(page.getByTestId("api-key-created")).toBeVisible();
       await expect(page.getByRole("heading", { name: app.t("settings.apiKeys.created.title") })).toBeVisible();
-      // The reveal field holds the full key; its value is used for the request below, never asserted on.
-      expect((await page.getByTestId("api-key-created-value").inputValue()).length).toBeGreaterThan(0);
+      // The reveal field shows the key of the create response, which the test replaced.
+      await expect(page.getByTestId("api-key-created-value")).toHaveValue(REDACTED_KEY);
       await screenshot(page, `api-keys-created-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
 
       // The key authenticates a plain HTTP request to GET /v1/me as the organization-wide admin.
-      const used = await meWithKey(app, created.key);
+      const used = await meWithKey(app.monitor.apiBase, created.key);
       expect(used.status, "GET /v1/me with the new key").toBe(200);
       expect(used.body.api_key).toMatchObject({ name, grant: { role: "admin" } });
       expect(used.body.organization).toMatchObject({ slug: app.account.organizationSlug });
@@ -241,14 +292,15 @@ test.describe("API keys page", () => {
 
       // Revoking needs a confirmation; afterwards the key no longer authenticates.
       await revokeByUi(app, name);
-      const after = await meWithKey(app, created.key);
+      const after = await meWithKey(app.monitor.apiBase, created.key);
       expect(after.status, "GET /v1/me with the revoked key").toBe(401);
+      expect(after.body.type).toBe("urn:talvoro:problem:unauthenticated");
 
       await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
       await screenshot(page, `api-keys-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
     } finally {
       if (createdId) {
-        await api.revoke(createdId).catch(() => undefined);
+        await api.revoke(createdId);
       }
       await api.dispose();
     }
@@ -288,7 +340,7 @@ test.describe("API keys page", () => {
       await expect(page.getByTestId("page-settings-api-keys")).toBeVisible();
     } finally {
       if (createdId) {
-        await api.revoke(createdId).catch(() => undefined);
+        await api.revoke(createdId);
       }
       await api.dispose();
     }
@@ -328,7 +380,7 @@ test.describe("API keys page", () => {
       await expect(page.getByTestId("page-settings-api-keys")).toBeVisible();
     } finally {
       if (createdId) {
-        await api.revoke(createdId).catch(() => undefined);
+        await api.revoke(createdId);
       }
       await api.dispose();
     }
@@ -355,14 +407,16 @@ test.describe("API keys page", () => {
       await expect(page.getByTestId("field-role")).toHaveText(app.t("settings.roles.roleNames.recruiter"));
       await choose(page, "field-business-unit", `business-unit-option-${unit.id}`);
       await expect(page.getByTestId("field-business-unit")).toHaveText(unit.name);
-      await page.getByTestId("field-expires-at").fill("2027-06-15T12:00");
+      // Half a year ahead, as the field takes it (the browser runs in UTC).
+      const expiresAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16);
+      await page.getByTestId("field-expires-at").fill(expiresAt);
 
       const created = await submitCreate(app);
       createdId = created.api_key.id;
       expect(created.api_key.grant).toEqual({ role: "recruiter", business_unit_id: unit.id });
       expect(created.api_key.expires_at ?? null).not.toBeNull();
 
-      const used = await meWithKey(app, created.key);
+      const used = await meWithKey(app.monitor.apiBase, created.key);
       expect(used.status, "GET /v1/me with the unit key").toBe(200);
       expect(used.body.api_key).toMatchObject({ name, grant: { role: "recruiter", business_unit_id: unit.id } });
 
@@ -376,14 +430,15 @@ test.describe("API keys page", () => {
       await expect(row.getByTestId("api-key-row-status")).toHaveAttribute("data-status", "active");
 
       await revokeByUi(app, name);
-      const after = await meWithKey(app, created.key);
+      const after = await meWithKey(app.monitor.apiBase, created.key);
       expect(after.status, "GET /v1/me with the revoked unit key").toBe(401);
+      expect(after.body.type).toBe("urn:talvoro:problem:unauthenticated");
 
       await app.expectGlobalCriteria("nav.settingsApiKeys", { apiRequests: apiUrls(app, createdId) });
       await screenshot(page, `api-keys-unit-revoked-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
     } finally {
       if (createdId) {
-        await api.revoke(createdId).catch(() => undefined);
+        await api.revoke(createdId);
       }
       await api.dispose();
     }
@@ -416,7 +471,7 @@ test.describe("API keys page", () => {
           listHeld.release();
           await listGate.promise;
         }
-        await route.continue();
+        await route.fallback();
       });
 
       await page.getByTestId("api-keys-create-open").click();
@@ -469,7 +524,7 @@ test.describe("API keys page", () => {
       listGate.release();
       await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
       if (createdId) {
-        await api.revoke(createdId).catch(() => undefined);
+        await api.revoke(createdId);
       }
       await api.dispose();
     }
@@ -501,7 +556,7 @@ test.describe("API keys page", () => {
             await route.abort().catch(() => undefined);
             return;
           }
-          await route.continue();
+          await route.fallback();
         });
 
         await page.getByTestId("api-keys-create-open").click();
@@ -538,64 +593,82 @@ test.describe("API keys page", () => {
       }
     });
   }
-  test("shows a key that commits after the first list refresh once the recovery state refreshes the list again", async ({
-    app,
-    page,
-  }, testInfo) => {
-    const api = await KeysApi.signIn(app);
-    const name = `E2E key late commit ${randomUUID().slice(0, 8)}`;
-    const postHeld = routeGate();
-    const commitGate = routeGate();
-    const committed = routeGate();
-    let holdingPosts = false;
+  for (const refreshedBy of ["button", "close"] as const) {
+    const lateTitle =
+      refreshedBy === "button"
+        ? "shows a key that commits after the first list refresh once the recovery state refreshes the list again"
+        : "shows a key that commits after the first list refresh once the recovery state closes";
+    test(lateTitle, async ({ app, page }, testInfo) => {
+      const api = await KeysApi.signIn(app);
+      const name = `E2E key late commit ${randomUUID().slice(0, 8)}`;
+      const postHeld = routeGate();
+      const commitGate = routeGate();
+      const committed = routeGate();
+      let holdingPosts = false;
 
-    try {
-      await page.clock.install();
-      await app.open("/settings/api-keys");
-      await expect(page.getByTestId("api-keys-table")).toBeVisible();
-      await page.route("**/v1/api-keys", async (route) => {
-        if (route.request().method() === "POST" && holdingPosts) {
-          // The server commits only after the client deadline and the first list refresh.
-          postHeld.release();
-          await commitGate.promise;
-          await route.fetch();
-          committed.release();
-          await route.abort().catch(() => undefined);
-          return;
+      try {
+        await page.clock.install();
+        await app.open("/settings/api-keys");
+        await expect(page.getByTestId("api-keys-table")).toBeVisible();
+        await page.route("**/v1/api-keys", async (route) => {
+          if (route.request().method() === "POST" && holdingPosts) {
+            // The server commits only after the client deadline and the first list refresh.
+            postHeld.release();
+            await commitGate.promise;
+            await route.fetch();
+            committed.release();
+            await route.abort().catch(() => undefined);
+            return;
+          }
+          await route.fallback();
+        });
+
+        await page.getByTestId("api-keys-create-open").click();
+        await page.getByTestId("field-name").fill(name);
+        holdingPosts = true;
+        await page.getByTestId("api-key-create-submit").click();
+        await postHeld.promise;
+
+        const firstRefresh = page.waitForResponse(
+          (response) => response.url().endsWith("/v1/api-keys") && response.request().method() === "GET",
+        );
+        await page.clock.fastForward(CREATE_DEADLINE_MS + 1_000);
+        await expect(page.getByTestId("api-key-unknown-outcome")).toBeVisible();
+        await firstRefresh;
+        await expect(rowNamed(page, name)).toHaveCount(0);
+
+        // The create commits after that refresh.
+        commitGate.release();
+        await committed.promise;
+        await expect(rowNamed(page, name)).toHaveCount(0);
+
+        // The list GET that this click starts, awaited to its answer.
+        const clickRefresh = async (testId: string) => {
+          const listUrl = new URL("v1/api-keys", app.monitor.apiBase).toString();
+          const started = page.waitForRequest((sent) => sent.url() === listUrl && sent.method() === "GET");
+          await page.getByTestId(testId).click();
+          expect((await (await started).response())?.status(), "the refreshed list").toBe(200);
+        };
+        if (refreshedBy === "button") {
+          // The row appears while the dialog is still open, so closing did not bring it.
+          await clickRefresh("api-key-unknown-refresh");
+          await expect(rowNamed(page, name)).toBeVisible();
+          await expect(page.getByTestId("api-key-unknown-refresh")).toBeEnabled();
+          await screenshot(page, `api-keys-late-commit-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
+          await page.getByTestId("api-key-unknown-close").click();
+        } else {
+          await clickRefresh("api-key-unknown-close");
         }
-        await route.continue();
-      });
-
-      await page.getByTestId("api-keys-create-open").click();
-      await page.getByTestId("field-name").fill(name);
-      holdingPosts = true;
-      await page.getByTestId("api-key-create-submit").click();
-      await postHeld.promise;
-
-      const firstRefresh = page.waitForResponse(
-        (response) => response.url().endsWith("/v1/api-keys") && response.request().method() === "GET",
-      );
-      await page.clock.fastForward(CREATE_DEADLINE_MS + 1_000);
-      await expect(page.getByTestId("api-key-unknown-outcome")).toBeVisible();
-      await firstRefresh;
-      await expect(rowNamed(page, name)).toHaveCount(0);
-
-      // The create commits after that refresh. The recovery state refreshes the list again.
-      commitGate.release();
-      await committed.promise;
-      await page.getByTestId("api-key-unknown-refresh").click();
-      await expect(page.getByTestId("api-key-unknown-refresh")).toBeEnabled();
-      await screenshot(page, `api-keys-late-commit-${testInfo.project.name}.png`, (n) => testInfo.outputPath(n));
-      await page.getByTestId("api-key-unknown-close").click();
-      await expect(page.getByTestId("api-key-create-dialog")).toBeHidden();
-      await expect(rowNamed(page, name)).toBeVisible();
-      await expect(page.getByTestId("api-key-created")).toHaveCount(0);
-    } finally {
-      postHeld.release();
-      commitGate.release();
-      await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
-      await api.revokeScenarioKeys().catch(() => undefined);
-      await api.dispose();
-    }
-  });
+        await expect(page.getByTestId("api-key-create-dialog")).toBeHidden();
+        await expect(rowNamed(page, name)).toBeVisible();
+        await expect(page.getByTestId("api-key-created")).toHaveCount(0);
+      } finally {
+        postHeld.release();
+        commitGate.release();
+        await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+        await api.revokeScenarioKeys().catch(() => undefined);
+        await api.dispose();
+      }
+    });
+  }
 });
