@@ -3,9 +3,16 @@
 
 mod common;
 
+use std::sync::Arc;
+
+use ats_core::ai::{
+    Clock, EndpointSource, FakeProvider, FakeStep, GatewaySettings, LlmError, LlmGateway,
+    PgUsageStore, ProviderConfig, ProviderKind, StaticCredentialResolver,
+};
 use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::ids::{BusinessUnitId, OrganizationId};
+use ats_core::secret::Secret;
 use ats_core::testing;
 use serde_json::{Value, json};
 
@@ -514,4 +521,55 @@ async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_departm
     assert_eq!(none.status, 200, "{}", none.text);
     assert_eq!(none.json()["items"], json!([]));
     assert_eq!(list("?career_site=unknown").await.status, 404);
+}
+
+#[tokio::test]
+async fn a_failed_generation_stores_nothing_and_audits_without_the_prompt() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let fake = Arc::new(FakeProvider::new());
+    let gateway = LlmGateway::new(
+        GatewaySettings::default(),
+        Arc::new(StaticCredentialResolver::new(ProviderConfig {
+            endpoint_source: EndpointSource::Operator,
+            provider: ProviderKind::Fake,
+            base_url: None,
+            model: "fake-model".to_owned(),
+            api_key: Secret::default(),
+            embedding_model: None,
+        })),
+        Arc::new(PgUsageStore::new(app.pool.clone())),
+        app.clock.clone() as Arc<dyn Clock>,
+    )
+    .with_provider(fake.clone());
+    let router = app.router_with_gateway(gateway);
+    let uri = format!("{}/revisions/generate", org.root());
+    let generate = async || {
+        let body = json!({ "language": "en-US", "prompt": "canary-9b1c" });
+        call(&router, "POST", &uri, &org.owner, Some(body)).await
+    };
+
+    // Not JSON, twice: the answer and its one repair.
+    fake.script(FakeStep::Respond("not a document".to_owned()));
+    fake.script(FakeStep::Respond("not a document".to_owned()));
+    assert_eq!(generate().await.status, 502);
+    // Valid for the schema, refused by the document rules (spec §6.3).
+    let mut markup = document("<script>");
+    markup["theme"].as_object_mut().unwrap().remove("logo_url");
+    fake.script(FakeStep::Respond(markup.to_string()));
+    assert_eq!(generate().await.status, 502);
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    fake.script(FakeStep::Fail(LlmError::ProviderUnavailable));
+    let unavailable = generate().await;
+    assert!(unavailable.status.is_server_error(), "{}", unavailable.text);
+
+    let page = org.ok(&app, "GET", "/revisions", None).await;
+    assert_eq!(page["items"], json!([]));
+    let rows = org.audit_rows(&app, "career_site.ai_generated").await;
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|row| !row.contains("canary") && !row.contains("\"success\""))
+    );
 }
