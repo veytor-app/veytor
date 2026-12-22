@@ -12,6 +12,7 @@ llm_credentials.manage | organization | owner, admin | - | -
 privacy.read | organization | owner, admin | - | admin
 privacy.manage | organization | owner, admin | - | -
 sso.manage | organization | owner | - | -
+mcp_keys.manage_own | organization | owner,admin | recruiter,hiring_manager | -
 business_unit.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.read | business_unit | owner, admin | recruiter, hiring_manager, interviewer, client_reviewer | admin, recruiter, hiring_manager, interviewer
 jobs.manage | business_unit | owner, admin | recruiter | admin, recruiter

@@ -27,7 +27,7 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, organization, password_reset, phone_enrollment, pipeline, portal,
+    llm_credentials, mcp_keys, organization, password_reset, phone_enrollment, pipeline, portal,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
 };
@@ -163,6 +163,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(invitations::accept_invitation))
         .routes(routes!(api_keys::list_api_keys, api_keys::create_api_key))
         .routes(routes!(api_keys::revoke_api_key))
+        .routes(routes!(
+            mcp_keys::list_my_mcp_keys,
+            mcp_keys::create_mcp_key
+        ))
+        .routes(routes!(mcp_keys::revoke_my_mcp_key))
+        .routes(routes!(mcp_keys::list_mcp_keys))
+        .routes(routes!(mcp_keys::revoke_mcp_key))
+        .routes(routes!(crate::mcp::transport::mcp))
         .routes(routes!(users::list_users))
         .routes(routes!(users::update_user))
         .routes(routes!(users::replace_user_memberships))
@@ -286,6 +294,15 @@ pub fn to_json() -> String {
     let value = serde_json::to_value(document()).expect("the OpenAPI document always serializes");
     let mut text =
         serde_json::to_string_pretty(&sorted(value)).expect("a JSON value always serializes");
+    text.push('\n');
+    text
+}
+
+/// The MCP tool catalog (`tools/list`'s result) as canonical JSON, committed as
+/// `openapi/mcp-tools.json` (MCP spec §7.2).
+pub fn mcp_tools_json() -> String {
+    let mut text = serde_json::to_string_pretty(&sorted(crate::mcp::registry::catalog()))
+        .expect("a JSON value always serializes");
     text.push('\n');
     text
 }

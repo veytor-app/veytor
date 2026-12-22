@@ -33,6 +33,13 @@ pub fn user_holds(
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
         OrgPermission::SsoManage => owner,
+        // MCP spec §7.1.
+        OrgPermission::McpKeysManageOwn => {
+            owner_or_admin
+                || memberships
+                    .iter()
+                    .any(|role| matches!(role, Recruiter | HiringManager))
+        }
     }
 }
 

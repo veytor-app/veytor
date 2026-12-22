@@ -8,6 +8,9 @@
 //! Security events (spec §4) are logged at `info` with IDs only: never a slug, an email, or a
 //! token.
 
+use ats_core::auth::mcp_keys;
+use ats_core::auth::throttle::Reservation;
+use ats_core::privacy::audit::{Actor, TraceId};
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::password::Verification;
 use ats_core::auth::password_reset::{self, ConfirmError, RESET_PATH, ResetThrottle};
@@ -258,6 +261,39 @@ pub async fn confirm_password_reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Reserves one password attempt of the signed-in user on the sign-in limits, before a route
+/// verifies their current password. A success settles it with [`LoginThrottle::succeeded`].
+pub(crate) async fn reserve_password_attempt(
+    state: &AppState,
+    session: &SessionPrincipal,
+    organization_slug: &str,
+    email: &str,
+    client_ip: std::net::IpAddr,
+    trace_id: &str,
+) -> Result<Reservation, ApiError> {
+    let keys = AttemptKeys::new(organization_slug, email, client_ip);
+    match LoginThrottle::new(state.pool.clone())
+        .reserve(keys, state.clock.now())
+        .await?
+    {
+        Ok(reservation) => Ok(reservation),
+        Err(throttled) => {
+            tracing::info!(
+                event = "auth.password.change_rate_limited",
+                outcome = "rate_limited",
+                limit = throttled.limit.as_str(),
+                organization_id = %session.organization_id(),
+                user_id = %session.user_id(),
+                trace_id,
+                "security event"
+            );
+            Err(ApiError::RateLimited {
+                retry_after: throttled.retry_after,
+            })
+        }
+    }
+}
+
 /// Change the password.
 ///
 /// Needs the current password; a wrong one counts toward the sign-in limits of the user's
@@ -321,25 +357,15 @@ pub async fn change_password(
         )])
     })?;
 
-    let throttle = LoginThrottle::new(state.pool.clone());
-    let keys = AttemptKeys::new(&organization.slug, &user.email, client_ip);
-    let reservation = match throttle.reserve(keys, state.clock.now()).await? {
-        Ok(reservation) => reservation,
-        Err(throttled) => {
-            tracing::info!(
-                event = "auth.password.change_rate_limited",
-                outcome = "rate_limited",
-                limit = throttled.limit.as_str(),
-                organization_id = %session.organization_id(),
-                user_id = %session.user_id(),
-                trace_id,
-                "security event"
-            );
-            return Err(ApiError::RateLimited {
-                retry_after: throttled.retry_after,
-            });
-        }
-    };
+    let reservation = reserve_password_attempt(
+        &state,
+        &session,
+        &organization.slug,
+        &user.email,
+        client_ip,
+        trace_id,
+    )
+    .await?;
     let passwords = state.passwords.clone();
     let current = Secret::new(request.current_password);
     let new_password = Secret::new(request.new_password);
@@ -380,7 +406,14 @@ pub async fn change_password(
     // `lock_timeout`, so a lock held for long answers the retryable `503` and writes nothing.
     let lock_timeout = state.lock_timeout;
     let mut tx = ctx.guarded_tx(lock_timeout).await?;
-    let locked_write = guarded_checks(&mut tx, &state, &session, stored.as_deref()).await;
+    let locked_write = guarded_checks(
+        &mut tx,
+        &state,
+        &session,
+        stored.as_deref(),
+        TraceId::parse(trace_id),
+    )
+    .await;
     let may_write = locked_write.map_err(|error| database_error(error, lock_timeout))?;
     if !may_write {
         tracing::info!(
@@ -407,7 +440,9 @@ pub async fn change_password(
     tx.commit()
         .await
         .map_err(|error| database_error(error, lock_timeout))?;
-    throttle.succeeded(reservation).await?;
+    LoginThrottle::new(state.pool.clone())
+        .succeeded(reservation)
+        .await?;
     tracing::info!(
         event = "auth.password.changed",
         outcome = "success",
@@ -430,10 +465,21 @@ async fn guarded_checks(
     state: &AppState,
     session: &SessionPrincipal,
     verified: Option<&str>,
+    mcp_trace_id: Option<TraceId>,
 ) -> Result<bool, DbError> {
     // Two sessions changing the password concurrently: the second waits here, then its
     // rechecks refuse it.
     repo::authorization::lock_user(tx, session.user_id()).await?;
+    // Every MCP key of the user goes with their other sessions. Key rows come before the
+    // `users` row in the lock order (ADR 0020 B1); a refused change rolls the revocation back.
+    mcp_keys::revoke_all_for_user(
+        tx,
+        session.user_id(),
+        Actor::User(session.user_id()),
+        mcp_trace_id,
+        state.clock.now(),
+    )
+    .await?;
     let locked = repo::users::lock_for_sign_in(tx, session.user_id()).await?;
     if !repo::users::may_change_password(verified, locked.as_ref()) {
         return Ok(false);

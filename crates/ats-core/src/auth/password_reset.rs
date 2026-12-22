@@ -24,6 +24,8 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::ai::clock;
+use crate::auth::mcp_keys;
+use crate::privacy::audit::Actor;
 use crate::auth::UserStatus;
 use crate::auth::link_token::LinkToken;
 use crate::auth::password::PasswordHasher;
@@ -308,6 +310,9 @@ pub async fn confirm(
     // it serializes with a sign-in that holds the user row and with an
     // erasure's final phase, held through commit.
     repo::authorization::lock_user(&mut tx, user_id).await?;
+    // Every MCP key of the user goes with their sessions, before the `users` write
+    // (ADR 0020 B1). A refused token rolls the revocation back.
+    mcp_keys::revoke_all_for_user(&mut tx, user_id, Actor::User(user_id), None, now).await?;
     if !repo::password_resets::consume(&mut tx, token_id, token.hash(), now).await? {
         return Err(ConfirmError::InvalidToken);
     }

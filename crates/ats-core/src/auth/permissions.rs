@@ -15,7 +15,7 @@
 //!   `client_reviewer`. A member holds a business unit permission only in a unit where their
 //!   membership role is in the row.
 //! - **API keys** never hold `owners.manage`, `api_keys.manage`, `llm_credentials.manage`,
-//!   `privacy.manage`, or `sso.manage`, and never `jobs.approve` or `scorecards.read_all` in any
+//!   `privacy.manage`, `sso.manage`, or `mcp_keys.manage_own`, and never `jobs.approve` or `scorecards.read_all` in any
 //!   unit. An organization-wide `admin` key holds the rest of the admin row. A business unit key
 //!   holds `organization.read` and its role's available permissions in its unit.
 
@@ -45,6 +45,8 @@ pub enum OrgPermission {
     PrivacyManage,
     /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
     SsoManage,
+    /// Create, list, and revoke the caller's own MCP keys (MCP spec §7.1). Users only.
+    McpKeysManageOwn,
 }
 
 /// A permission checked in one business unit.
@@ -67,7 +69,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -80,6 +82,7 @@ impl OrgPermission {
         Self::PrivacyRead,
         Self::PrivacyManage,
         Self::SsoManage,
+        Self::McpKeysManageOwn,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -96,6 +99,7 @@ impl OrgPermission {
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
+            Self::McpKeysManageOwn => "mcp_keys.manage_own",
         }
     }
 
@@ -110,6 +114,7 @@ impl OrgPermission {
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
                 | Self::SsoManage
+                | Self::McpKeysManageOwn
         )
     }
 }
@@ -294,7 +299,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 23] = [
+pub const MATRIX: [MatrixRow; 24] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -319,6 +324,13 @@ pub const MATRIX: [MatrixRow; 23] = [
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
+    // A member without a membership in an active unit never holds it: the routes derive it from
+    // the memberships in active units.
+    org(
+        OrgPermission::McpKeysManageOwn,
+        &[Owner, Admin],
+        &[Recruiter, HiringManager],
+    ),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

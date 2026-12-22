@@ -278,7 +278,7 @@ async fn guarded(state: &AppState, ctx: &AuthContext) -> Result<(TenantTx, Stand
     repo::organizations::lock(&mut tx)
         .await
         .map_err(|error| database_error(error, state.lock_timeout))?;
-    let standing = team::recheck(&mut tx, &ctx.caller(), state.clock.as_ref())
+    let standing = team::recheck(&mut tx, &ctx.caller()?, state.clock.as_ref())
         .await
         .map_err(|error| caller_error(error, state.lock_timeout))?;
     Ok((tx, standing))

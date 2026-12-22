@@ -49,6 +49,14 @@ impl FromRequestParts<AppState> for BusinessUnitScope {
             .and_then(|(_, value)| Uuid::parse_str(value).ok())
             .map(BusinessUnitId::from_uuid)
             .ok_or(ApiError::NotFound)?;
+        Self::for_unit(ctx, id).await
+    }
+}
+
+impl BusinessUnitScope {
+    /// The scope of unit `id` for `ctx`, decided as the extractor decides it: also for a tool,
+    /// which takes the unit as an argument.
+    pub(crate) async fn for_unit(ctx: AuthContext, id: BusinessUnitId) -> Result<Self, ApiError> {
         let mut tx = ctx.tenant_tx().await?;
         let unit = repo::business_units::get(&mut tx, id).await?;
         tx.commit().await?;

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use ats_core::auth::OrgRole;
 use ats_core::auth::api_keys::{self, ApiKeyPrincipal};
+use ats_core::auth::mcp_keys::{self, McpKeyPrincipal};
 use ats_core::auth::permissions::{
     ApiKeyGrant, AuthError, BusinessUnitFilter, BusinessUnitRole, OrgPermission, Permissions,
     UnitPermission,
@@ -243,6 +244,8 @@ pub enum Principal {
 enum Credential {
     Session(SessionPrincipal),
     ApiKey(ApiKeyPrincipal),
+    /// An MCP key: the principal is its user (ADR 0020 B1).
+    McpKey(McpKeyPrincipal),
 }
 
 impl Credential {
@@ -250,6 +253,7 @@ impl Credential {
         match self {
             Self::Session(session) => session.scope(),
             Self::ApiKey(key) => &key.scope,
+            Self::McpKey(key) => &key.scope,
         }
     }
 }
@@ -274,6 +278,8 @@ pub struct AuthContext {
     permissions: Permissions,
     credential: Credential,
     staff: Option<StaffPrincipal>,
+    /// Whether the request came through `/mcp`, which the audit trail records (ADR 0020 B6).
+    via_mcp: bool,
     pool: PgPool,
 }
 
@@ -309,18 +315,34 @@ impl AuthContext {
 
     /// The credential of this request, for the writes that re-read it under the organization
     /// lock (spec §7.5).
-    pub fn caller(&self) -> Caller {
+    /// `403 forbidden` for an MCP key, which reaches no team write.
+    pub fn caller(&self) -> Result<Caller, ApiError> {
         match &self.credential {
-            Credential::Session(session) => Caller::Session(session.clone()),
-            Credential::ApiKey(key) => Caller::ApiKey(*key),
+            Credential::Session(session) => Ok(Caller::Session(session.clone())),
+            Credential::ApiKey(key) => Ok(Caller::ApiKey(*key)),
+            Credential::McpKey(_) => Err(ApiError::Forbidden),
         }
     }
 
-    /// The cookie session, or `None` for an API key.
+    /// The MCP key that authenticated the request, or `None`.
+    pub fn mcp_key_id(&self) -> Option<ApiKeyId> {
+        match &self.credential {
+            Credential::McpKey(key) => Some(key.api_key_id),
+            _ => None,
+        }
+    }
+
+    /// Marks a session request as made through `/mcp`.
+    pub(crate) fn through_mcp(mut self) -> Self {
+        self.via_mcp = true;
+        self
+    }
+
+    /// The cookie session, or `None` for an API key or an MCP key.
     pub fn session(&self) -> Option<&SessionPrincipal> {
         match &self.credential {
             Credential::Session(session) => Some(session),
-            Credential::ApiKey(_) => None,
+            Credential::ApiKey(_) | Credential::McpKey(_) => None,
         }
     }
 
@@ -357,12 +379,17 @@ impl AuthContext {
         match &self.credential {
             Credential::Session(session) => session.user_id(),
             Credential::ApiKey(key) => key.created_by,
+            Credential::McpKey(key) => key.user_id,
         }
     }
 
     /// The caller as the compliance audit trail records it.
     pub fn actor(&self) -> Actor {
         match self.principal {
+            Principal::User { user_id, .. } if self.via_mcp => Actor::UserViaMcp {
+                user: user_id,
+                api_key_id: self.mcp_key_id(),
+            },
             Principal::User { user_id, .. } => Actor::User(user_id),
             Principal::ApiKey { api_key_id, .. } => Actor::ApiKey(api_key_id),
         }
@@ -390,10 +417,10 @@ impl AuthContext {
     /// may make (§7.3 self-service, and until S8a3 every §7.5 team operation that needs
     /// `users.manage`, S8a2 rule 2).
     pub fn require_user_session(&self) -> Result<(), AuthError> {
-        if self.is_api_key() {
-            Err(AuthError::Forbidden)
-        } else {
+        if self.session().is_some() {
             Ok(())
+        } else {
+            Err(AuthError::Forbidden)
         }
     }
 
@@ -467,6 +494,7 @@ impl AuthContext {
             session_id: Some(session.session_id()),
             credential: Credential::Session(session),
             staff,
+            via_mcp: false,
             pool,
         })
     }
@@ -491,8 +519,37 @@ impl AuthContext {
             session_id: None,
             credential: Credential::ApiKey(key),
             staff: None,
+            via_mcp: false,
             pool,
         }
+    }
+
+    /// The context of an authenticated MCP key: its user, with the role and memberships as
+    /// they are at this request.
+    pub(crate) async fn for_mcp_key(key: McpKeyPrincipal, pool: PgPool) -> Result<Self, ApiError> {
+        let memberships = match key.org_role {
+            OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
+            OrgRole::Member => {
+                let mut tx = TenantTx::begin(&pool, &key.scope).await?;
+                let memberships = repo::memberships::for_user(&mut tx, key.user_id).await?;
+                tx.commit().await?;
+                memberships
+            }
+        };
+        Ok(Self {
+            organization_id: key.organization_id(),
+            principal: Principal::User {
+                user_id: key.user_id,
+                org_role: key.org_role,
+            },
+            permissions: Permissions::for_user(key.org_role, &memberships),
+            memberships,
+            session_id: None,
+            credential: Credential::McpKey(key),
+            staff: None,
+            via_mcp: true,
+            pool,
+        })
     }
 }
 
@@ -507,6 +564,38 @@ async fn presented_bearer(
         Some(ResolvedBearer(key)) => Ok(*key),
         None => resolve_bearer(&parts.headers, state).await,
     }
+}
+
+/// The Bearer principal of a request to `/mcp`: an MCP key, or an organization key, which the
+/// route refuses with `403 scope-required` after authentication (MCP spec §6.1).
+#[derive(Debug, Clone)]
+pub(crate) enum McpBearer {
+    Organization,
+    Mcp(McpKeyPrincipal),
+}
+
+/// What the `Origin` check resolved for `/mcp`, kept in the request's extensions.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedMcpBearer(pub Option<McpBearer>);
+
+/// [`resolve_bearer`] for `/mcp`, the one route where an MCP key is a key.
+pub(crate) async fn resolve_mcp_bearer(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<Option<McpBearer>, ApiError> {
+    let Ok(Some(key)) = bearer_key(headers) else {
+        return Ok(None);
+    };
+    if has_talvoro_cookie(headers) {
+        return Ok(None);
+    }
+    let now = state.clock.now();
+    if api_keys::resolve(&state.pool, key, now).await?.is_some() {
+        return Ok(Some(McpBearer::Organization));
+    }
+    Ok(mcp_keys::resolve(&state.pool, key, now)
+        .await?
+        .map(McpBearer::Mcp))
 }
 
 /// Writes the guarded session activity extension after the session was accepted as the
@@ -628,6 +717,8 @@ impl DeferredSession {
             Credential::Session(session) => {
                 extend_accepted_session(state, session).await;
             }
+            // No route that takes this extractor accepts an MCP key.
+            Credential::McpKey(_) => {}
             Credential::ApiKey(key) => {
                 if let Err(err) = api_keys::record_use(&state.pool, key, state.clock.now()).await {
                     tracing::warn!(

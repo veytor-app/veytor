@@ -193,6 +193,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `privacy.read` | org | owner, admin, organization-wide admin API keys (consent and privacy spec §7.10) |
 | `privacy.manage` | org | owner, admin (users only, never a key; consent and privacy spec §7.10) |
 | `sso.manage` | org | owner (users only, never a key). **EE** routes (§9.2.2); the permission is in the matrix of both builds. |
+| `mcp_keys.manage_own` | org | owner, admin; a member who holds `recruiter` or `hiring_manager` in at least one active business unit (users only, never a key). Creates, lists, and revokes the caller's own MCP keys (MCP and webhooks spec §7.1). |
 | `business_unit.read` | unit | owner, admin, and every membership role in that unit |
 | `jobs.read` | unit | owner, admin, recruiter, hiring_manager, interviewer, client_reviewer |
 | `jobs.manage` | unit | owner, admin, recruiter |

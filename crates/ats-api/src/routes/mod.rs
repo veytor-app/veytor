@@ -16,6 +16,7 @@ pub mod invitations;
 pub mod job_workflow;
 pub mod jobs;
 pub mod llm_credentials;
+pub mod mcp_keys;
 pub(crate) mod masking;
 pub mod organization;
 pub mod password_reset;

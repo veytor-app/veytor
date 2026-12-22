@@ -4,7 +4,7 @@
 //! cannot land in an access log. The idempotency key holds IDs only, because senders log it.
 
 use ats_core::email::{EmailError, EmailTag, IdempotencyKey, Mailbox, OutboundEmail};
-use ats_core::ids::{InvitationId, UserId};
+use ats_core::ids::{ApiKeyId, InvitationId, UserId};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -118,6 +118,42 @@ pub fn password_reset(reset: &PasswordReset<'_>) -> Result<OutboundEmail, EmailE
     .map(|email| {
         email.with_tags(vec![
             EmailTag::new("kind", "password_reset").expect("a valid tag"),
+        ])
+    })
+}
+
+/// A new MCP key, told to the user it acts as. It holds no key material.
+pub struct McpKeyCreated<'a> {
+    pub api_key_id: ApiKeyId,
+    pub to: &'a str,
+    pub display_name: &'a str,
+    pub organization_name: &'a str,
+    /// The name the user gave the key.
+    pub name: &'a str,
+    pub expires_at: Timestamp,
+}
+
+/// The notice of a new MCP key.
+pub fn mcp_key_created(key: &McpKeyCreated<'_>) -> Result<OutboundEmail, EmailError> {
+    let text = format!(
+        "Hello {recipient},\n\n\
+         A new MCP key named \"{name}\" was created for your Veytor account in \
+         {organization}. It lets an AI agent act as you until {expires} (UTC).\n\n\
+         If you did not create it, revoke it and change your password.\n",
+        recipient = key.display_name,
+        name = key.name,
+        organization = key.organization_name,
+        expires = key.expires_at.strftime("%Y-%m-%d %H:%M"),
+    );
+    OutboundEmail::new(
+        vec![Mailbox::new(key.to)?],
+        "A new MCP key for your Veytor account",
+        text,
+        IdempotencyKey::new(&format!("mcp-key.{}", key.api_key_id))?,
+    )
+    .map(|email| {
+        email.with_tags(vec![
+            EmailTag::new("kind", "mcp_key_created").expect("a valid tag"),
         ])
     })
 }
