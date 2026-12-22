@@ -9,15 +9,17 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::link_token::LinkToken;
 use crate::auth::password_reset::{take_window, window_start};
 use crate::auth::throttle::ip_key;
-use crate::candidates::identity::DigestKeys;
+use crate::candidates::identity::{Digest as KeyDigest, DigestKeys};
 use crate::db::DbError;
 use crate::fast_apply::confirmation_queue::{self, QueuedConfirmation};
 use crate::fast_apply::{
     ContactKeyKind, IntakeDropReason, KnockoutAnswer, PendingConsent, ShownPrivacyNotice,
     SubmissionSource, SubmissionUpload, SubmittedContact,
 };
+use crate::identity::challenge::{self, SubmissionCode};
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
 use crate::jobs::{DisqualifyingAnswer, accepts_applications};
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
@@ -43,7 +45,10 @@ pub struct NewSubmission {
     pub submitted_contact: SubmittedContact,
     pub tax_id: Option<(String, [u8; 32])>,
     pub upload: SubmissionUpload,
+    /// The hash of the phone submission's confirmation token.
     pub confirmation_token_sha256: Option<String>,
+    /// The token of a phone submission's code request: it names the challenge, when one is stored.
+    pub challenge_token: Option<LinkToken>,
     /// The revision of the form the applicant read.
     pub form_revision: String,
     /// One answer per knockout question of that form.
@@ -57,7 +62,10 @@ pub struct NewSubmission {
 /// What happened to a submission that is answered `202`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    Stored,
+    Stored {
+        /// The code challenge to send, for a phone submission whose request passed.
+        code: Option<Uuid>,
+    },
     /// Over an intake limit: only the drop is counted.
     Dropped,
 }
@@ -154,7 +162,7 @@ pub async fn store(
     }
     let result = record(&mut tx, keys, new, ip, public_origin, now).await;
     match result {
-        Ok(Outcome::Stored) => {}
+        Ok(Outcome::Stored { .. }) => {}
         Ok(Outcome::Dropped) | Err(IntakeError::NotFound | IntakeError::FormChanged) => {
             discard(&mut tx, new, now).await?;
         }
@@ -259,8 +267,25 @@ async fn record(
             public_origin,
         };
         confirmation_queue::enqueue(tx, keys, &email, now).await?;
+        return Ok(Outcome::Stored { code: None });
     }
-    Ok(Outcome::Stored)
+    let code = match &new.challenge_token {
+        Some(token) => {
+            let digest = KeyDigest::from_bytes(&new.contact_key_digest)
+                .ok_or_else(|| DbError::Query("a contact key digest is not 32 bytes".into()))?;
+            let request = SubmissionCode {
+                organization,
+                digest: &digest,
+                submission_id: new.id.as_uuid(),
+                token,
+                locale: new.privacy_notice.locale,
+                now,
+            };
+            challenge::issue_submission_confirm(tx.conn(), &request).await?
+        }
+        None => None,
+    };
+    Ok(Outcome::Stored { code })
 }
 
 fn json(value: &impl serde::Serialize) -> Result<String, DbError> {

@@ -2,14 +2,17 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
+use ats_core::auth::link_token::LinkToken;
 use ats_core::candidates::identity::DigestKeys;
 use ats_core::country_packs::privacy::NoticeLocale;
 use ats_core::db;
+use ats_core::fast_apply::codes::{self, SubmissionContacts};
 use ats_core::fast_apply::intake::{self, IntakeError, NewSubmission, Outcome};
 use ats_core::fast_apply::{
     ContactKeyKind, DocumentContentKind, ShownPrivacyNotice, SubmissionSource, SubmissionUpload,
     SubmittedContact,
 };
+use ats_core::identity::delivery::SubmissionDirectory;
 use ats_core::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId, UserId};
 use ats_core::jobs::{DisqualifyingAnswer, KnockoutQuestion};
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
@@ -137,6 +140,7 @@ impl Fixture {
                 file_name: None,
             },
             confirmation_token_sha256: None,
+            challenge_token: None,
             form_revision: self.keys.form_revision(self.org, &questions()),
             answers: vec![(QUESTION, DisqualifyingAnswer::No)],
             privacy_notice: ShownPrivacyNotice {
@@ -200,7 +204,10 @@ async fn a_stored_submission_takes_the_upload_and_touches_no_candidate_record() 
     let applications = f.count("SELECT count(*) FROM applications").await;
     let new = f.submission(1).await;
 
-    assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+    assert_eq!(
+        f.store(&new, 1, now()).await.unwrap(),
+        Outcome::Stored { code: None }
+    );
 
     assert_eq!(f.submissions().await, 1);
     assert_eq!(f.orphans().await, 0);
@@ -279,7 +286,10 @@ async fn five_an_hour_from_one_ip_and_twenty_from_all_are_stored_per_contact_key
     let f = fixture().await;
     for _ in 0..5 {
         let new = f.submission(1).await;
-        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+        assert_eq!(
+            f.store(&new, 1, now()).await.unwrap(),
+            Outcome::Stored { code: None }
+        );
     }
     let sixth = f.submission(1).await;
     assert_eq!(f.store(&sixth, 1, now()).await.unwrap(), Outcome::Dropped);
@@ -289,14 +299,20 @@ async fn five_an_hour_from_one_ip_and_twenty_from_all_are_stored_per_contact_key
     // Another IP, and another key from the first IP, are not held back.
     for (digest, ip) in [(1, 2), (2, 1)] {
         let new = f.submission(digest).await;
-        assert_eq!(f.store(&new, ip, now()).await.unwrap(), Outcome::Stored);
+        assert_eq!(
+            f.store(&new, ip, now()).await.unwrap(),
+            Outcome::Stored { code: None }
+        );
     }
 
     // 6 are stored under the first key; the drop did not count. 14 more reach the ceiling.
     for (ip, stored) in [(2, 4), (3, 5), (4, 5)] {
         for _ in 0..stored {
             let new = f.submission(1).await;
-            assert_eq!(f.store(&new, ip, now()).await.unwrap(), Outcome::Stored);
+            assert_eq!(
+                f.store(&new, ip, now()).await.unwrap(),
+                Outcome::Stored { code: None }
+            );
         }
     }
     let over = f.submission(1).await;
@@ -304,7 +320,10 @@ async fn five_an_hour_from_one_ip_and_twenty_from_all_are_stored_per_contact_key
 
     let later = now() + SignedDuration::from_hours(1);
     let next = f.submission(1).await;
-    assert_eq!(f.store(&next, 9, later).await.unwrap(), Outcome::Stored);
+    assert_eq!(
+        f.store(&next, 9, later).await.unwrap(),
+        Outcome::Stored { code: None }
+    );
 }
 
 const QUEUED: &str = "SELECT count(*) FROM confirmation_email_outbox o
@@ -317,7 +336,10 @@ async fn an_address_gets_three_confirmation_emails_a_day_and_later_submissions_a
     let f = fixture().await;
     for _ in 0..4 {
         let new = f.submission(1).await;
-        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+        assert_eq!(
+            f.store(&new, 1, now()).await.unwrap(),
+            Outcome::Stored { code: None }
+        );
     }
     assert_eq!((f.submissions().await, f.count(QUEUED).await), (4, 3));
 
@@ -347,7 +369,10 @@ async fn at_the_daily_ceiling_nothing_is_queued_and_the_day_is_audited_once() {
 
     for digest in [1, 2] {
         let new = f.submission(digest).await;
-        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+        assert_eq!(
+            f.store(&new, 1, now()).await.unwrap(),
+            Outcome::Stored { code: None }
+        );
     }
     assert_eq!(f.count(QUEUED).await, 0);
     // A refusal at the ceiling does not use up the address's allowance.
@@ -361,6 +386,77 @@ async fn at_the_daily_ceiling_nothing_is_queued_and_the_day_is_audited_once() {
             "SELECT count(*) FROM audit_logs WHERE action = 'confirmation_email.ceiling_reached'"
         )
         .await,
+        1
+    );
+}
+
+const TOKEN: &str = "confirmation-token-of-the-applicant";
+const PHONE: &str = "+5511987654321";
+const OPEN_CHALLENGES: &str = "SELECT count(*) FROM identity_challenges
+     WHERE purpose = 'submission_confirm' AND used_at IS NULL";
+
+impl Fixture {
+    async fn phone_submission(&self) -> NewSubmission {
+        let mut new = self.submission(3).await;
+        new.contact_key_kind = ContactKeyKind::Phone;
+        new.submitted_contact.email = None;
+        new.submitted_contact.phone = Some(PHONE.to_owned());
+        new.confirmation_token_sha256 = Some(codes::confirmation_token_hash(TOKEN));
+        new.challenge_token = Some(LinkToken::generate());
+        new
+    }
+
+    async fn resend(&self, token: &str, at: Timestamp) -> Option<Uuid> {
+        codes::resend(&self.pool, self.org, token, at)
+            .await
+            .unwrap()
+            .challenge_id()
+    }
+}
+
+#[tokio::test]
+async fn a_phone_submission_requests_a_code_that_names_it() {
+    let fixture = fixture().await;
+    let new = fixture.phone_submission().await;
+    let outcome = fixture.store(&new, 1, now()).await.unwrap();
+    assert!(matches!(outcome, Outcome::Stored { code: Some(_) }));
+    assert_eq!(fixture.count(OPEN_CHALLENGES).await, 1);
+
+    let directory = SubmissionContacts::new(fixture.pool.clone());
+    let contact = directory.contact(new.id.as_uuid()).await.unwrap().unwrap();
+    assert_eq!(contact.phone, PHONE);
+    assert_eq!(contact.business_unit_id, fixture.unit);
+    assert!(directory.contact(Uuid::new_v4()).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_new_code_retires_the_earlier_one_and_a_throttled_request_keeps_it() {
+    let fixture = fixture().await;
+    let new = fixture.phone_submission().await;
+    fixture.store(&new, 1, now()).await.unwrap();
+
+    let second = fixture.resend(TOKEN, now()).await;
+    assert!(second.is_some());
+    assert_eq!(fixture.count(OPEN_CHALLENGES).await, 1);
+
+    // The number's issue bucket holds two tokens.
+    assert_eq!(fixture.resend(TOKEN, now()).await, None);
+    assert_eq!(fixture.count(OPEN_CHALLENGES).await, 1);
+}
+
+#[tokio::test]
+async fn a_new_code_for_an_unknown_or_expired_submission_stores_nothing() {
+    let fixture = fixture().await;
+    let new = fixture.phone_submission().await;
+    fixture.store(&new, 1, now()).await.unwrap();
+    let later = now() + SignedDuration::from_hours(48);
+
+    assert_eq!(fixture.resend("another-token", now()).await, None);
+    assert_eq!(fixture.resend(TOKEN, later).await, None);
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM identity_challenges")
+            .await,
         1
     );
 }
