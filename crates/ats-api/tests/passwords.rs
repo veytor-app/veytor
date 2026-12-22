@@ -17,7 +17,7 @@ mod common;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ats_core::auth::password::PasswordHasher;
+use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
 use ats_core::auth::{OrgRole, UserStatus};
 use ats_core::email::RecordingEmailSender;
 use ats_core::testing;
