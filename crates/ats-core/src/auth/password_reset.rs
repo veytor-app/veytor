@@ -141,7 +141,7 @@ impl ResetThrottle {
 /// its `limit` there. The fixed-window counters of ADR 0003 §2, shared by every limit that keys
 /// on hashes with its own domain prefix (password reset links, privacy portal links).
 pub(crate) async fn take_window(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     key: &[u8; 32],
     start: Timestamp,
     limit: i32,
@@ -150,7 +150,7 @@ pub(crate) async fn take_window(
         .bind(&key[..])
         .bind(start.as_second())
         .bind(limit)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?;
     Ok(taken.is_some())
 }

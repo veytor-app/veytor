@@ -1,11 +1,12 @@
-//! Fast Apply storage types (career-site-and-fast-apply spec §§5.4–5.12). Types only: the intake,
-//! confirmation, erasure and purge that use them belong to the Fast Apply slice.
+//! Fast Apply (career-site-and-fast-apply spec §§5.4–5.12, 7.6): the storage types and the
+//! operations that use them.
 //!
 //! The JSON columns reject unknown members, and every optional member has a default, so a row
 //! written before a member existed still reads. Types that hold candidate PII have no `Debug`.
 
 pub mod email;
 pub mod form;
+pub mod intake;
 pub(crate) mod privacy;
 
 use jiff::Timestamp;

@@ -1,0 +1,310 @@
+//! The intake transaction of a public application (career-site-and-fast-apply §7.6, step 4).
+
+use std::net::{IpAddr, Ipv4Addr};
+
+use ats_core::candidates::identity::DigestKeys;
+use ats_core::country_packs::privacy::NoticeLocale;
+use ats_core::db;
+use ats_core::fast_apply::intake::{self, IntakeError, NewSubmission, Outcome};
+use ats_core::fast_apply::{
+    ContactKeyKind, DocumentContentKind, ShownPrivacyNotice, SubmissionSource, SubmissionUpload,
+    SubmittedContact,
+};
+use ats_core::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId, UserId};
+use ats_core::jobs::{DisqualifyingAnswer, KnockoutQuestion};
+use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
+use jiff::{SignedDuration, Timestamp};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const AT: &str = "2026-01-01T09:00:00Z";
+const QUESTION: Uuid = Uuid::from_u128(7);
+
+struct Fixture {
+    _database: TestDatabase,
+    pool: PgPool,
+    keys: DigestKeys,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    job: JobId,
+}
+
+fn now() -> Timestamp {
+    AT.parse().unwrap()
+}
+
+fn questions() -> Vec<KnockoutQuestion> {
+    vec![KnockoutQuestion {
+        id: QUESTION,
+        question: "Can you work nights?".to_owned(),
+        disqualifying_answer: DisqualifyingAnswer::No,
+    }]
+}
+
+async fn fixture() -> Fixture {
+    let database = TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "intake").await;
+    let actor = UserId::new();
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        actor,
+        "Existing Person",
+        "existing@example.test",
+        now(),
+    )
+    .await;
+    let job = insert_application(&pool, org, unit, candidate, actor, now())
+        .await
+        .job_id;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE jobs SET status = 'open', opened_at = now(), knockout_questions = $2::jsonb
+         WHERE id = $1",
+    )
+    .bind(job)
+    .bind(serde_json::to_string(&questions()).unwrap())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    Fixture {
+        _database: database,
+        pool,
+        keys: DigestKeys::parse_for_tests("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").unwrap(),
+        org,
+        unit,
+        job: JobId::from_uuid(job),
+    }
+}
+
+impl Fixture {
+    /// The orphan row the upload step commits before the object write.
+    async fn orphan(&self) -> (Uuid, String) {
+        let id = Uuid::new_v4();
+        let key = format!("orgs/{}/resumes/{id}", self.org.as_uuid());
+        let mut tx = self.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO upload_orphans (id, organization_id, business_unit_id, object_key,
+                 created_at) VALUES ($1, $2, $3, $4, now())",
+        )
+        .bind(id)
+        .bind(self.org.as_uuid())
+        .bind(self.unit.as_uuid())
+        .bind(&key)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (id, key)
+    }
+
+    async fn submission(&self, digest: u8) -> NewSubmission {
+        let (orphan_id, object_key) = self.orphan().await;
+        NewSubmission {
+            id: ApplicationSubmissionId::from_uuid(Uuid::new_v4()),
+            business_unit_id: self.unit,
+            job_id: self.job,
+            orphan_id,
+            reference: "ABCD1234".to_owned(),
+            contact_key_kind: ContactKeyKind::Email,
+            contact_key_digest: [digest; 32],
+            submitted_contact: SubmittedContact {
+                full_name: "New Person".to_owned(),
+                email: Some("new@example.test".to_owned()),
+                phone: None,
+                linkedin_url: None,
+                country_code: None,
+            },
+            tax_id: None,
+            upload: SubmissionUpload {
+                object_key,
+                content_kind: DocumentContentKind::Pdf,
+                size_bytes: 10,
+                sha256: "0".repeat(64),
+                file_name: None,
+            },
+            confirmation_token_sha256: None,
+            form_revision: self.keys.form_revision(self.org, &questions()),
+            answers: vec![(QUESTION, DisqualifyingAnswer::No)],
+            privacy_notice: ShownPrivacyNotice {
+                pack: "generic".to_owned(),
+                version: 1,
+                locale: NoticeLocale::EnUs,
+                sha256: "0".repeat(64),
+            },
+            source: SubmissionSource::CareerSite,
+            source_detail: None,
+            pending_consents: Vec::new(),
+        }
+    }
+
+    async fn store(
+        &self,
+        new: &NewSubmission,
+        ip: u8,
+        at: Timestamp,
+    ) -> Result<Outcome, IntakeError> {
+        let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, ip));
+        intake::store(&self.pool, &self.keys, self.org, new, ip, at).await
+    }
+
+    async fn count(&self, sql: &str) -> i64 {
+        let mut tx = self.pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    }
+
+    async fn submissions(&self) -> i64 {
+        self.count("SELECT count(*) FROM application_submissions")
+            .await
+    }
+
+    async fn orphans(&self) -> i64 {
+        self.count("SELECT count(*) FROM upload_orphans").await
+    }
+
+    async fn discarded(&self) -> i64 {
+        self.count("SELECT count(*) FROM object_deletions WHERE erasure_request_id IS NULL")
+            .await
+    }
+
+    async fn limit_drops(&self) -> i64 {
+        self.count(
+            "SELECT COALESCE(sum(dropped_count), 0)::bigint FROM job_intake_drops
+             WHERE reason = 'limit'",
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_stored_submission_takes_the_upload_and_touches_no_candidate_record() {
+    let f = fixture().await;
+    let candidates = f.count("SELECT count(*) FROM candidates").await;
+    let applications = f.count("SELECT count(*) FROM applications").await;
+    let new = f.submission(1).await;
+
+    assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+
+    assert_eq!(f.submissions().await, 1);
+    assert_eq!(f.orphans().await, 0);
+    assert_eq!(f.discarded().await, 0);
+    assert_eq!(
+        f.count("SELECT count(*) FROM application_submissions WHERE NOT knockout_flagged AND knockout_answers @> '[{\"disqualifying\": true}]'").await,
+        0
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM application_submissions WHERE knockout_flagged")
+            .await,
+        1
+    );
+    assert_eq!(f.count("SELECT count(*) FROM candidates").await, candidates);
+    assert_eq!(
+        f.count("SELECT count(*) FROM applications").await,
+        applications
+    );
+}
+
+#[tokio::test]
+async fn a_stale_form_revision_stores_nothing_and_discards_the_upload() {
+    let f = fixture().await;
+    let mut new = f.submission(1).await;
+    new.form_revision = "0".repeat(64);
+
+    assert!(matches!(
+        f.store(&new, 1, now()).await,
+        Err(IntakeError::FormChanged)
+    ));
+
+    assert_eq!(f.submissions().await, 0);
+    assert_eq!(f.orphans().await, 0);
+    assert_eq!(f.discarded().await, 1);
+}
+
+#[tokio::test]
+async fn a_job_that_is_not_open_is_not_found() {
+    let f = fixture().await;
+    let new = f.submission(1).await;
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET status = 'closed', closed_at = now()")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(matches!(
+        f.store(&new, 1, now()).await,
+        Err(IntakeError::NotFound)
+    ));
+    assert_eq!(f.submissions().await, 0);
+    assert_eq!(f.discarded().await, 1);
+}
+
+#[tokio::test]
+async fn an_upload_whose_orphan_row_is_gone_is_never_referenced() {
+    let f = fixture().await;
+    let mut new = f.submission(1).await;
+    new.orphan_id = Uuid::new_v4();
+
+    assert!(matches!(
+        f.store(&new, 1, now()).await,
+        Err(IntakeError::UploadLost)
+    ));
+    assert_eq!(f.submissions().await, 0);
+    assert_eq!(f.discarded().await, 0);
+}
+
+#[tokio::test]
+async fn five_an_hour_from_one_ip_and_twenty_from_all_are_stored_per_contact_key() {
+    let f = fixture().await;
+    for _ in 0..5 {
+        let new = f.submission(1).await;
+        assert_eq!(f.store(&new, 1, now()).await.unwrap(), Outcome::Stored);
+    }
+    let sixth = f.submission(1).await;
+    assert_eq!(f.store(&sixth, 1, now()).await.unwrap(), Outcome::Dropped);
+    assert_eq!(f.limit_drops().await, 1);
+    assert_eq!(f.discarded().await, 1);
+
+    // Another IP, and another key from the first IP, are not held back.
+    for (digest, ip) in [(1, 2), (2, 1)] {
+        let new = f.submission(digest).await;
+        assert_eq!(f.store(&new, ip, now()).await.unwrap(), Outcome::Stored);
+    }
+
+    // 6 are stored under the first key; the drop did not count. 14 more reach the ceiling.
+    for (ip, stored) in [(2, 4), (3, 5), (4, 5)] {
+        for _ in 0..stored {
+            let new = f.submission(1).await;
+            assert_eq!(f.store(&new, ip, now()).await.unwrap(), Outcome::Stored);
+        }
+    }
+    let over = f.submission(1).await;
+    assert_eq!(f.store(&over, 9, now()).await.unwrap(), Outcome::Dropped);
+
+    let later = now() + SignedDuration::from_hours(1);
+    let next = f.submission(1).await;
+    assert_eq!(f.store(&next, 9, later).await.unwrap(), Outcome::Stored);
+}
