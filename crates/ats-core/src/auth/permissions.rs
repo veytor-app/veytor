@@ -45,6 +45,8 @@ pub enum OrgPermission {
     PrivacyManage,
     /// Configure an organization's OIDC identity provider (spec §9.2). Owners only.
     SsoManage,
+    /// Read the organization's license status (enterprise license spec §7.1).
+    LicenseRead,
     /// Create, list, and revoke the caller's own MCP keys (MCP spec §7.1). Users only.
     McpKeysManageOwn,
 }
@@ -69,7 +71,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -82,6 +84,7 @@ impl OrgPermission {
         Self::PrivacyRead,
         Self::PrivacyManage,
         Self::SsoManage,
+        Self::LicenseRead,
         Self::McpKeysManageOwn,
     ];
 
@@ -99,6 +102,7 @@ impl OrgPermission {
             Self::PrivacyRead => "privacy.read",
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
+            Self::LicenseRead => "license.read",
             Self::McpKeysManageOwn => "mcp_keys.manage_own",
         }
     }
@@ -299,7 +303,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 24] = [
+pub const MATRIX: [MatrixRow; 25] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -324,6 +328,7 @@ pub const MATRIX: [MatrixRow; 24] = [
     org(OrgPermission::PrivacyRead, &[Owner, Admin], &[]),
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
+    org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
     // A member without a membership in an active unit never holds it: the routes derive it from
     // the memberships in active units.
     org(

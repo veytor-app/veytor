@@ -16,7 +16,8 @@
     "lint": "biome check",
     "test": "vitest run",
     "e2e": "playwright test",
-    "generate:api": "node scripts/generate-api.ts"
+    "generate:api": "node scripts/generate-api.ts",
+    "generate:license-fixtures": "node scripts/generate-license-fixtures.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

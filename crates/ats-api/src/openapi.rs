@@ -27,8 +27,8 @@ use crate::health;
 use crate::routes::{
     ai_audit_logs, api_keys, audit_logs, auth, business_units, candidate_exports, candidates,
     code_channel, compliance_exports, countries, erasure, files, invitations, job_workflow, jobs,
-    llm_credentials, mcp_keys, organization, password_reset, phone_enrollment, pipeline, portal,
-    portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
+    license, llm_credentials, mcp_keys, organization, password_reset, phone_enrollment, pipeline,
+    portal, portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, roles,
     scorecards, sso, users,
 };
 
@@ -55,6 +55,7 @@ use crate::routes::{
         (name = "candidates", description = "Candidate records of a business unit, with retention dates from the effective privacy profile."),
         (name = "public-jobs", description = "Public job pages: the open jobs of an organization, with no credential."),
         (name = "jobs", description = "Job requisitions of a business unit: drafts, content, and openings."),
+        (name = "license", description = "The license status of the organization."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -153,6 +154,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(job_workflow::cancel_job_opening))
         .routes(routes!(job_workflow::reopen_job_opening))
         .routes(routes!(roles::get_roles))
+        .routes(routes!(license::get_license))
         .routes(routes!(
             invitations::list_invitations,
             invitations::create_invitation

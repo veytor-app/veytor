@@ -20,6 +20,7 @@ use ats_core::auth::permissions::{
 };
 use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken, StaffPrincipal};
 use ats_core::auth::team::Caller;
+use ats_core::extensions::license::{LicenseGate, LicenseStatus};
 use ats_core::extensions::pii::Viewer;
 use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
 use ats_core::privacy::audit::Actor;
@@ -278,6 +279,7 @@ pub struct AuthContext {
     permissions: Permissions,
     credential: Credential,
     staff: Option<StaffPrincipal>,
+    license: LicenseStatus,
     /// Whether the request came through `/mcp`, which the audit trail records (ADR 0020 B6).
     via_mcp: bool,
     pool: PgPool,
@@ -349,6 +351,12 @@ impl AuthContext {
     /// The staff principal minted by the cookie credential check.
     pub fn staff_principal(&self) -> Option<&StaffPrincipal> {
         self.staff.as_ref()
+    }
+
+    /// The organization's license as it was when the request was authenticated: one clock
+    /// reading for the whole request (ADR 0003 §5, A3).
+    pub fn license(&self) -> &LicenseStatus {
+        &self.license
     }
 
     /// The signed-in user, or `None` for an API key.
@@ -465,6 +473,7 @@ impl AuthContext {
         session: SessionPrincipal,
         staff: Option<StaffPrincipal>,
         pool: PgPool,
+        license: LicenseStatus,
     ) -> Result<Self, ApiError> {
         if staff.as_ref().is_some_and(|principal| {
             principal.organization_id() != session.organization_id()
@@ -494,13 +503,14 @@ impl AuthContext {
             session_id: Some(session.session_id()),
             credential: Credential::Session(session),
             staff,
+            license,
             via_mcp: false,
             pool,
         })
     }
 
     /// The context of an authenticated API key: its grant, through the role matrix (§6.2).
-    pub(crate) fn for_api_key(key: ApiKeyPrincipal, pool: PgPool) -> Self {
+    pub(crate) fn for_api_key(key: ApiKeyPrincipal, pool: PgPool, license: LicenseStatus) -> Self {
         let memberships = match key.grant {
             ApiKeyGrant::OrganizationAdmin => BTreeMap::new(),
             ApiKeyGrant::BusinessUnit {
@@ -519,6 +529,7 @@ impl AuthContext {
             session_id: None,
             credential: Credential::ApiKey(key),
             staff: None,
+            license,
             via_mcp: false,
             pool,
         }
@@ -526,7 +537,11 @@ impl AuthContext {
 
     /// The context of an authenticated MCP key: its user, with the role and memberships as
     /// they are at this request.
-    pub(crate) async fn for_mcp_key(key: McpKeyPrincipal, pool: PgPool) -> Result<Self, ApiError> {
+    pub(crate) async fn for_mcp_key(
+        key: McpKeyPrincipal,
+        pool: PgPool,
+        license: LicenseStatus,
+    ) -> Result<Self, ApiError> {
         let memberships = match key.org_role {
             OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
             OrgRole::Member => {
@@ -547,6 +562,7 @@ impl AuthContext {
             session_id: None,
             credential: Credential::McpKey(key),
             staff: None,
+            license,
             via_mcp: true,
             pool,
         })
@@ -647,7 +663,10 @@ impl FromRequestParts<AppState> for AuthContext {
                     "the key's use was not recorded"
                 );
             }
-            return Ok(AuthContext::for_api_key(key, state.pool.clone()));
+            return Ok({
+                let license = state.license_status(key.organization_id());
+                AuthContext::for_api_key(key, state.pool.clone(), license)
+            });
         }
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
@@ -657,7 +676,10 @@ impl FromRequestParts<AppState> for AuthContext {
         let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
-        let ctx = Self::for_session(session, staff, state.pool.clone()).await?;
+        let ctx = {
+            let license = state.license_status(session.organization_id());
+            Self::for_session(session, staff, state.pool.clone(), license).await?
+        };
         // A GET the client made on its own (a live-board refetch) carries the background
         // marker: it reads the session without moving its idle expiry (spec §7.10).
         if !background_read(parts)
@@ -693,7 +715,10 @@ impl FromRequestParts<AppState> for DeferredSession {
             let key = presented_bearer(parts, state)
                 .await?
                 .ok_or(ApiError::Unauthenticated)?;
-            return Ok(Self(AuthContext::for_api_key(key, state.pool.clone())));
+            return Ok(Self({
+                let license = state.license_status(key.organization_id());
+                AuthContext::for_api_key(key, state.pool.clone(), license)
+            }));
         }
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
@@ -701,9 +726,10 @@ impl FromRequestParts<AppState> for DeferredSession {
         let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
-        Ok(Self(
-            AuthContext::for_session(session, staff, state.pool.clone()).await?,
-        ))
+        Ok(Self({
+            let license = state.license_status(session.organization_id());
+            AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+        }))
     }
 }
 
@@ -755,9 +781,10 @@ pub async fn optional_session(
     // Resolution only: sign-out ends the session, so extending its activity first would
     // be a pointless write (and a lock wait) on a row about to be deleted.
     match sessions::resolve(&state.pool, &token, now).await? {
-        Some((session, staff)) => Ok(Some(
-            AuthContext::for_session(session, staff, state.pool.clone()).await?,
-        )),
+        Some((session, staff)) => Ok(Some({
+            let license = state.license_status(session.organization_id());
+            AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+        })),
         None => Ok(None),
     }
 }
@@ -771,6 +798,7 @@ pub struct StreamGuard {
     unit: BusinessUnitId,
     job: ats_core::ids::JobId,
     clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+    license: std::sync::Arc<dyn LicenseGate>,
 }
 
 impl StreamGuard {
@@ -780,6 +808,7 @@ impl StreamGuard {
         unit: BusinessUnitId,
         job: ats_core::ids::JobId,
         clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+        license: std::sync::Arc<dyn LicenseGate>,
     ) -> Self {
         Self {
             pool,
@@ -787,6 +816,7 @@ impl StreamGuard {
             unit,
             job,
             clock,
+            license,
         }
     }
 
@@ -800,7 +830,11 @@ impl StreamGuard {
         else {
             return false;
         };
-        let Ok(ctx) = AuthContext::for_session(session, staff, self.pool.clone()).await else {
+        let license = self
+            .license
+            .status(session.organization_id(), self.clock.now());
+        let Ok(ctx) = AuthContext::for_session(session, staff, self.pool.clone(), license).await
+        else {
             return false;
         };
         let Ok(mut tx) = ctx.tenant_tx().await else {
@@ -852,13 +886,22 @@ mod tests {
             grant: ApiKeyGrant::OrganizationAdmin,
             created_by: user,
         };
-        let key_context = AuthContext::for_api_key(key, pool.clone());
+        let key_context = AuthContext::for_api_key(
+            key,
+            pool.clone(),
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        );
         assert!(key_context.staff_principal().is_none());
         assert!(key_context.session().is_none());
 
-        let session_context = AuthContext::for_session(session, staff, pool)
-            .await
-            .unwrap();
+        let session_context = AuthContext::for_session(
+            session,
+            staff,
+            pool,
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        )
+        .await
+        .unwrap();
         let principal = session_context.staff_principal().unwrap();
         assert_eq!(principal.user_id(), user);
         assert_eq!(principal.organization_id(), organization);
@@ -914,10 +957,14 @@ mod tests {
         .unwrap();
         let invited = accepted.principal.user_id();
         assert_ne!(invited, owner);
-        let context =
-            AuthContext::for_session(accepted.principal, accepted.staff_principal, pool.clone())
-                .await
-                .unwrap();
+        let context = AuthContext::for_session(
+            accepted.principal,
+            accepted.staff_principal,
+            pool.clone(),
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        )
+        .await
+        .unwrap();
         assert_eq!(context.staff_principal().unwrap().user_id(), invited);
 
         let signed_in = SignInService::new(pool.clone(), passwords, sessions)
@@ -932,10 +979,14 @@ mod tests {
             )
             .await
             .unwrap();
-        let context =
-            AuthContext::for_session(signed_in.principal, signed_in.staff_principal, pool)
-                .await
-                .unwrap();
+        let context = AuthContext::for_session(
+            signed_in.principal,
+            signed_in.staff_principal,
+            pool,
+            LicenseStatus::community_build(jiff::Timestamp::now()),
+        )
+        .await
+        .unwrap();
         assert_eq!(context.staff_principal().unwrap().user_id(), invited);
         assert_eq!(
             context.staff_principal().unwrap().organization_id(),

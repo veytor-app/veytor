@@ -193,6 +193,7 @@ dependencies = [
  "openidconnect",
  "proptest",
  "reqwest",
+ "ring",
  "rsa",
  "serde",
  "serde_json",

@@ -263,6 +263,8 @@ pub async fn create_mcp_key(
 ) -> Result<Response, ApiError> {
     let trace_id = trace_id(&request_id);
     let session = session(&ctx)?;
+    // Before the password is looked at: a caller without the permission learns nothing about it.
+    require_manage_own(&ctx, &session).await?;
     let mut tx = ctx.tenant_tx().await?;
     let organization = repo::organizations::current(&mut tx)
         .await?
@@ -276,7 +278,6 @@ pub async fn create_mcp_key(
     tx.commit().await?;
     // Before anything is counted or written: a user without a password proves nothing with one.
     let stored = stored.ok_or(ApiError::PasswordRequired)?;
-    require_manage_own(&ctx, &session).await?;
     let (name, expires_at) = validate(&request, state.clock.now())?;
 
     let reservation = reserve_password_attempt(

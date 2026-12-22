@@ -33,6 +33,8 @@ pub fn user_holds(
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
         OrgPermission::SsoManage => owner,
+        // Enterprise license spec §7.1.
+        OrgPermission::LicenseRead => owner_or_admin,
         // MCP spec §7.1.
         OrgPermission::McpKeysManageOwn => {
             owner_or_admin
@@ -89,6 +91,8 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
             OrgPermission::ApiKeysManage
                 | OrgPermission::LlmCredentialsManage
                 | OrgPermission::PrivacyManage
+                // MCP spec §7.1: users only.
+                | OrgPermission::McpKeysManageOwn
         )
 }
 

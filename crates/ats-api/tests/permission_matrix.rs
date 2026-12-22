@@ -32,6 +32,12 @@ enum Requirement {
     /// An organization permission on an Enterprise-only route: a caller who holds it gets
     /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
     EnterpriseOrganization(OrgPermission),
+    /// An organization permission checked before the object is looked up: `403` exactly when
+    /// the matrix denies it.
+    OrganizationLookup(OrgPermission),
+    /// An organization permission on a route that then verifies the current password: a holder
+    /// is refused for the password only.
+    OrganizationThenPassword(OrgPermission),
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
@@ -124,6 +130,12 @@ fn requirement(
             "PATCH",
             "/v1/organization",
             Some(json!({ "name": "Renamed" })),
+        ),
+        ("get", "/v1/license") => (
+            Organization(OrgPermission::LicenseRead),
+            "GET",
+            "/v1/license",
+            None,
         ),
         ("get", "/v1/roles") => (
             Organization(OrgPermission::RolesRead),
@@ -800,6 +812,48 @@ fn requirement(
             "/v1/api-keys",
             Some(json!({ "name": "{k}", "grant": { "role": "admin" } })),
         ),
+        ("get", "/v1/me/mcp-keys") => (
+            Organization(OrgPermission::McpKeysManageOwn),
+            "GET",
+            "/v1/me/mcp-keys",
+            None,
+        ),
+        ("post", "/v1/me/mcp-keys") => (
+            OrganizationThenPassword(OrgPermission::McpKeysManageOwn),
+            "POST",
+            "/v1/me/mcp-keys",
+            Some(json!({
+                "name": "{k}",
+                "current_password": "wrong password",
+                // Thirty days after the test clock's start.
+                "expires_at": "2026-12-30T10:00:00Z",
+            })),
+        ),
+        ("delete", "/v1/me/mcp-keys/{mcp_key_id}") => (
+            OrganizationLookup(OrgPermission::McpKeysManageOwn),
+            "DELETE",
+            "/v1/me/mcp-keys/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        ("get", "/v1/mcp-keys") => (
+            Organization(OrgPermission::ApiKeysManage),
+            "GET",
+            "/v1/mcp-keys",
+            None,
+        ),
+        ("delete", "/v1/mcp-keys/{mcp_key_id}") => (
+            OrganizationLookup(OrgPermission::ApiKeysManage),
+            "DELETE",
+            "/v1/mcp-keys/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        // Every signed-in user may speak to `/mcp`; each tool checks its own permission.
+        ("post", "/mcp") => (
+            Nothing,
+            "POST",
+            "/mcp",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        ),
         ("delete", "/v1/api-keys/{api_key_id}") => (
             Organization(OrgPermission::ApiKeysManage),
             "DELETE",
@@ -1075,6 +1129,26 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             "{verb} {uri} as {:?} with {:?} (unit archived: {archived}): {} {}",
             user.role, user.memberships, response.status, diagnostic
         );
+        // A membership in an archived unit gives no organization permission of its own.
+        let holds = |permission| {
+            if permission == OrgPermission::McpKeysManageOwn {
+                let active: Vec<BusinessUnitRole> = user
+                    .memberships
+                    .iter()
+                    .filter(|(id, _)| {
+                        if **id == unit.id {
+                            !archived
+                        } else {
+                            tenant.units.iter().any(|u| u.id == **id && !u.archived)
+                        }
+                    })
+                    .map(|(_, role)| *role)
+                    .collect();
+                spec_matrix::user_holds(user.role, &active, permission)
+            } else {
+                holds(permission)
+            }
+        };
         match needs {
             Requirement::Nothing => assert_ne!(response.status, 403, "{what}"),
             Requirement::EnterpriseFeature => assert_eq!(response.status, 403, "{what}"),
@@ -1082,8 +1156,13 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             Requirement::Organization(permission) if holds(permission) => {
                 assert!(response.status.is_success(), "{what}");
             }
-            Requirement::Organization(permission) => {
+            Requirement::Organization(permission) | Requirement::OrganizationLookup(permission) => {
                 assert_eq!(response.status == 403, !holds(permission), "{what}");
+            }
+            Requirement::OrganizationThenPassword(permission) => {
+                let denied =
+                    response.status == 403 && response.json()["code"] != "password-required";
+                assert_eq!(denied, !holds(permission), "{what}");
             }
             Requirement::EnterpriseOrganization(permission) => {
                 assert_eq!(response.status, 403, "{what}");

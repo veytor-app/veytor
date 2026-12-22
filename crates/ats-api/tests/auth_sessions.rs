@@ -109,6 +109,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
         body,
         serde_json::json!({
             "edition": "community",
+            "enterprise_modules": [],
             "user": {
                 "id": created.owner_id.to_string(),
                 "email": "ana@example.com",
@@ -135,6 +136,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                     "organization.read", "organization.manage", "owners.manage", "users.read",
                     "users.manage", "business_units.manage", "roles.read", "api_keys.manage",
                     "llm_credentials.manage", "privacy.read", "privacy.manage", "sso.manage",
+                    "license.read",
                 ],
                 "business_units": {
                     unit.clone(): [

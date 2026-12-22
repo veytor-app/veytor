@@ -117,7 +117,10 @@ impl FromRequestParts<AppState> for McpPrincipal {
                 }
                 let key_prefix = Some(key.display_prefix.clone());
                 Ok(Self {
-                    ctx: AuthContext::for_mcp_key(key, state.pool.clone()).await?,
+                    ctx: {
+                        let license = state.license_status(key.organization_id());
+                        AuthContext::for_mcp_key(key, state.pool.clone(), license).await?
+                    },
                     key_prefix,
                 })
             }

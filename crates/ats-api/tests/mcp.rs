@@ -188,7 +188,28 @@ async fn only_recruiters_hiring_managers_admins_and_owners_manage_keys() {
     let acme = org(&app, "acme-roles").await;
     let (_, interviewer) = member(&app, &acme, BusinessUnitRole::Interviewer).await;
     let (_, recruiter) = member(&app, &acme, BusinessUnitRole::Recruiter).await;
+    // An interviewer without a password is refused for the permission, not for the password.
+    let without_password = testing::insert_user(
+        &app.pool,
+        acme.id,
+        "interviewer-sso@acme.example",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &app.pool,
+        acme.id,
+        without_password,
+        acme.unit,
+        BusinessUnitRole::Interviewer,
+    )
+    .await;
+    let without_password = session_for(&app.pool, acme.id, without_password).await;
 
+    let refused = create_key(&app, &without_password, "no").await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert_eq!(refused.json()["code"], Value::Null, "{}", refused.text);
     let refused = create_key(&app, &interviewer, "no").await;
     assert_eq!(refused.status, 403, "{}", refused.text);
     let listed = call(&app.router, "GET", "/v1/me/mcp-keys", &interviewer, None).await;
