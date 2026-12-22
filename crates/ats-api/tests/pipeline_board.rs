@@ -2075,10 +2075,21 @@ async fn live_board_supervisor_restarts_a_cancelled_poll_without_losing_a_move()
         WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
         AND relation = 'pipeline_events'::regclass AND NOT granted
         AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) AND waitstart IS NOT NULL";
-    let first: (i32, String) = sqlx::query_as(waiting)
-        .fetch_one(&mut *blocker)
-        .await
-        .unwrap();
+    // `delayed` can arrive before the poll query reaches the lock, so wait for it.
+    let first: (i32, String) = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let poll = sqlx::query_as(waiting)
+                .fetch_optional(&mut *blocker)
+                .await
+                .unwrap();
+            if let Some(poll) = poll {
+                break poll;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
         .bind(first.0)
         .fetch_one(&mut *blocker)
