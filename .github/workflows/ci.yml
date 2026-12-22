@@ -82,7 +82,7 @@ jobs:
   msrv-check:
     name: MSRV (rust-version)
     needs: changes
-    # Same fail-closed condition as rust-ce-check.
+    # Same fail-closed condition as rust-ce-part.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -283,7 +283,7 @@ jobs:
           key: ee
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
-      # Same two test commands as rust-ce-check, for this edition.
+      # Same two test commands as rust-ce-part, for this edition.
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
@@ -296,7 +296,7 @@ jobs:
   license-audit:
     name: License & Dependency Audit (cargo-deny)
     needs: changes
-    # Same fail-closed condition as rust-ce-check.
+    # Same fail-closed condition as rust-ce-part.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -308,7 +308,7 @@ jobs:
   frontend-check:
     name: Frontend Typecheck & Build
     needs: changes
-    # Same fail-closed condition as rust-ce-check.
+    # Same fail-closed condition as rust-ce-part.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
@@ -359,7 +359,7 @@ jobs:
   frontend-e2e-part:
     name: Playwright shard ${{ matrix.shard }}
     needs: changes
-    # Same fail-closed condition as rust-ce-check.
+    # Same fail-closed condition as rust-ce-part.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     strategy:
