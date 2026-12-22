@@ -5,7 +5,17 @@
 
 import type { FullConfig } from "@playwright/test";
 
-import { accountFor, enterpriseAccountFor, llmCredentialsAccountFor, otherAccountFor, ssoAccountFor } from "./accounts";
+import { E2E_LICENSED_ORGANIZATIONS } from "../fixtures/licenses";
+import {
+  accountFor,
+  enterpriseAccountFor,
+  expiredLicenseAccountFor,
+  llmCredentialsAccountFor,
+  noWhiteLabelAccountFor,
+  otherAccountFor,
+  phoneAccountsFor,
+  ssoAccountFor,
+} from "./accounts";
 import { enterpriseAppOrigin, identityProviderOrigin } from "./editions";
 import { startIdentityProvider } from "./oidc-provider";
 import { databaseFor, type Edition, phoneDirectory, phoneEdition } from "./phone-launch";
@@ -49,20 +59,22 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
   for (const { name } of config.projects) {
     const phone = phoneEdition(name);
     const accounts = phone
-      ? ([
-          [phone, accountFor(name)],
-          [phone, otherAccountFor(name)],
-          [phone, accountFor(`check-${name}`)],
-          [phone, accountFor(`ceiling-${name}`)],
-        ] as const)
+      ? phoneAccountsFor(name).map((account) => [phone, account] as const)
       : ([
           ["ce", accountFor(name)],
           ["ce", otherAccountFor(name)],
           ["ce", llmCredentialsAccountFor(name)],
           ["ee", enterpriseAccountFor(name)],
           ["ee", ssoAccountFor(name)],
+          ["ee", expiredLicenseAccountFor(name)],
+          ["ee", noWhiteLabelAccountFor(name)],
         ] as const);
     for (const [edition, account] of accounts) {
+      // A license names one organization ID, so every Enterprise organization has a fixed one.
+      const fixedId = E2E_LICENSED_ORGANIZATIONS[account.organizationSlug];
+      if (edition === "ee" && !fixedId) {
+        throw new Error(`No license fixture for ${account.organizationSlug}: run generate:license-fixtures`);
+      }
       const id = apiCommand(
         edition,
         [
@@ -77,6 +89,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           account.email,
           "--owner-name",
           account.displayName,
+          ...(edition === "ee" && fixedId ? ["--org-id", fixedId] : []),
         ],
         account.password,
       );

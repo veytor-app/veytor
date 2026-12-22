@@ -25,6 +25,7 @@ function unit(id: string, overrides: Partial<MeBusinessUnit> = {}): MeBusinessUn
 function meWith(units: MeBusinessUnit[]): Me {
   return {
     edition: "community",
+    enterprise_modules: [],
     organization: { id: "org", name: "Acme", slug: "acme" },
     user: { id: "user-1", display_name: "Ada", email: "ada@acme.example.com", org_role: "owner" },
     business_units: units,

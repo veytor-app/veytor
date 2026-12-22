@@ -17,6 +17,7 @@ import {
 function me(organization: string[], edition: Me["edition"] = "community"): Me {
   return {
     edition,
+    enterprise_modules: [],
     user: { id: "u1", email: "ada@example.com", display_name: "Ada", org_role: "admin" },
     organization: { id: "o1", slug: "acme", name: "Acme" },
     business_units: [unit("b1"), unit("b2", { is_external_client: true }), unit("b3", { archived: true })],
