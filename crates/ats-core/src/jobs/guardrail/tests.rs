@@ -1475,8 +1475,10 @@ fn knockout_block_phrases(
         .collect()
 }
 
+type RuleSpan = (&'static str, Severity, Option<(usize, usize)>);
+
 /// Rule ID, severity, and span of each finding, which `check_text` and `check` share.
-fn rules_and_spans(findings: &[Finding]) -> Vec<(&'static str, Severity, Option<(usize, usize)>)> {
+fn rules_and_spans(findings: &[Finding]) -> Vec<RuleSpan> {
     findings
         .iter()
         .map(|f| {
@@ -1582,11 +1584,7 @@ fn flagged_baseline_vector(language: JobLanguage) -> job_rules::Vector {
         .into_iter()
         .filter(|(_, l, v)| *l == language && v.field == VectorField::Text)
         .map(|(_, _, v)| v)
-        .find(|v| {
-            v.expected
-                .as_deref()
-                .is_some_and(|id| baseline.rule(id).is_some())
-        })
+        .find(|v| v.expected.is_some_and(|id| baseline.rule(id).is_some()))
         .expect("a flagged baseline vector")
 }
 
@@ -1624,12 +1622,7 @@ fn check_text_applies_the_generic_rules_once_without_a_country_pack() {
         let vector = flagged_baseline_vector(language);
         let findings = JobGuardrail::check_text(&vector.text, code, FieldKind::Text, language);
         let ids: Vec<_> = findings.iter().map(|f| f.rule_id).collect();
-        assert_eq!(
-            ids,
-            [vector.expected.as_deref().unwrap()],
-            "{:?}",
-            vector.text
-        );
+        assert_eq!(ids, [vector.expected.unwrap()], "{:?}", vector.text);
     }
 }
 
