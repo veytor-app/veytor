@@ -21,7 +21,7 @@ use crate::fast_apply::{
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId, JobId, OrganizationId};
 use crate::jobs::{DisqualifyingAnswer, accepts_applications};
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
-use crate::repo::{jobs, micros, tenant_sql};
+use crate::repo::{jobs, micros, record_query, tenant_sql};
 use crate::storage::ObjectKey;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -221,7 +221,8 @@ async fn record(
     }
 
     let flagged = answers.iter().any(|answer| answer.disqualifying);
-    sqlx::query(&tenant_sql(INSERT))
+    record_query(INSERT);
+    sqlx::query(INSERT)
         .bind(organization.as_uuid())
         .bind(new.id.as_uuid())
         .bind(new.business_unit_id.as_uuid())

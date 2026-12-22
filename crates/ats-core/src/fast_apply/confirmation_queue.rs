@@ -13,7 +13,7 @@ use crate::db::DbError;
 use crate::ids::{ApplicationSubmissionId, BusinessUnitId};
 use crate::portal;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
-use crate::repo::{audit_logs, micros, tenant_sql};
+use crate::repo::{audit_logs, micros, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
 
 /// Confirmation emails per (unit, email) in one UTC day (A9).
@@ -105,7 +105,8 @@ pub(crate) async fn enqueue(
     let token = keys.confirmation_token(organization, link_id, &nonce);
     let message_id = portal::new_message_id(&portal::message_domain(email.public_origin));
     let expires_at = clock::add(now, portal::LINK_VALIDITY);
-    sqlx::query(&tenant_sql(INSERT_LINK))
+    record_query(INSERT_LINK);
+    sqlx::query(INSERT_LINK)
         .bind(organization.as_uuid())
         .bind(link_id)
         .bind(email.business_unit_id.as_uuid())
@@ -117,7 +118,8 @@ pub(crate) async fn enqueue(
         .bind(&email.contact_key_digest[..])
         .execute(tx.conn())
         .await?;
-    sqlx::query(&tenant_sql(INSERT_EMAIL))
+    record_query(INSERT_EMAIL);
+    sqlx::query(INSERT_EMAIL)
         .bind(organization.as_uuid())
         .bind(Uuid::new_v4())
         .bind(email.business_unit_id.as_uuid())

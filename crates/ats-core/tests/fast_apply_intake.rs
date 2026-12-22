@@ -167,10 +167,7 @@ impl Fixture {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap()
+        sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
     }
 
     async fn submissions(&self) -> i64 {
