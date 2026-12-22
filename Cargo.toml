@@ -45,6 +45,13 @@ utoipa = { version = "5", default-features = false, features = ["macros"] }
 utoipa-axum = { version = "0.2", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 
+# Dependencies only (workspace crates stay unoptimized): the integration tests spend much of their
+# time in sqlx, serde and the HTTP stack. With this, a tenant isolation shard uses about half the
+# CPU time; how much wall time that saves depends on the load of the machine. A first build of the
+# dependencies takes longer; later builds do not.
+[profile.dev.package."*"]
+opt-level = 1
+
 # Argon2id runs on every sign-in test. Unoptimized, one verification at the policy parameters
 # (19 MiB, 2 iterations) takes seconds; optimized, milliseconds.
 [profile.dev.package.argon2]
