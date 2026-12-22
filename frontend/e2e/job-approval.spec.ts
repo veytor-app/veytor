@@ -430,7 +430,14 @@ test("a compliant Colorado job goes live only after approval and disappears when
 
       for (const action of ["unpublish", "close"] as const) {
         await page.getByTestId("job-submit").click();
+        // The second iteration's history already holds the first self-approval, so wait for this
+        // iteration's own answer and the open status before opening the careers pages.
+        const approval = page.waitForResponse(
+          (response) => response.url() === `${ownerJobUrl}/approve` && response.request().method() === "POST",
+        );
         await page.getByTestId("job-approve").click();
+        expect((await approval).status()).toBe(200);
+        await expect(page.getByTestId("job-status")).toHaveText(app.t("jobs.statuses.open"));
         await expect(page.getByTestId("job-approval-history")).toContainText(app.t("jobs.workflow.selfApproved"));
         await publicPage.goto(careers);
         await expect(publicPage.getByRole("link", { name: ownerTitle, exact: true })).toHaveAttribute(

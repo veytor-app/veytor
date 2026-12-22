@@ -551,40 +551,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Fast Apply contract preview. Requires candidates.read. */
-        get: operations["listCandidateDocuments"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Fast Apply contract preview. Requires candidates.read. */
-        post: operations["downloadCandidateDocument"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
         parameters: {
             query?: never;
@@ -717,6 +683,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/career-site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        patch: operations["updateCareerSiteSettings"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["listCareerSiteRevisions"];
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["saveCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["generateCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        get: operations["getCareerSiteRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Career site contract preview. Requires a user session with career_site.manage. */
+        post: operations["publishCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs": {
         parameters: {
             query?: never;
@@ -736,6 +789,8 @@ export interface paths {
          * @description Needs `jobs.manage` in the unit. A draft needs only a title. The location defaults to the
          *     unit's country and the currency to the unit's; the job gets one opening unless `openings`
          *     says otherwise. Records `job.created` in the audit trail, with the job's ID only.
+         *
+         *     The live API returns 422 for `department` until S1. See `CreateJobCareerSitePreview` for the future request shape.
          */
         post: operations["createJob"];
         delete?: never;
@@ -765,6 +820,8 @@ export interface paths {
          * Update a draft job.
          * @description Needs `jobs.manage` in the unit. Any content field of `createJob` may change; missing fields
          *     keep their values, and the whole content is validated again. Only a `draft` changes.
+         *
+         *     The live API returns 422 for `department` until S1. See `UpdateJobCareerSitePreview` for the future request shape.
          */
         patch: operations["updateJob"];
         trace?: never;
@@ -887,23 +944,6 @@ export interface paths {
          *     every `open` opening becomes `cancelled`.
          */
         post: operations["closeJob"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Fast Apply contract preview. Requires applications.read. */
-        get: operations["getJobIntakeDrops"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1671,57 +1711,6 @@ export interface paths {
         patch: operations["updateOrganization"];
         trace?: never;
     };
-    "/v1/portal/application-confirmations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Fast Apply contract preview. Requires Origin. */
-        post: operations["redeemApplicationConfirmation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/portal/application-submissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. */
-        get: operations["listApplicationSubmissions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/portal/application-submissions/{submission_id}/confirmation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin. */
-        post: operations["confirmApplicationSubmission"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/portal/capabilities": {
         parameters: {
             query?: never;
@@ -1822,8 +1811,6 @@ export interface paths {
          *     `__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the
          *     units, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,
          *     expired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.
-         *
-         *     Contract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.
          */
         post: operations["verifyPortalCode"];
         delete?: never;
@@ -2089,23 +2076,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/privacy/application-submission-erasures": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Fast Apply contract preview. Requires a user session with organization-wide privacy.manage. */
-        post: operations["eraseApplicationSubmissions"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/privacy/code-channel": {
         parameters: {
             query?: never;
@@ -2156,17 +2126,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/privacy/confirmation-emails": {
+    "/v1/public/organizations/{organization_slug}/career-sites": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Fast Apply contract preview. Requires privacy.read. */
-        get: operations["getConfirmationEmails"];
-        /** @description Fast Apply contract preview. Requires privacy.manage. */
-        put: operations["updateConfirmationEmails"];
+        get: operations["listPublicCareerSites"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2174,17 +2142,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/public/organizations/{organization_slug}/application-codes": {
+    "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["getPublicCareerSite"];
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
-        post: operations["requestApplicationCode"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2202,6 +2169,8 @@ export interface paths {
          * An organization's open jobs.
          * @description Public: no credential. Only `open` jobs exist here. An unknown organization, an organization
          *     with no open job, and anything else without a job to show all get the same `404`.
+         *
+         *     The career site filters and facets are a contract preview.
          */
         get: operations["listPublicJobs"];
         put?: never;
@@ -2227,40 +2196,6 @@ export interface paths {
         get: operations["getPublicJob"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Fast Apply contract preview. Public. */
-        get: operations["getApplicationForm"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
-        post: operations["submitApplication"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2585,192 +2520,12 @@ export interface components {
          * @enum {string}
          */
         ApiKeyRoleName: "admin" | "recruiter" | "hiring_manager" | "interviewer" | "client_reviewer";
-        ApplicationCodeChallenge: {
-            challenge_token: string;
-        };
-        ApplicationCodeRequest: {
-            confirmation_token: string;
-        };
-        ApplicationConfirmation: {
-            /** Format: date-time */
-            confirmed_at: string;
-            consent: components["schemas"]["ApplicationConsentOutcome"];
-            granted: components["schemas"]["ApplicationConsentPurpose"][];
-        };
-        ApplicationConfirmationToken: {
-            token: string;
-        };
-        /** @enum {string} */
-        ApplicationConfirmedVia: "email_link" | "phone_code";
-        ApplicationConsentChoice: {
-            notice_sha256: string;
-            /** Format: int32 */
-            notice_version: number;
-            purpose: components["schemas"]["ApplicationConsentPurpose"];
-        };
-        /** @enum {string} */
-        ApplicationConsentOutcome: "granted" | "none_ticked" | "not_recorded" | "portal_only";
-        /**
-         * @description The purposes the form offers.
-         * @enum {string}
-         */
-        ApplicationConsentPurpose: "ai_scoring" | "talent_pool";
-        ApplicationController: {
-            display_name: string;
-            privacy_contact_email: string | null;
-        };
-        ApplicationDuplicateHint: {
-            /** Format: uuid */
-            candidate_id: string;
-            keys: components["schemas"]["DuplicateHintKey"][];
-        };
-        /** @enum {string} */
-        ApplicationFileType: "pdf" | "docx" | "jpeg" | "png";
-        ApplicationFiles: {
-            accepted: components["schemas"]["ApplicationFileType"][];
-            /** Format: int64 */
-            max_bytes: number;
-        };
-        ApplicationForm: {
-            files: components["schemas"]["ApplicationFiles"];
-            form_revision: string;
-            job: components["schemas"]["ApplicationFormJob"];
-            knockout_questions: components["schemas"]["ApplicationFormQuestion"][];
-            privacy: components["schemas"]["ApplicationPrivacy"];
-            tax_id: null | components["schemas"]["ApplicationTaxIdField"];
-        };
-        ApplicationFormJob: {
-            /** Format: uuid */
-            id: string;
-            language: components["schemas"]["JobLanguageName"];
-            title: string;
-        };
-        /** @description A knockout question, never its disqualifying answer. */
-        ApplicationFormQuestion: {
-            /** Format: uuid */
-            id: string;
-            question: string;
-        };
-        /** @enum {string} */
-        ApplicationIdentityField: "full_name" | "email" | "phone" | "linkedin_url" | "tax_id";
-        /** @description The `application` part. The contact key is the email when given, else the phone. */
-        ApplicationInput: {
-            consents: components["schemas"]["ApplicationConsentChoice"][];
-            email?: string | null;
-            form_revision: string;
-            full_name: string;
-            knockout_answers: components["schemas"]["ApplicationKnockoutAnswer"][];
-            linkedin_url?: string | null;
-            locale: components["schemas"]["JobLanguageName"];
-            phone?: string | null;
-            phone_country_code?: string | null;
-            privacy_notice: components["schemas"]["ApplicationNoticeShown"];
-            referral_code?: string | null;
-            tax_id?: string | null;
-            utm_source?: string | null;
-            /** @description The honeypot the form hides. A person leaves it empty. */
-            website: string;
-        };
-        ApplicationIntake: {
-            knockout_flagged: boolean;
-            referral: null | components["schemas"]["ApplicationReferral"];
-            source: components["schemas"]["ApplicationSource"];
-            source_detail: string | null;
-            /** @description Oldest first. */
-            submissions: components["schemas"]["ApplicationIntakeSubmission"][];
-        };
-        ApplicationIntakeSubmission: {
-            /** Format: date-time */
-            confirmed_at: string;
-            confirmed_via: components["schemas"]["ApplicationConfirmedVia"];
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            document_id: string;
-            duplicate_hints: components["schemas"]["ApplicationDuplicateHint"][];
-            form_revision: string;
-            /** Format: uuid */
-            id: string;
-            identity_mismatch: components["schemas"]["ApplicationIdentityField"][];
-            kind: components["schemas"]["ApplicationSubmissionKind"];
-            knockout: components["schemas"]["IntakeKnockout"];
-            privacy_notice: components["schemas"]["IntakePrivacyNotice"];
-            submitted_contact: components["schemas"]["IntakeSubmittedContact"];
-        };
-        ApplicationKnockoutAnswer: {
-            answer: components["schemas"]["KnockoutAnswerValue"];
-            /** Format: uuid */
-            question_id: string;
-        };
-        ApplicationNoticeShown: {
-            sha256: string;
-            /** Format: int32 */
-            version: number;
-        };
-        ApplicationPrivacy: {
-            controller: components["schemas"]["ApplicationController"];
-            privacy_notice: components["schemas"]["ApplicationPrivacyNotice"];
-            purposes: components["schemas"]["ApplicationPurpose"][];
-        };
-        ApplicationPrivacyNotice: {
-            pack: string;
-            sha256: string;
-            text: string;
-            /** Format: int32 */
-            version: number;
-        };
-        ApplicationPurpose: {
-            notice: components["schemas"]["ApplicationPurposeNotice"];
-            purpose: components["schemas"]["ApplicationConsentPurpose"];
-        };
-        ApplicationPurposeNotice: {
-            sha256: string;
-            text: string;
-            /** Format: int32 */
-            version: number;
-        };
-        ApplicationReceipt: {
-            /** @description Null exactly when the request named an email. */
-            challenge_token: string | null;
-            /** @description Null exactly when the request named an email. */
-            confirmation_token: string | null;
-            reference: string;
-        };
-        ApplicationReferral: {
-            referrer: components["schemas"]["ApplicationReferrer"];
-        };
-        ApplicationReferrer: {
-            display_name: string;
-            /** Format: uuid */
-            id: string;
-        };
         ApplicationScorecards: {
             /** Format: uuid */
             application_id: string;
             candidate: components["schemas"]["ScorecardCandidate"];
             job: components["schemas"]["ScorecardJob"];
             stages: components["schemas"]["StageScorecards"][];
-        };
-        /** @enum {string} */
-        ApplicationSource: "staff" | "talent_rediscovery" | "career_site" | "job_board" | "referral";
-        /** @enum {string} */
-        ApplicationSubmissionKind: "initial" | "resubmission";
-        ApplicationTaxIdField: {
-            kind: components["schemas"]["ApplicationTaxIdKind"];
-            label: string;
-        };
-        /**
-         * @description Offered only where the job's Country Pack marks it customary at application.
-         * @enum {string}
-         */
-        ApplicationTaxIdKind: "cpf";
-        ApplicationUpload: {
-            application: components["schemas"]["ApplicationInput"];
-            /**
-             * Format: binary
-             * @description PDF, DOCX, JPEG, or PNG by magic bytes, at most 10 MiB.
-             */
-            resume: string;
         };
         /** @description One submission of a job for approval, and how it ended. */
         ApprovalBody: {
@@ -3041,34 +2796,6 @@ export interface components {
             retention_until: string;
             tax_id?: null | components["schemas"]["TaxIdOnFile"];
         };
-        CandidateDocumentDownload: {
-            /** Format: date-time */
-            expires_at: string;
-            /** Format: uri */
-            url: string;
-        };
-        CandidateDocumentItem: {
-            /** Format: uuid */
-            application_id: string | null;
-            content_kind: components["schemas"]["ApplicationFileType"];
-            /** Format: date-time */
-            created_at: string;
-            /** @description Masked for a viewer who does not see candidate PII. */
-            file_name: string | null;
-            /** Format: uuid */
-            id: string;
-            kind: components["schemas"]["CandidateDocumentKind"];
-            /** Format: int64 */
-            size_bytes: number;
-            /** Format: uuid */
-            submission_id: string;
-        };
-        /** @enum {string} */
-        CandidateDocumentKind: "resume";
-        CandidateDocumentList: {
-            /** @description Newest first. */
-            items: components["schemas"]["CandidateDocumentItem"][];
-        };
         /** @description The schema of the document assembled by the registered candidate data providers. */
         CandidateExport: {
             ai_evaluations: components["schemas"]["ExportEvaluation"][];
@@ -3098,6 +2825,177 @@ export interface components {
          * @enum {string}
          */
         CandidateLocale: "en-US" | "pt-BR";
+        CareerSiteBlock: {
+            cta_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            subheadline: string;
+            /** @enum {string} */
+            type: "hero";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteStat"][];
+            /** @enum {string} */
+            type: "stats_strip";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "culture_values";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteFeature"][];
+            title: string;
+            /** @enum {string} */
+            type: "benefits_grid";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteTestimonial"][];
+            title: string;
+            /** @enum {string} */
+            type: "team_testimonials";
+        } | {
+            filters: components["schemas"]["CareerSiteRoleFilters"];
+            /** Format: uuid */
+            id?: string;
+            title: string;
+            /** @enum {string} */
+            type: "open_roles_board";
+        } | {
+            /** Format: uuid */
+            id?: string;
+            items: components["schemas"]["CareerSiteQuestion"][];
+            title: string;
+            /** @enum {string} */
+            type: "faq_accordion";
+        } | {
+            button_label: string;
+            headline: string;
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type: "cta_banner";
+        };
+        CareerSiteDocument: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            theme: components["schemas"]["CareerSiteTheme"];
+            /** Format: int32 */
+            version: number;
+        };
+        CareerSiteFeature: {
+            description: string;
+            icon: components["schemas"]["CareerSiteIcon"];
+            title: string;
+        };
+        /** @enum {string} */
+        CareerSiteFontPair: "veytor" | "system_sans" | "system_serif";
+        /** @enum {string} */
+        CareerSiteIcon: "award" | "book_open" | "briefcase" | "calendar" | "clock" | "coffee" | "compass" | "globe" | "graduation_cap" | "handshake" | "heart" | "heart_pulse" | "house" | "laptop" | "leaf" | "lightbulb" | "map_pin" | "rocket" | "shield" | "sparkles" | "star" | "target" | "users" | "wallet";
+        CareerSiteJobFacets: {
+            countries: string[];
+            departments: string[];
+        };
+        CareerSitePalette: {
+            adjusted: boolean;
+            on_primary: string;
+            primary: string;
+        };
+        CareerSitePromptEntry: {
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            author_user_id: string;
+            kind: components["schemas"]["CareerSitePromptKind"];
+            prompt: string;
+        };
+        /** @enum {string} */
+        CareerSitePromptKind: "generate" | "refine";
+        CareerSitePublishConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present for a stale publication expectation. Null means no publication exists.
+             */
+            current_published_revision_id?: string | null;
+        };
+        CareerSiteQuestion: {
+            answer: string;
+            question: string;
+        };
+        CareerSiteRevision: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            document: components["schemas"]["CareerSiteDocument"];
+            prompt_history: components["schemas"]["CareerSitePromptEntry"][];
+        };
+        CareerSiteRevisionListItem: components["schemas"]["CareerSiteRevisionMetadata"] & {
+            /** @description The prompt that produced this revision. Manual saves have no prompt. */
+            prompt: string | null;
+        };
+        CareerSiteRevisionMetadata: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by: string;
+            /** Format: uuid */
+            id: string;
+            language: components["schemas"]["JobLanguageName"];
+            palette: components["schemas"]["CareerSitePalette"];
+            /** Format: uuid */
+            parent_revision_id: string | null;
+            /** Format: date-time */
+            published_at: string | null;
+            status: components["schemas"]["CareerSiteRevisionStatus"];
+        };
+        CareerSiteRevisionPage: {
+            items: components["schemas"]["CareerSiteRevisionListItem"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        CareerSiteRevisionStatus: "draft" | "published" | "archived";
+        CareerSiteRoleFilters: {
+            country: boolean;
+            department: boolean;
+        };
+        CareerSiteSettings: {
+            career_site_slug: string | null;
+            /** Format: uuid */
+            latest_revision_id: string | null;
+            /** Format: uri */
+            public_url: string | null;
+            /** Format: uuid */
+            published_revision_id: string | null;
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+        };
+        CareerSiteStat: {
+            label: string;
+            value: string;
+        };
+        CareerSiteSurface: {
+            body_text: string;
+            surface: string;
+        };
+        CareerSiteSurfaces: {
+            dark: components["schemas"]["CareerSiteSurface"];
+            light: components["schemas"]["CareerSiteSurface"];
+        };
+        CareerSiteTestimonial: {
+            author_name: string;
+            author_role: string;
+            quote: string;
+        };
+        CareerSiteTheme: {
+            brand_primary_color: string;
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /** Format: uri */
+            logo_url: string | null;
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        /** @enum {string} */
+        CareerSiteThemeMode: "light" | "dark";
         ChainHead: {
             /** Format: int64 */
             chain_seq: number;
@@ -3244,16 +3142,6 @@ export interface components {
             confirm: boolean;
             /** @description Reference from the displayed overview; required after session authentication. */
             session_reference: string;
-        };
-        ConfirmationEmailUsage: {
-            /** Format: int32 */
-            daily_ceiling: number;
-            /** Format: date */
-            day: string;
-            /** Format: date-time */
-            reached_at: string | null;
-            /** Format: int64 */
-            sent: number;
         };
         /**
          * @description What the candidate did, as the ledger recorded it.
@@ -3527,6 +3415,43 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        CreateJobCareerSitePreview: {
+            /** @description Only `off` exists. */
+            autopilot_mode?: string | null;
+            /** @description A contract type ID of the pack of `location_country_code`. */
+            contract_type?: string | null;
+            /** @description ISO 4217. Default: the business unit's currency. */
+            currency?: string | null;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
+            /** @description Plain text, at most 20,000 characters. */
+            description?: string | null;
+            /** @description At most 10. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][] | null;
+            language?: null | components["schemas"]["JobLanguageName"];
+            /** @description 1 to 120 characters after trimming. */
+            location_city?: string | null;
+            /** @description ISO 3166-1 alpha-2, uppercase. Default: the business unit's country. */
+            location_country_code?: string | null;
+            /** @description ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`. */
+            location_subdivision_code?: string | null;
+            /** @description 1 to 100 openings. Default: one opening without a target start date. */
+            openings?: components["schemas"]["OpeningRequest"][] | null;
+            requirements_json?: null | components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            scorecard_template?: null | components["schemas"]["ScorecardTemplateRequest"];
+            /** @description 1 to 200 characters after trimming. */
+            title: string;
+            workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
+        };
         CreatePipelineApplication: {
             /** Format: uuid */
             candidate_id: string;
@@ -3642,8 +3567,6 @@ export interface components {
         };
         /** @enum {string} */
         DpoPack: "dpo";
-        /** @enum {string} */
-        DuplicateHintKey: "tax_id" | "linkedin_url" | "phone";
         /** @description The edition shown before sign-in. */
         EditionInfo: {
             edition: components["schemas"]["EditionName"];
@@ -3916,6 +3839,12 @@ export interface components {
              */
             start?: number;
         };
+        GenerateCareerSiteRevision: {
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+            prompt: string;
+        };
         /** @description How one AI Job Architect call was answered. */
         GenerationBody: {
             model: string;
@@ -3962,34 +3891,6 @@ export interface components {
             phone_revision?: number | null;
             /** @description How the person was checked: `in_person`, `phone_call`, `letter`, or `other` (default). */
             received_via?: string | null;
-        };
-        /** @enum {string} */
-        IntakeDropKind: "limit" | "cap" | "expired";
-        IntakeKnockout: {
-            answers: components["schemas"]["IntakeKnockoutAnswer"][];
-            flagged: boolean;
-        };
-        IntakeKnockoutAnswer: {
-            answer: components["schemas"]["KnockoutAnswerValue"];
-            disqualifying: boolean;
-            question: string;
-            /** Format: uuid */
-            question_id: string;
-        };
-        IntakePrivacyNotice: {
-            locale: components["schemas"]["JobLanguageName"];
-            pack: string;
-            sha256: string;
-            /** Format: int32 */
-            version: number;
-        };
-        /** @description A key the viewer does not see unmasked is null. */
-        IntakeSubmittedContact: {
-            country_code: string | null;
-            email: string | null;
-            full_name: string;
-            linkedin_url: string | null;
-            phone: string | null;
         };
         InventoryItem: {
             /** Format: int64 */
@@ -4065,6 +3966,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: components["schemas"]["CreatedByBody"];
+            department?: string | null;
             /**
              * @description Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.
              *     Never HTML.
@@ -4095,18 +3997,6 @@ export interface components {
             updated_at: string;
             workplace_type: components["schemas"]["WorkplaceTypeName"];
         };
-        JobIntakeDrop: {
-            /** Format: int64 */
-            dropped_count: number;
-            /** Format: date-time */
-            last_dropped_at: string;
-            reason: components["schemas"]["IntakeDropKind"];
-        };
-        JobIntakeDrops: {
-            /** Format: date-time */
-            confirmation_email_ceiling_reached_at: string | null;
-            items: components["schemas"]["JobIntakeDrop"][];
-        };
         /**
          * @description The language of the job's content.
          * @enum {string}
@@ -4134,8 +4024,6 @@ export interface components {
             /** @description `email`, `phone`, `tax_id` or `linkedin_url`. */
             key: string;
         };
-        /** @enum {string} */
-        KnockoutAnswerValue: "yes" | "no";
         /** @description A yes-or-no question asked when a candidate applies. */
         KnockoutQuestionBody: {
             disqualifying_answer: components["schemas"]["DisqualifyingAnswerName"];
@@ -4514,7 +4402,6 @@ export interface components {
             automation_runs: components["schemas"]["PipelineAutomationRun"][];
             /** @description Most recent transition first. */
             history: components["schemas"]["PipelineTransition"][];
-            intake?: null | components["schemas"]["ApplicationIntake"];
         };
         PipelineApplicationCard: {
             candidate: components["schemas"]["PipelineCandidate"];
@@ -4606,7 +4493,7 @@ export interface components {
             kind: components["schemas"]["PipelinePrincipalKind"];
         };
         /** @enum {string} */
-        PipelinePrincipalKind: "user" | "api_key" | "candidate";
+        PipelinePrincipalKind: "user" | "api_key";
         PipelineScorecardCounts: {
             /** Format: int32 */
             requested: number;
@@ -4805,7 +4692,6 @@ export interface components {
         PortalPrivacyRequest: {
             /** Format: date-time */
             completed_at?: string | null;
-            completeness?: null | components["schemas"]["PrivacyRequestCompleteness"];
             /** Format: date-time */
             created_at: string;
             /**
@@ -4915,8 +4801,6 @@ export interface components {
             resolution: string | null;
             status: string;
         };
-        /** @enum {string} */
-        PrivacyRequestCompleteness: "complete" | "partial";
         PrivacyRequestReport: {
             deadline_adherence: components["schemas"]["DeadlineAdherence"][];
             register: components["schemas"]["PrivacyRequest"][];
@@ -4968,6 +4852,33 @@ export interface components {
             /** @description The unit's `branding_config.display_name`, else the organization's name. */
             display_name: string;
         };
+        PublicCareerSite: {
+            blocks: components["schemas"]["CareerSiteBlock"][];
+            career_site_slug: string;
+            display_name: string;
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: date-time */
+            published_at: string;
+            theme: components["schemas"]["PublicCareerSiteTheme"];
+        };
+        PublicCareerSiteListing: {
+            career_site_slug: string;
+            display_name: string;
+        };
+        PublicCareerSiteTheme: {
+            font_pair: components["schemas"]["CareerSiteFontPair"];
+            /**
+             * Format: uri
+             * @description External image URL supplied by staff. Render only as an image with no-referrer.
+             */
+            logo_url: string | null;
+            palette: components["schemas"]["CareerSitePalette"];
+            surfaces: components["schemas"]["CareerSiteSurfaces"];
+            theme_mode: components["schemas"]["CareerSiteThemeMode"];
+        };
+        PublicCareerSites: {
+            items: components["schemas"]["PublicCareerSiteListing"][];
+        };
         /** @description A contract type of the job's pack. */
         PublicContractTypeBody: {
             id: string;
@@ -4981,12 +4892,11 @@ export interface components {
              *     Never HTML.
              */
             description: string;
-            /** @description The `form_revision` of the application form. */
-            form_revision?: string;
             requirements: components["schemas"]["PublicRequirementBody"][];
         };
         /** @description A page of an organization's open jobs. */
         PublicJobListBody: {
+            facets?: components["schemas"]["CareerSiteJobFacets"];
             /** @description Newest `opened_at` first. */
             items: components["schemas"]["PublicJobSummaryBody"][];
             /** @description Pass it as `cursor` for the next page; `null` on the last page. */
@@ -4996,7 +4906,10 @@ export interface components {
         /** @description A job in the public list. */
         PublicJobSummaryBody: {
             business_unit: components["schemas"]["PublicBusinessUnitBody"];
+            /** @description The unit's slug if it has a published career site. */
+            career_site_slug?: string | null;
             contract_type?: null | components["schemas"]["PublicContractTypeBody"];
+            department?: string | null;
             /** Format: uuid */
             id: string;
             language: components["schemas"]["JobLanguageName"];
@@ -5019,6 +4932,13 @@ export interface components {
             description: string;
             must_have: boolean;
             name: string;
+        };
+        PublishCareerSiteRevision: {
+            /**
+             * Format: uuid
+             * @description Required. Use null before the first publication.
+             */
+            expected_published_revision_id: string | null;
         };
         /**
          * @description A consent purpose.
@@ -5156,7 +5076,6 @@ export interface components {
             candidate_id: string;
             /** Format: date-time */
             completed_at?: string | null;
-            completeness?: null | components["schemas"]["PrivacyRequestCompleteness"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5305,6 +5224,12 @@ export interface components {
          * @enum {string}
          */
         SalaryPeriodName: "year" | "month" | "week" | "day" | "hour";
+        SaveCareerSiteRevision: {
+            document: components["schemas"]["CareerSiteDocument"];
+            language: components["schemas"]["JobLanguageName"];
+            /** Format: uuid */
+            parent_revision_id?: string | null;
+        };
         /** @description One attribute of a scorecard template. */
         ScorecardAttribute: {
             /**
@@ -5540,23 +5465,10 @@ export interface components {
             /** @description A path on this API's public origin. Defaults to `/`. */
             redirect?: string | null;
         };
-        SubmissionErasureRequest: {
-            email: string;
-            /** @description Must be true: the user checked the person's identity. */
-            identity_checked: boolean;
-        };
-        SubmissionErasureResult: {
-            /** Format: int64 */
-            deleted: number;
-        };
         SubmissionInput: {
             notes?: string | null;
             ratings: components["schemas"]["ScorecardRating"][];
             recommendation: components["schemas"]["ScorecardRecommendation"];
-        };
-        SubmittedKnockoutAnswer: {
-            answer: components["schemas"]["KnockoutAnswerValue"];
-            question: string;
         };
         /** @description A kind of tax ID. */
         TaxIdKindInfo: {
@@ -5584,32 +5496,6 @@ export interface components {
              *     stored or returned.
              */
             value: string;
-        };
-        UnconfirmedSubmission: {
-            /** Format: date-time */
-            created_at: string;
-            document: components["schemas"]["UnconfirmedSubmissionDocument"];
-            /** Format: uuid */
-            id: string;
-            job: components["schemas"]["UnconfirmedSubmissionJob"];
-            knockout_answers: components["schemas"]["SubmittedKnockoutAnswer"][];
-            pending_purposes: components["schemas"]["ApplicationConsentPurpose"][];
-            reference: string;
-        };
-        UnconfirmedSubmissionDocument: {
-            content_kind: components["schemas"]["ApplicationFileType"];
-            /** @description The submitter's input. Show it as plain text. */
-            file_name: string | null;
-        };
-        UnconfirmedSubmissionJob: {
-            /** Format: uuid */
-            id: string;
-            title: string;
-        };
-        UnconfirmedSubmissions: {
-            items: components["schemas"]["UnconfirmedSubmission"][];
-            /** Format: uuid */
-            linked_submission_id: string | null;
         };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
@@ -5657,9 +5543,9 @@ export interface components {
             phone_country_code?: string;
             tax_id?: null | components["schemas"]["TaxIdRequest"];
         };
-        UpdateConfirmationEmails: {
-            /** Format: int32 */
-            daily_ceiling: number;
+        UpdateCareerSiteSettings: {
+            /** @description The slug is unique per organization. The value `jobs` is reserved. */
+            career_site_slug: string;
         };
         /**
          * @description Changes to a draft job's content. Every member is optional; a missing member keeps its value.
@@ -5670,6 +5556,40 @@ export interface components {
             /** @description `null` removes the contract type. */
             contract_type?: string | null;
             currency?: string;
+            description?: string;
+            /** @description Replaces every question. */
+            knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
+            language?: components["schemas"]["JobLanguageName"];
+            location_city?: string | null;
+            /**
+             * @description A change keeps the contract type and the subdivision only if they belong to the new
+             *     country, unless the same request changes them too.
+             */
+            location_country_code?: string;
+            location_subdivision_code?: string | null;
+            /** @description Replaces every criterion. */
+            requirements_json?: components["schemas"]["RequirementsRequest"];
+            /** Format: int64 */
+            salary_max_cents?: number | null;
+            /**
+             * Format: int64
+             * @description `null` on both bounds (and the period) removes the salary.
+             */
+            salary_min_cents?: number | null;
+            salary_period?: null | components["schemas"]["SalaryPeriodName"];
+            /** @description Replaces every attribute. */
+            scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
+            title?: string;
+            workplace_type?: components["schemas"]["WorkplaceTypeName"];
+        };
+        /** @description Career site contract preview. S1 will accept this job request. */
+        UpdateJobCareerSitePreview: {
+            autopilot_mode?: string;
+            /** @description `null` removes the contract type. */
+            contract_type?: string | null;
+            currency?: string;
+            /** @description Job content field. 1 to 80 characters after trimming. Null clears the department. */
+            department?: string | null;
             description?: string;
             /** @description Replaces every question. */
             knockout_questions?: components["schemas"]["KnockoutQuestionRequest"][];
@@ -7904,134 +7824,6 @@ export interface operations {
             };
         };
     };
-    listCandidateDocuments: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                business_unit_id: string;
-                candidate_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CandidateDocumentList"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    downloadCandidateDocument: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                business_unit_id: string;
-                candidate_id: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description A signed URL valid for 5 minutes. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CandidateDocumentDownload"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Candidate anonymized. */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
     eraseCandidate: {
         parameters: {
             query?: never;
@@ -8611,6 +8403,552 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable: a lock timeout rolled back the write and provides Retry-After. Outcome Unknown (`outcome-unknown`): the commit could have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateCareerSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCareerSiteSettings"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteSettings"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict or slug already in use. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listCareerSiteRevisions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevisionPage"];
+                };
+            };
+            /** @description Malformed cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    saveCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    generateCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description AI not configured. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The rendered prompt exceeds the input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The gateway rate limit or token budget is exhausted. */
+            429: {
+                headers: {
+                    /** @description When the client may retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Provider or structured output failure. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    publishCareerSiteRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCareerSiteRevision"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CareerSiteRevision"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Career-site-conflict, with the current revision if the expectation was stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["CareerSitePublishConflict"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -9537,65 +9875,6 @@ export interface operations {
             };
             /** @description Job State Conflict: the job's or the opening's status does not allow the operation. `detail` names the status. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    getJobIntakeDrops: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                business_unit_id: string;
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobIntakeDrops"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not found. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12532,162 +12811,6 @@ export interface operations {
             };
         };
     };
-    redeemApplicationConfirmation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApplicationConfirmationToken"];
-            };
-        };
-        responses: {
-            /** @description The confirmation session is open. Nothing is confirmed. */
-            200: {
-                headers: {
-                    /** @description The `__Host-` confirmation session cookie. */
-                    "Set-Cookie"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid-token. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    listApplicationSubmissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnconfirmedSubmissions"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    confirmApplicationSubmission: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                submission_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApplicationConfirmation"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Submission-cap or job-state-conflict. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
     getPortalCapabilities: {
         parameters: {
             query: {
@@ -13918,75 +14041,6 @@ export interface operations {
             };
         };
     };
-    eraseApplicationSubmissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SubmissionErasureRequest"];
-            };
-        };
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SubmissionErasureResult"];
-                };
-            };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Validation failed. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Retryable: service unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
     getCodeChannel: {
         parameters: {
             query?: never;
@@ -14181,11 +14235,13 @@ export interface operations {
             };
         };
     };
-    getConfirmationEmails: {
+    listPublicCareerSites: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                organization_slug: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -14196,20 +14252,11 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConfirmationEmailUsage"];
+                    "application/json": components["schemas"]["PublicCareerSites"];
                 };
             };
-            /** @description Unauthenticated. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
+            /** @description Not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14228,18 +14275,17 @@ export interface operations {
             };
         };
     };
-    updateConfirmationEmails: {
+    getPublicCareerSite: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                organization_slug: string;
+                career_site_slug: string;
+            };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateConfirmationEmails"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Success. */
             200: {
@@ -14247,94 +14293,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConfirmationEmailUsage"];
+                    "application/json": components["schemas"]["PublicCareerSite"];
                 };
             };
-            /** @description Unauthenticated. */
-            401: {
+            /** @description Not found. */
+            404: {
                 headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Validation failed. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    requestApplicationCode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                organization_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApplicationCodeRequest"];
-            };
-        };
-        responses: {
-            /** @description Accepted. The same shape in every case. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApplicationCodeChallenge"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Validation failed. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Rate limited. */
-            429: {
-                headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14359,6 +14323,11 @@ export interface operations {
                 cursor?: string;
                 /** @description 1 to 100. Default 50. */
                 limit?: number;
+                /** @description Published career site slug. When given, the response includes the site's facets. */
+                career_site?: string;
+                /** @description ISO 3166-1 alpha-2, uppercase. */
+                country_code?: string;
+                department?: string;
             };
             header?: never;
             path: {
@@ -14441,151 +14410,6 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    getApplicationForm: {
-        parameters: {
-            query?: {
-                /** @description en-US when absent. */
-                locale?: components["schemas"]["JobLanguageName"];
-            };
-            header?: never;
-            path: {
-                organization_slug: string;
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApplicationForm"];
-                };
-            };
-            /** @description Not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    submitApplication: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                organization_slug: string;
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["ApplicationUpload"];
-            };
-        };
-        responses: {
-            /** @description Accepted. The same shape in every case. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApplicationReceipt"];
-                };
-            };
-            /** @description Forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not found. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Notice-changed or form-changed. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Payload too large. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Validation-failed or unsupported-file. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Rate limited. */
-            429: {
-                headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Internal Error: the server could not complete the request. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Retryable: service unavailable. */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };
