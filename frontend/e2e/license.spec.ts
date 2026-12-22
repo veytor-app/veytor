@@ -313,10 +313,14 @@ noWhiteLabelTest.describe("License (Enterprise, without white label)", () => {
     await useOwnClientAddress(page);
   });
 
-  noWhiteLabelTest("shows the module off", async ({ app }) => {
+  noWhiteLabelTest("shows the module off", async ({ app }, testInfo) => {
     await openLicensePage(app);
     await expect(app.page.getByTestId("license-status")).toHaveAttribute("data-state", "valid");
+    // The card is below the fold: the recording must show the module that is off.
+    await app.page.getByTestId("license-modules").scrollIntoViewIfNeeded();
+    await expect(app.page.getByTestId("license-module-white_label_rpo")).toBeInViewport();
     await expectModules(app.page, (module) => module !== "white_label_rpo");
+    await screenshot(app.page, "license-module-off.png", (name) => testInfo.outputPath(name));
   });
 
   noWhiteLabelTest("marks a client reviewer membership as inactive", async ({ app }, testInfo) => {
@@ -324,6 +328,10 @@ noWhiteLabelTest.describe("License (Enterprise, without white label)", () => {
     const reviewer = await openTeamWithClientReviewer(app);
     const row = page.getByTestId(`user-row-${reviewer.member}`);
     await expect(row.getByTestId("membership-inactive")).toHaveText(app.t("settings.team.access.inactive"));
+    // The row says which unit is inactive: its whole name shows, at the 1280px of this project.
+    const unitName = row.getByTestId("access-unit-name");
+    await expect(unitName).toHaveText(/^Client [0-9a-f]{8}$/);
+    expect(await unitName.evaluate((name) => name.scrollWidth - name.clientWidth)).toBeLessThanOrEqual(0);
     await screenshot(page, "license-inactive-membership.png", (name) => testInfo.outputPath(name));
 
     await openAccessDialog(page, reviewer);
