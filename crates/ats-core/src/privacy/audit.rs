@@ -1356,7 +1356,7 @@ mod tests {
                     || Purpose::parse(text).is_some()
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine"].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {
                 let details = event.details();

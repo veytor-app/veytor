@@ -2,7 +2,7 @@
 //! REL-01 filters of the revision queries.
 
 use ats_core::auth::OrgRole;
-use ats_core::career_site::public::list_sites;
+use ats_core::career_site::public::{get_site, list_sites};
 use ats_core::career_site::publish::{Publish, PublishOutcome, publish};
 use ats_core::db;
 use ats_core::ids::{BusinessUnitId, CareerSiteRevisionId, OrganizationId, UserId};
@@ -198,6 +198,14 @@ async fn revision_queries_filter_on_the_organization_and_the_unit() {
         assert!(revisions::get(&mut tx, unit, id).await.unwrap().is_none());
         assert_eq!(revisions::published_id(&mut tx, unit).await.unwrap(), None);
         revisions::archive(&mut tx, unit, id).await.unwrap();
+        let listed = revisions::list(&mut tx, unit, None, 10).await.unwrap();
+        assert!(listed.is_empty());
+        assert_eq!(
+            revisions::latest_and_ever_published(&mut tx, unit)
+                .await
+                .unwrap(),
+            (None, false)
+        );
         assert!(!revisions::publish(&mut tx, unit, id, now()).await.unwrap());
         tx.commit().await.unwrap();
     }
@@ -237,6 +245,12 @@ async fn the_public_list_holds_only_the_organizations_published_sites() {
             Err(PublicError::NotFound)
         ));
     }
+
+    // Another organization's site slug finds nothing.
+    assert!(matches!(
+        get_site(&pool, "org-a", "site-b").await,
+        Err(PublicError::NotFound)
+    ));
 
     let ran = testing::recorded_queries();
     for query in career_site_public::QUERIES {
