@@ -18,6 +18,7 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
+use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::pipeline::automations::StageEntryDispatch;
@@ -85,6 +86,9 @@ pub struct ApiConfig {
     /// `storage` check. Parsed at startup so an unknown backend or a missing value stops the
     /// process before it serves.
     pub storage: Option<StorageSettings>,
+    /// The upload and erasure admission limits of this replica (ADR 0014 A5). Checked against
+    /// the pool size at startup when storage is configured.
+    pub admission: AdmissionSettings,
     /// Sign-in, sessions, and the CSRF check.
     pub auth: AuthConfig,
     /// `DATABASE_ALLOW_RLS_BYPASS` (`true` or `false`), default `false`. When `true`, the API
@@ -227,6 +231,7 @@ impl ApiConfig {
                 std::time::Duration::from_secs(secs)
             },
             storage: StorageSettings::from_lookup(&lookup)?,
+            admission: admission_from_lookup(&lookup)?,
             auth: AuthConfig::from_lookup(&lookup)?,
             allow_rls_bypass: match lookup_var(&lookup, "DATABASE_ALLOW_RLS_BYPASS").as_deref() {
                 None | Some("false") => false,
@@ -279,6 +284,42 @@ impl ApiConfig {
     }
 }
 
+/// Admission limits that fit the default pool of 10 connections and leave 3 outside both.
+pub const DEFAULT_ADMISSION: AdmissionSettings = AdmissionSettings {
+    upload: Limits {
+        total: 3,
+        per_organization: 1,
+    },
+    erasure: Limits {
+        total: 3,
+        per_organization: 1,
+    },
+    reserve: 1,
+};
+
+fn admission_from_lookup(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<AdmissionSettings, ConfigError> {
+    let value = |name: &'static str, default: usize| parse_var(&lookup, name, default);
+    Ok(AdmissionSettings {
+        upload: Limits {
+            total: value("VEYTOR_UPLOAD_LIMIT", DEFAULT_ADMISSION.upload.total)?,
+            per_organization: value(
+                "VEYTOR_UPLOAD_LIMIT_PER_ORGANIZATION",
+                DEFAULT_ADMISSION.upload.per_organization,
+            )?,
+        },
+        erasure: Limits {
+            total: value("VEYTOR_ERASURE_LIMIT", DEFAULT_ADMISSION.erasure.total)?,
+            per_organization: value(
+                "VEYTOR_ERASURE_LIMIT_PER_ORGANIZATION",
+                DEFAULT_ADMISSION.erasure.per_organization,
+            )?,
+        },
+        reserve: value("VEYTOR_DB_RESERVED_CONNECTIONS", DEFAULT_ADMISSION.reserve)?,
+    })
+}
+
 /// Settings of the cross-cutting HTTP layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerConfig {
@@ -300,6 +341,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    /// Public resume uploads (ADR 0014 A5).
+    pub(crate) upload_admission: Arc<Admission>,
     pub readiness: ReadinessConfig,
     /// The object store, when storage is configured.
     pub storage: Option<ConfiguredStore>,
@@ -383,6 +426,7 @@ impl AppState {
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
+            upload_admission: Arc::new(Admission::new(DEFAULT_ADMISSION.upload)),
             pool,
             readiness: ReadinessConfig::default(),
             storage: None,
@@ -466,6 +510,11 @@ impl AppState {
 
     pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
         self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_upload_limits(mut self, limits: Limits) -> Self {
+        self.upload_admission = Arc::new(Admission::new(limits));
         self
     }
 
@@ -588,6 +637,8 @@ pub enum StartupError {
     Workers(#[from] WorkerError),
     #[error("cannot set up the object store")]
     Storage(#[source] StorageError),
+    #[error(transparent)]
+    Admission(#[from] ats_core::fast_apply::upload::AdmissionConfigError),
     #[error("cannot set up the email sender")]
     Email(#[source] ats_core::email::EmailError),
     /// The database role skips row-level security and `DATABASE_ALLOW_RLS_BYPASS` is not `true`.
@@ -741,6 +792,12 @@ impl PreparedApi {
             .map(|settings| settings.build(Arc::new(SystemClock)))
             .transpose()
             .map_err(StartupError::Storage)?;
+        // Public uploads exist only with a store (ADR 0014 A5).
+        if storage.is_some() {
+            config
+                .admission
+                .validate(config.database.max_connections as usize)?;
+        }
         let email = config
             .email
             .as_ref()
@@ -784,7 +841,8 @@ impl PreparedApi {
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
-            .with_email_send_deadline(config.email_send_deadline);
+            .with_email_send_deadline(config.email_send_deadline)
+            .with_upload_limits(config.admission.upload);
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;

@@ -1,0 +1,344 @@
+//! ATS-005 S2: the public application and "Send a new code" operations
+//! (career-site-and-fast-apply §7.6), over HTTP.
+
+mod common;
+
+use std::sync::Arc;
+
+use ats_api::app::{AppState, AuthConfig, LayerConfig};
+use ats_core::auth::OrgRole;
+use ats_core::identity::RecordingCodeChannel;
+use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+use ats_core::testing;
+use axum::Router;
+use axum::body::Body;
+use axum::http::Request;
+use serde_json::{Value, json};
+
+use common::{AuthApp, ORIGIN, PEER, TestResponse, call, from_peer, send};
+
+const BOUNDARY: &str = "veytor-test-boundary";
+const PDF: &[u8] = b"%PDF-1.7\n% resume\n";
+
+struct Fixture {
+    app: AuthApp,
+    router: Router,
+    channel: Arc<RecordingCodeChannel>,
+    organization: ats_core::ids::OrganizationId,
+    job: String,
+    _files: tempfile::TempDir,
+}
+
+async fn fixture() -> Fixture {
+    let app = AuthApp::new().await;
+    let (organization, unit) = testing::create_organization(&app.pool, "acme").await;
+    let owner_id = testing::insert_user(
+        &app.pool,
+        organization,
+        "owner@acme.example.com",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let owner = common::session_for(&app.pool, organization, owner_id).await;
+    let jobs = format!("/v1/business-units/{unit}/jobs");
+    let content = json!({
+        "title": "Platform Engineer",
+        "description": "Build and run the services.",
+        "contract_type": "full_time",
+        "location_subdivision_code": "US-TX",
+        "location_city": "Austin",
+        "salary_min_cents": 9_000_000,
+        "salary_max_cents": 12_000_000,
+        "salary_period": "year",
+        "knockout_questions": [
+            { "question": "Are you authorized to work?", "disqualifying_answer": "no" }
+        ],
+        "scorecard_template": { "attributes": [
+            { "name": "Systems thinking", "description": "Designs for failure." }
+        ] },
+        "requirements_json": { "criteria": [
+            { "name": "Rust", "description": "Production services.", "weight": 100, "must_have": true }
+        ] },
+    });
+    let ok = |response: TestResponse| {
+        assert!(response.status.is_success(), "{}", response.text);
+        response.json()
+    };
+    let job = ok(call(&app.router, "POST", &jobs, &owner, Some(content)).await);
+    let id = job["id"].as_str().unwrap().to_owned();
+    let pending = ok(call(
+        &app.router,
+        "POST",
+        &format!("{jobs}/{id}/submit"),
+        &owner,
+        None,
+    )
+    .await);
+    ok(call(
+        &app.router,
+        "POST",
+        &format!("{jobs}/{id}/approve"),
+        &owner,
+        Some(json!({ "approval_id": pending["pending_approval"]["id"] })),
+    )
+    .await);
+
+    let files = tempfile::tempdir().unwrap();
+    let store = Arc::new(LocalFsObjectStore::new(
+        files.path().to_path_buf(),
+        b"0123456789abcdef0123456789abcdef".to_vec().into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        app.clock.clone(),
+    ));
+    let channel = Arc::new(RecordingCodeChannel::new());
+    let mut extensions = ats_core::extensions::Extensions::community();
+    extensions.code_channel = channel.clone();
+    let mut state = AppState::new(app.pool.clone(), testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_extensions(extensions)
+        .with_storage(ConfiguredStore::Local(store));
+    state.background = app.background.clone();
+    let router = ats_api::app::router(state, LayerConfig::default());
+    Fixture {
+        app,
+        router,
+        channel,
+        organization,
+        job: id,
+        _files: files,
+    }
+}
+
+impl Fixture {
+    /// The `application` part a person who read the current form would send.
+    async fn input(&self) -> Value {
+        let form = common::get(
+            &self.router,
+            &format!(
+                "/v1/public/organizations/acme/jobs/{}/application-form",
+                self.job
+            ),
+        )
+        .await
+        .json();
+        json!({
+            "full_name": "Kate Applicant",
+            "email": "kate@example.com",
+            "locale": "en-US",
+            "form_revision": form["form_revision"],
+            "knockout_answers": [
+                { "question_id": form["knockout_questions"][0]["id"], "answer": "yes" }
+            ],
+            "consents": [],
+            "privacy_notice": {
+                "version": form["privacy"]["privacy_notice"]["version"],
+                "sha256": form["privacy"]["privacy_notice"]["sha256"],
+            },
+            "website": "",
+        })
+    }
+
+    async fn apply_from(&self, input: &Value, file: &[u8], peer: &str) -> TestResponse {
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"application\"\r\n\r\n{input}\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"resume\"; filename=\"cv.pdf\"\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(file);
+        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        let request = Request::post(format!(
+            "/v1/public/organizations/acme/jobs/{}/applications",
+            self.job
+        ))
+        .header("origin", ORIGIN)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+        send(&self.router, from_peer(request, peer)).await
+    }
+
+    async fn apply(&self, input: &Value) -> TestResponse {
+        self.apply_from(input, PDF, PEER).await
+    }
+
+    async fn count(&self, table: &str) -> i64 {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.organization).await;
+        let count = testing::count_rows(&mut tx, table).await;
+        tx.commit().await.unwrap();
+        count
+    }
+}
+
+fn assert_field(response: &TestResponse, code: &str) {
+    assert_eq!(response.status, 422, "{}", response.text);
+    assert!(response.text.contains(code), "{}", response.text);
+}
+
+#[tokio::test]
+async fn an_email_application_is_stored_and_touches_no_candidate() {
+    let f = fixture().await;
+    let response = f.apply(&f.input().await).await;
+
+    assert_eq!(response.status, 202, "{}", response.text);
+    assert_eq!(response.headers["cache-control"], "no-store");
+    let body = response.json();
+    assert_eq!(body["reference"].as_str().unwrap().len(), 9);
+    assert_eq!(body["confirmation_token"], Value::Null);
+    assert_eq!(body["challenge_token"], Value::Null);
+    assert_eq!(f.count("application_submissions").await, 1);
+    assert_eq!(f.count("confirmation_email_outbox").await, 1);
+    assert_eq!(f.count("upload_orphans").await, 0);
+    assert_eq!(f.count("candidates").await, 0);
+    assert_eq!(f.count("applications").await, 0);
+}
+
+#[tokio::test]
+async fn a_phone_application_sends_a_code_and_can_ask_for_another() {
+    let f = fixture().await;
+    let mut input = f.input().await;
+    input.as_object_mut().unwrap().remove("email");
+    input["phone"] = json!("+14155550123");
+
+    let response = f.apply(&input).await;
+    f.app.background.idle().await;
+    assert_eq!(response.status, 202, "{}", response.text);
+    let body = response.json();
+    assert!(body["challenge_token"].is_string());
+    assert_eq!(f.channel.sent().len(), 1);
+
+    let again = |token: Value| {
+        let request = common::session_request(
+            "POST",
+            "/v1/public/organizations/acme/application-codes",
+            None,
+            Some(&json!({ "confirmation_token": token })),
+        );
+        send(&f.router, request)
+    };
+    let known = again(body["confirmation_token"].clone()).await;
+    let unknown = again(json!("nobody")).await;
+    f.app.background.idle().await;
+    for response in [&known, &unknown] {
+        assert_eq!(response.status, 202, "{}", response.text);
+        assert!(response.json()["challenge_token"].is_string());
+    }
+    assert!(f.channel.sent().len() <= 2);
+}
+
+#[tokio::test]
+async fn a_honeypot_gets_the_same_answer_and_stores_nothing() {
+    let f = fixture().await;
+    let mut input = f.input().await;
+    input["website"] = json!("https://spam.example");
+
+    let response = f.apply(&input).await;
+
+    assert_eq!(response.status, 202, "{}", response.text);
+    assert_eq!(response.json()["reference"].as_str().unwrap().len(), 9);
+    assert_eq!(f.count("application_submissions").await, 0);
+    assert_eq!(f.count("upload_orphans").await, 0);
+}
+
+#[tokio::test]
+async fn a_refused_application_stores_nothing() {
+    let f = fixture().await;
+    let good = f.input().await;
+
+    let mut neither = good.clone();
+    neither.as_object_mut().unwrap().remove("email");
+    assert_field(&f.apply(&neither).await, "contact.required");
+
+    let executable = f.apply_from(&good, b"MZ\x90\x00 not a resume", PEER).await;
+    assert_eq!(executable.status, 422, "{}", executable.text);
+    assert!(executable.text.contains("unsupported-file"));
+
+    let mut huge = PDF.to_vec();
+    huge.resize(10 * 1024 * 1024 + 1, b' ');
+    let large = f.apply_from(&good, &huge, PEER).await;
+    assert_eq!(large.status, 413, "{}", large.text);
+
+    let mut stale = good.clone();
+    stale["privacy_notice"]["sha256"] = json!("0".repeat(64));
+    let notice = f.apply(&stale).await;
+    assert_eq!(notice.status, 409, "{}", notice.text);
+    assert!(notice.text.contains("notice-changed"));
+
+    let mut old = good.clone();
+    old["form_revision"] = json!("0".repeat(64));
+    let changed = f.apply(&old).await;
+    assert_eq!(changed.status, 409, "{}", changed.text);
+    assert!(changed.text.contains("form-changed"));
+
+    assert_eq!(f.count("application_submissions").await, 0);
+}
+
+#[tokio::test]
+async fn the_address_limit_answers_before_the_body_is_read() {
+    let f = fixture().await;
+    let send_garbage = || {
+        let request = Request::post(format!(
+            "/v1/public/organizations/acme/jobs/{}/applications",
+            f.job
+        ))
+        .header("origin", ORIGIN)
+        .body(Body::from("not multipart"))
+        .unwrap();
+        send(&f.router, from_peer(request, "203.0.113.9"))
+    };
+    for _ in 0..10 {
+        assert_eq!(send_garbage().await.status, 415);
+    }
+    let limited = send_garbage().await;
+    assert_eq!(limited.status, 429, "{}", limited.text);
+    assert!(limited.headers.contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn an_application_without_the_public_origin_is_refused() {
+    let f = fixture().await;
+    let request = Request::post(format!(
+        "/v1/public/organizations/acme/jobs/{}/applications",
+        f.job
+    ))
+    .header("origin", "https://elsewhere.example")
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(send(&f.router, from_peer(request, PEER)).await.status, 403);
+}
+
+#[tokio::test]
+async fn another_organizations_job_is_not_found_under_this_slug() {
+    let f = fixture().await;
+    testing::create_organization(&f.app.pool, "globex").await;
+    let input = f.input().await;
+    let body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"application\"\r\n\r\n{input}\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"resume\"; filename=\"cv.pdf\"\r\n\r\n%PDF-1.7\r\n--{BOUNDARY}--\r\n"
+    );
+    let request = Request::post(format!(
+        "/v1/public/organizations/globex/jobs/{}/applications",
+        f.job
+    ))
+    .header("origin", ORIGIN)
+    .header(
+        "content-type",
+        format!("multipart/form-data; boundary={BOUNDARY}"),
+    )
+    .body(Body::from(body))
+    .unwrap();
+
+    let response = send(&f.router, from_peer(request, PEER)).await;
+
+    assert_eq!(response.status, 404, "{}", response.text);
+    assert_eq!(f.count("application_submissions").await, 0);
+    assert_eq!(f.count("upload_orphans").await, 0);
+}

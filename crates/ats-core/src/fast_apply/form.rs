@@ -5,8 +5,8 @@ use sqlx::PgPool;
 use crate::candidates::identity::DigestKeys;
 use crate::candidates::{effective_profile, retention_days};
 use crate::country_packs::privacy::{NoticeKind, NoticeLocale, NoticeValues, Purpose};
-use crate::country_packs::{CountryPackRegistry, TaxIdKind};
-use crate::ids::JobId;
+use crate::country_packs::{CountryCode, CountryPackRegistry, TaxIdKind};
+use crate::ids::{BusinessUnitId, JobId, OrganizationId};
 use crate::jobs::JobLanguage;
 use crate::jobs::public::PublicError;
 use crate::repo::job_public;
@@ -35,6 +35,10 @@ pub struct FormNotice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplicationForm {
+    pub organization_id: OrganizationId,
+    pub business_unit_id: BusinessUnitId,
+    pub unit_country: CountryCode,
+    pub job_country: CountryCode,
     pub job_id: JobId,
     pub title: String,
     pub language: JobLanguage,
@@ -85,6 +89,10 @@ pub async fn get(
         }
     };
     Ok(ApplicationForm {
+        organization_id,
+        business_unit_id: row.business_unit_id,
+        unit_country: row.unit_country,
+        job_country: row.job_country,
         job_id: id,
         title: row.title,
         language: row.language,

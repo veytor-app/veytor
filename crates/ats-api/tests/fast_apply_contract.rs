@@ -19,15 +19,8 @@ fn document() -> Value {
 fn fast_apply_operations_are_documented_without_being_served() {
     let doc = document();
     let served = serde_json::to_value(openapi::served_document()).unwrap();
-    let public = "/v1/public/organizations/{organization_slug}";
     let unit = "/v1/business-units/{business_unit_id}";
     for (path, method, status) in [
-        (
-            format!("{public}/jobs/{{job_id}}/applications"),
-            "post",
-            "202",
-        ),
-        (format!("{public}/application-codes"), "post", "202"),
         ("/v1/portal/application-confirmations".into(), "post", "200"),
         ("/v1/portal/application-submissions".into(), "get", "200"),
         (

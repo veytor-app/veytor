@@ -22,6 +22,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::app::AppState;
+use axum::extract::DefaultBodyLimit;
+use utoipa_axum::router::UtoipaMethodRouterExt;
+
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
@@ -143,6 +146,12 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(public_jobs::list_public_jobs))
         .routes(routes!(public_jobs::get_public_job))
         .routes(routes!(fast_apply::get_application_form))
+        .routes(
+            routes!(fast_apply::submit_application).layer(DefaultBodyLimit::max(
+                fast_apply::MAX_APPLICATION_BODY_BYTES,
+            )),
+        )
+        .routes(routes!(fast_apply::request_application_code))
         .routes(routes!(job_workflow::submit_job))
         .routes(routes!(job_workflow::withdraw_job))
         .routes(routes!(job_workflow::approve_job))

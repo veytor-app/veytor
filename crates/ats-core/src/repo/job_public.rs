@@ -14,7 +14,7 @@ use sqlx::postgres::PgRow;
 
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
-use crate::ids::JobId;
+use crate::ids::{BusinessUnitId, JobId};
 use crate::jobs::drafts::ListCursor;
 use crate::jobs::{JobLanguage, KnockoutQuestion, SalaryPeriod, WorkplaceType};
 use crate::repo::{from_micros, micros, tenant_sql};
@@ -74,7 +74,7 @@ WHERE /*tenant*/j.organization_id = $1 AND j.status = 'open' AND j.id = $2"
 /// their disqualifying answers only to compute the keyed `form_revision`; no public shape holds
 /// an answer.
 const GET_FORM: &str = "
-SELECT j.title, j.language, j.location_country_code,
+SELECT j.business_unit_id, j.title, j.language, j.location_country_code,
        j.knockout_questions::text AS knockout_questions,
        b.name AS unit_name, b.country_code AS unit_country_code, b.privacy_contact_email,
        b.retention_days, o.name AS organization_name,
@@ -89,6 +89,7 @@ pub const QUERIES: [&str; 4] = [LIST_OPEN, GET_OPEN, ORGANIZATION_WITH_OPEN_JOBS
 
 /// The row behind an application form.
 pub struct FormRow {
+    pub business_unit_id: BusinessUnitId,
     pub title: String,
     pub language: JobLanguage,
     pub job_country: CountryCode,
@@ -119,6 +120,7 @@ pub async fn get_form(tx: &mut PublicReadTx, id: JobId) -> Result<Option<FormRow
     let questions: String = row.try_get("knockout_questions")?;
     let retention_days: Option<i32> = row.try_get("retention_days")?;
     Ok(Some(FormRow {
+        business_unit_id: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
         title: row.try_get("title")?,
         language: JobLanguage::parse(&row.try_get::<String, _>("language")?)
             .ok_or_else(|| unknown("jobs.language"))?,

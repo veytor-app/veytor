@@ -1120,6 +1120,25 @@ fn plans(
         )],
         // The sign-in by code is public: a request for a number of the other organization
         // answers the same `202` and stores nothing there, and an unknown token or code is `422`.
+        // Multipart, which a plan cannot send: the fast_apply_apply tests cover another
+        // organization's job under this slug.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => {
+            vec![Plan::own(
+                "POST",
+                format!(
+                    "/v1/public/organizations/{}/jobs/{}/applications",
+                    target.slug, target.open_job.id
+                ),
+                None,
+            )]
+        }
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => {
+            vec![Plan::own(
+                "POST",
+                format!("/v1/public/organizations/{}/application-codes", target.slug),
+                Some(json!({ "confirmation_token": UNKNOWN_TOKEN })),
+            )]
+        }
         ("post", "/v1/portal/codes") => vec![Plan::own(
             "POST",
             "/v1/portal/codes",
@@ -1741,6 +1760,8 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/business-units/{business_unit_id}/scorecard-requests")
             | ("post", "/v1/portal/links")
             | ("post", "/v1/portal/sessions")
+            | ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications")
+            | ("post", "/v1/public/organizations/{organization_slug}/application-codes")
             | ("post", "/v1/portal/codes")
             | ("post", "/v1/portal/codes/verify")
             | ("post", "/v1/portal/codes/recover")

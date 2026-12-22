@@ -2274,7 +2274,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Send a new code for a phone submission.
+         * @description Public: no credential. The answer has the same form whether or not a code is sent.
+         */
         post: operations["requestApplicationCode"];
         delete?: never;
         options?: never;
@@ -2388,7 +2391,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fast Apply contract preview. Public. Requires Origin. */
+        /**
+         * Apply for an open job.
+         * @description Public: no credential. The request must carry `Origin` equal to the public origin. Every
+         *     `202` has the same form, whatever exists.
+         */
         post: operations["submitApplication"];
         delete?: never;
         options?: never;
@@ -15276,6 +15283,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
             };
             cookie?: never;
@@ -15295,7 +15303,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationCodeChallenge"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15304,7 +15321,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation failed. */
+            /** @description Validation Failed. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15313,11 +15330,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15570,7 +15587,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The organization's slug. */
                 organization_slug: string;
+                /** @description The job's ID. */
                 job_id: string;
             };
             cookie?: never;
@@ -15590,7 +15609,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApplicationReceipt"];
                 };
             };
-            /** @description Forbidden. */
+            /** @description Unauthenticated: the request carries an `Authorization` header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description CSRF Rejected. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15599,7 +15627,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Not found. */
+            /** @description Not Found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -15608,7 +15636,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Notice-changed or form-changed. */
+            /** @description `notice-changed` or `form-changed`. Nothing was stored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15617,7 +15645,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload too large. */
+            /** @description Payload Too Large. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -15626,7 +15654,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation-failed or unsupported-file. */
+            /** @description `validation-failed` or `unsupported-file`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15635,11 +15663,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Rate limited. */
+            /** @description Rate Limited: 10 applications per address per hour. */
             429: {
                 headers: {
-                    /** @description When the client may retry. */
-                    "Retry-After"?: string;
+                    /** @description Seconds until the limit resets. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15655,7 +15683,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Retryable: service unavailable. */
+            /** @description Service Unavailable. Nothing was stored; retry later. */
             503: {
                 headers: {
                     [name: string]: unknown;

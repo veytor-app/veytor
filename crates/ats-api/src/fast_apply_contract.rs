@@ -504,42 +504,6 @@ struct CompletenessAddition {
 }
 
 #[utoipa::path(
-    post, path = "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications", tag = "fast-apply",
-    operation_id = "submitApplication",
-    description = "Fast Apply contract preview. Public. Requires Origin.",
-    params(("organization_slug" = String, Path), ("job_id" = String, Path, format = "uuid")),
-    request_body(content = ApplicationUpload, content_type = "multipart/form-data"),
-    responses(
-        (status = 202, description = "Accepted. The same shape in every case.", body = ApplicationReceipt),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "Notice-changed or form-changed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation-failed or unsupported-file.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-        (status = 503, description = "Retryable: service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn submit_application() {}
-
-#[utoipa::path(
-    post, path = "/v1/public/organizations/{organization_slug}/application-codes", tag = "fast-apply",
-    operation_id = "requestApplicationCode",
-    description = "Fast Apply contract preview. Public. Requires Origin.",
-    params(("organization_slug" = String, Path)),
-    request_body = ApplicationCodeRequest,
-    responses(
-        (status = 202, description = "Accepted. The same shape in every case.", body = ApplicationCodeChallenge),
-        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation failed.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "When the client may retry."))),
-    ),
-)]
-#[allow(dead_code)] // OpenAPI declaration only.
-fn request_application_code() {}
-
-#[utoipa::path(
     post, path = "/v1/portal/application-confirmations", tag = "fast-apply",
     operation_id = "redeemApplicationConfirmation",
     description = "Fast Apply contract preview. Requires Origin.",
@@ -674,8 +638,6 @@ fn download_candidate_document() {}
 #[derive(OpenApi)]
 #[openapi(
     paths(
-        submit_application,
-        request_application_code,
         redeem_application_confirmation,
         list_application_submissions,
         confirm_application_submission,

@@ -22627,10 +22627,11 @@
     },
     "/v1/public/organizations/{organization_slug}/application-codes": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The answer has the same form whether or not a code is sent.",
         "operationId": "requestApplicationCode",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -22660,6 +22661,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -22668,7 +22679,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "422": {
             "content": {
@@ -22678,7 +22689,7 @@
                 }
               }
             },
-            "description": "Validation failed."
+            "description": "Validation Failed."
           },
           "429": {
             "content": {
@@ -22688,12 +22699,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -22709,10 +22722,10 @@
             "description": "Internal Error: the server could not complete the request."
           }
         },
+        "summary": "Send a new code for a phone submission.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/public/organizations/{organization_slug}/career-sites": {
@@ -23072,10 +23085,11 @@
     },
     "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {
       "post": {
-        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "description": "Public: no credential. The request must carry `Origin` equal to the public origin. Every\n`202` has the same form, whatever exists.",
         "operationId": "submitApplication",
         "parameters": [
           {
+            "description": "The organization's slug.",
             "in": "path",
             "name": "organization_slug",
             "required": true,
@@ -23084,6 +23098,7 @@
             }
           },
           {
+            "description": "The job's ID.",
             "in": "path",
             "name": "job_id",
             "required": true,
@@ -23114,6 +23129,16 @@
             },
             "description": "Accepted. The same shape in every case."
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated: the request carries an `Authorization` header."
+          },
           "403": {
             "content": {
               "application/problem+json": {
@@ -23122,7 +23147,7 @@
                 }
               }
             },
-            "description": "Forbidden."
+            "description": "CSRF Rejected."
           },
           "404": {
             "content": {
@@ -23132,7 +23157,7 @@
                 }
               }
             },
-            "description": "Not found."
+            "description": "Not Found."
           },
           "409": {
             "content": {
@@ -23142,7 +23167,7 @@
                 }
               }
             },
-            "description": "Notice-changed or form-changed."
+            "description": "`notice-changed` or `form-changed`. Nothing was stored."
           },
           "413": {
             "content": {
@@ -23152,7 +23177,7 @@
                 }
               }
             },
-            "description": "Payload too large."
+            "description": "Payload Too Large."
           },
           "422": {
             "content": {
@@ -23162,7 +23187,7 @@
                 }
               }
             },
-            "description": "Validation-failed or unsupported-file."
+            "description": "`validation-failed` or `unsupported-file`."
           },
           "429": {
             "content": {
@@ -23172,12 +23197,14 @@
                 }
               }
             },
-            "description": "Rate limited.",
+            "description": "Rate Limited: 10 applications per address per hour.",
             "headers": {
               "Retry-After": {
-                "description": "When the client may retry.",
+                "description": "Seconds until the limit resets.",
                 "schema": {
-                  "type": "string"
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
                 }
               }
             }
@@ -23200,13 +23227,13 @@
                 }
               }
             },
-            "description": "Retryable: service unavailable."
+            "description": "Service Unavailable. Nothing was stored; retry later."
           }
         },
+        "summary": "Apply for an open job.",
         "tags": [
           "fast-apply"
-        ],
-        "x-contract-only": true
+        ]
       }
     },
     "/v1/roles": {

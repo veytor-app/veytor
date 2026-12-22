@@ -160,6 +160,13 @@ pub enum ApiError {
     /// privacy spec §4).
     #[error("notice changed")]
     NoticeChanged,
+    /// The job's knockout questions changed after the applicant read the form
+    /// (career-site-and-fast-apply §7.6).
+    #[error("form changed")]
+    FormChanged,
+    /// A resume that is no PDF, DOCX, JPEG, or PNG by its magic bytes.
+    #[error("unsupported file")]
+    UnsupportedFile,
     /// The displayed overview belongs to a different portal session.
     #[error("portal session changed")]
     PortalSessionChanged,
@@ -306,6 +313,8 @@ impl ApiError {
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::FormChanged => &FORM_CHANGED,
+            Self::UnsupportedFile => &UNSUPPORTED_FILE,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
             Self::PhoneChanged => &PHONE_CHANGED,
@@ -553,6 +562,10 @@ kinds! {
         "One or more applications changed stages. Refresh before moving them.";
     CANDIDATE_ANONYMIZED: "candidate-anonymized", GONE, "Candidate Anonymized",
         "This candidate's personal data was erased; the record can no longer change.";
+    FORM_CHANGED: "form-changed", CONFLICT, "Form Changed",
+        "The application form changed. Load it again and answer it.";
+    UNSUPPORTED_FILE: "unsupported-file", UNPROCESSABLE_ENTITY, "Unsupported File",
+        "Send the resume as a PDF, DOCX, JPEG, or PNG file.";
     NOTICE_CHANGED: "notice-changed", CONFLICT, "Notice Changed",
         "The notice changed since it was shown. Read the current notice and decide again.";
     PORTAL_SESSION_CHANGED: "portal-session-changed", CONFLICT, "Portal Session Changed",

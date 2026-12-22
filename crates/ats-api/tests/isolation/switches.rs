@@ -250,6 +250,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+        "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+        "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
     ),

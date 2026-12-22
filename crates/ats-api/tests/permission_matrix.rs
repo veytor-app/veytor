@@ -575,6 +575,18 @@ fn requirement(
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
         // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/jobs/{j}/applications",
+            None,
+        ),
+        ("post", "/v1/public/organizations/{organization_slug}/application-codes") => (
+            Nothing,
+            "POST",
+            "/v1/public/organizations/nobody/application-codes",
+            Some(json!({ "confirmation_token": "nobody" })),
+        ),
         ("post", "/v1/portal/codes") => (
             Nothing,
             "POST",

@@ -1,12 +1,21 @@
 //! Fast Apply (career-site-and-fast-apply §7.6). Public routes: no credential, in the
 //! `AuthContext` allowlist, and every way of finding nothing is the public job pages' `404`.
 
+use std::sync::Arc;
+
+use ats_core::auth::validate::normalize_slug;
 use ats_core::country_packs::TaxIdKind;
 use ats_core::country_packs::privacy::{NoticeLocale, Purpose};
-use ats_core::fast_apply::form;
+use ats_core::fast_apply::apply::{self, ApplyError, IpLimit, Ticked};
+use ats_core::fast_apply::{codes, form};
+use ats_core::identity::challenge::organization_by_slug;
 use ats_core::ids::JobId;
+use ats_core::jobs::DisqualifyingAnswer;
+use axum::Extension;
 use axum::Json;
+use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{FromRequest, Multipart, Request};
 use axum::extract::{Path, Query, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
@@ -15,15 +24,24 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::ProblemDetails;
+use crate::auth::ClientIp;
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::fast_apply_contract::{
-    ApplicationConsentPurpose, ApplicationController, ApplicationFileType, ApplicationFiles,
-    ApplicationForm, ApplicationFormJob, ApplicationFormQuestion, ApplicationPrivacy,
-    ApplicationPrivacyNotice, ApplicationPurpose, ApplicationPurposeNotice, ApplicationTaxIdField,
-    ApplicationTaxIdKind,
+    ApplicationCodeChallenge, ApplicationCodeRequest, ApplicationConsentPurpose,
+    ApplicationController, ApplicationFileType, ApplicationFiles, ApplicationForm,
+    ApplicationFormJob, ApplicationFormQuestion, ApplicationInput, ApplicationPrivacy,
+    ApplicationPrivacyNotice, ApplicationPurpose, ApplicationPurposeNotice, ApplicationReceipt,
+    ApplicationTaxIdField, ApplicationTaxIdKind, ApplicationUpload, KnockoutAnswerValue,
 };
+use crate::request_id::RequestId;
+use crate::routes::auth::trace_id;
 use crate::routes::jobs::JobLanguageName;
+use crate::routes::portal::{NoAuthorization, public_origin};
+use crate::routes::portal_codes::spawn_delivery;
 use crate::routes::public_jobs::PublicRouteError;
+
+/// The largest application request: a 10 MiB resume and the `application` part.
+pub(crate) const MAX_APPLICATION_BODY_BYTES: usize = 11 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct FormQuery {
@@ -138,4 +156,268 @@ fn tax_id_field(kind: TaxIdKind) -> Option<ApplicationTaxIdField> {
         kind: ApplicationTaxIdKind::Cpf,
         label: "CPF".to_owned(),
     })
+}
+
+/// Apply for an open job.
+///
+/// Public: no credential. The request must carry `Origin` equal to the public origin. Every
+/// `202` has the same form, whatever exists.
+#[utoipa::path(
+    post,
+    path = "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+    tag = "fast-apply",
+    operation_id = "submitApplication",
+    params(
+        ("organization_slug" = String, Path, description = "The organization's slug."),
+        ("job_id" = String, Path, format = "uuid", description = "The job's ID."),
+    ),
+    request_body(content = ApplicationUpload, content_type = "multipart/form-data"),
+    responses(
+        (status = 202, description = "Accepted. The same shape in every case.", body = ApplicationReceipt),
+        (status = 401, description = "Unauthenticated: the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Not Found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`notice-changed` or `form-changed`. Nothing was stored.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, description = "Payload Too Large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "`validation-failed` or `unsupported-file`.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate Limited: 10 applications per address per hour.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the limit resets."))),
+        (status = 503, description = "Service Unavailable. Nothing was stored; retry later.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn submit_application(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    ClientIp(ip): ClientIp,
+    _: NoAuthorization,
+    path: Result<Path<(String, String)>, PathRejection>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    // Before the body is read (§7.6, step 1). `Origin` was checked by the router.
+    let now = state.clock.now();
+    take_ip(&state, IpLimit::Application, ip, now).await?;
+    let Path((slug, job_id)) = path.map_err(|_| ApiError::NotFound)?;
+    let job_id = Uuid::parse_str(&job_id).map_err(|_| ApiError::NotFound)?;
+    let multipart =
+        Multipart::from_request(request, &state)
+            .await
+            .map_err(|error: MultipartRejection| {
+                if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    ApiError::PayloadTooLarge
+                } else {
+                    ApiError::UnsupportedMediaType
+                }
+            })?;
+    let (input, resume) = read_parts(multipart).await?;
+
+    let organization = organization_by_slug(&state.pool, &normalize_slug(&slug))
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let store = state.storage.as_ref().map(|storage| storage.store());
+    let store =
+        store.ok_or_else(|| ApiError::service_unavailable("object storage is not configured"))?;
+    let intake = apply::Intake {
+        pool: state.pool.clone(),
+        keys: state.digest_keys.clone(),
+        store,
+        admission: Arc::clone(&state.upload_admission),
+        public_origin: public_origin(&state).to_owned(),
+    };
+    let target = apply::Target {
+        organization_slug: &slug,
+        job_id: JobId::from_uuid(job_id),
+        ip,
+        phone_form: state.extensions.code_channel.is_configured(organization),
+    };
+    let receipt = apply::submit(&intake, &target, application(input)?, resume, now)
+        .await
+        .map_err(apply_error)?;
+    if let Some(challenge_id) = receipt.code {
+        spawn_delivery(&state, challenge_id, trace_id(&request_id).to_owned());
+    }
+    let expose = |token: Option<ats_core::auth::link_token::LinkToken>| {
+        token.map(|token| token.expose().to_owned())
+    };
+    Ok(accepted(ApplicationReceipt {
+        reference: receipt.reference,
+        confirmation_token: expose(receipt.confirmation_token),
+        challenge_token: expose(receipt.challenge_token),
+    }))
+}
+
+/// Send a new code for a phone submission.
+///
+/// Public: no credential. The answer has the same form whether or not a code is sent.
+#[utoipa::path(
+    post,
+    path = "/v1/public/organizations/{organization_slug}/application-codes",
+    tag = "fast-apply",
+    operation_id = "requestApplicationCode",
+    params(("organization_slug" = String, Path, description = "The organization's slug.")),
+    request_body = ApplicationCodeRequest,
+    responses(
+        (status = 202, description = "Accepted. The same shape in every case.", body = ApplicationCodeChallenge),
+        (status = 401, description = "Unauthenticated: the request carries an `Authorization` header.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF Rejected.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate Limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the limit resets."))),
+    ),
+)]
+pub async fn request_application_code(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    ClientIp(ip): ClientIp,
+    _: NoAuthorization,
+    Path(slug): Path<String>,
+    ApiJson(request): ApiJson<ApplicationCodeRequest>,
+) -> Result<Response, ApiError> {
+    let now = state.clock.now();
+    take_ip(&state, IpLimit::CodeRequest, ip, now).await?;
+    let organization = organization_by_slug(&state.pool, &normalize_slug(&slug)).await?;
+    let token = match organization {
+        Some(organization) => {
+            let requested =
+                codes::resend(&state.pool, organization, &request.confirmation_token, now).await?;
+            if let Some(challenge_id) = requested.challenge_id() {
+                spawn_delivery(&state, challenge_id, trace_id(&request_id).to_owned());
+            }
+            requested.token().expose().to_owned()
+        }
+        None => ats_core::auth::link_token::LinkToken::generate()
+            .expose()
+            .to_owned(),
+    };
+    Ok(accepted(ApplicationCodeChallenge {
+        challenge_token: token,
+    }))
+}
+
+async fn take_ip(
+    state: &AppState,
+    limit: IpLimit,
+    ip: std::net::IpAddr,
+    now: jiff::Timestamp,
+) -> Result<(), ApiError> {
+    apply::take_ip(&state.pool, limit, ip, now)
+        .await?
+        .map_err(|retry_after| ApiError::RateLimited { retry_after })
+}
+
+fn accepted(body: impl serde::Serialize) -> Response {
+    let mut response = (StatusCode::ACCEPTED, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn invalid(pointer: &str, code: &'static str, message: &'static str) -> ApiError {
+    ApiError::Validation(vec![FieldError::with_code(pointer, code, message)])
+}
+
+/// Exactly one `application` part (JSON) and one `resume` part (the file).
+async fn read_parts(
+    mut multipart: Multipart,
+) -> Result<(ApplicationInput, apply::Resume), ApiError> {
+    let failed = |error: MultipartError| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::PayloadTooLarge
+        } else {
+            ApiError::MalformedRequest
+        }
+    };
+    let parts = || {
+        invalid(
+            "",
+            "multipart.parts",
+            "Send one `application` part and one `resume` part.",
+        )
+    };
+    let mut input = None;
+    let mut resume = None;
+    while let Some(field) = multipart.next_field().await.map_err(failed)? {
+        match field.name() {
+            Some("application") if input.is_none() => {
+                let bytes = field.bytes().await.map_err(failed)?;
+                input = Some(
+                    serde_json::from_slice::<ApplicationInput>(&bytes).map_err(|_| {
+                        invalid(
+                            "/application",
+                            "application.invalid",
+                            "Send the application as JSON.",
+                        )
+                    })?,
+                );
+            }
+            Some("resume") if resume.is_none() => {
+                let file_name = field.file_name().map(str::to_owned);
+                let bytes = field.bytes().await.map_err(failed)?.into();
+                resume = Some(apply::Resume { bytes, file_name });
+            }
+            _ => return Err(parts()),
+        }
+    }
+    input.zip(resume).ok_or_else(parts)
+}
+
+fn application(input: ApplicationInput) -> Result<apply::Application, ApiError> {
+    Ok(apply::Application {
+        full_name: input.full_name,
+        email: input.email,
+        phone: input.phone,
+        phone_country_code: input.phone_country_code,
+        linkedin_url: input.linkedin_url,
+        tax_id: input.tax_id,
+        locale: match input.locale {
+            JobLanguageName::EnUs => NoticeLocale::EnUs,
+            JobLanguageName::PtBr => NoticeLocale::PtBr,
+        },
+        form_revision: input.form_revision,
+        answers: input
+            .knockout_answers
+            .into_iter()
+            .map(|answer| {
+                let value = match answer.answer {
+                    KnockoutAnswerValue::Yes => DisqualifyingAnswer::Yes,
+                    KnockoutAnswerValue::No => DisqualifyingAnswer::No,
+                };
+                (answer.question_id, value)
+            })
+            .collect(),
+        consents: input
+            .consents
+            .into_iter()
+            .map(|consent| Ticked {
+                purpose: match consent.purpose {
+                    ApplicationConsentPurpose::AiScoring => Purpose::AiScoring,
+                    ApplicationConsentPurpose::TalentPool => Purpose::TalentPool,
+                },
+                notice_version: consent.notice_version,
+                notice_sha256: consent.notice_sha256,
+            })
+            .collect(),
+        notice_version: input.privacy_notice.version,
+        notice_sha256: input.privacy_notice.sha256,
+        utm_source: input.utm_source,
+        honeypot: !input.website.is_empty(),
+    })
+}
+
+fn apply_error(error: ApplyError) -> ApiError {
+    match error {
+        ApplyError::NotFound => ApiError::NotFound,
+        ApplyError::NoticeChanged => ApiError::NoticeChanged,
+        ApplyError::FormChanged => ApiError::FormChanged,
+        ApplyError::Invalid(issues) => ApiError::Validation(
+            issues
+                .into_iter()
+                .map(|issue| FieldError::with_code(issue.pointer, issue.code, issue.message))
+                .collect(),
+        ),
+        ApplyError::UnsupportedFile => ApiError::UnsupportedFile,
+        ApplyError::FileTooLarge => ApiError::PayloadTooLarge,
+        ApplyError::Busy => ApiError::service_unavailable("the upload limit is full"),
+        ApplyError::Db(error) => error.into(),
+        ApplyError::Storage(error) => error.into(),
+        ApplyError::Task => ApiError::service_unavailable("the upload did not finish"),
+    }
 }

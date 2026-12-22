@@ -319,14 +319,14 @@ pub async fn request_portal_code(
 }
 
 /// Runs the sending job after the response. It carries the challenge ID and nothing else.
-fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
+pub(crate) fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: String) {
     let pool = state.pool.clone();
     let keys = state.digest_keys.clone();
     let channel = Arc::clone(&state.extensions.code_channel);
     let clock = Arc::clone(&state.clock);
     let origin = public_origin(state).to_owned();
     state.background.spawn_delivery(async move {
-        let submissions = ats_core::identity::delivery::NoSubmissions;
+        let submissions = ats_core::fast_apply::codes::SubmissionContacts::new(pool.clone());
         let sender = Sender {
             keys: &keys,
             channel: channel.as_ref(),

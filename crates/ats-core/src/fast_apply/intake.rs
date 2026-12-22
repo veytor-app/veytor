@@ -163,7 +163,8 @@ pub async fn store(
     let result = record(&mut tx, keys, new, ip, public_origin, now).await;
     match result {
         Ok(Outcome::Stored { .. }) => {}
-        Ok(Outcome::Dropped) | Err(IntakeError::NotFound | IntakeError::FormChanged) => {
+        Ok(Outcome::Dropped)
+        | Err(IntakeError::NotFound | IntakeError::FormChanged | IntakeError::AnswersInvalid) => {
             discard(&mut tx, new, now).await?;
         }
         Err(error) => return Err(error),

@@ -45,6 +45,10 @@ impl Digest {
         &self.0
     }
 
+    pub fn to_array(self) -> [u8; 32] {
+        self.0
+    }
+
     /// The digest `bytes` hold, if it is 32 bytes.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         <[u8; 32]>::try_from(bytes).ok().map(Self)
