@@ -11,10 +11,13 @@
 use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::password::Verification;
 use ats_core::auth::password_reset::{self, ConfirmError, RESET_PATH, ResetThrottle};
+use ats_core::auth::sessions::SessionPrincipal;
 use ats_core::auth::throttle::{AttemptKeys, LoginThrottle};
 use ats_core::auth::validate;
+use ats_core::db::DbError;
 use ats_core::repo;
 use ats_core::secret::Secret;
+use ats_core::tenancy::TenantTx;
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -27,7 +30,7 @@ use crate::emails;
 use crate::error::{ApiError, ApiJson, ProblemDetails};
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
-use crate::routes::team::invalid_field;
+use crate::routes::team::{database_error, invalid_field};
 
 /// A password reset request.
 #[derive(Deserialize, ToSchema)]
@@ -278,6 +281,13 @@ pub async fn confirm_password_reset(
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the limit resets.")),
         ),
+        (
+            status = 503,
+            description = "Service Unavailable: a lock the change needs was not granted within the lock timeout. Nothing was written and the failed attempt stays counted; repeat the request.",
+            body = ProblemDetails,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before repeating the request.")),
+        ),
     ),
 )]
 pub async fn change_password(
@@ -364,16 +374,14 @@ pub async fn change_password(
     // its hash; a deactivation or the end of this session committed since the verification
     // is seen the same way. Any refusal answers as a wrong current password, writes nothing,
     // and leaves the throttle reservation counted.
-    let mut tx = ctx.tenant_tx().await?;
-    // The authorization lock is the first lock of this writer (ADR 0014 A1).
-    // Two sessions changing the password concurrently: the second waits here,
-    // then its rechecks below refuse it.
-    repo::authorization::lock_user(&mut tx, session.user_id()).await?;
-    let locked = repo::users::lock_for_sign_in(&mut tx, session.user_id()).await?;
-    let may_write = repo::users::may_change_password(stored.as_deref(), locked.as_ref())
-        && repo::sessions::lock_times(&mut tx, session.session_id())
-            .await?
-            .is_some_and(|times| times.revoked_at.is_none());
+    //
+    // The transaction is guarded (ADR 0007 §1): `READ COMMITTED`, so a database default of
+    // `REPEATABLE READ` cannot fail a locked read with a serialization error, and a bounded
+    // `lock_timeout`, so a lock held for long answers the retryable `503` and writes nothing.
+    let lock_timeout = state.lock_timeout;
+    let mut tx = ctx.guarded_tx(lock_timeout).await?;
+    let locked_write = guarded_checks(&mut tx, &state, &session, stored.as_deref()).await;
+    let may_write = locked_write.map_err(|error| database_error(error, lock_timeout))?;
     if !may_write {
         tracing::info!(
             event = "auth.password.changed",
@@ -385,15 +393,20 @@ pub async fn change_password(
         );
         return Err(ApiError::InvalidCredentials);
     }
-    repo::users::set_password_hash(&mut tx, session.user_id(), &hash).await?;
+    repo::users::set_password_hash(&mut tx, session.user_id(), &hash)
+        .await
+        .map_err(|error| database_error(error, lock_timeout))?;
     let sessions_ended = repo::sessions::revoke_for_user(
         &mut tx,
         session.user_id(),
         Some(session.session_id()),
         state.clock.now(),
     )
-    .await?;
-    tx.commit().await?;
+    .await
+    .map_err(|error| database_error(error, lock_timeout))?;
+    tx.commit()
+        .await
+        .map_err(|error| database_error(error, lock_timeout))?;
     throttle.succeeded(reservation).await?;
     tracing::info!(
         event = "auth.password.changed",
@@ -405,4 +418,28 @@ pub async fn change_password(
         "security event"
     );
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The locks and rechecks of the password change's write, in lock order: the authorization lock
+/// first (ADR 0014 A1), then the user row, then this session's row. `true` when the stored hash
+/// is the verified one, the user is active, and the session is the user's own and neither
+/// revoked nor past its idle or absolute expiry at the clock reading taken after its lock was
+/// granted, so a wait for a lock cannot carry the write past the session's end.
+async fn guarded_checks(
+    tx: &mut TenantTx,
+    state: &AppState,
+    session: &SessionPrincipal,
+    verified: Option<&str>,
+) -> Result<bool, DbError> {
+    // Two sessions changing the password concurrently: the second waits here, then its
+    // rechecks refuse it.
+    repo::authorization::lock_user(tx, session.user_id()).await?;
+    let locked = repo::users::lock_for_sign_in(tx, session.user_id()).await?;
+    if !repo::users::may_change_password(verified, locked.as_ref()) {
+        return Ok(false);
+    }
+    let times = repo::sessions::lock_times(tx, session.session_id()).await?;
+    let now = state.clock.now();
+    Ok(times
+        .is_some_and(|times| times.user_id == session.user_id() && !times.revoked_or_expired(now)))
 }
