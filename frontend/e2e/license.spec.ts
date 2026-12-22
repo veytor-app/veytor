@@ -7,11 +7,16 @@
  *   `white_label_rpo`. The configured keys end with one tampered key.
  * - The Community scenario runs against the default Community server.
  *
+ * States the fixture keys do not produce (expiring soon, over the seat limit, an unknown module, no
+ * key) and an inactive `client_reviewer` membership are the real API answer, edited on its way to
+ * the page.
+ *
  * Runs in every project: `en-US` and `pt-BR`, Light and Dark.
  */
 
 import type { Page } from "@playwright/test";
 
+import type { components } from "../src/lib/api-types.gen";
 import { E2E_LICENSE_KEY } from "./fixtures/licenses";
 import { enterpriseAccountFor, expiredLicenseAccountFor, noWhiteLabelAccountFor } from "./support/accounts";
 import { type AppDriver, test as appTest, expect } from "./support/app-test";
@@ -73,6 +78,50 @@ async function openExternalClientRoles(app: AppDriver): Promise<string> {
   return unit;
 }
 
+/** Answers `path` with the real API response, changed by `edit`. */
+async function editResponse<T>(app: AppDriver, path: string, edit: (body: T) => T): Promise<void> {
+  await app.page.route(new URL(path, app.monitor.apiBase).toString(), async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: edit((await response.json()) as T) });
+  });
+}
+
+/**
+ * A member whom `GET /v1/users` reports as `client_reviewer` of an external-client unit, opened on
+ * the Team page. The server grants that role only with `white_label_rpo`, so the answer is edited.
+ */
+async function openTeamWithClientReviewer(app: AppDriver): Promise<{ unit: string; member: string }> {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, app.account);
+  let unit: string;
+  let member: string;
+  try {
+    unit = await owner.createUnit(`Client ${randomUUID().slice(0, 8)}`, { externalClient: true });
+    member = (await owner.createUser("reviewer", "member", [{ business_unit_id: unit, role: "recruiter" }])).id;
+  } finally {
+    await owner.dispose();
+  }
+  await editResponse<components["schemas"]["UserList"]>(app, "v1/users", ({ users }) => ({
+    users: users.map((user) =>
+      user.id === member ? { ...user, memberships: [{ business_unit_id: unit, role: "client_reviewer" }] } : user,
+    ),
+  }));
+  await app.open("/settings/team");
+  await expect(app.page.getByTestId(`user-row-${member}`).getByTestId(`access-${unit}`)).toHaveAttribute(
+    "data-role",
+    "client_reviewer",
+  );
+  return { unit, member };
+}
+
+/** Opens the member's access dialog and the role list of the unit. */
+async function openRoleList(page: Page, { unit, member }: { unit: string; member: string }): Promise<void> {
+  await page.getByTestId(`user-row-${member}`).getByTestId("user-actions").click();
+  await page.getByTestId("user-action-edit").click();
+  await expect(page.getByTestId("edit-access-dialog")).toBeVisible();
+  await page.getByTestId(`membership-role-${unit}`).click();
+}
+
 const licensedTest = appTest.extend({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture parameter.
   account: async ({}, use, testInfo) => {
@@ -121,6 +170,64 @@ licensedTest.describe("License (Enterprise, fully licensed)", () => {
   licensedTest("offers client reviewer in an external-client unit", async ({ app }) => {
     const unit = await openExternalClientRoles(app);
     await expect(app.page.getByTestId(`membership-option-${unit}-client_reviewer`)).toBeVisible();
+  });
+
+  licensedTest("shows a client reviewer membership as active", async ({ app }) => {
+    const { page } = app;
+    const reviewer = await openTeamWithClientReviewer(app);
+    const row = page.getByTestId(`user-row-${reviewer.member}`);
+    await expect(row.getByTestId("membership-inactive")).toHaveCount(0);
+    await openRoleList(page, reviewer);
+    await expect(page.getByTestId(`membership-option-${reviewer.unit}-client_reviewer`)).toBeEnabled();
+  });
+
+  licensedTest("warns about an expiring license, the seat limit, and an unknown module", async ({ app }, testInfo) => {
+    const { page } = app;
+    await editResponse<components["schemas"]["LicenseStatus"]>(app, "v1/license", (status) => ({
+      ...status,
+      over_seat_limit: true,
+      license: status.license
+        ? { ...status.license, expires_soon: true, unsupported_modules: ["future_module"] }
+        : status.license,
+    }));
+    await openLicensePage(app);
+
+    const status = page.getByTestId("license-status");
+    await expect(status).toHaveAttribute("data-expires-soon", "true");
+    await expect(status).toContainText(app.t("settings.license.status.expiresSoon.title"));
+    await expect(status).toContainText("2099");
+    await expect(status).toHaveClass(/\bbg-warning-subtle\b/);
+    await expect(page.getByTestId("license-over-seat-limit")).toHaveText(
+      app.t("settings.license.details.overSeatLimit"),
+    );
+    const unsupported = page.getByTestId("license-unsupported-future_module");
+    await expect(unsupported).toContainText("future_module");
+    await expect(unsupported).toContainText(app.t("settings.license.modules.unsupported"));
+    await app.expectGlobalCriteria("nav.settingsLicense", { apiRequests: [licenseUrl(app)] });
+    await screenshot(page, "license-expires-soon.png", (name) => testInfo.outputPath(name));
+  });
+
+  licensedTest("explains how to set a key when there is none", async ({ app }, testInfo) => {
+    const { page } = app;
+    await editResponse<components["schemas"]["LicenseStatus"]>(app, "v1/license", (status) => ({
+      ...status,
+      state: "absent",
+      edition: "community",
+      license: null,
+      active_modules: [],
+      rejected_keys: [],
+    }));
+    await openLicensePage(app);
+
+    const status = page.getByTestId("license-status");
+    await expect(status).toHaveAttribute("data-state", "absent");
+    await expect(status).toContainText(app.t("settings.license.status.absent.title"));
+    await expect(status).toContainText(app.t("settings.license.status.absent.description"));
+    await expect(page.getByTestId("license-guide-link")).toHaveAttribute("href", /configuration\.md#license-key$/);
+    await expect(page.getByTestId("license-details")).toHaveCount(0);
+    await expectModules(page, () => false);
+    await app.expectGlobalCriteria("nav.settingsLicense", { apiRequests: [licenseUrl(app)] });
+    await screenshot(page, "license-absent.png", (name) => testInfo.outputPath(name));
   });
 
   licensedTest("hides the page from a member and shows the 403 page", async ({ app }, testInfo) => {
@@ -193,6 +300,21 @@ noWhiteLabelTest.describe("License (Enterprise, without white label)", () => {
     await openLicensePage(app);
     await expect(app.page.getByTestId("license-status")).toHaveAttribute("data-state", "valid");
     await expectModules(app.page, (module) => module !== "white_label_rpo");
+  });
+
+  noWhiteLabelTest("marks a client reviewer membership as inactive", async ({ app }, testInfo) => {
+    const { page } = app;
+    const reviewer = await openTeamWithClientReviewer(app);
+    const row = page.getByTestId(`user-row-${reviewer.member}`);
+    await expect(row.getByTestId("membership-inactive")).toHaveText(app.t("settings.team.access.inactive"));
+    await screenshot(page, "license-inactive-membership.png", (name) => testInfo.outputPath(name));
+
+    await openRoleList(page, reviewer);
+    const kept = page.getByTestId(`membership-option-${reviewer.unit}-client_reviewer`);
+    await expect(kept).toBeDisabled();
+    await expect(kept).toHaveText(
+      app.t("settings.team.access.inactiveRole", { role: app.t("settings.roles.roleNames.client_reviewer") }),
+    );
   });
 });
 
