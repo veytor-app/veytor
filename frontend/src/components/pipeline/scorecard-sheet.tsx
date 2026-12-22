@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -320,6 +320,17 @@ function ChoiceGroup({
   );
 }
 
+// Only local input survives a server snapshot reset. The application drawer
+// owns this state and is keyed by viewer, organization, unit and application.
+export function useScorecardDraft() {
+  const [open, setOpen] = useState<string>();
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [recommendation, setRecommendation] = useState<Recommendation>();
+  const [notes, setNotes] = useState("");
+  return { open, setOpen, drafts, setDrafts, recommendation, setRecommendation, notes, setNotes };
+}
+export const DrawerDraft = createContext<ReturnType<typeof useScorecardDraft> | null>(null);
+
 function ScorecardForm({
   unit,
   applicationId,
@@ -333,9 +344,10 @@ function ScorecardForm({
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [recommendation, setRecommendation] = useState<Recommendation>();
-  const [notes, setNotes] = useState("");
+  const local = useScorecardDraft();
+  const drawer = useContext(DrawerDraft);
+  const { drafts, setDrafts, recommendation, setRecommendation, notes, setNotes } =
+    drawer?.open === stageId ? drawer : local;
   const [confirming, setConfirming] = useState(false);
   const mutation = useMutation({
     mutationFn: () =>

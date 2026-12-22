@@ -7,6 +7,7 @@ pub mod cli;
 pub mod emails;
 pub mod error;
 pub mod health;
+pub mod live;
 pub mod openapi;
 pub mod pipeline_contract;
 pub mod request_id;

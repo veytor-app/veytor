@@ -97,6 +97,7 @@ async fn two_overlapping_batches_sharing_numbers_in_different_orders_both_commit
     for (unit, id, phone) in batch_a.into_iter().chain(batch_b) {
         repo::candidates::create(
             &mut seed,
+            &ats_core::testing::digest_keys(),
             unit,
             id,
             &with_phone(org, "Candidate", phone),

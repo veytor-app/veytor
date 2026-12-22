@@ -20,6 +20,7 @@ const SECURE_RECORD_COOKIE = `__Host-${RECORD_COOKIE}`;
 
 /** The organization a portal session was opened for. */
 export type PortalSessionRecord = {
+  phoneSession?: true;
   organizationSlug: string;
   organizationName: string;
   businessUnitName: string;
@@ -86,6 +87,7 @@ function parseRecord(raw: string): PortalSessionRecord | null {
       typeof value.businessUnitName === "string"
     ) {
       return {
+        ...("phoneSession" in value && value.phoneSession === true ? { phoneSession: true as const } : {}),
         organizationSlug: value.organizationSlug,
         organizationName: value.organizationName,
         businessUnitName: value.businessUnitName,
@@ -110,6 +112,7 @@ export function recordPortalSession(record: PortalSessionRecord): void {
   // A refused or shadowed write reads back as another value: this tab keeps its own record.
   useMemory =
     stored === null ||
+    stored.phoneSession !== record.phoneSession ||
     stored.organizationSlug !== record.organizationSlug ||
     stored.organizationName !== record.organizationName ||
     stored.businessUnitName !== record.businessUnitName;

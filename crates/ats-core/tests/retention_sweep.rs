@@ -958,3 +958,188 @@ async fn a_candidate_whose_erasure_always_fails_is_skipped_and_the_rest_are_eras
         (0, 1)
     );
 }
+
+async fn change_fixture(world: &World, sql: &str, id: Uuid) {
+    let mut tx = world.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(world.org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let result = sqlx::query(sql)
+        .bind(world.org.as_uuid())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    tx.commit().await.unwrap();
+}
+
+async fn later_activity(world: &World, id: CandidateId) {
+    change_fixture(
+        world,
+        "UPDATE candidates SET last_activity_at = last_activity_at + interval '10 days'
+        WHERE organization_id=$1 AND id=$2",
+        id.as_uuid(),
+    )
+    .await;
+}
+
+async fn scheduled_request(
+    world: &World,
+    unit: BusinessUnitId,
+    id: CandidateId,
+    request: Uuid,
+) -> ats_core::privacy::requests::PrivacyRequest {
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    let stored = repo::privacy_requests::find(&mut tx, unit, request, Some(id))
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        stored.status,
+        ats_core::privacy::requests::RequestStatus::Scheduled
+    );
+    stored
+}
+
+#[tokio::test]
+async fn later_activity_defers_a_due_erasure_once() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "later", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let first = erase(&world, world.us, id, t).await;
+    assert_eq!(first.execute_after, Some(t + days(365)));
+    later_activity(&world, id).await;
+    let due = t + days(365);
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+    assert_eq!(anonymized_at(&world, world.us, id).await, None);
+    let moved = scheduled_request(&world, world.us, id, first.request_id).await;
+    assert_eq!(moved.execute_after, Some(t + days(375)));
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+    assert_eq!(audit_count(&pool, "erasure.scheduled", id).await, 2);
+    assert_eq!(sweep_at(&world, t + days(375)).await.scheduled_erasures, 1);
+    assert!(anonymized_at(&world, world.us, id).await.is_some());
+}
+
+#[tokio::test]
+async fn country_alone_can_extend_a_hold_for_either_the_unit_or_the_candidate() {
+    let (_db, pool, root) = database().await;
+    for unit_moves in [true, false] {
+        let mut world = World::new(
+            &pool,
+            if unit_moves {
+                "unit-change"
+            } else {
+                "residence-change"
+            },
+            root.clone(),
+        )
+        .await;
+        // The shipped packs have only one positive hold. Give DE a shorter one.
+        world.erasure = world.erasure.with_test_profiles(|country| {
+            let mut profile =
+                ats_core::country_packs::CountryPackRegistry::privacy_profile(country);
+            if country.as_str() == "DE" {
+                profile.legal_hold_days = 30;
+            }
+            profile
+        });
+        let t = start();
+        let id = plain_candidate(&world, world.eu, t, t + days(800)).await;
+        let first = erase(&world, world.eu, id, t).await;
+        assert_eq!(first.execute_after, Some(t + days(30)));
+        if unit_moves {
+            change_fixture(
+                &world,
+                "UPDATE business_units SET country_code='US' WHERE organization_id=$1 AND id=$2",
+                world.eu.as_uuid(),
+            )
+            .await;
+        } else {
+            change_fixture(
+                &world,
+                "UPDATE candidates SET country_code='US' WHERE organization_id=$1 AND id=$2",
+                id.as_uuid(),
+            )
+            .await;
+        }
+        let due = t + days(30);
+        assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 0);
+        let receipt = scheduled_request(&world, world.eu, id, first.request_id).await;
+        assert_eq!(receipt.execute_after, Some(t + days(365)));
+        assert_eq!(sweep_at(&world, t + days(365)).await.scheduled_erasures, 1);
+    }
+}
+
+#[tokio::test]
+async fn removing_the_hold_never_advances_erasure_and_a_locked_row_waits_for_the_next_run() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "removed", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let due = t + days(365);
+    assert_eq!(
+        erase(&world, world.us, id, t).await.execute_after,
+        Some(due)
+    );
+    later_activity(&world, id).await;
+    change_fixture(
+        &world,
+        "UPDATE business_units SET country_code='DE' WHERE organization_id=$1 AND id=$2",
+        world.us.as_uuid(),
+    )
+    .await;
+    let early = due - SignedDuration::from_hours(7);
+    assert_eq!(sweep_at(&world, early).await.scheduled_erasures, 0);
+    assert_eq!(
+        erase(&world, world.us, id, early).await.execute_after,
+        Some(due)
+    );
+    let mut lock = testing::tenant_tx(&pool, world.org).await;
+    repo::candidates::get_for_update(&mut lock, world.us, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let skipped = tokio::time::timeout(std::time::Duration::from_secs(10), sweep_at(&world, due))
+        .await
+        .unwrap();
+    assert_eq!(skipped.scheduled_erasures, 0);
+    lock.commit().await.unwrap();
+    assert_eq!(sweep_at(&world, due).await.scheduled_erasures, 1);
+    assert_eq!(anonymized_at(&world, world.us, id).await, Some(due));
+}
+
+#[tokio::test]
+async fn a_sweep_racing_a_staff_retry_commits_one_move_and_its_audit_trail() {
+    let (_db, pool, root) = database().await;
+    let world = World::new(&pool, "due-race", root).await;
+    let t = start();
+    let id = plain_candidate(&world, world.us, t, t + days(800)).await;
+    let first = erase(&world, world.us, id, t).await;
+    later_activity(&world, id).await;
+    let due = t + days(365);
+    let (report, retry) = tokio::join!(sweep_at(&world, due), erase(&world, world.us, id, due));
+    assert_eq!(report.scheduled_erasures, 0);
+    assert_eq!(retry.status, ErasureStatus::Scheduled);
+    assert_eq!(retry.request_id, first.request_id);
+    assert_eq!(retry.execute_after, Some(t + days(375)));
+    let moves: Vec<Value> = testing::snapshot(&pool, "audit_logs")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .filter(|row| {
+            row["action"] == "erasure.scheduled"
+                && !row["details"]["previous_execute_after"].is_null()
+        })
+        .collect();
+    assert_eq!(moves.len(), 1);
+    assert_eq!(
+        moves[0]["details"],
+        serde_json::json!({"request_id":first.request_id,"previous_execute_after":due.to_string(),"execute_after":(t+days(375)).to_string()})
+    );
+    assert_eq!(audit_count(&pool, "erasure.scheduled", id).await, 2);
+}

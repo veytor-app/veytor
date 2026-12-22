@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 
+import { Navigate } from "@tanstack/react-router";
+
 import { useTranslation } from "react-i18next";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
-import { isSignedOutOfPortal, type PortalMe } from "@/lib/portal";
+import { isSignedOutOfPortal, linkSession, type PortalMe } from "@/lib/portal";
 import { isRecordedForAddress } from "@/lib/portal-session";
 
 import { usePortalMe } from "./portal-page";
@@ -40,9 +42,12 @@ export function PortalMeGate({
     return <PortalRequestCard organizationSlug={organizationSlug} reason="session-ended" />;
   }
   const shown = me.current ?? (me.isError ? me.last : undefined);
+  if (shown && shown.signed_in_with !== "email_link") {
+    return <Navigate to="/privacy/$organizationSlug" params={{ organizationSlug }} search={{}} replace />;
+  }
   if (shown) {
     return isRecordedForAddress(organizationSlug, shown.controller) ? (
-      children(shown)
+      children(linkSession(shown))
     ) : (
       <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );

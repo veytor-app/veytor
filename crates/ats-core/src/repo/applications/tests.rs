@@ -277,6 +277,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 ("applications".into(), 0, 1),
                 ("audit_logs".into(), 1, 0),
                 ("candidates".into(), 0, 1),
+                ("pipeline_events".into(), 1, 0),
                 ("stage_transitions".into(), 1, 0),
                 ("task".into(), 1, 0),
             ]

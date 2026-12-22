@@ -15,6 +15,7 @@ import { messageCount, waitForMessages } from "./support/mailpit";
 import {
   answerTo,
   apiUrl,
+  capabilitiesUrl,
   type PortalMe,
   replacePortalSession,
   screenshot,
@@ -60,13 +61,22 @@ function watchExports(page: Page, exportUrl: string): { references: (string | un
 async function holdExportAnswer(page: Page, exportUrl: string) {
   const sent = latch();
   const held = latch();
+  const delivered = latch();
   await page.route(exportUrl, async (route) => {
     const response = await route.fetch();
     sent.open();
     await held.opened;
     await route.fulfill({ response });
+    delivered.open();
   });
-  return { sent: sent.opened, release: held.open };
+  return {
+    sent: sent.opened,
+    release: async () => {
+      held.open();
+      await delivered.opened;
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    },
+  };
 }
 
 test.describe("Privacy portal export", () => {
@@ -80,7 +90,12 @@ test.describe("Privacy portal export", () => {
     const meUrl = apiUrl(app, "v1/portal/me");
     const consentUrl = apiUrl(app, "v1/portal/consents/ai_scoring");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -91,13 +106,22 @@ test.describe("Privacy portal export", () => {
     );
     await expect(card).toHaveAttribute("data-status", "active");
 
-    const section = page.getByTestId("privacy-export");
-    await expect(section.getByRole("heading", { level: 2 })).toHaveText(app.t("privacy.export.title"));
+    const rights = page.getByTestId("privacy-rights");
+    await expect(rights.getByTestId("privacy-right-erasure")).toBeVisible();
+    const section = rights.getByTestId("privacy-export");
+    await page.route(exportUrl, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-disposition": 'attachment; filename="my-portal-data.json"' },
+      });
+    });
+    await expect(section.getByRole("heading", { level: 3 })).toHaveText(app.t("privacy.export.title"));
     await expect(page.getByTestId("privacy-export-download")).toHaveText(app.t("privacy.export.download"));
     const download = page.waitForEvent("download");
     expect(await answerTo(page, "GET", exportUrl, () => page.getByTestId("privacy-export-download").click())).toBe(200);
     const file = await download;
-    expect(file.suggestedFilename()).toBe("veytor-candidate-export.json");
+    expect(file.suggestedFilename()).toBe("my-portal-data.json");
     const exported = JSON.parse(await readFile((await file.path()) ?? "", "utf8")) as CandidateExport;
     expect(exported).toMatchObject({ format: "talvoro.candidate-export", version: 1 });
     expect(exported.candidate).toMatchObject({ full_name: shown.fullName, email: shown.email });
@@ -112,13 +136,38 @@ test.describe("Privacy portal export", () => {
       }),
     ]);
     await expect(page.getByTestId("privacy-export-done")).toHaveText(
-      app.t("privacy.export.done", { file: "veytor-candidate-export.json" }),
+      app.t("privacy.export.done", { file: "my-portal-data.json" }),
     );
     // The request carried the reference of the displayed overview, and the page stays signed in.
     expect(watched.references).toEqual([shown.me.session_reference]);
     await expect(page.getByTestId("privacy-portal")).toBeVisible();
     await app.expectGlobalCriteria("privacy.home.title", { apiRequests: [...baseRequests, consentUrl, exportUrl] });
     await screenshot(page, "privacy-export-downloaded");
+  });
+
+  test("an offline export cannot start after leaving the overview and reconnecting", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    const watched = watchExports(page, apiUrl(app, "v1/portal/export"));
+    const review = page.getByTestId("privacy-review-new");
+    // Load the route chunk before disconnecting so navigation stays inside this document.
+    await review.click();
+    await expect(page.getByTestId("privacy-review-form")).toBeVisible();
+    await page.getByTestId("privacy-review-back").click();
+    const download = page.getByTestId("privacy-export-download");
+    await expect(download).toBeEnabled();
+
+    await page.context().setOffline(true);
+    await download.click();
+    await expect(download).toBeDisabled();
+    await review.click();
+    await expect(download).toHaveCount(0);
+    const overview = page.waitForResponse(apiUrl(app, "v1/portal/me"));
+    await page.context().setOffline(false);
+    expect((await overview).status()).toBe(200);
+    await expect(page.getByTestId("privacy-review-form")).toBeVisible();
+    expect(watched.references).toEqual([]);
+    expect(watched.downloads).toEqual([]);
   });
 
   test("an export on its way when the page unmounts and another tab signs out saves nothing, with storage refused", async ({
@@ -162,7 +211,7 @@ test.describe("Privacy portal export", () => {
     await expect(page.getByTestId("consent-receipt")).toBeVisible();
     await cancelled;
     await signOutElsewhere(app);
-    answer.release();
+    await answer.release();
     expect(watched.downloads, "downloads after the page unmounted").toEqual([]);
     await expect(page.getByTestId("privacy-export-done")).toHaveCount(0);
     // No global criteria here: with storage refused the page cannot read the app's locale, so its
@@ -178,7 +227,12 @@ test.describe("Privacy portal export", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -189,7 +243,7 @@ test.describe("Privacy portal export", () => {
     // A new sign-in of the same candidate replaces the session while the page waits.
     const replacement: PortalMe = await replacePortalSession(app, account, shown.email, 3);
     expect(replacement.session_reference).not.toBe(shown.me.session_reference);
-    answer.release();
+    await answer.release();
 
     await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
     await expect(page.getByTestId("privacy-portal")).toHaveCount(0);
@@ -210,7 +264,12 @@ test.describe("Privacy portal export", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const exportUrl = apiUrl(app, "v1/portal/export");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const watched = watchExports(page, exportUrl);
 
@@ -272,7 +331,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { unitId, email, me } = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
 
@@ -379,7 +443,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { email, me } = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
     const message = "Please review how my application was handled.";
@@ -448,77 +517,122 @@ test.describe("Privacy portal rights: review and dispute", () => {
     expect(rows).toHaveLength(1);
   });
 
-  test("a locked review survives a failed overview refetch and sends its submission again once", async ({
-    app,
-    page,
-    account,
-  }) => {
-    test.setTimeout(240_000);
-    await useOwnClientAddress(page);
-    const meUrl = apiUrl(app, "v1/portal/me");
-    const requestsUrl = apiUrl(app, "v1/portal/requests");
-    await signInToPortal(app, account);
-    const submitted = watchSubmissions(page, requestsUrl);
-    const message = "Please review how my application was handled.";
-    await page.getByTestId("privacy-review-new").click();
-    const field = page.getByTestId("field-review-message");
-    await field.fill(message);
+  for (const trigger of ["visibilitychange", "online"] as const) {
+    test(`a locked review survives a failed overview refetch on ${trigger} and sends its submission again once`, async ({
+      app,
+      page,
+      account,
+    }) => {
+      test.setTimeout(240_000);
+      await useOwnClientAddress(page);
+      const meUrl = apiUrl(app, "v1/portal/me");
+      const requestsUrl = apiUrl(app, "v1/portal/requests");
+      await signInToPortal(app, account);
+      const submitted = watchSubmissions(page, requestsUrl);
+      const message = "Please review how my application was handled.";
+      await page.getByTestId("privacy-review-new").click();
+      const field = page.getByTestId("field-review-message");
+      await field.fill(message);
 
-    // The API creates the review, but its response never reaches the browser.
-    app.monitor.expectFailedRequest(requestsUrl);
-    await page.route(requestsUrl, async (route) => {
-      const response = await route.fetch();
-      expect(response.status()).toBe(201);
-      await route.abort("connectionclosed");
-    });
-    const lost = page.waitForEvent("requestfailed", (request) => request.url() === requestsUrl);
-    await page.getByTestId("privacy-review-submit").click();
-    await lost;
-    await page.unroute(requestsUrl);
-    await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
-
-    // The overview refetches on focus and fails: the form stays mounted with its lock and its key.
-    app.monitor.expectErrorResponse({ url: meUrl, status: 503 });
-    let failures = 0;
-    let failedAll: () => void = () => undefined;
-    const answered = new Promise<void>((resolve) => {
-      failedAll = resolve;
-    });
-    await page.route(meUrl, async (route) => {
-      failures += 1;
-      await route.fulfill({
-        status: 503,
-        contentType: "application/problem+json",
-        body: JSON.stringify({
-          type: "urn:talvoro:problem:service-unavailable",
-          title: "Service unavailable",
-          status: 503,
-        }),
+      // The API creates the review, but its response never reaches the browser.
+      app.monitor.expectFailedRequest(requestsUrl);
+      await page.route(requestsUrl, async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        await route.abort("connectionclosed");
       });
-      if (failures === 3) failedAll();
+      const lost = page.waitForEvent("requestfailed", (request) => request.url() === requestsUrl);
+      await page.getByTestId("privacy-review-submit").click();
+      await lost;
+      await page.unroute(requestsUrl);
+      await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
+
+      // The overview refetches and fails: the form stays mounted with its lock and its key.
+      app.monitor.expectErrorResponse({ url: meUrl, status: 503 });
+      let failures = 0;
+      let failedAll: () => void = () => undefined;
+      const answered = new Promise<void>((resolve) => {
+        failedAll = resolve;
+      });
+      await page.route(meUrl, async (route) => {
+        failures += 1;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            type: "urn:talvoro:problem:service-unavailable",
+            title: "Service unavailable",
+            status: 503,
+          }),
+        });
+        if (failures === 3) failedAll();
+      });
+      await page.evaluate((event) => {
+        if (event === "online") window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event(event));
+      }, trigger);
+      // The query retries twice after the first failure.
+      await answered;
+      await page.unroute(meUrl);
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
+      await expect(page.getByTestId("page-privacy-review-error")).toHaveCount(0);
+      await expect(field).toHaveValue(message);
+
+      // Send again: the same key, so the API answers with the request it stored the first time.
+      const replay = page.waitForResponse((response) => response.url() === requestsUrl);
+      await page.getByTestId("privacy-review-submit").click();
+      expect((await replay).status()).toBe(200);
+      expect(submitted).toHaveLength(2);
+      expect(submitted[0]?.key).toBeTruthy();
+      expect(submitted[1]?.key).toBe(submitted[0]?.key);
+      expect(submitted[1]?.body).toEqual(submitted[0]?.body);
+
+      // One request on the overview.
+      await page.getByTestId("privacy-request-back").click();
+      await expect(page.locator('[data-testid^="privacy-request-"][data-kind="human_review"]')).toHaveCount(1);
     });
-    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    // The query retries twice after the first failure.
-    await answered;
-    await page.unroute(meUrl);
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  }
+  test("returning to review after sign-out shows no previous evaluation or form", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    await page.getByTestId("privacy-review-new").click();
+    await expect(page.getByTestId("privacy-review-form")).toBeVisible();
+    await signOutElsewhere(app);
+    const url = apiUrl(app, "v1/portal/me");
+    app.monitor.expectErrorResponse({ url, status: 401 });
+    expect(await answerTo(page, "GET", url, () => page.getByTestId("privacy-review-back").click())).toBe(401);
+    await expect(page.getByTestId("privacy-request-form")).toBeVisible();
+    expect(await answerTo(page, "GET", url, () => page.goBack())).toBe(401);
+    await expect(page.getByTestId("privacy-session-ended")).toBeVisible();
+    await expect(page.getByTestId("privacy-review-form")).toHaveCount(0);
+    await expect(page.getByTestId("field-review-evaluation")).toHaveCount(0);
+    await expect(page.locator('[data-testid^="review-evaluation-option-"]')).toHaveCount(0);
+  });
+
+  test("a server length refusal explains how to shorten the message", async ({ app, page, account }) => {
+    await useOwnClientAddress(page);
+    await signInToPortal(app, account);
+    await page.getByTestId("privacy-review-new").click();
+    await page.getByTestId("field-review-message").fill("Please review my application.");
+    const url = apiUrl(app, "v1/portal/requests");
+    app.monitor.expectErrorResponse({ url, status: 422 });
+    await page.route(url, (route) =>
+      route.fulfill({
+        status: 422,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:talvoro:problem:validation-failed",
+          title: "Validation failed",
+          status: 422,
+          errors: [{ pointer: "/message", code: "message.too_long", message: "Too long" }],
+        },
+      }),
     );
-    await expect(page.getByTestId("privacy-review-form")).toHaveAttribute("data-locked", "true");
-    await expect(page.getByTestId("page-privacy-review-error")).toHaveCount(0);
-    await expect(field).toHaveValue(message);
-
-    // Send again: the same key, so the API answers with the request it stored the first time.
-    const replay = page.waitForResponse((response) => response.url() === requestsUrl);
     await page.getByTestId("privacy-review-submit").click();
-    expect((await replay).status()).toBe(200);
-    expect(submitted).toHaveLength(2);
-    expect(submitted[1]?.key).toBe(submitted[0]?.key);
-    expect(submitted[1]?.body).toEqual(submitted[0]?.body);
-
-    // One request on the overview.
-    await page.getByTestId("privacy-request-back").click();
-    await expect(page.locator('[data-testid^="privacy-request-"][data-kind="human_review"]')).toHaveCount(1);
+    await expect(page.getByText(app.t("privacy.review.validation.messageTooLong"), { exact: true })).toBeVisible();
   });
 
   test("a request page does not keep a signed-out candidate's message or answer on a refetch", async ({
@@ -553,7 +667,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
       await useOwnClientAddress(page);
       const meUrl = apiUrl(app, "v1/portal/me");
       const requestsUrl = apiUrl(app, "v1/portal/requests");
-      const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+      const baseRequests = [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+      ];
       const shown = await signInToPortal(app, account);
       const submitted = watchSubmissions(page, requestsUrl);
       await page.getByTestId("privacy-review-new").click();
@@ -612,7 +731,12 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const shown = await signInToPortal(app, account);
     const submitted = watchSubmissions(page, requestsUrl);
     const message = "Please review how my application was handled.";
@@ -651,4 +775,25 @@ test.describe("Privacy portal rights: review and dispute", () => {
     await expect(page.locator('[data-testid^="privacy-request-"][data-kind="human_review"]')).toHaveCount(1);
     expect(submitted).toHaveLength(2);
   });
+});
+
+test("a US candidate sees why the earliest erasure date can move after re-entry", async ({ app, page, account }) => {
+  test.setTimeout(180_000);
+  await useOwnClientAddress(page);
+  const { me } = await signInToPortal(app, account, { countryCode: "US" });
+  const hold = me.profile.legal_hold_until;
+  if (!hold) throw new Error("Expected a US legal hold");
+  await page.getByTestId("privacy-erase-open").click();
+  await page.getByTestId("privacy-erase-start").click();
+  await page.getByTestId("privacy-erase-confirm").click();
+  const view = page.getByTestId("privacy-erasure-scheduled");
+  await expect(view).toBeVisible();
+  await page.reload();
+  await expect(view.getByTestId("privacy-erasure-scheduled-date")).toHaveText(portalDate(app.locale, hold));
+  await expect(view).toContainText(app.t("privacy.erase.scheduledDescription"));
+  await expect(view).toContainText(app.t("privacy.erase.scheduledFor"));
+  if (app.locale === "en-US") {
+    await expect(view).toContainText(/at least.*next daily run.*within one day.*activity.*rules.*later/i);
+  }
+  await screenshot(page, "privacy-erasure-earliest-date");
 });
