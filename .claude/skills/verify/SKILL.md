@@ -57,7 +57,7 @@ Required for every change that touches the UI, API behaviour visible in the UI, 
 5. The `e2e` key passes only when these scenarios pass locally and the full suite passes in CI (job `Frontend Lint & E2E (Playwright)`).
 6. Copy the recorded `.webm` files to `artifacts/verification/<change-id>/videos/`.
 
-Pure non-UI changes (backend or library work proven by `proptest` and unit tests) skip steps 1 to 4 and 6. CI still runs the full suite for them, and it must pass. A change that modifies any file under `frontend/` is never a pure non-UI change.
+Pure non-UI changes (backend or library work proven by `proptest` and unit tests) skip steps 1 to 4 and 6. CI still runs the full suite for them, and it must pass. A change that modifies a file under `frontend/` is never a pure non-UI change, unless every file it modifies there is one of these: the generated API types (`frontend/src/lib/api-types.gen.ts`), unit tests (`frontend/tests/`) or E2E support files (`frontend/e2e/support/`). Pages, components, translations, E2E specs and frontend dependencies always need steps 1 to 4 and 6.
 
 ## 4. Open the pull request
 
