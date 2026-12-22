@@ -250,7 +250,8 @@ fn phrase_findings(
                     && rule.scope.applies_to(field.kind)
                     && matcher::matches_at(&phrase.tokens, &words, at)
                 {
-                    matches.push((at, at + phrase.tokens.len(), rule));
+                    // `{end}` matches no word, so it is not part of the matched run.
+                    matches.push((at, at + matcher::word_token_count(&phrase.tokens), rule));
                 }
             }
         }

@@ -13,7 +13,7 @@ use email_support::*;
 use serde_json::Value;
 
 /// Compares the request body with the committed snapshot, after replacing the random
-/// `Message-ID` with a placeholder. With `TALVORO_UPDATE_SNAPSHOTS=1`, writes it instead
+/// `Message-ID` with a placeholder. With `VEYTOR_UPDATE_SNAPSHOTS=1`, writes it instead
 /// (review the diff before committing it).
 fn assert_request_snapshot(body: &[u8], message_id: &str) {
     let mut actual: Value = serde_json::from_slice(body).expect("the request body is JSON");
@@ -22,7 +22,11 @@ fn assert_request_snapshot(body: &[u8], message_id: &str) {
     actual["headers"]["Message-ID"] = Value::String(MESSAGE_ID_PLACEHOLDER.to_owned());
     let path = fixtures_dir().join("request_send.json");
     let pretty = format!("{}\n", serde_json::to_string_pretty(&actual).unwrap());
-    if std::env::var("TALVORO_UPDATE_SNAPSHOTS").as_deref() == Ok("1") {
+    if std::env::var("VEYTOR_UPDATE_SNAPSHOTS")
+        .or_else(|_| std::env::var("TALVORO_UPDATE_SNAPSHOTS"))
+        .as_deref()
+        == Ok("1")
+    {
         std::fs::write(&path, &pretty).unwrap();
         return;
     }
@@ -44,7 +48,7 @@ async fn success_sends_the_snapshotted_request_and_returns_the_message_id() {
 
     let sent = sender(&mock).send(email()).await.expect("sent");
 
-    assert!(sent.message_id.ends_with("@talvoro.test"), "{sent:?}");
+    assert!(sent.message_id.ends_with("@veytor.test"), "{sent:?}");
     let requests = mock.requests();
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
@@ -74,7 +78,7 @@ async fn success_sends_the_snapshotted_request_and_returns_the_message_id() {
 async fn recorded_failures_map_by_status() {
     for (fixture, expected) in [
         ("invalid_key", EmailError::NotConfigured),
-        ("rate_limited", EmailError::Unavailable),
+        ("rate_limited", EmailError::Rejected { permanent: false }),
         ("validation_error", EmailError::Rejected { permanent: true }),
     ] {
         let mock = MockResend::start(Fixture::load(fixture)).await;
@@ -112,17 +116,17 @@ async fn other_statuses_map_by_class() {
     }
 }
 
-/// A Resend API that is not listening is `Unavailable`.
+/// A connection failure confirms that no request was submitted.
 #[tokio::test]
-async fn an_unreachable_api_is_unavailable() {
+async fn an_unreachable_api_definitively_rejects_the_send() {
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let port = reserved.local_addr().unwrap().port();
-    let from = Mailbox::new("no-reply@talvoro.test").unwrap();
+    let from = Mailbox::new("no-reply@veytor.test").unwrap();
     let sender = ResendSender::direct(&settings(format!("http://127.0.0.1:{port}")), from).unwrap();
     assert_eq!(
         sender.send(email()).await.unwrap_err(),
-        EmailError::Unavailable
+        EmailError::Rejected { permanent: false }
     );
     drop(reserved);
 }

@@ -19,8 +19,10 @@
 //!   through.
 
 use ats_core::auth::OrgRole;
+use ats_core::candidates::identity::ProofKind;
 use ats_core::country_packs::{NoticeLocale, Purpose};
 use ats_core::db;
+use ats_core::ids::UserId;
 use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId, PortalLinkId};
 use ats_core::privacy::append_only::{APPEND_ONLY_SQLSTATE, APPEND_ONLY_TABLES, changeable_tables};
 use ats_core::privacy::audit::{Actor, AuditEvent, AuditFilter, NewAuditEntry, Subject};
@@ -142,12 +144,14 @@ async fn append_only_tables_refuse_update_delete_and_truncate_with_55000() {
         .await
         .expect("an AI audit row");
 
+    testing::pipeline::insert_application(&pool, w.a, w.a1, w.in_a1, UserId::new(), now()).await;
+
     for table in APPEND_ONLY_TABLES {
         let before = testing::snapshot(&pool, table).await;
         assert_eq!(before.len(), 1, "{table}");
         for statement in [
             format!(
-                "UPDATE {table} SET occurred_at = occurred_at WHERE organization_id = $1 AND $2::uuid IS NOT NULL"
+                "UPDATE {table} SET id = id WHERE organization_id = $1 AND $2::uuid IS NOT NULL"
             ),
             format!("DELETE FROM {table} WHERE organization_id = $1 AND $2::uuid IS NOT NULL"),
         ] {
@@ -464,7 +468,15 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         created_at: now(),
         expires_at: now(),
     };
-    let err = repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link).await;
+    let err = repo::portal::insert_link(
+        &mut tx,
+        w.a1,
+        w.in_a1,
+        &link,
+        "a1@example.com",
+        &testing::digest_keys().proof_key_digest(w.a, ProofKind::Email, "a1@example.com"),
+    )
+    .await;
     assert!(err.is_err(), "a link must expire after it is created");
     tx.commit().await.ok();
     let mut tx = open(w.a).await;
@@ -472,9 +484,16 @@ async fn privacy_queries_filter_on_the_organization_the_unit_and_the_candidate()
         expires_at: "2026-12-02T10:00:00Z".parse().unwrap(),
         ..link
     };
-    repo::portal::insert_link(&mut tx, w.a1, w.in_a1, &link)
-        .await
-        .unwrap();
+    repo::portal::insert_link(
+        &mut tx,
+        w.a1,
+        w.in_a1,
+        &link,
+        "a1@example.com",
+        &testing::digest_keys().proof_key_digest(w.a, ProofKind::Email, "a1@example.com"),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let links = testing::snapshot(&pool, "portal_links").await;
     assert_eq!(links.len(), 1);

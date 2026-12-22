@@ -25,9 +25,14 @@ pub mod throttle;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use sqlx::PgPool;
+
+use crate::ai::Clock;
+use crate::candidates::identity::DigestKeys;
+use crate::db::DbError;
 
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId, PortalSessionId};
-use crate::tenancy::TenantScope;
+use crate::tenancy::{TenantScope, TenantTx};
 
 /// How long a magic link works (decision P9).
 pub const LINK_VALIDITY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -48,7 +53,7 @@ pub fn open_path(organization_slug: &str) -> String {
     format!("/privacy/{organization_slug}/open")
 }
 
-/// The domain of the Message-IDs Talvoro generates for portal emails: the host of
+/// The domain of the Message-IDs Veytor generates for portal emails: the host of
 /// `PUBLIC_ORIGIN` (`https://ats.example.com:8443` gives `ats.example.com`).
 pub fn message_domain(public_origin: &str) -> String {
     let host = public_origin
@@ -63,7 +68,7 @@ pub fn message_domain(public_origin: &str) -> String {
     {
         host.to_ascii_lowercase()
     } else {
-        "talvoro.invalid".to_owned()
+        "veytor.invalid".to_owned()
     }
 }
 
@@ -72,11 +77,61 @@ pub fn new_message_id(domain: &str) -> String {
     format!("{}@{domain}", uuid::Uuid::new_v4().simple())
 }
 
+/// The candidate lock needed by a portal operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortalAccess {
+    /// Shares the candidate lock with other readers.
+    Read,
+    /// Takes the exclusive lock up front so writes never need to upgrade a shared lock.
+    Write,
+}
+
+/// What proved the key that opened a portal session (ADR 0010 section 5, **A phone session is
+/// limited, in three tiers**).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofGrade {
+    /// An emailed single-use link: the full session.
+    EmailLink,
+    /// A one-time code sent to the candidate's phone, with its place in the order of issuance
+    /// (`identity_challenges.issue_seq`).
+    PhoneCode { issue_seq: i64 },
+    /// A recovery code that staff sent to the checked candidate's phone.
+    RecoveryCode { issue_seq: i64 },
+}
+
+impl ProofGrade {
+    /// The grade stored on a session row, or `None` for a combination the schema forbids.
+    pub(crate) fn from_row(method: &str, issue_seq: Option<i64>) -> Option<Self> {
+        match (method, issue_seq) {
+            ("email_link", None) => Some(Self::EmailLink),
+            ("phone_code", Some(issue_seq)) => Some(Self::PhoneCode { issue_seq }),
+            ("recovery_code", Some(issue_seq)) => Some(Self::RecoveryCode { issue_seq }),
+            _ => None,
+        }
+    }
+
+    /// The `issue_seq` of the phone proof, or `None` for a link.
+    pub fn phone_issue_seq(self) -> Option<i64> {
+        match self {
+            Self::EmailLink => None,
+            Self::PhoneCode { issue_seq } | Self::RecoveryCode { issue_seq } => Some(issue_seq),
+        }
+    }
+
+    /// Whether a phone proof opened the session. Such a session never exports, erases, or reads
+    /// the content of a request.
+    pub fn is_phone(self) -> bool {
+        self.phone_issue_seq().is_some()
+    }
+}
+
 /// An authenticated portal session: the candidate it belongs to and the scope to open tenant
 /// transactions with. Only this module creates one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortalPrincipal {
     scope: TenantScope,
+    /// Checks the session's binding to the key it proved (ADR 0010 section 6).
+    keys: DigestKeys,
     pub session_id: PortalSessionId,
     pub business_unit_id: BusinessUnitId,
     pub candidate_id: CandidateId,
@@ -85,16 +140,115 @@ pub struct PortalPrincipal {
     /// The Message-ID of the link email that opened the session. Every consent the session
     /// writes stores it as evidence that the candidate controls the address.
     pub evidence_message_id: String,
+    /// What proved the key that opened the session.
+    pub proof: ProofGrade,
 }
 
 impl PortalPrincipal {
-    pub fn scope(&self) -> &TenantScope {
+    /// The principal of a session that a proof other than an emailed link just opened.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn opened(
+        keys: &DigestKeys,
+        organization: OrganizationId,
+        session_id: PortalSessionId,
+        business_unit_id: BusinessUnitId,
+        candidate_id: CandidateId,
+        created_at: Timestamp,
+        evidence_message_id: String,
+        proof: ProofGrade,
+    ) -> Self {
+        Self {
+            scope: TenantScope::new(organization),
+            keys: keys.clone(),
+            session_id,
+            business_unit_id,
+            candidate_id,
+            created_at,
+            evidence_message_id,
+            proof,
+        }
+    }
+
+    /// Opens a tenant transaction if this session is unexpired and proves the current email.
+    /// The candidate stays locked until the operation commits or rolls back.
+    pub async fn begin(
+        &self,
+        pool: &PgPool,
+        access: PortalAccess,
+        clock: &dyn Clock,
+    ) -> Result<Option<TenantTx>, DbError> {
+        let mut tx = TenantTx::begin_read_committed(pool, self.scope()).await?;
+        let role_lock_timeout = bound_candidate_lock_wait(tx.conn(), pool).await?;
+        let current = crate::repo::portal::session_is_current(&mut tx, self, access, clock).await;
+        let current = match current {
+            Ok(current) => current,
+            Err(err) => {
+                tx.rollback().await?;
+                return Err(err);
+            }
+        };
+        if !current {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        // The bound is for the candidate lock only: the operation's own writes wait as usual.
+        set_lock_timeout(tx.conn(), &role_lock_timeout).await?;
+        Ok(Some(tx))
+    }
+
+    pub(crate) fn keys(&self) -> &DigestKeys {
+        &self.keys
+    }
+
+    /// The tenant scope of this session. Crate-private: a handler gets its transaction only from
+    /// [`PortalPrincipal::begin`], which checks the session's binding under the candidate lock.
+    pub(crate) fn scope(&self) -> &TenantScope {
         &self.scope
     }
 
     pub fn organization_id(&self) -> OrganizationId {
         self.scope.organization_id()
     }
+}
+
+/// The longest any one statement of a portal transaction may run.
+const STATEMENT_BUDGET: &str = "5s";
+
+/// Bounds how long the rest of the transaction on `conn` waits for a row lock, so a portal
+/// request held up by a candidate write gives up with a lock-timeout error (a retryable
+/// `503`) instead of holding its pool connection. Returns the setting it replaced. With one
+/// connection there is no spare slot to keep for unrelated requests, so the bound is 1 ms.
+pub(crate) async fn bound_candidate_lock_wait(
+    conn: &mut sqlx::PgConnection,
+    pool: &PgPool,
+) -> Result<String, DbError> {
+    let bound = if pool.options().get_max_connections() == 1 {
+        "1ms"
+    } else {
+        "1s"
+    };
+    let previous: String = sqlx::query_scalar("SELECT current_setting('lock_timeout')")
+        .fetch_one(&mut *conn)
+        .await?;
+    set_lock_timeout(conn, bound).await?;
+    // The transaction budget: no statement of a portal transaction runs past it, so a stalled
+    // statement cannot hold a pool connection or the candidate lock.
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(STATEMENT_BUDGET)
+        .execute(conn)
+        .await?;
+    Ok(previous)
+}
+
+pub(crate) async fn set_lock_timeout(
+    conn: &mut sqlx::PgConnection,
+    value: &str,
+) -> Result<(), DbError> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(value)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -109,7 +263,7 @@ mod tests {
             message_domain("https://ATS.Example.com/"),
             "ats.example.com"
         );
-        assert_eq!(message_domain("https://[::1]:80"), "talvoro.invalid");
+        assert_eq!(message_domain("https://[::1]:80"), "veytor.invalid");
         let id = new_message_id("ats.example.com");
         assert!(crate::email::is_valid_message_id(&id), "{id}");
         assert!(id.ends_with("@ats.example.com"));

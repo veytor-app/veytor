@@ -2,7 +2,7 @@ Como {organization_name} trata os seus dados pessoais
 ---
 Olá,
 
-{organization_name} ({business_unit_name}) cadastrou você como candidato no Talvoro, o seu sistema de recrutamento. O aviso de privacidade abaixo explica o que é tratado, por quê, por quanto tempo e quais são os seus direitos.
+{organization_name} ({business_unit_name}) cadastrou você como candidato no Veytor, o seu sistema de recrutamento. O aviso de privacidade abaixo explica o que é tratado, por quê, por quanto tempo e quais são os seus direitos.
 
 {notice}
 

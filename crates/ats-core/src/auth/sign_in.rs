@@ -4,16 +4,22 @@
 //!    either is full the attempt stops with [`SignInError::RateLimited`] before any lookup or
 //!    verification.
 //! 2. System scope looks the account up by organization slug and email.
-//! 3. Exactly one Argon2id verification runs: against the stored hash, or the dummy hash when
-//!    the organization or user does not exist or has no password.
+//! 3. One Argon2id verification runs: against the stored hash, or the dummy hash when the
+//!    organization or user does not exist or has no password. A second one runs only after
+//!    step 5 found another hash for an active user (below).
 //! 4. Unknown slug, unknown email, wrong password, deactivated user, and user without a password
 //!    all end in the same [`SignInError::InvalidCredentials`], and keep their reservation as a
 //!    failure.
 //! 5. On success a tenant transaction locks the organization's row `FOR KEY SHARE`, then the
 //!    user's row, and reads it again
-//!    ([`may_start`]): when the hash is no longer the one just verified (a password reset or
-//!    change committed meanwhile) or the user is no longer active, the sign-in ends in the same
-//!    [`SignInError::InvalidCredentials`] and stores nothing. Otherwise it stores the new session
+//!    ([`may_start`]): when the user is no longer active the sign-in ends in the same
+//!    [`SignInError::InvalidCredentials`] and stores nothing. When the hash is no longer the one
+//!    just verified (a password reset or change, or a rehash of the same password by a
+//!    concurrent sign-in, committed meanwhile), the transaction rolls back and the attempt
+//!    retries once under the same throttle reservation: it reads the account, verifies the
+//!    password against the current hash outside the transaction, and compares it again under
+//!    the lock. A correct password survives a concurrent rehash; a changed password fails the
+//!    verification; a second change refuses. Otherwise it stores the new session
 //!    with the role read under the lock, records the sign-in, and replaces a hash with weaker
 //!    parameters; the pair's failures are cleared. A reset or deactivation that commits while
 //!    the transaction holds the lock waits for it, and then ends the new session too.
@@ -25,14 +31,13 @@ use jiff::Timestamp;
 use sqlx::{PgPool, Row};
 
 use crate::auth::password::PasswordHasher;
-use crate::auth::sessions::{SessionPrincipal, SessionToken, expiries};
+use crate::auth::sessions::{SessionPrincipal, SessionToken, StaffPrincipal, issue};
 use crate::auth::throttle::{AttemptKeys, LoginThrottle, ThrottleLimit};
 use crate::auth::validate::{normalize_email, normalize_slug};
 use crate::auth::{OrgRole, SessionSettings, UserStatus};
 use crate::db::DbError;
 use crate::ids::{OrganizationId, SessionId, UserId};
 use crate::repo;
-use crate::repo::sessions::NewSession;
 use crate::repo::users::SignInRow;
 use crate::secret::Secret;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
@@ -73,6 +78,7 @@ pub enum SignInError {
 pub struct SignedIn {
     pub token: SessionToken,
     pub principal: SessionPrincipal,
+    pub staff_principal: Option<StaffPrincipal>,
     /// Whether the stored hash was replaced with one at the current parameters.
     pub rehashed: bool,
 }
@@ -134,74 +140,111 @@ impl SignInService {
             }
         };
 
-        let account = find_account(&self.pool, &slug, &email).await?;
-        let stored = account.as_ref().and_then(|a| a.password_hash.clone());
-        let passwords = self.passwords.clone();
-        let password = attempt.password;
-        let (verification, password) = tokio::task::spawn_blocking(move || {
-            let verification = passwords.verify(password.expose(), stored.as_deref());
-            (verification, password)
-        })
-        .await
-        .map_err(|_| SignInError::Hashing)?;
+        let mut password = attempt.password;
+        let mut retried = false;
+        // One pass, or two when the hash changed under the user row lock: the retry reads the
+        // account again and verifies the current hash, so a concurrent rehash of the same
+        // password does not refuse a correct password. The reservation is the one of the
+        // attempt; it is settled once, below, or stays charged as a failure.
+        let (organization_id, user_id, started, rehashed) = loop {
+            let account = find_account(&self.pool, &slug, &email).await?;
+            let stored = account.as_ref().and_then(|a| a.password_hash.clone());
+            let passwords = self.passwords.clone();
+            let (verification, returned) = tokio::task::spawn_blocking(move || {
+                let verification = passwords.verify(password.expose(), stored.as_deref());
+                (verification, password)
+            })
+            .await
+            .map_err(|_| SignInError::Hashing)?;
+            password = returned;
 
-        let (organization_id, user_id, verified_hash) = match account {
-            Some(Account {
-                organization_id,
-                user_id: Some(user_id),
-                password_hash: Some(verified_hash),
-                status: Some(UserStatus::Active),
-                org_role: Some(_),
-            }) if verification.matched => (organization_id, user_id, verified_hash),
-            other => {
-                return Err(SignInError::InvalidCredentials {
-                    organization_id: other.as_ref().map(|a| a.organization_id),
-                    user_id: other.and_then(|a| a.user_id),
-                });
+            let (organization_id, user_id, verified_hash) = match account {
+                Some(Account {
+                    organization_id,
+                    user_id: Some(user_id),
+                    password_hash: Some(verified_hash),
+                    status: Some(UserStatus::Active),
+                    org_role: Some(_),
+                }) if verification.matched => (organization_id, user_id, verified_hash),
+                other => {
+                    return Err(SignInError::InvalidCredentials {
+                        organization_id: other.as_ref().map(|a| a.organization_id),
+                        user_id: other.and_then(|a| a.user_id),
+                    });
+                }
+            };
+
+            // Replace a hash with weaker parameters while the password is at hand. A failed
+            // rehash does not fail the sign-in: the stored hash still works.
+            let new_hash = if verification.needs_rehash {
+                let passwords = self.passwords.clone();
+                let (hashed, returned) = tokio::task::spawn_blocking(move || {
+                    (passwords.hash(password.expose()).ok(), password)
+                })
+                .await
+                .map_err(|_| SignInError::Hashing)?;
+                password = returned;
+                hashed
+            } else {
+                None
+            };
+
+            let scope = TenantScope::new(organization_id);
+            match start_session(
+                &self.pool,
+                scope,
+                user_id,
+                &verified_hash,
+                now,
+                &self.sessions,
+                new_hash.as_deref(),
+            )
+            .await?
+            {
+                Start::Started(started) => {
+                    break (organization_id, user_id, started, new_hash.is_some());
+                }
+                Start::HashChanged if !retried => retried = true,
+                Start::HashChanged | Start::Refused => {
+                    return Err(SignInError::InvalidCredentials {
+                        organization_id: Some(organization_id),
+                        user_id: Some(user_id),
+                    });
+                }
             }
         };
-
-        // Replace a hash with weaker parameters while the password is at hand. A failed rehash
-        // does not fail the sign-in: the stored hash still works.
-        let new_hash = if verification.needs_rehash {
-            let passwords = self.passwords.clone();
-            tokio::task::spawn_blocking(move || passwords.hash(password.expose()).ok())
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-
-        let scope = TenantScope::new(organization_id);
-        let Some((token, session_id, org_role)) = start_session(
-            &self.pool,
-            scope,
-            user_id,
-            &verified_hash,
-            now,
-            &self.sessions,
-            new_hash.as_deref(),
-        )
-        .await?
-        else {
-            return Err(SignInError::InvalidCredentials {
-                organization_id: Some(organization_id),
-                user_id: Some(user_id),
-            });
-        };
         self.throttle.succeeded(reservation).await?;
+        let principal = SessionPrincipal::new(
+            TenantScope::new(organization_id),
+            started.session_id,
+            user_id,
+            started.org_role,
+        );
+        let staff_principal = Some(StaffPrincipal::new(&principal));
         Ok(SignedIn {
-            token,
-            principal: SessionPrincipal {
-                scope,
-                session_id,
-                user_id,
-                org_role,
-            },
-            rehashed: new_hash.is_some(),
+            token: started.token,
+            principal,
+            staff_principal,
+            rehashed,
         })
     }
+}
+
+/// A session stored by [`start_session`].
+struct StartedSession {
+    token: SessionToken,
+    session_id: SessionId,
+    org_role: OrgRole,
+}
+
+/// What [`start_session`] did.
+enum Start {
+    Started(StartedSession),
+    /// The user is gone, not active, or has no password: the sign-in fails.
+    Refused,
+    /// The user is active but holds another hash than the one verified, for example after a
+    /// concurrent sign-in rehashed the same password. Nothing was stored.
+    HashChanged,
 }
 
 /// System scope: the organization of `slug` and, if it has one, its user with `email`.
@@ -228,25 +271,42 @@ async fn find_account(pool: &PgPool, slug: &str, email: &str) -> Result<Option<A
     }))
 }
 
-/// The role the new session gets, decided on the user's row as read under its lock: `None`
-/// when the session must not start, because the user is gone or not active, or its hash is not
-/// the one the password was verified against. A hash that changed for any reason refuses the
-/// sign-in, also a rehash of the same password by a concurrent sign-in: the user signs in again.
-pub(crate) fn may_start(verified_hash: &str, locked: Option<&SignInRow>) -> Option<OrgRole> {
-    match locked? {
-        SignInRow {
+/// What the user's row, as read under its lock, allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// The session starts, with the locked row's role.
+    Start(OrgRole),
+    /// The user is active with a password, but the hash is not the one the password was
+    /// verified against. The password may still be right: a concurrent rehash writes a new
+    /// salted hash of the same password, so the sign-in verifies the current hash once more.
+    HashChanged,
+    /// The user is gone, not active, or has no password or role.
+    Refuse,
+}
+
+/// Decides, on the user's row as read under its lock, whether the session starts. A password
+/// reset or change that committed meanwhile also shows as [`Gate::HashChanged`]; the retry
+/// verifies the password against the new hash and fails there.
+pub(crate) fn may_start(verified_hash: &str, locked: Option<&SignInRow>) -> Gate {
+    match locked {
+        Some(SignInRow {
             password_hash: Some(hash),
             status: Some(UserStatus::Active),
             org_role: Some(role),
-        } if hash == verified_hash => Some(*role),
-        _ => None,
+        }) if hash == verified_hash => Gate::Start(*role),
+        Some(SignInRow {
+            password_hash: Some(_),
+            status: Some(UserStatus::Active),
+            org_role: Some(_),
+        }) => Gate::HashChanged,
+        _ => Gate::Refuse,
     }
 }
 
 /// Stores the session of a successful sign-in in the user's own tenant transaction, after
 /// locking the organization's row and then the user's row, and checking the user again
-/// ([`may_start`]). `None` when the check refuses
-/// the session; nothing is written then.
+/// ([`may_start`]). Nothing is written when the check refuses the session or finds another
+/// hash.
 async fn start_session(
     pool: &PgPool,
     scope: TenantScope,
@@ -255,33 +315,28 @@ async fn start_session(
     now: Timestamp,
     settings: &SessionSettings,
     new_hash: Option<&str>,
-) -> Result<Option<(SessionToken, SessionId, OrgRole)>, DbError> {
-    let token = SessionToken::generate();
-    let (idle_expires_at, absolute_expires_at) = expiries(now, now, settings);
-    let session = NewSession {
-        id: SessionId::new(),
-        user_id,
-        token_hash: token.hash(),
-        created_at: now,
-        idle_expires_at,
-        absolute_expires_at,
-    };
+) -> Result<Start, DbError> {
     let mut tx = TenantTx::begin(pool, &scope).await?;
     // The organization row before the user row, the order of the team writers (deactivation,
     // role change), which lock it and then update the user. Their lock is `FOR NO KEY UPDATE`
     // (ADR 0007 §1), which this `FOR KEY SHARE` does not wait for; a stronger holder would make
     // it wait here, before it holds the user row that holder goes on to update.
     if !repo::organizations::key_share(&mut tx).await? {
-        return Ok(None);
+        return Ok(Start::Refused);
     }
     let locked = repo::users::lock_for_sign_in(&mut tx, user_id).await?;
-    let Some(org_role) = may_start(verified_hash, locked.as_ref()) else {
-        return Ok(None);
+    let org_role = match may_start(verified_hash, locked.as_ref()) {
+        Gate::Start(org_role) => org_role,
+        Gate::HashChanged => return Ok(Start::HashChanged),
+        Gate::Refuse => return Ok(Start::Refused),
     };
-    repo::sessions::create(&mut tx, &session).await?;
-    repo::users::record_sign_in(&mut tx, user_id, now, new_hash).await?;
+    let (token, session_id) = issue(&mut tx, user_id, now, settings, new_hash).await?;
     tx.commit().await?;
-    Ok(Some((token, session.id, org_role)))
+    Ok(Start::Started(StartedSession {
+        token,
+        session_id,
+        org_role,
+    }))
 }
 
 #[cfg(test)]
@@ -313,7 +368,8 @@ mod tests {
 
     proptest! {
         /// A session starts exactly when the locked row exists, is active, has a known role,
-        /// and holds the very hash that was verified; it then gets the locked row's role.
+        /// and holds the very hash that was verified; it then gets the locked row's role. An
+        /// active row with another hash asks for one retry; any other row is refused.
         #[test]
         fn a_session_starts_only_on_the_verified_hash_of_an_active_user(
             exists in any::<bool>(),
@@ -323,11 +379,12 @@ mod tests {
         ) {
             let row = SignInRow { password_hash: password_hash.clone(), status, org_role };
             let locked = exists.then_some(&row);
-            let expected = (exists
-                && password_hash.as_deref() == Some("verified")
-                && status == Some(UserStatus::Active))
-                .then_some(org_role)
-                .flatten();
+            let active = exists && status == Some(UserStatus::Active) && org_role.is_some();
+            let expected = match (active, password_hash.as_deref(), org_role) {
+                (true, Some("verified"), Some(role)) => Gate::Start(role),
+                (true, Some(_), _) => Gate::HashChanged,
+                _ => Gate::Refuse,
+            };
             prop_assert_eq!(may_start("verified", locked), expected);
         }
     }

@@ -20,6 +20,8 @@ pub mod password_reset;
 pub mod permissions;
 pub mod sessions;
 pub mod sign_in;
+pub mod sso;
+pub mod team;
 pub mod throttle;
 pub mod validate;
 

@@ -4,13 +4,18 @@
 //! Community binary passes [`Extensions::community`], and the Enterprise binary builds its own
 //! value. Every route is defined once and behaves according to this value, so both builds serve
 //! one API contract. The extension traits join this value in their slices: PII masking
-//! ([`pii::PiiMasker`]) now, SSO later.
+//! ([`pii::PiiMasker`]), compliance export packs ([`compliance::ComplianceExporter`]), and OIDC
+//! sign-in ([`sso::SsoProvider`]).
 
+pub mod compliance;
 pub mod pii;
+pub mod sso;
 
 use std::fmt;
 use std::sync::Arc;
 
+use crate::identity::{CodeChannel, UnavailableCodeChannel};
+use compliance::{CommunityExporter, ComplianceExporter};
 use pii::{CommunityMasker, PiiMasker};
 
 /// The build's edition, reported as `edition` in `Me`.
@@ -32,8 +37,8 @@ impl Edition {
     /// The product name, for the startup log.
     pub fn product_name(self) -> &'static str {
         match self {
-            Self::Community => "Talvoro Community Edition",
-            Self::Enterprise => "Talvoro Enterprise Edition",
+            Self::Community => "Veytor Community Edition",
+            Self::Enterprise => "Veytor Enterprise Edition",
         }
     }
 }
@@ -44,14 +49,30 @@ pub struct Extensions {
     pub edition: Edition,
     /// Masks the PII of people shown in a business unit (spec §9.1).
     pub pii_masker: Arc<dyn PiiMasker>,
+    /// Exports the compliance packs (spec §7.9).
+    pub compliance_exporter: Arc<dyn ComplianceExporter>,
+    /// Absent in the Community edition.
+    pub sso_provider: Option<Arc<dyn sso::SsoProvider>>,
+    /// Sends one-time codes and phone notices (ADR 0010 section 5).
+    pub code_channel: Arc<dyn CodeChannel>,
 }
 
 impl Extensions {
+    /// Logs the startup warnings of the composed edition extensions.
+    pub fn log_startup_warnings(&self) {
+        if let Some(provider) = &self.sso_provider {
+            provider.log_startup_warnings();
+        }
+    }
+
     /// The Community Edition: no PII is masked, as no role that triggers masking can be granted.
     pub fn community() -> Self {
         Self {
             edition: Edition::Community,
             pii_masker: Arc::new(CommunityMasker),
+            compliance_exporter: Arc::new(CommunityExporter),
+            sso_provider: None,
+            code_channel: Arc::new(UnavailableCodeChannel),
         }
     }
 }
@@ -61,6 +82,8 @@ impl fmt::Debug for Extensions {
         f.debug_struct("Extensions")
             .field("edition", &self.edition)
             .field("pii_masker", &self.pii_masker)
+            .field("compliance_exporter", &self.compliance_exporter)
+            .field("code_channel", &self.code_channel)
             .finish()
     }
 }
@@ -76,7 +99,9 @@ mod tests {
         assert_eq!(extensions.edition.product_name(), crate::edition_name());
         assert_eq!(
             format!("{extensions:?}"),
-            "Extensions { edition: Community, pii_masker: CommunityMasker }"
+            "Extensions { edition: Community, pii_masker: CommunityMasker, \
+             compliance_exporter: CommunityExporter, \
+             code_channel: UnavailableCodeChannel }"
         );
     }
 }

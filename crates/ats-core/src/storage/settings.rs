@@ -196,7 +196,7 @@ mod tests {
             ("STORAGE_BACKEND", "s3"),
             ("S3_ENDPOINT", "http://127.0.0.1:8333/"),
             ("S3_REGION", "us-east-1"),
-            ("S3_BUCKET", "talvoro-files"),
+            ("S3_BUCKET", "veytor-files"),
             ("AWS_ACCESS_KEY_ID", "planted-access-key"),
             ("AWS_SECRET_ACCESS_KEY", SECRET_KEY),
         ]
@@ -234,7 +234,7 @@ mod tests {
     fn parses_local() {
         let settings = parse(&[
             ("STORAGE_BACKEND", "local"),
-            ("STORAGE_LOCAL_ROOT", "/var/lib/talvoro/files"),
+            ("STORAGE_LOCAL_ROOT", "/var/lib/veytor/files"),
             ("STORAGE_SIGNING_KEY", SIGNING_KEY),
             ("STORAGE_MAX_OBJECT_BYTES", "1024"),
         ])
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn bucket_names() {
-        for good in ["abc", "talvoro-test-ci-ce", "a.b-c", &"a".repeat(63)] {
+        for good in ["abc", "veytor-test-ci-ce", "a.b-c", &"a".repeat(63)] {
             assert!(is_bucket_name(good), "{good}");
         }
         for bad in ["ab", "-abc", "abc-", "ABC", "a_b", "a..b", &"a".repeat(64)] {

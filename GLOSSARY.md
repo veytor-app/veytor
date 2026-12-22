@@ -1,11 +1,11 @@
-# Talvoro Glossary
+# Veytor Glossary
 
 The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alphabetically.
 
 - **App shell:** the persistent frame around every signed-in page: sidebar, header, breadcrumb, theme toggle, locale switcher, and command palette.
 - **Auth shell:** a `/auth/*` page (sign in, sign up, forgot password) that renders the auth layout and a validated form, but sends nothing yet.
 - **Empty state:** the translated message a page shows when it has no data to display.
-- **Legacy template string:** any name, logo, or copy from the upstream admin template that is not Talvoro content. The frontend allows zero.
+- **Legacy template string:** any name, logo, or copy from the upstream admin template that is not Veytor content. The frontend allows zero.
 - **Generated API types:** the TypeScript types in `frontend/src/lib/api-types.gen.ts`, generated from the OpenAPI document by `pnpm --dir frontend generate:api`. Committed, never edited by hand; the frontend check fails when they drift from the document.
 - **Locale:** a BCP 47 language tag (`en-US`, `pt-BR`) that selects the UI language bundle and `Intl` formatting. `en-US` is the default and fallback.
 - **Locale bundle:** the JSON file of translated UI strings for one locale, under `frontend/src/locales/`.
@@ -28,13 +28,13 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Magic bytes**: the signature at the start of a file (or, for DOCX, its ZIP directory) that identifies its real type.
 - **Signed URL**: a time-limited link that grants read access to exactly one stored object.
 - **Hard delete (erasure)**: physical removal of an object's bytes and every stored version, used to honor privacy erasure requests. Idempotent.
-- **BYOK (bring your own key)**: each organization uses its own LLM provider account and key. Talvoro never supplies or falls back to a key of its own.
+- **BYOK (bring your own key)**: each organization uses its own LLM provider account and key. Veytor never supplies or falls back to a key of its own.
 - **LLM gateway**: the single entry point for every LLM call. It owns guardrails, untrusted-input delimiting, output validation, and usage records.
 - **Provider adapter**: the gateway component that talks to one LLM API (OpenAI-compatible, Anthropic, Gemini, Ollama).
 - **Fake provider**: the deterministic, offline provider used by every test. It returns schema-valid output and predictable token usage.
 - **Contract fixture**: a recorded provider response, committed to the repo and served by a local mock server, used to test a real adapter without network access or a key.
 - **Structured output**: an LLM answer that must validate against a JSON Schema. The gateway always validates it, whatever the provider claims.
-- **Untrusted input**: any text not written by Talvoro developers (resumes, cover letters, recruiter notes, web content). It is sanitized and wrapped in per-call delimiters so it is treated as data, never as instructions.
+- **Untrusted input**: any text not written by Veytor developers (resumes, cover letters, recruiter notes, web content). It is sanitized and wrapped in per-call delimiters so it is treated as data, never as instructions.
 - **Purpose**: the short stable name of why an LLM call is made (for example `resume.extract`). Used for usage records and budgets.
 - **Budget**: the maximum tokens an organization may use per calendar month (UTC). Checked before the provider is contacted.
 - **Rate limit**: the maximum LLM calls an organization may make in one UTC minute window.
@@ -57,8 +57,8 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Mailbox**: a validated email address with an optional display name. Its `Debug` output is redacted, and it never appears in a log line.
 - **Sender address (`EMAIL_FROM`)**: the configured `From` mailbox of every message. Callers never choose it.
 - **Message-ID**: the unique `<random>@<sender domain>` header that every outgoing message carries. Tests find a message by it, and logs record it.
-- **Talvoro idempotency header**: `X-Talvoro-Idempotency-Key`, the header that carries a message's idempotency key. Resend also receives the key as its `Idempotency-Key` request header.
-- **Header injection**: smuggling extra headers into a message through a CR or LF in a header value. Talvoro rejects such values when they are constructed, before any connection.
+- **Veytor idempotency header**: `X-Talvoro-Idempotency-Key`, the header that carries a message's idempotency key. Resend also receives the key as its `Idempotency-Key` request header.
+- **Header injection**: smuggling extra headers into a message through a CR or LF in a header value. Veytor rejects such values when they are constructed, before any connection.
 - **Mailpit harness**: the test helper that sends through the SMTP sender to a local Mailpit (`127.0.0.1:$MAILPIT_SMTP_PORT`) and finds the message through Mailpit's search API by its unique Message-ID, waiting with a bounded deadline instead of a sleep.
 - **Recording email sender**: the in-memory fake email sender. It keeps sent messages in order for assertions and is the default in unit tests.
 - **Download token**: the signed part of a local-backend signed URL (`/v1/files/{token}`): the object key and the expiry, signed with HMAC-SHA256 under `STORAGE_SIGNING_KEY`. A malformed, tampered, expired, or unknown token gets the same `404`.
@@ -71,8 +71,8 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Tenant transaction (`TenantTx`)**: a database transaction bound to one organization. It sets the transaction-local `talvoro.organization_id` setting that row-level security policies read.
 - **System scope (`SystemTx`)**: a transaction that may cross tenants, used only by named functions in `ats-core` (credential lookups, organization bootstrap, cleanup jobs).
 - **Row-level security (RLS)**: the PostgreSQL policies that hide every row of another organization, a backstop for a missing `organization_id` filter.
-- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `talvoro-ee`.
-- **Enterprise binary (`talvoro-ee`)**: the Enterprise Edition server, a binary target of `crates/ats-ee` that runs `ats-api` with the Enterprise `Extensions`. No Community crate depends on it.
+- **Extensions**: the set of edition-specific implementations (`SsoProvider`, `PiiMasker`, `LicenseGate`) and the edition name that a binary passes to `ats-api` at startup: the Community defaults in `ats-api`, or the Enterprise implementations in `veytor-ee`.
+- **Enterprise binary (`veytor-ee`)**: the Enterprise Edition server, a binary target of `crates/ats-ee` that runs `ats-api` with the Enterprise `Extensions`. No Community crate depends on it.
 - **Business unit**: a part of an organization with its own country, currency, distance unit, and optional tax ID: a subsidiary, a country office, or an RPO agency's external client.
 - **External client business unit**: a business unit with `is_external_client = true`, run by an RPO agency for another company.
 - **Active business unit**: the unit chosen in the business unit switcher. A UI choice; the API always takes the unit from the path.
@@ -89,7 +89,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Grant**: what an API key may do: organization-wide `admin`, or one business unit role in one unit.
 - **Organization lock**: the row lock on the caller's organization that team writes take so that a role or pending-invitation check and the write it guards are atomic. No email is sent while it is held.
 - **Login throttling**: the per-(slug, email) and per-IP limits on failed sign-in attempts.
-- **Edition**: Community (the `ats-api` binary) or Enterprise (the `talvoro-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`.
+- **Edition**: Community (the `ats-api` binary) or Enterprise (the `veytor-ee` binary of `crates/ats-ee`), reported as `edition` in `Me` and, before sign-in, by `GET /v1/edition`. Since ATS-022, `Me.edition` reports the organization's effective edition (see Enterprise licensing).
 - **Invitation**: a single-use, 7-day link that lets a person create their account with a preset role and memberships.
 - **Password reset link**: a single-use, 1-hour link that sets a new password and ends every session.
 - **Bootstrap command**: `ats-api bootstrap`, the operator command that creates an organization, its first business unit, and its owner; with `--if-absent` it is safe to re-run.
@@ -143,6 +143,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Daily code ceiling**: the most billable code messages an organization sends in a UTC day (default 200), split into a recovery reserve, a quarter for career site confirmations, a quarter for candidate messages (notices), and the public allowance; once the public allowance is spent, public code requests send nothing more until the next day, and only staff can see that.
 - **Recovery code**: a one-time code that a `privacy.manage` user sends to a candidate's phone with the person's identity check recorded in the same step, from a reserve that public requests cannot spend. Its message links to the portal's recovery page with a handle; it opens a phone session for that one candidate, also when the public allowance is spent, and a newer one replaces it once the newer one may have been delivered.
 - **Portal session**: a candidate's sign-in to the privacy portal, separate from staff sessions.
+- **Portal session reference**: an opaque, non-secret value that identifies the portal session that supplied a page's candidate overview.
 - **Privacy request**: an export, erasure, human review, or dispute request, with a due date from the effective profile.
 - **Human review request**: a candidate's request that a person review an AI evaluation about them.
 - **Dispute**: a candidate's statement that data held about them is wrong.
@@ -194,9 +195,61 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Live board event**: an IDs-only notice that a committed change touched a job's board, after which each open board refetches what it shows.
 - **Volume run**: the shared scheduled and on-demand load test (`ats-load`) that runs each epic's scenarios on a seeded dataset and compares them with their p95 budgets; for the pipeline board, 120,000 applications on one job. A green run is a release criterion.
 
+## Interviews
+
+- **AI interviewer**: the EE public room where a candidate answers resume-anchored STAR questions by voice, evaluated on content only.
+- **Candidate-only citation**: a citation whose segment exists in the interview and was said by the candidate; any other is rejected.
+- **Content-only evaluation**: evaluation of what a candidate said, never of their face, video, voice, tone, or accent.
+- **Copilot synthesis**: the AI draft of a scorecard, per attribute, in which every evidence item cites candidate segments; a draft, never a submission.
+- **Human Interview Copilot**: the CE tool that indexes a human interview's transcript and drafts a cited scorecard for the interviewer.
+- **Interview (recorded)**: one interview of an application with a transcript in Veytor, either an uploaded human interview (`human_with_ai_copilot`) or an AI interview invitation with its attempts (`ai_autonomous_voice`).
+- **Official attempt**: one of at most two attempts of an AI interview whose transcript can become the interview's.
+- **Practice attempt**: a 2-minute attempt in the AI interview room that never counts as official and is never seen by staff.
+- **Speaker role**: `candidate`, `interviewer`, `interviewer_ai`, or `other`; staff assign it to each speaker label of an uploaded transcript.
+- **Transcript segment**: one timed piece of a transcript with its `segment_id`, speaker role, `start_ms`, `end_ms`, and text.
+
+## Analytics and spam clusters
+
+- **Dashboard**: one of the six analytics pages (Executive; Jobs & Funnel Conversion; Sourcing & Channel Attribution; Interviews & SLA; Offers; Talent Pool & Privacy Health), computed from live data for a period and a set of business units.
+- **Widget**: one typed block of a dashboard (a KPI, a duration, a funnel, a breakdown, or a series), identified by a stable key.
+- **Period**: the inclusive UTC date range a dashboard covers, at most 366 days.
+- **Cohort**: the applications created in a period, over which funnels and source conversion are counted.
+- **Hire time**: when an application first entered a `hired`-category stage.
+- **Time to hire**: from an application's creation to its hire time, in days.
+- **Time to fill**: from the later of an opening's creation and its job's first approval to the opening's fill, in days.
+- **Furthest position**: the latest stage, in current board order, that an application ever entered; a hire is past every stage.
+- **Stage passthrough rate**: the share of the applications that reached a stage that also reached the next one.
+- **Offer acceptance rate**: accepted offers as a share of offers accepted, declined, or expired in the period.
+- **Drill-down**: the list of applications behind a funnel bar or a drillable number.
+- **Reference analytics fold** (`ReferenceNaiveAnalyticsFold`): the plain Rust computation of every metric that the differential test compares with PostgreSQL.
+- **Synthetic detector**: the module that fingerprints resumes and finds near-duplicates and bursts to form suspected spam clusters; it never rejects.
+- **Resume fingerprint**: the 64-bit SimHash of a resume's normalized source text.
+- **Near-duplicate resume**: two resumes of different candidates whose fingerprints differ in at most 3 bits.
+- **Network bucket**: a keyed, per-day digest of the network prefix a public submission came from, kept 72 hours.
+- **Network burst**: at least 5 candidates applying from one network bucket within 10 minutes.
+- **Application burst**: one candidate applying to at least 10 jobs of a unit within 60 minutes.
+- **Suspected spam cluster**: a group of applications linked by near-duplicate resumes or bursts, waiting for a person's review.
+- **Spam review**: a person's one decision on a cluster: reject the selected members as spam through the bulk move, or dismiss it as not spam.
+
+## MCP server and webhooks
+
+- **MCP (Model Context Protocol)**: the open protocol external AI agents use to call tools. Veytor serves it at `/mcp` over Streamable HTTP with JSON-RPC 2.0.
+- **MCP key**: a personal API key with the single scope `mcp:invoke`, accepted only on `/mcp`, that acts as the user who created it with that user's current permissions. Expires within 90 days, and stops when the user recovers the account with a password change or reset.
+- **Organization key**: an API key with a grant (ATS-001), as opposed to an MCP key.
+- **Tool**: one operation an MCP client can call (`tools/call`), mirroring one REST operation.
+- **Tool error**: a failed tool call reported as a result with `isError: true` and the operation's Problem Details, as opposed to a JSON-RPC error.
+- **MCP playground**: the settings page section that runs tools through `/mcp` with the signed-in person's session.
+- **Candidate dossier**: what `ats_get_candidate_dossier` returns: the candidate's record, their applications in the unit, and their shortlist dossiers, each as its REST read returns it.
+- **Human gate**: a decision only a person may make: approving a job, deciding a shortlist finalist, or approving an offer.
+- **Gate decision proposal**: a decision an MCP tool records for a person, which changes nothing until that person confirms it in Veytor with their own session. Expires after 1 hour.
+- **Webhook endpoint**: an organization's HTTPS URL that receives signed gate events.
+- **Webhook event**: one gate occurrence sent to endpoints, with IDs only.
+- **Webhook delivery**: one event's sending to one endpoint, with up to 8 attempts.
+- **Webhook signature**: `X-Veytor-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the endpoint's secret.
+
 ## Messaging and screening
 
-- **Messaging channel**: a way to exchange messages with a candidate outside Talvoro: WhatsApp, SMS, or email with an answer page.
+- **Messaging channel**: a way to exchange messages with a candidate outside Veytor: WhatsApp, SMS, or email with an answer page.
 - **Channel account**: an organization's account at a messaging provider, with its sender and encrypted secrets.
 - **Screening session**: one asynchronous screening of one application over one channel, from the opening message to `completed`, `opted_out`, or `expired`.
 - **Screening question**: a question the hiring team wrote for a job's screening, with the criteria a good answer meets and an optional follow-up.
@@ -216,13 +269,13 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 
 - **Resume parse**: one run of extraction and profile building on one candidate document, `pending`, `awaiting_consent`, `succeeded`, or `failed`.
 - **Source text**: the visible text of a resume after hidden text is removed; every citation offset points into it.
-- **Hidden text**: text in a resume that a reader of the rendered page cannot see (invisible, transparent, too low in contrast with what is under it, tiny, squeezed, covered, clipped, or zero-width) and that Talvoro removes before any AI reads the resume.
+- **Hidden text**: text in a resume that a reader of the rendered page cannot see (invisible, transparent, too low in contrast with what is under it, tiny, squeezed, covered, clipped, or zero-width) and that Veytor removes before any AI reads the resume.
 - **Authenticity warning**: a flag for a person that a resume contains hidden text, an instruction aimed at an AI, or a fake delimiter. It never changes a score or a stage.
 - **Parsed profile (`parsed_profile_json`)**: the structured positions, skills with time windows, location, and languages extracted from a resume.
 - **Skill window**: a period, in months, during which a candidate used a skill.
 - **Postal geocoder**: the trait that turns a country and postal code into coordinates for distance.
-- **Inbound email**: a resume sent to a jobs address and posted to Talvoro by the operator's mail relay, accepted from the relay only when it reports a DMARC-aligned sender.
-- **Inbound relay key**: the one API key of a business unit created with `inbound_email_relay`, the only caller whose `Authentication-Results` header Talvoro reads. A message posted by anyone else has no sender authentication.
+- **Inbound email**: a resume sent to a jobs address and posted to Veytor by the operator's mail relay, accepted from the relay only when it reports a DMARC-aligned sender.
+- **Inbound relay key**: the one API key of a business unit created with `inbound_email_relay`, the only caller whose `Authentication-Results` header Veytor reads. A message posted by anyone else has no sender authentication.
 - **Eligible document**: a resume document that may be parsed, scored, and read by AI: accepted, for Fast Apply sent by a confirmed submission, and not under a previous address.
 - **Resume document (of an application)**: the document an application is scored and explained from: the one a staff member selected, else the newest eligible resume that came with the application.
 - **Current evaluation**: a stored score whose scoring parse, match settings version, and criteria digest all equal the application's and the job's now. Any other stored score is read as pending.
@@ -290,7 +343,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Anonymization pipeline**: the deterministic rules that remove a reference profile's personal data before it is stored, embedded, or read by an AI.
 - **Applicant resume bar**: the upload check that refuses a reference profile whose bytes are an exact copy of a resume the organization stores for a candidate; a deterrent, backed by the uploader's attestation.
 - **Redaction term**: a word the uploader gives to be removed from a reference profile, such as the person's name. Required for every profile except a model profile attested to describe no real person. It is never stored.
-- **Anonymized text**: a reference profile's text after the anonymization pipeline and any manual redactions; the only form of a reference profile Talvoro keeps or sends to a provider.
+- **Anonymized text**: a reference profile's text after the anonymization pipeline and any manual redactions; the only form of a reference profile Veytor keeps or sends to a provider.
 - **Placeholder**: the marker (`[name]`, `[contact]`, `[education]`, and so on) that replaces a removed span in anonymized text.
 - **Reference embeddings**: the embeddings of the skills and domains extracted from a reference profile.
 - **Inferred criterion**: a skill or domain criterion proposed from the reference profiles, with its support.
@@ -302,6 +355,8 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Target criteria**: the criteria the match score uses: the job's own and its approved calibration criteria. With their embeddings they form the job's **target vector**.
 - **Calibration version**: a counter on the job that changes on every approval or removal of a calibration; it invalidates the job's explanations.
 - **Ranking diff**: the job's ranking just before an approval compared with the ranking after the re-score.
+- **Re-score run**: the re-scoring of a job's applications under one pair of calibration and settings versions, with a state staff can read: `running`, `complete`, or `incomplete` (an application has no current score after three recovery attempts for its current evidence, or three recovery passes never settled).
+- **Privacy correction**: a preview and one-time confirmation that remove an affected approved calibration, scrub the affected calibration artifacts, and delete the reference profiles selected by text, provenance, or refusal by the stored-profile reader. Candidate exports carry no calibration-derived prose. Stored audit outcomes remain subject to candidate erasure.
 
 ## Talent pool search and rediscovery
 
@@ -314,7 +369,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Semantic text**: the part of a query compared by meaning, through its embedding.
 - **Skill key**: a normalized run of one to four words of a skill name, matched exactly by a skill filter.
 - **Job preferences**: the pay and contract types staff recorded that a candidate wants; they filter only on a known mismatch.
-- **Match justification**: the reasons, computed by Talvoro, that a candidate appears in a search or a rediscovery: branch ranks, matched skills, experience, distance, and preferences.
+- **Match justification**: the reasons, computed by Veytor, that a candidate appears in a search or a rediscovery: branch ranks, matched skills, experience, distance, and preferences.
 - **Talent rediscovery**: the automatic search for consenting past candidates that runs when a job opens.
 - **Rediscovery suggestion**: a candidate placed in a job's Sourced / Rediscovered column by talent rediscovery, until a person adds or dismisses it. It is not an application.
 - **Sourced / Rediscovered column**: the column before the first stage of a job's board that lists its rediscovery suggestions.
@@ -330,11 +385,14 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Offer snapshot**: the rendered offer letter and every displayed term of an offer (pay and its period, bonus, variable pay, start date, contract type, additional terms), frozen at submission; its canonical digest is what approvers approve and the candidate signs.
 - **Pay finding**: a non-blocking note on an offer's pay against the job's salary range, shown to approvers.
 - **Offer link**: the private link that lets a candidate read and answer one offer; derived from a key, never stored.
+- **Phone-bound offer**: an offer dispatched to the enrolled, solely held phone of a candidate without an email: a staff user hands over the entry credential and the candidate proves the number with a fresh code before any read or answer.
+- **Entry credential**: the offer link a staff user hands to the candidate of a phone-bound offer; alone it opens the code prompt and no offer content.
+- **Offer proof grant**: the derived, never stored credential a redeemed offer code mints for one offer version and contact binding; the entry credential reads and answers only with it.
 - **Contact binding**: what an offer or onboarding link and the records made through it are bound to: the digest of the candidate's email, or, for a candidate without an email, a keyed digest of their other identity keys; a change of it ends the links.
 - **Active provenance set**: the provenances a checklist's current link holder sees (the contact binding for an emailed link, the share grant and the grants it carries for a shared one); only records in it count for applicability, staff review, and completion.
 - **Scheduled deletion intent**: an `object_deletions` row with a due time and a reason, with or without an erasure request, which the deletion worker consumes once due.
 - **Share grant**: the record of one staff share of an offer or onboarding link, naming the user and the contact binding; records made through the shared link carry its ID, so two shares never see each other's records unless staff carry one forward.
-- **E-signature evidence**: what Talvoro records when a candidate accepts: the typed name, the agreement to sign electronically, the offer snapshot digest, the version, locale, and hash of the disclosure, the time, the address, and the user agent.
+- **E-signature evidence**: what Veytor records when a candidate accepts: the typed name, the agreement to sign electronically, the offer snapshot digest, the version, locale, and hash of the disclosure, the time, the address, and the user agent.
 - **Atomic accept**: the one transaction that accepts an offer, fills its opening, moves the application to `hired`, and launches onboarding.
 - **Onboarding checklist**: the documents and questions a new hire completes for the job's Country Pack and contract type (Enterprise).
 - **Onboarding item**: one document of a checklist, with its status from `missing` to `accepted`.
@@ -365,6 +423,18 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Outreach opt-out**: the record, kept after erasure, that an address asked the organization to stop recruiting outreach. On a live candidate the stop is also kept on the candidate itself, so a later change of their email or phone never lifts it; erasure deletes that part.
 - **Hard bounce**: a permanent rejection of an email by the recipient's server, at send or in a delivery status notification; it ends the enrollment as `bounced`.
 - **Notice gate**: the one check that says whether a person has had the privacy notice before a WhatsApp step or a candidate-facing stage email goes to them: given, pending, or not given.
+
+## Enterprise licensing
+
+- **License key**: the signed, offline-verifiable `vtylic1.<payload>.<signature>` string an operator sets in `VEYTOR_LICENSE_KEY` (several keys are comma-separated). It needs no network call.
+- **License**: the verified payload of a license key: `license_id`, `licensee`, `org_id`, `tier`, `max_seats`, `enabled_modules`, `issued_at`, `expires_at`. It applies to its `org_id` only.
+- **Rejected key**: a configured license key that fails verification (`malformed`, `bad_signature`, or `invalid_payload`). It changes nothing and is reported by position only.
+- **License state**: an organization's `community_build`, `absent`, `valid`, or `expired`, computed on every request from the injectable clock.
+- **Effective edition**: `enterprise` for an organization whose license state is `valid`, `community` otherwise. A `community` organization behaves exactly as on the Community binary.
+- **Enterprise module**: one of `sso_saml`, `white_label_rpo`, `outcome_ledger`, `enterprise_country_packs`, `advanced_compliance_exports`; a license's `enabled_modules` unlock them. Every Enterprise feature belongs to one module or to the base, which needs only a valid license.
+- **Inert membership**: a `client_reviewer` membership kept in the database while `white_label_rpo` is not allowed. It gives no role and no access, and becomes active again with a valid license.
+- **Trusted keys**: the Ed25519 public keys a build accepts license signatures from: the production list in `veytor-ee`, the committed test key in `veytor-ee-test`. Never configurable at run time.
+- **Test license**: a license signed with the committed test key; only `veytor-ee-test` accepts it, and the License Status page marks it.
 
 ## Migration importer
 

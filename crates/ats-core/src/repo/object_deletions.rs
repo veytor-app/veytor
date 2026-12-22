@@ -144,19 +144,20 @@ impl From<ScheduleError> for DbError {
     }
 }
 
-/// Queues `deletion` in `tx`, written at `now`. Queuing an intent of the same key and due time
-/// again keeps one row. A key outside the transaction's organization is refused.
+/// Queues `deletion` in `tx`, written at `now`. Repeating the same key, due time, and optional
+/// request keeps one row. Separate requests and separate due times keep their own rows. A key
+/// outside the transaction's organization is refused.
 pub async fn schedule(
     tx: &mut TenantTx,
     deletion: &NewDeletion<'_>,
     now: Timestamp,
 ) -> Result<(), ScheduleError> {
-    const INSERT: &str = "INSERT INTO object_deletions
+    const SCHEDULE: &str = "INSERT INTO object_deletions
     (id, organization_id, erasure_request_id, object_key, reason, created_at, due_at)
 VALUES ($2, $1, $3, $4, $5, to_timestamp($6::float8 / 1000000),
     CASE WHEN $7::float8 IS NULL THEN LEAST(to_timestamp($6::float8 / 1000000), now())
          ELSE to_timestamp($7::float8 / 1000000) END)
-ON CONFLICT (organization_id, object_key, due_at) DO NOTHING";
+ON CONFLICT (organization_id, erasure_request_id, object_key, due_at) DO NOTHING";
     let organization = tx.organization_id().as_uuid();
     if !deletion.object_key.belongs_to(organization) {
         return Err(ScheduleError::ForeignKey);
@@ -165,8 +166,8 @@ ON CONFLICT (organization_id, object_key, due_at) DO NOTHING";
         Due::AtOnce => None,
         Due::At(at) => Some(micros(at)),
     };
-    record_query(INSERT);
-    sqlx::query(INSERT)
+    record_query(SCHEDULE);
+    sqlx::query(SCHEDULE)
         .bind(organization)
         .bind(Uuid::new_v4())
         .bind(deletion.erasure_request_id)
@@ -225,27 +226,96 @@ ORDER BY due_at, created_at, id";
     pending_rows(rows)
 }
 
-/// At most `limit` of the organization's rows that are due on `clock`, oldest first. A row whose
-/// last attempt failed waits for its next attempt ([`record_failure`]).
-pub async fn due(
+/// A due intent's position in the worker's ordering. The timestamps round-trip through
+/// PostgreSQL text to preserve its exact precision even when the cursor row has been deleted.
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct DuePosition {
+    pub(crate) id: Uuid,
+    due_at: String,
+    created_at: String,
+}
+
+/// At most `limit` of the organization's eligible rows, oldest first, strictly after `after`.
+/// A row whose last attempt failed waits for its next attempt ([`record_failure`]).
+pub(crate) async fn due(
     tx: &mut TenantTx,
     clock: &DueClock,
+    after: Option<&DuePosition>,
     limit: i64,
-) -> Result<Vec<PendingDeletion>, DbError> {
-    const DUE: &str = "SELECT id, object_key, attempts FROM object_deletions
+) -> Result<Vec<DuePosition>, DbError> {
+    const DUE: &str = "SELECT id, due_at::text AS due_at, created_at::text AS created_at
+FROM object_deletions
 WHERE /*tenant*/organization_id = $1
   AND due_at <= COALESCE(to_timestamp($2::float8 / 1000000), now())
   AND (next_attempt_at IS NULL
        OR next_attempt_at <= COALESCE(to_timestamp($2::float8 / 1000000), now()))
-ORDER BY due_at, created_at, id
+  AND ($4::uuid IS NULL OR (due_at, created_at, id) >
+      ($5::text::timestamptz, $6::text::timestamptz, $4))
+ORDER BY object_deletions.due_at, object_deletions.created_at, id
 LIMIT $3";
-    let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(DUE))
+    Ok(sqlx::query_as(&tenant_sql(DUE))
         .bind(tx.organization_id().as_uuid())
         .bind(clock.bind())
         .bind(limit)
+        .bind(after.map(|row| row.id))
+        .bind(after.map(|row| row.due_at.as_str()))
+        .bind(after.map(|row| row.created_at.as_str()))
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Which reader claims a row, and so which rows it may claim.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Claimant<'a> {
+    /// The due runner: a row due on this clock whose next attempt, if any, is due too ([`due`]).
+    DueRun(&'a DueClock),
+    /// An erasure's job: a row due on the database clock ([`pending`]).
+    ErasureJob,
+}
+
+/// Claims the object and re-reads its intent under a row lock. Returns `None` when the intent
+/// is gone or ineligible, or another transaction holds either lock. The caller deletes the
+/// object while it holds both locks, then settles the deadline or records failure.
+pub(crate) async fn claim(
+    tx: &mut TenantTx,
+    id: Uuid,
+    claimant: Claimant<'_>,
+) -> Result<Option<PendingDeletion>, DbError> {
+    // Take the key lock before any row lock so a competing worker cannot lock a sibling row
+    // while the successful deleter is settling the deadline. A hash collision only defers work.
+    const LOCK_OBJECT: &str = "SELECT pg_try_advisory_xact_lock(
+        hashtextextended('object_deletions:' || $1::uuid::text || ':' || object_key, 0))
+FROM object_deletions
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+    let organization = tx.organization_id().as_uuid();
+    let locked: Option<bool> = sqlx::query_scalar(&tenant_sql(LOCK_OBJECT))
+        .bind(organization)
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+    if locked != Some(true) {
+        return Ok(None);
+    }
+
+    // The row observed by LOCK_OBJECT may have been settled before it acquired the key lock.
+    const CLAIM: &str = "SELECT id, object_key, attempts FROM object_deletions
+WHERE /*tenant*/organization_id = $1 AND id = $2
+  AND due_at <= COALESCE(to_timestamp($3::float8 / 1000000), now())
+  AND (NOT $4 OR next_attempt_at IS NULL
+       OR next_attempt_at <= COALESCE(to_timestamp($3::float8 / 1000000), now()))
+FOR UPDATE SKIP LOCKED";
+    let (clock, waits_for_retry) = match claimant {
+        Claimant::DueRun(clock) => (clock.bind(), true),
+        Claimant::ErasureJob => (None, false),
+    };
+    let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(&tenant_sql(CLAIM))
+        .bind(organization)
+        .bind(id)
+        .bind(clock)
+        .bind(waits_for_retry)
         .fetch_all(tx.conn())
         .await?;
-    pending_rows(rows)
+    Ok(pending_rows(rows)?.pop())
 }
 
 /// Records a failed attempt to delete `deletion`'s object: one more attempt, and the next one
@@ -272,10 +342,14 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
     Ok(())
 }
 
-/// Removes one row once its object is gone.
-pub(crate) async fn delete(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
-    const DELETE: &str =
-        "DELETE FROM object_deletions WHERE /*tenant*/organization_id = $1 AND id = $2";
+/// Settles the claimed intent and every association for its key and deadline once the
+/// object is gone. Other deadlines keep their rows for subsequent deletions.
+pub(crate) async fn settle_deadline(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
+    const DELETE: &str = "DELETE FROM object_deletions AS settled
+USING object_deletions AS claimed
+WHERE /*tenant*/claimed.organization_id = $1 AND claimed.id = $2
+  AND /*tenant*/settled.organization_id = $1
+  AND settled.object_key = claimed.object_key AND settled.due_at = claimed.due_at";
     sqlx::query(&tenant_sql(DELETE))
         .bind(tx.organization_id().as_uuid())
         .bind(id)

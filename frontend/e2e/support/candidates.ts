@@ -68,9 +68,12 @@ export class CandidatePortalApi {
 
   /** `POST /v1/portal/requests`: a human review or a dispute, with the candidate's message. */
   async requestReview(kind: "human_review" | "dispute", message: string): Promise<string> {
+    const overview = await this.context.get("/v1/portal/me", { headers: this.headers });
+    expect(overview.status(), "portal overview").toBe(200);
+    const { session_reference } = (await overview.json()) as { session_reference: string };
     const response = await this.context.post("/v1/portal/requests", {
       headers: this.headers,
-      data: { kind, message },
+      data: { kind, message, session_reference },
     });
     expect(response.status(), `portal ${kind} request`).toBe(201);
     return ((await response.json()) as { id: string }).id;

@@ -199,6 +199,7 @@ test.describe("Job drafts", () => {
         const jobId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
         jobUrl = calls.add(`v1/business-units/${unitId}/jobs/${jobId}`);
         calls.add(`v1/business-units/${unitId}/jobs/${jobId}/openings`);
+        calls.add(`v1/business-units/${unitId}/jobs/${jobId}/approvals`);
         await expect(page.getByTestId("job-editor")).toBeVisible();
         await expect(page.getByTestId("field-job-title")).toHaveValue(title);
         // The job takes the unit's country and currency (spec §5.1).

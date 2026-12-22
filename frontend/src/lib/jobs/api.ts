@@ -8,6 +8,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { type ApiClient, type ApiError, apiClient } from "../api-client";
 import type { components } from "../api-types.gen";
 import { VALIDATION_FAILED_TYPE } from "../business-units";
+import { bindToIdentity } from "../session";
 
 export type Job = components["schemas"]["JobBody"];
 export type JobStatus = components["schemas"]["JobStatusName"];
@@ -85,9 +86,14 @@ export function jobProfileQueryOptions(countryCode: string, client: ApiClient = 
 }
 
 /** After a write: the unit's lists, and the job's cached answer replaced by the new one. */
-async function refreshJob(queryClient: QueryClient, businessUnitId: string, job: Job): Promise<void> {
-  queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job);
-  await queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] });
+export async function refreshJob(
+  queryClient: QueryClient,
+  businessUnitId: string,
+  job: Job,
+  sameIdentity: ReturnType<typeof bindToIdentity>,
+): Promise<void> {
+  sameIdentity(() => queryClient.setQueryData(jobQueryOptions(businessUnitId, job.id).queryKey, job));
+  await sameIdentity(() => queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }));
 }
 
 /** `POST /v1/business-units/{bu}/jobs`: a draft with a title; everything else takes its defaults. */
@@ -97,11 +103,12 @@ export async function createJob(
   title: string,
   client: ApiClient = apiClient,
 ): Promise<Job> {
+  const sameIdentity = bindToIdentity();
   const job = await client.POST("/v1/business-units/{business_unit_id}/jobs", {
     params: { path: { business_unit_id: businessUnitId } },
     body: { title },
   });
-  await refreshJob(queryClient, businessUnitId, job);
+  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
 }
 
@@ -118,6 +125,7 @@ export async function saveJob(
   openings: OpeningRequest[] | null,
   client: ApiClient = apiClient,
 ): Promise<Job> {
+  const sameIdentity = bindToIdentity();
   const path = { business_unit_id: businessUnitId, job_id: jobId };
   let job: Job;
   try {
@@ -136,14 +144,16 @@ export async function saveJob(
       });
     } catch (error) {
       // The content was saved: the editor shows it, with the openings' errors.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
-        queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
-      ]);
+      await sameIdentity(() =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
+          queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
+        ]),
+      );
       throw new JobSaveError("openings", error);
     }
   }
-  await refreshJob(queryClient, businessUnitId, job);
+  await refreshJob(queryClient, businessUnitId, job, sameIdentity);
   return job;
 }
 
@@ -235,5 +245,37 @@ export function jobFieldErrors(error: ApiError, step: JobSaveError["step"] = "co
   return (error.errors ?? []).flatMap(({ pointer, code }) => {
     const path = jobFieldPath(step === "openings" ? `/openings${pointer}` : pointer);
     return path ? [{ path, code }] : [];
+  });
+}
+
+export type JobProposal = components["schemas"]["ProposalBody"];
+export type ArchitectAnswer = components["schemas"]["ArchitectBody"];
+export type ComplianceFinding = components["schemas"]["FindingBody"];
+
+/** The most characters a brief may have (spec §7.7). */
+export const MAX_BRIEF_CHARS = 4000;
+
+/** `409`: the organization has no usable LLM configuration (spec §7.7). */
+export const AI_NOT_CONFIGURED_TYPE = "urn:talvoro:problem:ai-not-configured";
+/** `429`: the gateway's rate limit; `Retry-After` says when to try again. */
+export const RATE_LIMITED_TYPE = "urn:talvoro:problem:rate-limited";
+/** `429`: the period's usage budget is spent; `Retry-After` says when it renews. */
+export const BUDGET_EXHAUSTED_TYPE = "urn:talvoro:problem:budget-exhausted";
+
+/**
+ * `POST …/jobs/{job_id}/architect`: a proposal for the draft from the person's brief. Nothing is
+ * stored on the job; the editor applies what the person picks and saves it with `PATCH`.
+ */
+export function draftWithAi(
+  businessUnitId: string,
+  jobId: string,
+  brief: string,
+  signal?: AbortSignal,
+  client: ApiClient = apiClient,
+): Promise<ArchitectAnswer> {
+  return client.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/architect", {
+    params: { path: { business_unit_id: businessUnitId, job_id: jobId } },
+    body: { brief },
+    ...(signal ? { signal } : {}),
   });
 }

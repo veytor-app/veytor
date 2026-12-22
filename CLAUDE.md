@@ -1,4 +1,4 @@
-# Talvoro — Engineering Rules
+# Veytor — Engineering Rules
 
 ## 1. Strict English-Only Policy
 - 100% of code, identifiers, comments, commits, PRs, docs, ADRs, `GLOSSARY.md`, and default UI strings (`en-US`) MUST be in **English**.
@@ -10,9 +10,9 @@
 - Never add GPL/AGPL/SSPL/BSL dependencies; `cargo-deny` (`deny.toml`) enforces allowed permissive licenses.
 
 ## 3. Stack & Code Standards
-- **Backend:** Rust (edition 2024, MSRV 1.85) with `Axum`, `SQLx`, and `Underway` on PostgreSQL 17 (`pgvector`). Code must be `cargo fmt` clean and pass `cargo clippy` with `-D warnings`.
+- **Backend:** Rust (edition 2024, MSRV 1.89) with `Axum`, `SQLx`, and `Underway` on PostgreSQL 17 (`pgvector`). Code must be `cargo fmt` clean and pass `cargo clippy` with `-D warnings`.
 - **Frontend:** React + TypeScript (`strict`) + TanStack (Router, Query, Table) + Tailwind CSS v4 + `shadcn/ui` primitives. Follow `docs/design/FRONTEND_GUIDELINES.md` and `.claude/skills/frontend-design/SKILL.md`.
-- **Design:** every UI change MUST follow Talvoro Option 2 (Nordic Precision) tokens (`frontend/src/styles/tokens.css`, `docs/design/BRAND_GUIDELINES.md`). Semantic tokens only; no hardcoded hex colors in components.
+- **Design:** every UI change MUST follow Veytor Option 2 (Nordic Precision) tokens (`frontend/src/styles/tokens.css`, `docs/design/BRAND_GUIDELINES.md`). Semantic tokens only; no hardcoded hex colors in components.
 - **Reliability:** apply the rules in `RELIABILITY_CHECKLIST.yaml` (`REL-01` to `REL-09`) to every file they match. Reviews follow `REVIEW.md`.
 - **Domain docs:** use the vocabulary in `GLOSSARY.md` and respect the decisions in `docs/adr/`. Specs live in `docs/specs/<feature-slug>.md`. These are created when first needed.
 

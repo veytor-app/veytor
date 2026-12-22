@@ -1,7 +1,7 @@
 # The SHA-256 of each notice template (the text after its header), pinned so that a changed
 # notice without a new version fails a test. Columns: kind, locale, version, sha256.
-privacy	en-US	1	dd902ecf97513c97d56c294581c8cc57d871ced039bbb2336a586c1d95cd80e3
-privacy	pt-BR	1	9851b15dcf6b4a1cbf2f7c530f2bd883d2254e2b47b430bb148b4725e13745de
+privacy	en-US	2	7a1f3b8cc46ab2d1b0b230126fe1b03ec5358c67c648d029beae519218d6bbe4
+privacy	pt-BR	2	804910f6c881641a1b6c360b737e449a809199840e462cc6e0d4dc1046fabcbd
 ai_scoring	en-US	1	0d2d666cd7d24e2af8230aec6d8a8db2410c71ab0ce79a5f6df2d2fb8bf84169
 ai_scoring	pt-BR	1	e6744023bd8d4fc426f1250257176c6ca102904fba243ebc92070327130734c7
 interview_recording	en-US	1	d48dfbf9708e682e9e3000f6652d82fe974c82b1b303a887c6dd72de23520cc9

@@ -70,7 +70,7 @@ impl ResendSender {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(settings.timeout)
-            .user_agent(concat!("talvoro/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| EmailError::NotConfigured)?;
         let mut authorization =
@@ -107,6 +107,8 @@ impl ResendSender {
                 if err.is_builder() {
                     // An unusable base URL: a configuration problem, not an outage.
                     EmailError::NotConfigured
+                } else if err.is_connect() {
+                    EmailError::Rejected { permanent: false }
                 } else {
                     EmailError::Unavailable
                 }
@@ -129,15 +131,15 @@ impl EmailSender for ResendSender {
 }
 
 /// Maps a Resend response by its status: 2xx is success; 401 and 403 (missing or invalid key)
-/// mean the sender is not configured; 408, 429, and 5xx are transient; 409 (a concurrent
-/// request with the same idempotency key) is a transient rejection; every other 4xx
-/// (validation errors) is a permanent rejection.
+/// mean the sender is not configured. A 429 confirms the provider refused the request and can
+/// be retried. A 408 or 5xx leaves acceptance uncertain. Other client errors are permanent
+/// rejections, except the transient conflict for a concurrent request with the same key.
 fn map_status(status: u16) -> Result<(), EmailError> {
     match status {
         200..=299 => Ok(()),
         401 | 403 => Err(EmailError::NotConfigured),
-        408 | 429 => Err(EmailError::Unavailable),
-        409 => Err(EmailError::Rejected { permanent: false }),
+        408 => Err(EmailError::Unavailable),
+        409 | 429 => Err(EmailError::Rejected { permanent: false }),
         400..=499 => Err(EmailError::Rejected { permanent: true }),
         _ => Err(EmailError::Unavailable),
     }
@@ -204,7 +206,10 @@ mod tests {
         assert_eq!(map_status(401), Err(EmailError::NotConfigured));
         assert_eq!(map_status(403), Err(EmailError::NotConfigured));
         assert_eq!(map_status(408), Err(EmailError::Unavailable));
-        assert_eq!(map_status(429), Err(EmailError::Unavailable));
+        assert_eq!(
+            map_status(429),
+            Err(EmailError::Rejected { permanent: false })
+        );
         assert_eq!(
             map_status(409),
             Err(EmailError::Rejected { permanent: false })
@@ -234,7 +239,7 @@ mod tests {
             base_url: ResendSettings::DEFAULT_BASE_URL.to_owned(),
             timeout: Duration::from_secs(5),
         };
-        let from = Mailbox::new("no-reply@talvoro.test").unwrap();
+        let from = Mailbox::new("no-reply@veytor.test").unwrap();
         assert_eq!(
             ResendSender::direct(&settings, from).unwrap_err(),
             EmailError::NotConfigured

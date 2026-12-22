@@ -89,8 +89,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
 
     assert_eq!(tables_without_isolation(&pool).await, Vec::<String>::new());
 
-    // The tables S1, S4, S6, S8a1, and S9a, ATS-002 S2, S3, and S5, and ATS-003 S1 create are covered,
-    // `organizations` on `id`.
+    // The protected tables include `organizations`, scoped by `id`.
     let protected: Vec<String> = sqlx::query_scalar(
         "SELECT c.relname::text FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
          WHERE p.polname = 'tenant_isolation' ORDER BY 1",
@@ -105,23 +104,45 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "ai_audit_payloads",
             "ai_scoring_audit_logs",
             "api_keys",
+            "applications",
             "audit_logs",
             "business_unit_memberships",
             "business_units",
             "candidates",
+            "identity_challenges",
+            "identity_deliveries",
+            "identity_delivery_holders",
+            "identity_evidence_links",
+            "identity_number_marks",
+            "identity_number_shares",
+            "identity_phone_budget",
+            "identity_phone_sends",
+            "identity_selections",
+            "identity_send_quota",
             "invitation_memberships",
             "invitations",
+            "job_approvals",
             "job_openings",
             "jobs",
+            "key_notice_outcomes",
             "llm_credentials",
             "object_deletions",
             "organizations",
             "password_reset_tokens",
+            "pipeline_events",
+            "pipeline_stages",
             "portal_links",
             "portal_sessions",
             "privacy_consents",
+            "privacy_notices",
             "privacy_requests",
+            "scorecard_submissions",
+            "scorecard_templates",
             "sessions",
+            "sso_oidc_configurations",
+            "sso_sign_in_flows",
+            "stage_automation_runs",
+            "stage_transitions",
             "users"
         ]
     );
@@ -285,7 +306,7 @@ async fn a_tenant_transaction_sees_only_its_organization_and_ends_cleanly() {
         .await
         .unwrap();
 
-    let mut tx = TenantTx::begin(&pool, &acme_session.scope).await.unwrap();
+    let mut tx = TenantTx::begin(&pool, acme_session.scope()).await.unwrap();
     assert_eq!(tx.organization_id(), acme.organization_id);
     let units = repo::business_units::list(
         &mut tx,
@@ -531,5 +552,60 @@ async fn cleanup_deletes_expired_reset_tokens_and_windows() {
             .await
             .is_empty()
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn sign_in_cleanup_deletes_expired_and_used_sso_flows_but_keeps_live_flows() {
+    let test_db = TestDatabase::create().await;
+    let pool = migrated(&test_db).await;
+    let [(acme, _), (globex, _)] = two_tenants(&pool).await;
+    let live = uuid::Uuid::new_v4();
+
+    for (organization_id, expired, used) in [
+        (acme.organization_id, true, false),
+        (globex.organization_id, false, true),
+        (acme.organization_id, false, false),
+    ] {
+        let id = if expired || used {
+            uuid::Uuid::new_v4()
+        } else {
+            live
+        };
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(organization_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO sso_sign_in_flows
+                (id, organization_id, lookup_key, redirect, created_at, expires_at, used_at, provider_binding)
+             VALUES ($1, $2, $3, '/', '2026-11-30T09:55:00Z', $4::text::timestamptz,
+                     CASE WHEN $5 THEN '2026-11-30T09:56:00Z'::timestamptz END,
+                     decode(repeat('00', 32), 'hex'))",
+        )
+        .bind(id)
+        .bind(organization_id.as_uuid())
+        .bind([id.as_bytes().as_slice(), id.as_bytes().as_slice()].concat())
+        .bind(if expired {
+            "2026-11-30T10:00:00Z"
+        } else {
+            "2026-11-30T10:05:00Z"
+        })
+        .bind(used)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    ats_core::auth::cleanup::purge_expired(&pool, now())
+        .await
+        .unwrap();
+    let rows = testing::snapshot(&pool, "sso_sign_in_flows").await;
+    assert_eq!(rows.len(), 1);
+    let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["id"], live.to_string());
     pool.close().await;
 }

@@ -13,6 +13,8 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
 /// SQLSTATE `lock_not_available`: PostgreSQL's answer when `lock_timeout` passes.
 pub const LOCK_NOT_AVAILABLE: &str = "55P03";
+/// SQLSTATE of a statement that passed its `statement_timeout`.
+pub const QUERY_CANCELED: &str = "57014";
 
 /// Database failures. `Display` never includes driver text, host names, or credentials; the
 /// driver error stays reachable through `source()` for the server log.
@@ -31,6 +33,10 @@ pub enum DbError {
     /// The database has an applied migration that differs from (or is missing in) the embedded set.
     #[error("applied migration {version} does not match the embedded migrations")]
     Diverged { version: i64 },
+    /// A statement passed the transaction budget a portal transaction set (SQLSTATE `57014`).
+    /// The transaction is rolled back and wrote nothing; the request may be retried.
+    #[error("the transaction budget was exceeded")]
+    BudgetExceeded,
     /// A lock was not granted within the transaction's `lock_timeout` (SQLSTATE `55P03`). The
     /// transaction is rolled back and wrote nothing; the request may be retried (ADR 0007 §1).
     #[error("a lock was not granted in time")]
@@ -52,6 +58,9 @@ impl From<sqlx::Error> for DbError {
             sqlx::Error::Migrate(migrate) => (*migrate).into(),
             sqlx::Error::Database(ref db) if db.code().as_deref() == Some(LOCK_NOT_AVAILABLE) => {
                 Self::LockTimeout
+            }
+            sqlx::Error::Database(ref db) if db.code().as_deref() == Some(QUERY_CANCELED) => {
+                Self::BudgetExceeded
             }
             other => Self::Query(Box::new(other)),
         }
@@ -160,6 +169,21 @@ async fn migrate_locked(conn: &mut sqlx::PgConnection) -> Result<MigrationReport
     let after = applied_set(conn).await?;
     // Still under our lock: concurrent runners never race on `CREATE SCHEMA underway`.
     underway::run_migrations(&mut *conn).await?;
+    // Underway owns this table and creates it after our application migrations. Keep the
+    // dispatch time on the task itself so retries retain it and task pruning removes it.
+    // Set the default separately to avoid rewriting existing tasks.
+    sqlx::raw_sql(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'underway.task'::regclass
+                          AND attname = 'sweep_cutoff_us' AND NOT attisdropped) THEN
+             ALTER TABLE underway.task ADD COLUMN sweep_cutoff_us bigint;
+             ALTER TABLE underway.task ALTER COLUMN sweep_cutoff_us SET DEFAULT
+               NULLIF(current_setting('veytor.sweep_cutoff_us', true), '')::bigint;
+           END IF;
+         END $$;",
+    )
+    .execute(&mut *conn)
+    .await?;
     conn.unlock().await?;
     Ok(MigrationReport {
         applied: after.difference(&before).copied().collect(),
@@ -226,15 +250,20 @@ mod tests {
         }
     }
 
+    /// A statement passed its budget (`57014`): a rollback of its own kind, never a lock timeout.
+    #[test]
+    fn a_canceled_statement_is_a_budget_error() {
+        let err = DbError::from(sqlx::Error::Database(Box::new(Coded("57014"))));
+        assert!(matches!(err, DbError::BudgetExceeded));
+    }
+
     /// Spec §11 S8a item 13 (lock timeout mapping): SQLSTATE `55P03` converts to the lock
     /// timeout and any other SQLSTATE does not.
     #[test]
     fn only_lock_not_available_is_a_lock_timeout() {
         let convert = |code| DbError::from(sqlx::Error::Database(Box::new(Coded(code))));
         assert!(matches!(convert("55P03"), DbError::LockTimeout));
-        for other in [
-            "55P02", "55006", "40P01", "40001", "57014", "23505", "XX000",
-        ] {
+        for other in ["55P02", "55006", "40P01", "40001", "23505", "XX000"] {
             assert!(
                 matches!(convert(other), DbError::Query(_)),
                 "{other} is not a lock timeout"

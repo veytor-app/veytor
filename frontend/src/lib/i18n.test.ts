@@ -26,10 +26,10 @@ describe("i18n", () => {
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('Missing i18n key "nav.doesNotExist"'));
   });
 
-  it("formats the document title as <page heading> · Talvoro", () => {
+  it("formats the document title as <page heading> · Veytor", () => {
     const portuguese = createI18n("pt-BR");
     expect(portuguese.t("common.titleTemplate", { page: portuguese.t("nav.overview") })).toBe(
-      `${ptBR.nav.overview} · Talvoro`,
+      `${ptBR.nav.overview} · Veytor`,
     );
   });
 });

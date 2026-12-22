@@ -23,7 +23,7 @@
 //!
 //! **What `input_digest` is, and is not (decision B3).** `HMAC-SHA-256(salt, canonical inputs)`
 //! under the payload's salt. The inputs are never stored, so nobody can recompute it from
-//! Talvoro's data and it is not proof of what was sent: [`verify`] only hashes its bytes as part
+//! Veytor's data and it is not proof of what was sent: [`verify`] only hashes its bytes as part
 //! of the row. Its only use is comparison ([`compare_inputs`]): while the salt exists, someone who
 //! holds a copy of the claimed inputs can check whether they match.
 
@@ -512,7 +512,7 @@ pub struct AiAuditEntry {
 }
 
 impl AiAuditEntry {
-    fn from_row(row: ChainRow, has_payload: bool) -> Self {
+    pub(crate) fn from_row(row: ChainRow, has_payload: bool) -> Self {
         Self {
             id: AiAuditEntryId::from_uuid(row.id),
             business_unit_id: BusinessUnitId::from_uuid(row.business_unit_id),

@@ -12,14 +12,19 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::collections::BTreeMap;
 
 use ats_core::auth::OrgRole;
+use ats_core::auth::api_keys::{self, ApiKeyPrincipal};
 use ats_core::auth::permissions::{
-    AuthError, BusinessUnitFilter, BusinessUnitRole, OrgPermission, Permissions, UnitPermission,
+    ApiKeyGrant, AuthError, BusinessUnitFilter, BusinessUnitRole, OrgPermission, Permissions,
+    UnitPermission,
 };
-use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken};
+use ats_core::auth::sessions::{self, SessionPrincipal, SessionToken, StaffPrincipal};
+use ats_core::auth::team::Caller;
 use ats_core::extensions::pii::Viewer;
-use ats_core::ids::{BusinessUnitId, OrganizationId, SessionId, UserId};
+use ats_core::ids::{ApiKeyId, BusinessUnitId, OrganizationId, SessionId, UserId};
+use ats_core::privacy::audit::Actor;
 use ats_core::repo;
-use ats_core::tenancy::TenantTx;
+use ats_core::repo::candidates::CreatedBy;
+use ats_core::tenancy::{TenantScope, TenantTx};
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
@@ -49,6 +54,104 @@ pub fn cleared_session_cookie() -> HeaderValue {
     HeaderValue::from_static(
         "__Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
     )
+}
+
+/// Whether the request carries a cookie called `name`, well-formed or not.
+pub(crate) fn cookie_named(headers: &HeaderMap, name: &str) -> bool {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .any(|pair| {
+            let pair = pair.trim();
+            pair == name
+                || pair
+                    .split_once('=')
+                    .is_some_and(|(cookie, _)| cookie.trim() == name)
+        })
+}
+
+/// Whether the request carries either Veytor cookie (the staff session cookie or the
+/// candidate portal cookie, §7.1): a Bearer key presented with one is mixed credentials
+/// and authenticates nothing.
+pub(crate) fn has_talvoro_cookie(headers: &HeaderMap) -> bool {
+    cookie_named(headers, SESSION_COOKIE) || cookie_named(headers, portal::PORTAL_COOKIE)
+}
+
+/// The key of an `Authorization: Bearer <key>` header: `Ok(None)` without an
+/// `Authorization` header, the presented key for exactly one Bearer header, and `Err` for
+/// anything else (another scheme, several headers, a value that is not text), which
+/// authenticates nothing.
+pub(crate) fn bearer_key(headers: &HeaderMap) -> Result<Option<&str>, ApiError> {
+    let mut values = headers.get_all(AUTHORIZATION).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return if headers.contains_key(AUTHORIZATION) {
+            Err(ApiError::Unauthenticated)
+        } else {
+            Ok(None)
+        };
+    };
+    let value = value.to_str().map_err(|_| ApiError::Unauthenticated)?;
+    match value.split_once(' ') {
+        Some((scheme, key)) if scheme.eq_ignore_ascii_case("bearer") && !key.is_empty() => {
+            Ok(Some(key))
+        }
+        _ => Err(ApiError::Unauthenticated),
+    }
+}
+
+/// The Bearer resolution the `Origin` check (`crate::auth::csrf`) computed, kept in the
+/// request's extensions so [`AuthContext`] uses the same lookup the check decided on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResolvedBearer(pub Option<ApiKeyPrincipal>);
+
+/// Resolves the Bearer principal of §7.1 step 1, with no side effect: a request without
+/// exactly one authenticating key, or with any Veytor cookie, has no Bearer principal.
+/// Usage is never recorded here; [`AuthContext`] records it once the principal is
+/// accepted at step 4.
+pub(crate) async fn resolve_bearer(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<Option<ApiKeyPrincipal>, ApiError> {
+    let Ok(Some(key)) = bearer_key(headers) else {
+        return Ok(None);
+    };
+    if has_talvoro_cookie(headers) {
+        return Ok(None);
+    }
+    Ok(api_keys::resolve(&state.pool, key, state.clock.now()).await?)
+}
+
+/// Refuses a request with an `Authorization` header: `401 unauthenticated` before the body
+/// is read (§7.1, mixed credentials and the public routes). On every route that sets or
+/// clears the session cookie (sign-in, sign-out, accepting an invitation), so a request
+/// that carries a Bearer key never touches a browser session. The `Origin` check runs
+/// before this extractor, so a request with no or a foreign `Origin` still gets `403`.
+pub struct NoBearer;
+
+impl<S: Send + Sync> FromRequestParts<S> for NoBearer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        if parts.headers.contains_key(AUTHORIZATION) {
+            return Err(ApiError::Unauthenticated);
+        }
+        Ok(Self)
+    }
+}
+
+/// The header a client sets on a request it makes on its own, so that the
+/// request reads the session without extending its idle expiry (spec §7.10).
+pub const BACKGROUND_HEADER: &str = "x-talvoro-background";
+
+/// Whether this request carries the background marker, honoured on a `GET` only.
+pub fn background_read(parts: &Parts) -> bool {
+    parts.method == axum::http::Method::GET
+        && parts
+            .headers
+            .get(BACKGROUND_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"1")
 }
 
 /// The session token in the request's cookies, if one is present and well-formed.
@@ -128,36 +231,149 @@ pub fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr
 pub enum Principal {
     /// A signed-in user (cookie session).
     User { user_id: UserId, org_role: OrgRole },
+    /// An API key (`Authorization: Bearer`).
+    ApiKey {
+        api_key_id: ApiKeyId,
+        grant: ApiKeyGrant,
+    },
+}
+
+/// The credential a request authenticated with.
+#[derive(Debug, Clone)]
+enum Credential {
+    Session(SessionPrincipal),
+    ApiKey(ApiKeyPrincipal),
+}
+
+impl Credential {
+    fn scope(&self) -> &TenantScope {
+        match self {
+            Self::Session(session) => session.scope(),
+            Self::ApiKey(key) => &key.scope,
+        }
+    }
 }
 
 /// The authenticated caller of one request, loaded on every request with no cache (ADR 0003
-/// §1): who it is, its business unit memberships, and the permissions the role matrix gives them
+/// §1): who it is, its business unit roles, and the permissions the role matrix gives them
 /// (spec §6). The only public way to open a [`TenantTx`].
 ///
-/// Exactly one credential is accepted. API keys arrive in a later slice; until then a request
-/// with an `Authorization` header is `401 unauthenticated`, as is one with both a header and a
-/// cookie.
+/// Exactly one credential is accepted: the session cookie, or an API key in
+/// `Authorization: Bearer` (§7.1). A request with both, a key that does not authenticate,
+/// or an `Authorization` header of another scheme is `401 unauthenticated` on a route
+/// that authenticates a session or a key.
 #[derive(Debug, Clone)]
 pub struct AuthContext {
     pub organization_id: OrganizationId,
     pub principal: Principal,
-    /// The member's role per unit. Empty for owners and admins, who act in every unit.
+    /// The business unit role per unit: a member's memberships, or a business unit key's
+    /// one unit. Empty for owners, admins, and organization-wide keys, who act in every unit.
     pub memberships: BTreeMap<BusinessUnitId, BusinessUnitRole>,
     /// Set for cookie sessions.
     pub session_id: Option<SessionId>,
     permissions: Permissions,
-    session: SessionPrincipal,
+    credential: Credential,
+    staff: Option<StaffPrincipal>,
     pool: PgPool,
 }
 
 impl AuthContext {
     /// A transaction bound to the caller's organization.
     pub async fn tenant_tx(&self) -> Result<TenantTx, ApiError> {
-        Ok(TenantTx::begin(&self.pool, &self.session.scope).await?)
+        Ok(TenantTx::begin(&self.pool, self.credential.scope()).await?)
     }
 
-    pub fn session(&self) -> &SessionPrincipal {
-        &self.session
+    /// A transaction for writes that must see concurrent changes after a lock wait.
+    pub(crate) async fn tenant_write_committed(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_read_committed(&self.pool, self.credential.scope()).await?)
+    }
+
+    /// A snapshot for reads that assemble one response from several queries.
+    pub(crate) async fn tenant_read_snapshot(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_read_snapshot(&self.pool, self.credential.scope()).await?)
+    }
+
+    /// One writable snapshot for an export and its audit entry.
+    pub(crate) async fn tenant_write_snapshot(&self) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_repeatable_read(&self.pool, self.credential.scope()).await?)
+    }
+
+    /// Begins a guarded transaction (ADR 0007 §1): `READ COMMITTED` as its first statement, and
+    /// every lock wait bounded by `lock_timeout`.
+    pub async fn guarded_tx(
+        &self,
+        lock_timeout: std::time::Duration,
+    ) -> Result<TenantTx, ApiError> {
+        Ok(TenantTx::begin_guarded(&self.pool, self.credential.scope(), lock_timeout).await?)
+    }
+
+    /// The credential of this request, for the writes that re-read it under the organization
+    /// lock (spec §7.5).
+    pub fn caller(&self) -> Caller {
+        match &self.credential {
+            Credential::Session(session) => Caller::Session(session.clone()),
+            Credential::ApiKey(key) => Caller::ApiKey(*key),
+        }
+    }
+
+    /// The cookie session, or `None` for an API key.
+    pub fn session(&self) -> Option<&SessionPrincipal> {
+        match &self.credential {
+            Credential::Session(session) => Some(session),
+            Credential::ApiKey(_) => None,
+        }
+    }
+
+    /// The staff principal minted by the cookie credential check.
+    pub fn staff_principal(&self) -> Option<&StaffPrincipal> {
+        self.staff.as_ref()
+    }
+
+    /// The signed-in user, or `None` for an API key.
+    pub fn user_id(&self) -> Option<UserId> {
+        match self.principal {
+            Principal::User { user_id, .. } => Some(user_id),
+            Principal::ApiKey { .. } => None,
+        }
+    }
+
+    /// The API key, or `None` for a signed-in user.
+    pub fn api_key_id(&self) -> Option<ApiKeyId> {
+        match self.principal {
+            Principal::ApiKey { api_key_id, .. } => Some(api_key_id),
+            Principal::User { .. } => None,
+        }
+    }
+
+    /// Whether an API key authenticated the request.
+    pub fn is_api_key(&self) -> bool {
+        self.api_key_id().is_some()
+    }
+
+    /// The user a record names where a user is required (an invitation's inviter): the
+    /// signed-in user, or the user who created the API key. Audit metadata only (§7.3):
+    /// it never gives the key the creator's permissions.
+    pub fn responsible_user(&self) -> UserId {
+        match &self.credential {
+            Credential::Session(session) => session.user_id(),
+            Credential::ApiKey(key) => key.created_by,
+        }
+    }
+
+    /// The caller as the compliance audit trail records it.
+    pub fn actor(&self) -> Actor {
+        match self.principal {
+            Principal::User { user_id, .. } => Actor::User(user_id),
+            Principal::ApiKey { api_key_id, .. } => Actor::ApiKey(api_key_id),
+        }
+    }
+
+    /// The caller as a created record names it.
+    pub fn created_by(&self) -> CreatedBy {
+        match self.principal {
+            Principal::User { user_id, .. } => CreatedBy::User(user_id),
+            Principal::ApiKey { api_key_id, .. } => CreatedBy::ApiKey(api_key_id),
+        }
     }
 
     /// The caller's permissions.
@@ -170,19 +386,43 @@ impl AuthContext {
         self.permissions.require(permission)
     }
 
+    /// `Ok` for a user session, else `403 forbidden`: operations only a signed-in person
+    /// may make (§7.3 self-service, and until S8a3 every §7.5 team operation that needs
+    /// `users.manage`, S8a2 rule 2).
+    pub fn require_user_session(&self) -> Result<(), AuthError> {
+        if self.is_api_key() {
+            Err(AuthError::Forbidden)
+        } else {
+            Ok(())
+        }
+    }
+
     /// `Ok` when the caller holds the permission in `business_unit`, else `403 forbidden`. The
     /// unit must already be known to belong to the caller's organization: a unit of another
     /// organization is `404 not-found`, which [`BusinessUnitScope`] (or the handler's own
-    /// lookup) decides first.
+    /// lookup) decides first. A business unit key sees no unit but its own, in its organization
+    /// or another's: there it is `404 not-found` too, before every permission check (§7.2,
+    /// item 15).
     pub fn require_in(
         &self,
         business_unit: BusinessUnitId,
         permission: UnitPermission,
     ) -> Result<(), AuthError> {
+        if let Principal::ApiKey {
+            grant: ApiKeyGrant::BusinessUnit {
+                business_unit_id, ..
+            },
+            ..
+        } = self.principal
+            && business_unit_id != business_unit
+        {
+            return Err(AuthError::NotFound);
+        }
         self.permissions.require_in(business_unit, permission)
     }
 
-    /// The caller as the PII masker sees it (spec §9.1): its business unit role per unit.
+    /// The caller as the PII masker sees it (spec §9.1): its business unit role per unit, a
+    /// business unit key's one unit included.
     pub fn viewer(&self) -> Viewer<'_> {
         Viewer::new(&self.memberships)
     }
@@ -196,38 +436,97 @@ impl AuthContext {
     /// transaction and applies the role matrix.
     pub(crate) async fn for_session(
         session: SessionPrincipal,
+        staff: Option<StaffPrincipal>,
         pool: PgPool,
     ) -> Result<Self, ApiError> {
-        let memberships = match session.org_role {
+        if staff.as_ref().is_some_and(|principal| {
+            principal.organization_id() != session.organization_id()
+                || principal.session_id() != session.session_id()
+                || principal.user_id() != session.user_id()
+        }) {
+            return Err(ApiError::Unauthenticated);
+        }
+        let memberships = match session.org_role() {
             // Owners and admins act in every unit; any stored membership is ignored.
             OrgRole::Owner | OrgRole::Admin => BTreeMap::new(),
             OrgRole::Member => {
-                let mut tx = TenantTx::begin(&pool, &session.scope).await?;
-                let memberships = repo::memberships::for_user(&mut tx, session.user_id).await?;
+                let mut tx = TenantTx::begin(&pool, session.scope()).await?;
+                let memberships = repo::memberships::for_user(&mut tx, session.user_id()).await?;
                 tx.commit().await?;
                 memberships
             }
         };
-        Ok(Self::from_parts(session, memberships, pool))
-    }
-
-    fn from_parts(
-        session: SessionPrincipal,
-        memberships: BTreeMap<BusinessUnitId, BusinessUnitRole>,
-        pool: PgPool,
-    ) -> Self {
-        Self {
+        Ok(Self {
             organization_id: session.organization_id(),
             principal: Principal::User {
-                user_id: session.user_id,
-                org_role: session.org_role,
+                user_id: session.user_id(),
+                org_role: session.org_role(),
             },
-            permissions: Permissions::for_user(session.org_role, &memberships),
+            permissions: Permissions::for_user(session.org_role(), &memberships),
             memberships,
-            session_id: Some(session.session_id),
-            session,
+            session_id: Some(session.session_id()),
+            credential: Credential::Session(session),
+            staff,
+            pool,
+        })
+    }
+
+    /// The context of an authenticated API key: its grant, through the role matrix (§6.2).
+    pub(crate) fn for_api_key(key: ApiKeyPrincipal, pool: PgPool) -> Self {
+        let memberships = match key.grant {
+            ApiKeyGrant::OrganizationAdmin => BTreeMap::new(),
+            ApiKeyGrant::BusinessUnit {
+                business_unit_id,
+                role,
+            } => BTreeMap::from([(business_unit_id, role)]),
+        };
+        Self {
+            organization_id: key.organization_id(),
+            principal: Principal::ApiKey {
+                api_key_id: key.api_key_id,
+                grant: key.grant,
+            },
+            permissions: Permissions::for_api_key(&key.grant),
+            memberships,
+            session_id: None,
+            credential: Credential::ApiKey(key),
+            staff: None,
             pool,
         }
+    }
+}
+
+/// The Bearer principal the request carries: the one the `Origin` check resolved and kept
+/// in the extensions for an unsafe request on a route that accepts a key, or a fresh
+/// resolution with no side effect (safe methods, and extractors used without the layer).
+async fn presented_bearer(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<ApiKeyPrincipal>, ApiError> {
+    match parts.extensions.get::<ResolvedBearer>() {
+        Some(ResolvedBearer(key)) => Ok(*key),
+        None => resolve_bearer(&parts.headers, state).await,
+    }
+}
+
+/// Writes the guarded session activity extension after the session was accepted as the
+/// request's principal (§7.1 step 4). A failed extension (a lock wait that timed out, a
+/// database error) is logged and never changes the response: the session was already
+/// resolved, and the guarded write itself refuses an expired session.
+async fn extend_accepted_session(state: &AppState, session: &SessionPrincipal) {
+    if let Err(err) = sessions::extend_guarded(
+        &state.pool,
+        session,
+        state.clock.as_ref(),
+        &state.auth.sessions,
+        state.lock_timeout,
+    )
+    .await
+    {
+        tracing::warn!(
+            error = ?crate::safe_cause::SafeCause::of(&err),
+            "the session's activity was not recorded"
+        );
     }
 }
 
@@ -239,26 +538,58 @@ impl FromRequestParts<AppState> for AuthContext {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         if parts.headers.contains_key(AUTHORIZATION) {
-            return Err(ApiError::Unauthenticated);
+            // Step 3 (§7.1): a Bearer header that does not authenticate a valid key — an
+            // unknown, revoked, or expired key, a stored grant outside §5.5, a key with a
+            // Veytor cookie, another scheme — is `401`. The `Origin` check (step 2) has
+            // already run in the CSRF layer for an unsafe method.
+            let key = presented_bearer(parts, state)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?;
+            // Step 4: the key is accepted as the request's principal, so its use is
+            // recorded now (at most once a minute), before the handler's permission
+            // checks. Principal resolution above wrote nothing.
+            // A failed write is logged and never changes the response: the key is
+            // already accepted, and the use is recorded by the next due request.
+            if let Err(err) = api_keys::record_use(&state.pool, &key, state.clock.now()).await {
+                tracing::warn!(
+                    error = ?crate::safe_cause::SafeCause::of(&err),
+                    organization_id = %key.organization_id(),
+                    api_key_id = %key.api_key_id,
+                    "the key's use was not recorded"
+                );
+            }
+            return Ok(AuthContext::for_api_key(key, state.pool.clone()));
         }
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
         };
-        let now = state.clock.now();
-        let session = sessions::authenticate(&state.pool, &token, now, &state.auth.sessions)
+        // Resolution writes nothing (§7.1 steps 1 and 4): the session is accepted here,
+        // and only then does the guarded extension run, in its own transaction.
+        let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
-        Self::for_session(session, state.pool.clone()).await
+        let ctx = Self::for_session(session, staff, state.pool.clone()).await?;
+        // A GET the client made on its own (a live-board refetch) carries the background
+        // marker: it reads the session without moving its idle expiry (spec §7.10).
+        if !background_read(parts)
+            && let Some(session) = ctx.session()
+        {
+            extend_accepted_session(state, session).await;
+        }
+        Ok(ctx)
     }
 }
 
 /// The caller of an operation with a final credential check under a lock (spec §7.1 order of
 /// checks, step 4; ADR 0007 §1): the key operations of spec §7.7.
 ///
-/// It authenticates exactly as [`AuthContext`] does, but resolves the session with no side
-/// effect: the session's last activity time and idle expiry are not extended here. The handler
-/// re-checks the session on its locked row and then calls [`DeferredSession::extend`], so a
-/// request that answers `401` at that check leaves them as they were.
+/// It authenticates exactly as [`AuthContext`] does, but resolves the credential with no
+/// side effect: the session's last activity time and idle expiry are not extended here, and
+/// a key's use is not recorded here. The handler re-checks the session on its locked row and
+/// then calls [`DeferredSession::extend`], so a request that answers `401` at that check
+/// leaves them as they were. An API key never holds `api_keys.manage`, so the handlers
+/// answer it `403` from this context before any lock — and record no use either (§7.7,
+/// item 13).
 #[derive(Debug, Clone)]
 pub struct DeferredSession(pub AuthContext);
 
@@ -270,37 +601,52 @@ impl FromRequestParts<AppState> for DeferredSession {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         if parts.headers.contains_key(AUTHORIZATION) {
-            return Err(ApiError::Unauthenticated);
+            let key = presented_bearer(parts, state)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?;
+            return Ok(Self(AuthContext::for_api_key(key, state.pool.clone())));
         }
         let Some(token) = session_token(&parts.headers) else {
             return Err(ApiError::Unauthenticated);
         };
-        let session = sessions::resolve(&state.pool, &token, state.clock.now())
+        let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
             .await?
             .ok_or(ApiError::Unauthenticated)?;
         Ok(Self(
-            AuthContext::for_session(session, state.pool.clone()).await?,
+            AuthContext::for_session(session, staff, state.pool.clone()).await?,
         ))
     }
 }
 
 impl DeferredSession {
-    /// Writes activity after the handler's final check accepted the session. A failed extension
-    /// is logged and does not change the response.
+    /// Records that the request's credential was accepted: a key's use (at most once a minute)
+    /// or a session's activity, each in a transaction of its own that never holds the
+    /// organization lock (§7.1 step 4, ADR 0007 §1). Call it only after the final credential
+    /// check passed: a request that answers `401` there records nothing.
+    pub async fn record_accepted(&self, state: &AppState) {
+        match &self.0.credential {
+            Credential::Session(session) => {
+                extend_accepted_session(state, session).await;
+            }
+            Credential::ApiKey(key) => {
+                if let Err(err) = api_keys::record_use(&state.pool, key, state.clock.now()).await {
+                    tracing::warn!(
+                        error = ?crate::safe_cause::SafeCause::of(&err),
+                        organization_id = %key.organization_id(),
+                        api_key_id = %key.api_key_id,
+                        "the key's use was not recorded"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Writes activity after the handler's final check accepted the session. For an API
+    /// key there is no session to extend. A failed extension is logged and does not change
+    /// the response.
     pub async fn extend(&self, state: &AppState) {
-        if let Err(err) = sessions::extend_guarded(
-            &state.pool,
-            self.0.session(),
-            state.clock.as_ref(),
-            &state.auth.sessions,
-            state.lock_timeout,
-        )
-        .await
-        {
-            tracing::warn!(
-                error = ?crate::safe_cause::SafeCause::of(&err),
-                "the session's activity was not recorded"
-            );
+        if let Some(session) = self.0.session() {
+            extend_accepted_session(state, session).await;
         }
     }
 }
@@ -315,17 +661,196 @@ pub async fn optional_session(
         return Ok(None);
     };
     let now = state.clock.now();
-    match sessions::authenticate(&state.pool, &token, now, &state.auth.sessions).await? {
-        Some(session) => Ok(Some(
-            AuthContext::for_session(session, state.pool.clone()).await?,
+    // Resolution only: sign-out ends the session, so extending its activity first would
+    // be a pointless write (and a lock wait) on a row about to be deleted.
+    match sessions::resolve(&state.pool, &token, now).await? {
+        Some((session, staff)) => Ok(Some(
+            AuthContext::for_session(session, staff, state.pool.clone()).await?,
         )),
         None => Ok(None),
+    }
+}
+
+/// What a live board stream re-checks every check interval (spec §7.10): the
+/// session, without touching it, and the permission on the board's unit.
+#[derive(Clone)]
+pub struct StreamGuard {
+    pool: PgPool,
+    token: SessionToken,
+    unit: BusinessUnitId,
+    job: ats_core::ids::JobId,
+    clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+}
+
+impl StreamGuard {
+    pub fn new(
+        pool: PgPool,
+        token: SessionToken,
+        unit: BusinessUnitId,
+        job: ats_core::ids::JobId,
+        clock: std::sync::Arc<dyn ats_core::ai::Clock>,
+    ) -> Self {
+        Self {
+            pool,
+            token,
+            unit,
+            job,
+            clock,
+        }
+    }
+
+    /// Whether the stream may continue: the session still exists and is within
+    /// its absolute and idle expiry, the user and membership are active, the
+    /// unit is readable, and the role still grants `applications.read`. Reads
+    /// only; it never extends the session.
+    pub async fn still_authorized(&self) -> bool {
+        let Ok(Some((session, staff))) =
+            sessions::resolve(&self.pool, &self.token, self.clock.now()).await
+        else {
+            return false;
+        };
+        let Ok(ctx) = AuthContext::for_session(session, staff, self.pool.clone()).await else {
+            return false;
+        };
+        let Ok(mut tx) = ctx.tenant_tx().await else {
+            return false;
+        };
+        let unit = repo::business_units::get(&mut tx, self.unit).await;
+        let job = repo::jobs::get(&mut tx, self.unit, self.job).await;
+        let _ = tx.commit().await;
+        let (Ok(unit), Ok(job)) = (unit, job) else {
+            return false;
+        };
+        if job.is_none() {
+            return false;
+        }
+        scope::live_unit(ctx.permissions(), unit).is_ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_authenticated_staff_session_has_a_staff_principal() {
+        use ats_core::testing::{self, TestDatabase};
+
+        let database = TestDatabase::create().await;
+        let pool = ats_core::db::connect(&database.settings()).await.unwrap();
+        ats_core::db::migrate(&pool).await.unwrap();
+        let (organization, _) = testing::create_organization(&pool, "staff-principal").await;
+        let user = testing::insert_user(
+            &pool,
+            organization,
+            "staff@example.test",
+            OrgRole::Admin,
+            None,
+        )
+        .await;
+        let now = "2026-01-01T00:00:00Z".parse().unwrap();
+        let token = testing::insert_session(&pool, organization, user, now).await;
+        let (session, staff) = sessions::resolve(&pool, &token, now)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let key = ApiKeyPrincipal {
+            scope: *session.scope(),
+            api_key_id: ApiKeyId::new(),
+            grant: ApiKeyGrant::OrganizationAdmin,
+            created_by: user,
+        };
+        let key_context = AuthContext::for_api_key(key, pool.clone());
+        assert!(key_context.staff_principal().is_none());
+        assert!(key_context.session().is_none());
+
+        let session_context = AuthContext::for_session(session, staff, pool)
+            .await
+            .unwrap();
+        let principal = session_context.staff_principal().unwrap();
+        assert_eq!(principal.user_id(), user);
+        assert_eq!(principal.organization_id(), organization);
+    }
+
+    #[tokio::test]
+    async fn invitation_acceptance_and_sign_in_pass_the_authenticated_user_to_staff_context() {
+        use ats_core::ai::ManualClock;
+        use ats_core::auth::SessionSettings;
+        use ats_core::auth::invitations::{self, Acceptance};
+        use ats_core::auth::password::Argon2Passwords;
+        use ats_core::auth::sign_in::{SignInAttempt, SignInService};
+        use ats_core::extensions::Edition;
+        use ats_core::secret::Secret;
+        use ats_core::testing::{self, TestDatabase};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let database = TestDatabase::create().await;
+        let pool = ats_core::db::connect(&database.settings()).await.unwrap();
+        ats_core::db::migrate(&pool).await.unwrap();
+        let (organization, _) = testing::create_organization(&pool, "staff-credentials").await;
+        let owner = testing::insert_user(
+            &pool,
+            organization,
+            "owner@example.test",
+            OrgRole::Owner,
+            None,
+        )
+        .await;
+        let at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let email = "invited@example.test";
+        let (_, token) =
+            testing::insert_invitation(&pool, organization, owner, email, OrgRole::Admin, &[], at)
+                .await;
+        let password = "a valid test password 123";
+        let passwords = Arc::new(Argon2Passwords::new());
+        let sessions = SessionSettings::default();
+        let accepted = invitations::accept(
+            &pool,
+            passwords.clone(),
+            &sessions,
+            Edition::Community,
+            Acceptance {
+                token,
+                display_name: "Invited Admin".into(),
+                password: Secret::new(password.into()),
+            },
+            &ManualClock::new(at),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let invited = accepted.principal.user_id();
+        assert_ne!(invited, owner);
+        let context =
+            AuthContext::for_session(accepted.principal, accepted.staff_principal, pool.clone())
+                .await
+                .unwrap();
+        assert_eq!(context.staff_principal().unwrap().user_id(), invited);
+
+        let signed_in = SignInService::new(pool.clone(), passwords, sessions)
+            .sign_in(
+                SignInAttempt {
+                    organization_slug: "staff-credentials".into(),
+                    email: email.into(),
+                    password: Secret::new(password.into()),
+                    client_ip: "192.0.2.1".parse().unwrap(),
+                },
+                at,
+            )
+            .await
+            .unwrap();
+        let context =
+            AuthContext::for_session(signed_in.principal, signed_in.staff_principal, pool)
+                .await
+                .unwrap();
+        assert_eq!(context.staff_principal().unwrap().user_id(), invited);
+        assert_eq!(
+            context.staff_principal().unwrap().organization_id(),
+            organization
+        );
+    }
 
     fn xff(values: &[&'static str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -423,5 +948,51 @@ mod tests {
                 .unwrap()
                 .contains("Domain")
         );
+    }
+
+    #[test]
+    fn only_one_bearer_header_with_a_key_is_a_presented_key() {
+        let one = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.append(AUTHORIZATION, HeaderValue::from_static(value));
+            headers
+        };
+        assert_eq!(bearer_key(&one("Bearer tlv_x")).unwrap(), Some("tlv_x"));
+        assert_eq!(bearer_key(&one("bearer tlv_x")).unwrap(), Some("tlv_x"));
+        assert_eq!(bearer_key(&HeaderMap::new()).unwrap(), None);
+        for bad in ["Basic abc", "Bearer", "Bearer ", "tlv_x", ""] {
+            assert!(
+                matches!(bearer_key(&one(bad)), Err(ApiError::Unauthenticated)),
+                "{bad:?}"
+            );
+        }
+        let mut two = HeaderMap::new();
+        two.append(AUTHORIZATION, HeaderValue::from_static("Bearer tlv_x"));
+        two.append(AUTHORIZATION, HeaderValue::from_static("Bearer tlv_y"));
+        assert!(matches!(bearer_key(&two), Err(ApiError::Unauthenticated)));
+    }
+
+    #[test]
+    fn either_talvoro_cookie_makes_mixed_credentials() {
+        let with_cookie = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.append(COOKIE, HeaderValue::from_static(value));
+            headers
+        };
+        for value in [
+            "__Host-talvoro_session=abc",
+            "theme=dark; __Host-talvoro_portal=abc",
+            "__Host-talvoro_portal",
+        ] {
+            assert!(has_talvoro_cookie(&with_cookie(value)), "{value}");
+        }
+        for value in [
+            "theme=dark",
+            "__Host-talvoro_session_other=abc",
+            "__Host-talvoro_portal2=abc",
+        ] {
+            assert!(!has_talvoro_cookie(&with_cookie(value)), "{value}");
+        }
+        assert!(!has_talvoro_cookie(&HeaderMap::new()));
     }
 }

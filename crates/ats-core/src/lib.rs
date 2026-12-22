@@ -1,4 +1,4 @@
-//! Talvoro Community Edition core domain crate (AGPL-3.0).
+//! Veytor Community Edition core domain crate (AGPL-3.0).
 
 pub mod ai;
 pub mod auth;
@@ -9,12 +9,17 @@ pub mod country_packs;
 pub mod db;
 pub mod email;
 pub mod extensions;
+pub mod identity;
 pub mod ids;
 pub mod jobs;
 pub mod llm_credentials;
+pub mod organizations;
+pub mod pipeline;
 pub mod portal;
 pub mod privacy;
+pub mod queue;
 pub mod repo;
+pub mod scorecards;
 pub mod secret;
 pub mod secrets;
 pub mod storage;
@@ -23,7 +28,7 @@ pub mod tenancy;
 pub mod testing;
 
 pub fn edition_name() -> &'static str {
-    "Talvoro Community Edition"
+    "Veytor Community Edition"
 }
 
 #[cfg(test)]
@@ -32,6 +37,6 @@ mod tests {
 
     #[test]
     fn returns_community_edition_name() {
-        assert_eq!(edition_name(), "Talvoro Community Edition");
+        assert_eq!(edition_name(), "Veytor Community Edition");
     }
 }

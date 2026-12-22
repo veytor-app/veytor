@@ -47,7 +47,7 @@ pub(crate) struct RawMessage {
 
 /// A new random multipart boundary. It contains `-`, so it is not a base64 line.
 pub(crate) fn new_boundary() -> String {
-    format!("talvoro-{}", uuid::Uuid::new_v4().simple())
+    format!("veytor-{}", uuid::Uuid::new_v4().simple())
 }
 
 /// Composes the message. `message_id` is without angle brackets; `date` becomes the `Date`
@@ -253,18 +253,18 @@ mod tests {
     use crate::email::{IdempotencyKey, MAX_DISPLAY_NAME_CHARS, MAX_SUBJECT_CHARS};
     use proptest::prelude::*;
 
-    const BOUNDARY: &str = "talvoro-0123456789abcdef0123456789abcdef";
+    const BOUNDARY: &str = "veytor-0123456789abcdef0123456789abcdef";
 
     fn date() -> Timestamp {
         Timestamp::from_second(1_800_000_000).unwrap()
     }
 
     fn from() -> Mailbox {
-        Mailbox::with_name("no-reply@talvoro.test", "Talvoro Notifications 📬").unwrap()
+        Mailbox::with_name("no-reply@veytor.test", "Veytor Notifications 📬").unwrap()
     }
 
     fn render(email: &OutboundEmail) -> String {
-        let raw = compose(&from(), email, "abc@talvoro.test", date(), BOUNDARY).unwrap();
+        let raw = compose(&from(), email, "abc@veytor.test", date(), BOUNDARY).unwrap();
         String::from_utf8(raw.bytes).unwrap()
     }
 
@@ -388,7 +388,7 @@ mod tests {
             "Fri, 15 Jan 2027 08:00:00 +0000",
             "the date comes from the given instant"
         );
-        assert_eq!(field(&fields, "Message-ID"), "<abc@talvoro.test>");
+        assert_eq!(field(&fields, "Message-ID"), "<abc@veytor.test>");
         assert_eq!(field(&fields, "MIME-Version"), "1.0");
         assert_eq!(field(&fields, IDEMPOTENCY_HEADER), "key-1");
         assert_eq!(
@@ -397,7 +397,7 @@ mod tests {
         );
         assert_eq!(
             decode_header(field(&fields, "From")),
-            "Talvoro Notifications 📬 <no-reply@talvoro.test>"
+            "Veytor Notifications 📬 <no-reply@veytor.test>"
         );
         assert_eq!(
             decode_header(field(&fields, "To")),
@@ -482,10 +482,10 @@ mod tests {
             IdempotencyKey::new("key-3").unwrap(),
         )
         .unwrap();
-        let raw = compose(&from(), &email, "id@talvoro.test", date(), BOUNDARY).unwrap();
+        let raw = compose(&from(), &email, "id@veytor.test", date(), BOUNDARY).unwrap();
         assert_eq!(
             raw.envelope.from().map(ToString::to_string).as_deref(),
-            Some("no-reply@talvoro.test")
+            Some("no-reply@veytor.test")
         );
         assert_eq!(
             raw.envelope
@@ -548,9 +548,9 @@ mod tests {
             html in proptest::option::of(body_text()),
         ) {
             let from = if from_name.is_empty() {
-                Mailbox::new("no-reply@talvoro.test").unwrap()
+                Mailbox::new("no-reply@veytor.test").unwrap()
             } else {
-                Mailbox::with_name("no-reply@talvoro.test", &from_name).unwrap()
+                Mailbox::with_name("no-reply@veytor.test", &from_name).unwrap()
             };
             let to = if to_name.is_empty() {
                 Mailbox::new("ana@example.com").unwrap()
@@ -568,7 +568,7 @@ mod tests {
                 email = email.with_html_body(html.clone());
             }
             let boundary = new_boundary();
-            let raw = compose(&from, &email, "abc@talvoro.test", date(), &boundary).unwrap();
+            let raw = compose(&from, &email, "abc@veytor.test", date(), &boundary).unwrap();
             let raw = String::from_utf8(raw.bytes).unwrap();
             prop_assert!(raw.is_ascii());
 
@@ -595,7 +595,7 @@ mod tests {
             } else {
                 from_decoded
             };
-            prop_assert_eq!(from_decoded, named(&from_name, "no-reply@talvoro.test"));
+            prop_assert_eq!(from_decoded, named(&from_name, "no-reply@veytor.test"));
 
             match &html {
                 None => {

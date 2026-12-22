@@ -23,6 +23,7 @@ import { Route as AuthAcceptInvitationRouteImport } from './routes/auth/accept-i
 import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
+import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
 import { Route as AppBusinessUnitsBusinessUnitIdRouteImport } from './routes/_app/business-units/$businessUnitId'
 import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates/index'
@@ -31,13 +32,23 @@ import { Route as AppJobsIndexRouteImport } from './routes/_app/jobs/index'
 import { Route as AppJobsJobIdRouteImport } from './routes/_app/jobs/$jobId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAiRouteImport } from './routes/_app/settings/ai'
+import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/api-keys'
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
+import { Route as AppSettingsSsoRouteImport } from './routes/_app/settings/sso'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
+import { Route as CareersOrganizationSlugIndexRouteImport } from './routes/careers/$organizationSlug/index'
 import { Route as PrivacyOrganizationSlugIndexRouteImport } from './routes/privacy/$organizationSlug/index'
+import { Route as PrivacyOrganizationSlugEraseRouteImport } from './routes/privacy/$organizationSlug/erase'
 import { Route as PrivacyOrganizationSlugOpenRouteImport } from './routes/privacy/$organizationSlug/open'
+import { Route as PrivacyOrganizationSlugRecoverRouteImport } from './routes/privacy/$organizationSlug/recover'
+import { Route as AppJobsJobIdPipelineRouteImport } from './routes/_app/jobs/$jobId_.pipeline'
+import { Route as CareersOrganizationSlugJobsJobIdRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId'
 import { Route as PrivacyOrganizationSlugReceiptsConsentIdRouteImport } from './routes/privacy/$organizationSlug/receipts/$consentId'
+import { Route as PrivacyOrganizationSlugRequestsRequestIdRouteImport } from './routes/privacy/$organizationSlug/requests/$requestId'
+import { Route as PrivacyOrganizationSlugRequestsNewRouteImport } from './routes/privacy/$organizationSlug/requests/new'
+import { Route as AppJobsJobIdPipelineSettingsRouteImport } from './routes/_app/jobs/$jobId_.pipeline_.settings'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -108,6 +119,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
   path: '/sign-in',
   getParentRoute: () => AuthRoute,
 } as any)
+const CareersOrganizationSlugRoute = CareersOrganizationSlugRouteImport.update({
+  id: '/careers/$organizationSlug',
+  path: '/careers/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyOrganizationSlugRoute = PrivacyOrganizationSlugRouteImport.update({
   id: '/privacy/$organizationSlug',
   path: '/privacy/$organizationSlug',
@@ -150,6 +166,11 @@ const AppSettingsAiRoute = AppSettingsAiRouteImport.update({
   path: '/ai',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsApiKeysRoute = AppSettingsApiKeysRouteImport.update({
+  id: '/api-keys',
+  path: '/api-keys',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsBusinessUnitsRoute =
   AppSettingsBusinessUnitsRouteImport.update({
     id: '/business-units',
@@ -166,15 +187,32 @@ const AppSettingsRolesRoute = AppSettingsRolesRouteImport.update({
   path: '/roles',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const AppSettingsSsoRoute = AppSettingsSsoRouteImport.update({
+  id: '/sso',
+  path: '/sso',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsTeamRoute = AppSettingsTeamRouteImport.update({
   id: '/team',
   path: '/team',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
+const CareersOrganizationSlugIndexRoute =
+  CareersOrganizationSlugIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => CareersOrganizationSlugRoute,
+  } as any)
 const PrivacyOrganizationSlugIndexRoute =
   PrivacyOrganizationSlugIndexRouteImport.update({
     id: '/',
     path: '/',
+    getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
+const PrivacyOrganizationSlugEraseRoute =
+  PrivacyOrganizationSlugEraseRouteImport.update({
+    id: '/erase',
+    path: '/erase',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
 const PrivacyOrganizationSlugOpenRoute =
@@ -183,11 +221,46 @@ const PrivacyOrganizationSlugOpenRoute =
     path: '/open',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
+const PrivacyOrganizationSlugRecoverRoute =
+  PrivacyOrganizationSlugRecoverRouteImport.update({
+    id: '/recover',
+    path: '/recover',
+    getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
+const AppJobsJobIdPipelineRoute = AppJobsJobIdPipelineRouteImport.update({
+  id: '/jobs/$jobId_/pipeline',
+  path: '/jobs/$jobId/pipeline',
+  getParentRoute: () => AppRoute,
+} as any)
+const CareersOrganizationSlugJobsJobIdRoute =
+  CareersOrganizationSlugJobsJobIdRouteImport.update({
+    id: '/jobs/$jobId',
+    path: '/jobs/$jobId',
+    getParentRoute: () => CareersOrganizationSlugRoute,
+  } as any)
 const PrivacyOrganizationSlugReceiptsConsentIdRoute =
   PrivacyOrganizationSlugReceiptsConsentIdRouteImport.update({
     id: '/receipts/$consentId',
     path: '/receipts/$consentId',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
+const PrivacyOrganizationSlugRequestsRequestIdRoute =
+  PrivacyOrganizationSlugRequestsRequestIdRouteImport.update({
+    id: '/requests/$requestId',
+    path: '/requests/$requestId',
+    getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
+const PrivacyOrganizationSlugRequestsNewRoute =
+  PrivacyOrganizationSlugRequestsNewRouteImport.update({
+    id: '/requests/new',
+    path: '/requests/new',
+    getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
+const AppJobsJobIdPipelineSettingsRoute =
+  AppJobsJobIdPipelineSettingsRouteImport.update({
+    id: '/jobs/$jobId_/pipeline_/settings',
+    path: '/jobs/$jobId/pipeline/settings',
+    getParentRoute: () => AppRoute,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -203,22 +276,33 @@ export interface FileRoutesByFullPath {
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/auth/': typeof AuthIndexRoute
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
+  '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
+  '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/candidates/': typeof AppCandidatesIndexRoute
   '/jobs/': typeof AppJobsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
+  '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
+  '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
 }
 export interface FileRoutesByTo {
   '/$': typeof AppSplatRoute
@@ -236,16 +320,26 @@ export interface FileRoutesByTo {
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
+  '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
+  '/settings/sso': typeof AppSettingsSsoRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/candidates': typeof AppCandidatesIndexRoute
   '/jobs': typeof AppJobsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/careers/$organizationSlug': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugIndexRoute
+  '/jobs/$jobId/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
+  '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
+  '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/jobs/$jobId/pipeline/settings': typeof AppJobsJobIdPipelineSettingsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -261,6 +355,7 @@ export interface FileRoutesById {
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
@@ -268,16 +363,26 @@ export interface FileRoutesById {
   '/_app/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/_app/jobs/$jobId': typeof AppJobsJobIdRoute
   '/_app/settings/ai': typeof AppSettingsAiRoute
+  '/_app/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/roles': typeof AppSettingsRolesRoute
+  '/_app/settings/sso': typeof AppSettingsSsoRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
+  '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/_app/candidates/': typeof AppCandidatesIndexRoute
   '/_app/jobs/': typeof AppJobsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/careers/$organizationSlug/': typeof CareersOrganizationSlugIndexRoute
   '/privacy/$organizationSlug/': typeof PrivacyOrganizationSlugIndexRoute
+  '/_app/jobs/$jobId_/pipeline': typeof AppJobsJobIdPipelineRoute
+  '/careers/$organizationSlug/jobs/$jobId': typeof CareersOrganizationSlugJobsJobIdRoute
   '/privacy/$organizationSlug/receipts/$consentId': typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
+  '/privacy/$organizationSlug/requests/$requestId': typeof PrivacyOrganizationSlugRequestsRequestIdRoute
+  '/privacy/$organizationSlug/requests/new': typeof PrivacyOrganizationSlugRequestsNewRoute
+  '/_app/jobs/$jobId_/pipeline_/settings': typeof AppJobsJobIdPipelineSettingsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -294,22 +399,33 @@ export interface FileRouteTypes {
     | '/auth/forgot-password'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
     | '/auth/'
     | '/business-units/$businessUnitId'
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
     | '/settings/ai'
+    | '/settings/api-keys'
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
+    | '/settings/sso'
     | '/settings/team'
+    | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/candidates/'
     | '/jobs/'
     | '/settings/'
+    | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/jobs/$jobId/pipeline'
+    | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
+    | '/privacy/$organizationSlug/requests/$requestId'
+    | '/privacy/$organizationSlug/requests/new'
+    | '/jobs/$jobId/pipeline/settings'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/$'
@@ -327,16 +443,26 @@ export interface FileRouteTypes {
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
     | '/settings/ai'
+    | '/settings/api-keys'
     | '/settings/business-units'
     | '/settings/privacy'
     | '/settings/roles'
+    | '/settings/sso'
     | '/settings/team'
+    | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/candidates'
     | '/jobs'
     | '/settings'
+    | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
+    | '/jobs/$jobId/pipeline'
+    | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
+    | '/privacy/$organizationSlug/requests/$requestId'
+    | '/privacy/$organizationSlug/requests/new'
+    | '/jobs/$jobId/pipeline/settings'
   id:
     | '__root__'
     | '/_app'
@@ -351,6 +477,7 @@ export interface FileRouteTypes {
     | '/auth/forgot-password'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/careers/$organizationSlug'
     | '/privacy/$organizationSlug'
     | '/_app/'
     | '/auth/'
@@ -358,21 +485,32 @@ export interface FileRouteTypes {
     | '/_app/candidates/$candidateId'
     | '/_app/jobs/$jobId'
     | '/_app/settings/ai'
+    | '/_app/settings/api-keys'
     | '/_app/settings/business-units'
     | '/_app/settings/privacy'
     | '/_app/settings/roles'
+    | '/_app/settings/sso'
     | '/_app/settings/team'
+    | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/_app/candidates/'
     | '/_app/jobs/'
     | '/_app/settings/'
+    | '/careers/$organizationSlug/'
     | '/privacy/$organizationSlug/'
+    | '/_app/jobs/$jobId_/pipeline'
+    | '/careers/$organizationSlug/jobs/$jobId'
     | '/privacy/$organizationSlug/receipts/$consentId'
+    | '/privacy/$organizationSlug/requests/$requestId'
+    | '/privacy/$organizationSlug/requests/new'
+    | '/_app/jobs/$jobId_/pipeline_/settings'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
 }
 
@@ -476,6 +614,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthSignInRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/careers/$organizationSlug': {
+      id: '/careers/$organizationSlug'
+      path: '/careers/$organizationSlug'
+      fullPath: '/careers/$organizationSlug'
+      preLoaderRoute: typeof CareersOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy/$organizationSlug': {
       id: '/privacy/$organizationSlug'
       path: '/privacy/$organizationSlug'
@@ -532,6 +677,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAiRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/api-keys': {
+      id: '/_app/settings/api-keys'
+      path: '/api-keys'
+      fullPath: '/settings/api-keys'
+      preLoaderRoute: typeof AppSettingsApiKeysRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/business-units': {
       id: '/_app/settings/business-units'
       path: '/business-units'
@@ -553,6 +705,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRolesRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/sso': {
+      id: '/_app/settings/sso'
+      path: '/sso'
+      fullPath: '/settings/sso'
+      preLoaderRoute: typeof AppSettingsSsoRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/team': {
       id: '/_app/settings/team'
       path: '/team'
@@ -560,11 +719,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsTeamRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/careers/$organizationSlug/': {
+      id: '/careers/$organizationSlug/'
+      path: '/'
+      fullPath: '/careers/$organizationSlug/'
+      preLoaderRoute: typeof CareersOrganizationSlugIndexRouteImport
+      parentRoute: typeof CareersOrganizationSlugRoute
+    }
     '/privacy/$organizationSlug/': {
       id: '/privacy/$organizationSlug/'
       path: '/'
       fullPath: '/privacy/$organizationSlug/'
       preLoaderRoute: typeof PrivacyOrganizationSlugIndexRouteImport
+      parentRoute: typeof PrivacyOrganizationSlugRoute
+    }
+    '/privacy/$organizationSlug/erase': {
+      id: '/privacy/$organizationSlug/erase'
+      path: '/erase'
+      fullPath: '/privacy/$organizationSlug/erase'
+      preLoaderRoute: typeof PrivacyOrganizationSlugEraseRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
     '/privacy/$organizationSlug/open': {
@@ -574,6 +747,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugOpenRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/privacy/$organizationSlug/recover': {
+      id: '/privacy/$organizationSlug/recover'
+      path: '/recover'
+      fullPath: '/privacy/$organizationSlug/recover'
+      preLoaderRoute: typeof PrivacyOrganizationSlugRecoverRouteImport
+      parentRoute: typeof PrivacyOrganizationSlugRoute
+    }
+    '/_app/jobs/$jobId_/pipeline': {
+      id: '/_app/jobs/$jobId_/pipeline'
+      path: '/jobs/$jobId/pipeline'
+      fullPath: '/jobs/$jobId/pipeline'
+      preLoaderRoute: typeof AppJobsJobIdPipelineRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/careers/$organizationSlug/jobs/$jobId': {
+      id: '/careers/$organizationSlug/jobs/$jobId'
+      path: '/jobs/$jobId'
+      fullPath: '/careers/$organizationSlug/jobs/$jobId'
+      preLoaderRoute: typeof CareersOrganizationSlugJobsJobIdRouteImport
+      parentRoute: typeof CareersOrganizationSlugRoute
+    }
     '/privacy/$organizationSlug/receipts/$consentId': {
       id: '/privacy/$organizationSlug/receipts/$consentId'
       path: '/receipts/$consentId'
@@ -581,23 +775,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugReceiptsConsentIdRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/privacy/$organizationSlug/requests/$requestId': {
+      id: '/privacy/$organizationSlug/requests/$requestId'
+      path: '/requests/$requestId'
+      fullPath: '/privacy/$organizationSlug/requests/$requestId'
+      preLoaderRoute: typeof PrivacyOrganizationSlugRequestsRequestIdRouteImport
+      parentRoute: typeof PrivacyOrganizationSlugRoute
+    }
+    '/privacy/$organizationSlug/requests/new': {
+      id: '/privacy/$organizationSlug/requests/new'
+      path: '/requests/new'
+      fullPath: '/privacy/$organizationSlug/requests/new'
+      preLoaderRoute: typeof PrivacyOrganizationSlugRequestsNewRouteImport
+      parentRoute: typeof PrivacyOrganizationSlugRoute
+    }
+    '/_app/jobs/$jobId_/pipeline_/settings': {
+      id: '/_app/jobs/$jobId_/pipeline_/settings'
+      path: '/jobs/$jobId/pipeline/settings'
+      fullPath: '/jobs/$jobId/pipeline/settings'
+      preLoaderRoute: typeof AppJobsJobIdPipelineSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppSettingsRouteRouteChildren {
   AppSettingsAiRoute: typeof AppSettingsAiRoute
+  AppSettingsApiKeysRoute: typeof AppSettingsApiKeysRoute
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRolesRoute: typeof AppSettingsRolesRoute
+  AppSettingsSsoRoute: typeof AppSettingsSsoRoute
   AppSettingsTeamRoute: typeof AppSettingsTeamRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
 const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsAiRoute: AppSettingsAiRoute,
+  AppSettingsApiKeysRoute: AppSettingsApiKeysRoute,
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRolesRoute: AppSettingsRolesRoute,
+  AppSettingsSsoRoute: AppSettingsSsoRoute,
   AppSettingsTeamRoute: AppSettingsTeamRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
@@ -618,6 +837,8 @@ interface AppRouteChildren {
   AppJobsJobIdRoute: typeof AppJobsJobIdRoute
   AppCandidatesIndexRoute: typeof AppCandidatesIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
+  AppJobsJobIdPipelineRoute: typeof AppJobsJobIdPipelineRoute
+  AppJobsJobIdPipelineSettingsRoute: typeof AppJobsJobIdPipelineSettingsRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -633,6 +854,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppJobsJobIdRoute: AppJobsJobIdRoute,
   AppCandidatesIndexRoute: AppCandidatesIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
+  AppJobsJobIdPipelineRoute: AppJobsJobIdPipelineRoute,
+  AppJobsJobIdPipelineSettingsRoute: AppJobsJobIdPipelineSettingsRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
@@ -655,18 +878,45 @@ const AuthRouteChildren: AuthRouteChildren = {
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
+interface CareersOrganizationSlugRouteChildren {
+  CareersOrganizationSlugIndexRoute: typeof CareersOrganizationSlugIndexRoute
+  CareersOrganizationSlugJobsJobIdRoute: typeof CareersOrganizationSlugJobsJobIdRoute
+}
+
+const CareersOrganizationSlugRouteChildren: CareersOrganizationSlugRouteChildren =
+  {
+    CareersOrganizationSlugIndexRoute: CareersOrganizationSlugIndexRoute,
+    CareersOrganizationSlugJobsJobIdRoute:
+      CareersOrganizationSlugJobsJobIdRoute,
+  }
+
+const CareersOrganizationSlugRouteWithChildren =
+  CareersOrganizationSlugRoute._addFileChildren(
+    CareersOrganizationSlugRouteChildren,
+  )
+
 interface PrivacyOrganizationSlugRouteChildren {
+  PrivacyOrganizationSlugEraseRoute: typeof PrivacyOrganizationSlugEraseRoute
   PrivacyOrganizationSlugOpenRoute: typeof PrivacyOrganizationSlugOpenRoute
+  PrivacyOrganizationSlugRecoverRoute: typeof PrivacyOrganizationSlugRecoverRoute
   PrivacyOrganizationSlugIndexRoute: typeof PrivacyOrganizationSlugIndexRoute
   PrivacyOrganizationSlugReceiptsConsentIdRoute: typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
+  PrivacyOrganizationSlugRequestsRequestIdRoute: typeof PrivacyOrganizationSlugRequestsRequestIdRoute
+  PrivacyOrganizationSlugRequestsNewRoute: typeof PrivacyOrganizationSlugRequestsNewRoute
 }
 
 const PrivacyOrganizationSlugRouteChildren: PrivacyOrganizationSlugRouteChildren =
   {
+    PrivacyOrganizationSlugEraseRoute: PrivacyOrganizationSlugEraseRoute,
     PrivacyOrganizationSlugOpenRoute: PrivacyOrganizationSlugOpenRoute,
+    PrivacyOrganizationSlugRecoverRoute: PrivacyOrganizationSlugRecoverRoute,
     PrivacyOrganizationSlugIndexRoute: PrivacyOrganizationSlugIndexRoute,
     PrivacyOrganizationSlugReceiptsConsentIdRoute:
       PrivacyOrganizationSlugReceiptsConsentIdRoute,
+    PrivacyOrganizationSlugRequestsRequestIdRoute:
+      PrivacyOrganizationSlugRequestsRequestIdRoute,
+    PrivacyOrganizationSlugRequestsNewRoute:
+      PrivacyOrganizationSlugRequestsNewRoute,
   }
 
 const PrivacyOrganizationSlugRouteWithChildren =
@@ -677,6 +927,7 @@ const PrivacyOrganizationSlugRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
 }
 export const routeTree = rootRouteImport

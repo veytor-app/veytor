@@ -363,7 +363,8 @@ async fn key_writes_require_the_committed_session_and_permission() {
                 let caller = sessions::resolve(&app.pool, &token, now)
                     .await
                     .unwrap()
-                    .unwrap();
+                    .unwrap()
+                    .0;
                 let mut tx = testing::tenant_tx(&app.pool, org.id).await;
                 let pid = testing::backend_pid(&mut tx).await;
                 match change {
@@ -375,7 +376,8 @@ async fn key_writes_require_the_committed_session_and_permission() {
                                     .await
                                     .unwrap()
                                     .unwrap()
-                                    .session_id,
+                                    .0
+                                    .session_id(),
                             )
                         } else {
                             None
@@ -387,7 +389,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                                 .unwrap()
                         );
                         assert_eq!(
-                            repo::sessions::delete_for_user(&mut tx, user, keep)
+                            repo::sessions::revoke_for_user(&mut tx, user, keep, now)
                                 .await
                                 .unwrap(),
                             1
@@ -401,7 +403,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                                 .unwrap()
                         );
                         assert_eq!(
-                            repo::sessions::delete_for_user(&mut tx, user, None)
+                            repo::sessions::revoke_for_user(&mut tx, user, None, now)
                                 .await
                                 .unwrap(),
                             1
@@ -409,7 +411,7 @@ async fn key_writes_require_the_committed_session_and_permission() {
                     }
                     SessionChange::SignOut => {
                         assert!(
-                            repo::sessions::delete(&mut tx, caller.session_id)
+                            repo::sessions::revoke(&mut tx, caller.session_id(), now)
                                 .await
                                 .unwrap()
                         );
@@ -497,9 +499,10 @@ async fn key_writes_check_session_expiry_after_all_locks() {
                 let caller = sessions::resolve(&app.pool, &token, start)
                     .await
                     .unwrap()
-                    .unwrap();
+                    .unwrap()
+                    .0;
                 let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-                let times = repo::sessions::lock_times(&mut tx, caller.session_id)
+                let times = repo::sessions::lock_times(&mut tx, caller.session_id())
                     .await
                     .unwrap()
                     .unwrap();
@@ -512,7 +515,7 @@ async fn key_writes_check_session_expiry_after_all_locks() {
                 if absolute {
                     repo::sessions::extend_forward(
                         &mut tx,
-                        caller.session_id,
+                        caller.session_id(),
                         times.last_seen_at,
                         expiry,
                     )
@@ -525,7 +528,7 @@ async fn key_writes_check_session_expiry_after_all_locks() {
                 match (lock, write) {
                     ("organization", _) => repo::organizations::lock(&mut tx).await.unwrap(),
                     ("last", Write::Issue) => {
-                        repo::sessions::lock_times(&mut tx, caller.session_id)
+                        repo::sessions::lock_times(&mut tx, caller.session_id())
                             .await
                             .unwrap()
                             .unwrap();
@@ -569,7 +572,7 @@ async fn key_writes_check_session_expiry_after_all_locks() {
                 assert!(response.json().get("key").is_none());
                 let mut read = testing::tenant_tx(&app.pool, org.id).await;
                 assert_eq!(
-                    repo::sessions::lock_times(&mut read, caller.session_id)
+                    repo::sessions::lock_times(&mut read, caller.session_id())
                         .await
                         .unwrap(),
                     Some(expected),
@@ -607,7 +610,8 @@ async fn denied_key_writes_do_not_wait_and_authorized_writes_time_out() {
     let caller = sessions::resolve(&app.pool, &token, common::start_time())
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .0;
     let member = testing::insert_user(
         &app.pool,
         org.id,
@@ -637,7 +641,7 @@ async fn denied_key_writes_do_not_wait_and_authorized_writes_time_out() {
                         .expect("a denied request must return while the organization is locked");
                 assert_eq!(denied.status, 403);
             } else {
-                repo::sessions::lock_times(&mut tx, caller.session_id)
+                repo::sessions::lock_times(&mut tx, caller.session_id())
                     .await
                     .unwrap()
                     .unwrap();
@@ -836,12 +840,13 @@ async fn a_successful_write_records_activity_once_after_the_final_check() {
         let caller = sessions::resolve(&app.pool, &token, now)
             .await
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .0;
         let touches = || async {
             sqlx::query_scalar::<_, i32>(
                 "SELECT updates FROM session_activity_counts WHERE session_id = $1",
             )
-            .bind(caller.session_id.as_uuid())
+            .bind(caller.session_id().as_uuid())
             .fetch_optional(&app.pool)
             .await
             .unwrap()
@@ -850,7 +855,7 @@ async fn a_successful_write_records_activity_once_after_the_final_check() {
         let mut blocker = testing::tenant_tx(&app.pool, org.id).await;
         match write {
             Write::Issue => {
-                repo::sessions::lock_times(&mut blocker, caller.session_id)
+                repo::sessions::lock_times(&mut blocker, caller.session_id())
                     .await
                     .unwrap()
                     .unwrap();
@@ -884,7 +889,7 @@ async fn a_successful_write_records_activity_once_after_the_final_check() {
         );
         assert_eq!(touches().await, 1);
         let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-        let times = repo::sessions::lock_times(&mut tx, caller.session_id)
+        let times = repo::sessions::lock_times(&mut tx, caller.session_id())
             .await
             .unwrap()
             .unwrap();
@@ -905,7 +910,8 @@ async fn failure_before_the_guarded_check_does_not_extend_the_session() {
     let caller = sessions::resolve(&app.pool, &token, start)
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .0;
     app.clock.advance(Duration::from_secs(120));
     let rejected = create(
         &app,
@@ -917,7 +923,7 @@ async fn failure_before_the_guarded_check_does_not_extend_the_session() {
     .await;
     assert_eq!(rejected.status, 422);
     let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-    let times = repo::sessions::lock_times(&mut tx, caller.session_id)
+    let times = repo::sessions::lock_times(&mut tx, caller.session_id())
         .await
         .unwrap()
         .unwrap();
@@ -1009,9 +1015,10 @@ async fn a_timed_out_write_releases_the_account_for_sign_in_and_recovery() {
         let caller = sessions::resolve(&app.pool, &token, start)
             .await
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .0;
         let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-        repo::sessions::lock_times(&mut tx, caller.session_id)
+        repo::sessions::lock_times(&mut tx, caller.session_id())
             .await
             .unwrap()
             .unwrap();

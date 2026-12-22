@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-Talvoro incorporates or adapts open-source components licensed under permissive terms:
+Veytor incorporates or adapts open-source components licensed under permissive terms:
 
 - **arhamkhnz/tanstack-shadcn-admin-dashboard** — MIT License (https://github.com/arhamkhnz/tanstack-shadcn-admin-dashboard). The frontend project setup is adapted from commit `868b59e5bab6beec29c7a5841261099250cd5604`. Copyright (c) 2026 Mohammed Arham Khan.
 - **shadcn/ui** — MIT License (https://github.com/shadcn-ui/ui)
@@ -31,6 +31,7 @@ Build and test tooling (not shipped):
 - **Vite, @vitejs/plugin-react, Tailwind CSS, @tailwindcss/vite, tw-animate-css, Vitest** — MIT
 - **TypeScript, Playwright** — Apache-2.0
 - **Biome** — MIT OR Apache-2.0
+- **oidc-provider** (the local test identity provider of the single sign-on E2E scenarios, loopback only) — MIT. Its dependencies (`koa`, `jose`, and others) are MIT.
 - **openapi-typescript** (API type generator) — MIT. Its dependencies (`@redocly/openapi-core` and others) are MIT, ISC, Apache-2.0 (`yaml-ast-parser`), or MIT OR CC0-1.0 (`type-fest`).
 - **lightningcss** (transitive, CSS compiler used by Tailwind CSS v4 at build time) — MPL-2.0; not shipped and not modified.
 - **caniuse-lite** (transitive, browser support data) — CC-BY-4.0

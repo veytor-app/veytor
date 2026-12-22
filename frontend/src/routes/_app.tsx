@@ -1,9 +1,11 @@
+import { useSyncExternalStore } from "react";
+
 import { createFileRoute, Outlet, redirect, useMatches } from "@tanstack/react-router";
 
 import { SessionUnavailablePage } from "@/components/auth/session-unavailable-page";
 import { AppShell } from "@/components/shell/app-shell";
 import type { PageMeta } from "@/components/shell/page-meta";
-import { loadSession } from "@/lib/session";
+import { getIdentityEpoch, loadSession, subscribeIdentityEpoch } from "@/lib/session";
 
 const FALLBACK_PAGE: PageMeta = { titleKey: "nav.overview", groupKey: "nav.groups.workspace" };
 
@@ -33,12 +35,17 @@ function AppLayout() {
     select: (matches) => matches.findLast((match) => match.staticData.page)?.staticData.page ?? FALLBACK_PAGE,
   });
 
+  // The signed-in identity changed (another account signed in from a second tab): key the page
+  // subtree with the epoch so every page remounts and every open dialog drops the first
+  // account's records, which live in page state and not in the query cache.
+  const identityEpoch = useSyncExternalStore(subscribeIdentityEpoch, getIdentityEpoch, getIdentityEpoch);
+
   if (sessionUnavailable) {
     return <SessionUnavailablePage />;
   }
   return (
     <AppShell page={page}>
-      <Outlet />
+      <Outlet key={identityEpoch} />
     </AppShell>
   );
 }

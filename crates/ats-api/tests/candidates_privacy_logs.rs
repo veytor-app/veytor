@@ -26,8 +26,14 @@ const NEW_PHONE: &str = "+5511900004321";
 const BAD_EMAIL: &str = "canary-not-an-address";
 const BAD_PHONE: &str = "0099887766";
 const BAD_NAME: &str = "Canary\u{7}Control";
+// ATS-002 I1 (ADR 0010 section 2): the profile URL and the tax ID are keys too.
+const LINKEDIN: &str = "https://www.linkedin.com/in/quintessa-canary-profile";
+const NEW_LINKEDIN: &str = "https://www.linkedin.com/in/quillon-canary-renamed";
+const BAD_LINKEDIN: &str = "https://example.org/in/canary-not-a-profile";
+const TAX_ID: &str = "390.533.447-05";
+const BAD_TAX_ID: &str = "390.533.447-99";
 
-const CANARIES: [&str; 11] = [
+const CANARIES: [&str; 18] = [
     "Quintessa",
     "Canaryname",
     "Quillon",
@@ -39,6 +45,13 @@ const CANARIES: [&str; 11] = [
     BAD_EMAIL,
     BAD_PHONE,
     "Canary\u{7}Control",
+    "quintessa-canary-profile",
+    "quillon-canary-renamed",
+    "canary-not-a-profile",
+    "39053344705",
+    TAX_ID,
+    BAD_TAX_ID,
+    "390.533.447",
 ];
 
 #[tokio::test]
@@ -86,7 +99,14 @@ async fn candidate_logs_carry_ids_and_no_personal_data() {
         &owner,
         "POST",
         &list,
-        Some(json!({ "full_name": NAME, "email": EMAIL, "phone": PHONE, "country_code": "DE" })),
+        Some(json!({
+            "full_name": NAME,
+            "email": EMAIL,
+            "phone": PHONE,
+            "linkedin_url": LINKEDIN,
+            "country_code": "BR",
+            "tax_id": { "kind": "cpf", "value": TAX_ID },
+        })),
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.text);
@@ -99,7 +119,13 @@ async fn candidate_logs_carry_ids_and_no_personal_data() {
             &owner,
             "POST",
             &list,
-            Some(json!({ "full_name": NAME, "email": EMAIL })),
+            Some(json!({
+                "full_name": NAME,
+                "email": EMAIL,
+                "linkedin_url": LINKEDIN,
+                "country_code": "BR",
+                "tax_id": { "kind": "cpf", "value": TAX_ID },
+            })),
         )
         .await
         .status,
@@ -108,7 +134,14 @@ async fn candidate_logs_carry_ids_and_no_personal_data() {
             &owner,
             "POST",
             &list,
-            Some(json!({ "full_name": BAD_NAME, "email": BAD_EMAIL, "phone": BAD_PHONE })),
+            Some(json!({
+                "full_name": BAD_NAME,
+                "email": BAD_EMAIL,
+                "phone": BAD_PHONE,
+                "linkedin_url": BAD_LINKEDIN,
+                "country_code": "BR",
+                "tax_id": { "kind": "cpf", "value": BAD_TAX_ID },
+            })),
         )
         .await
         .status,
@@ -118,7 +151,12 @@ async fn candidate_logs_carry_ids_and_no_personal_data() {
             &owner,
             "PATCH",
             &one,
-            Some(json!({ "full_name": NEW_NAME, "email": NEW_EMAIL, "phone": NEW_PHONE })),
+            Some(json!({
+                "full_name": NEW_NAME,
+                "email": NEW_EMAIL,
+                "phone": NEW_PHONE,
+                "linkedin_url": NEW_LINKEDIN,
+            })),
         )
         .await
         .status,
@@ -126,7 +164,7 @@ async fn candidate_logs_carry_ids_and_no_personal_data() {
             &owner,
             "PATCH",
             &one,
-            Some(json!({ "email": BAD_EMAIL, "phone": BAD_PHONE })),
+            Some(json!({ "email": BAD_EMAIL, "phone": BAD_PHONE, "linkedin_url": BAD_LINKEDIN })),
         )
         .await
         .status,

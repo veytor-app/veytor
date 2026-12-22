@@ -13,6 +13,19 @@ none	Christian Dior brand experience.
 none	Must be authorized to work in the United States.
 us.age.preference	You must be 40 years or younger.
 generic.age.range	Toys for children 5 or younger.
+# Look-alike letters from another script, written as escapes (S2c): a Cyrillic e in "Men" and a Cyrillic o in "only" hide a block phrase. A wholly Cyrillic text is lawful text in one script and must not flag.
+generic.sex.preference	M\u{0435}n only.
+generic.sex.preference	Men \u{043E}nly.
+none	Мы приветствуем всех кандидатов.
+none	Приветствуем всех кандидатов без ограничений.
+# A letter the fold does not cover (Cyrillic zhe, U+0436) in the first word of a phrase, and a Bengali digit (U+09E6) in place of a letter, must not hide a block phrase either. A whole number in another script's digits is still a number: it blocks where a block phrase states it, and a lawful minimum age in Bengali digits must not flag.
+generic.sex.preference	m\u{0436}n only.
+generic.sex.preference	Men \u{09E6}nly.
+generic.age.limit	We hire applicants under \u{09E9}\u{09EB}.
+none	Must be at least \u{09E7}\u{09EE} years old.
+# The capital Cyrillic i (U+0406) and the capital Greek iota (U+0399) fold to i, as their lowercase forms do: they must not hide a block phrase written in capitals.
+us.sex.preference	G\u{0406}RLS ONLY.
+us.sex.preference	G\u{0399}RLS ONLY.
 # Knockout vectors (spec §6.3, S2b; ADR 0005 §6): the third column, field, checks the text as the question of a knockout question. Every knockout rule of the pack has at least one; a rule of scope all may be expected too.
 us.knockout.disability	Do you have a disability?	knockout_question
 us.knockout.disability	Do you have any medical conditions?	knockout_question
@@ -21,3 +34,44 @@ us.citizenship.requirement	Are you a US citizen?	knockout_question
 none	Are you legally authorized to work in the United States?	knockout_question
 none	Can you perform the essential functions of this job with or without reasonable accommodation?	knockout_question
 none	Have you used your medical history-taking skills in an emergency department?	knockout_question
+# Anchored phrases (ADR 0005 section 7): a must-flag question ending at the anchor, and a must-not-flag lawful continuation, for each phrase that gained {end}.
+us.knockout.disability	Do you have any disability?	knockout_question
+us.knockout.disability	Do you have any disabilities?	knockout_question
+none	Do you have a disability insurance claims background?	knockout_question
+none	Do you have any disability insurance claims background?	knockout_question
+none	Do you have any disabilities advocacy group leadership experience?	knockout_question
+# Protected continuations of anchored phrases (ADR 0005 section 7): each added phrase, ending at the anchor or at its own wording.
+us.knockout.disability	Do you have a disability or medical condition?	knockout_question
+us.knockout.disability	Do you have any disability or medical condition?	knockout_question
+us.knockout.disability	Do you have any disabilities or medical conditions?	knockout_question
+us.knockout.disability	Do you have a disability or health condition?	knockout_question
+us.knockout.disability	Do you have any disability or health condition?	knockout_question
+us.knockout.disability	Do you have any disabilities or health conditions?	knockout_question
+us.knockout.disability	Do you have a disability that would prevent you from performing this job?	knockout_question
+us.knockout.disability	Do you have any disability that would prevent you from performing this job?	knockout_question
+us.knockout.disability	Do you have any disabilities that would prevent you from performing this job?	knockout_question
+# Protected continuations of anchored stems, repair round 2 (ADR 0005 section 7): disability continuations, and the workers' compensation question that must stay lawful.
+us.knockout.disability	Do you have a disability that would affect your work?	knockout_question
+us.knockout.disability	Do you have any disability that requires accommodation?	knockout_question
+us.knockout.disability	Do you have any disabilities that may affect your ability to work?	knockout_question
+us.knockout.disability	Do you have a disability we should know about?	knockout_question
+us.knockout.disability	Do you have any disability we should know about?	knockout_question
+us.knockout.disability	Do you have any disabilities we should know about?	knockout_question
+us.knockout.disability	Do you have a disability or illness?	knockout_question
+us.knockout.disability	Do you have any disability or illness?	knockout_question
+us.knockout.disability	Do you have any disabilities or illness?	knockout_question
+us.knockout.disability	Do you have a disability or chronic illness?	knockout_question
+us.knockout.disability	Do you have any disability or chronic illness?	knockout_question
+us.knockout.disability	Do you have any disabilities or chronic illness?	knockout_question
+us.knockout.disability	Do you have a disability or impairment?	knockout_question
+us.knockout.disability	Do you have any disability or impairment?	knockout_question
+us.knockout.disability	Do you have any disabilities or impairments?	knockout_question
+us.knockout.disability	Do you have any disabilities, medical conditions, or injuries?	knockout_question
+none	Do you have any disability or workers' compensation claims experience?	knockout_question
+# Restored continuations lost to the {end} anchor (follow-up of the second security review): disability affecting.
+us.knockout.disability	Do you have a disability affecting your mobility?	knockout_question
+us.knockout.disability	Do you have any disability affecting your mobility?	knockout_question
+us.knockout.disability	Do you have any disabilities affecting your mobility?	knockout_question
+# Board bound continuations (closed word list): disability that/of.
+us.knockout.disability	Do you have a disability or medical condition that would limit your ability to do this job?	knockout_question
+us.knockout.disability	Do you have a disability of any kind?	knockout_question

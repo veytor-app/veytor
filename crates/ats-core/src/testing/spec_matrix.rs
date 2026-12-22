@@ -32,6 +32,7 @@ pub fn user_holds(
         // Consent and privacy spec §7.10.
         OrgPermission::PrivacyRead => owner_or_admin,
         OrgPermission::PrivacyManage => owner_or_admin,
+        OrgPermission::SsoManage => owner,
     }
 }
 
@@ -59,10 +60,14 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         }
         UnitPermission::JobsRead => &[Recruiter, HiringManager, Interviewer, ClientReviewer],
         UnitPermission::JobsManage => &[Recruiter],
+        UnitPermission::JobsApprove => &[HiringManager],
+        UnitPermission::ApplicationsRead => &[Recruiter, HiringManager, ClientReviewer],
+        UnitPermission::ApplicationsManage => &[Recruiter, HiringManager],
         UnitPermission::CandidatesRead => &[Recruiter, HiringManager, ClientReviewer],
         UnitPermission::CandidatesManage => &[Recruiter],
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],
         UnitPermission::InterviewsFeedbackWrite => &[Recruiter, HiringManager, Interviewer],
+        UnitPermission::ScorecardsReadAll => &[Recruiter, HiringManager],
     };
     granted.contains(&role)
 }
@@ -84,4 +89,13 @@ pub fn admin_key_holds(permission: OrgPermission) -> bool {
 /// and `organization.read`".
 pub fn unit_key_holds(permission: OrgPermission) -> bool {
     permission == OrgPermission::OrganizationRead
+}
+
+/// Whether an API key (of any grant) can ever hold the unit permission: `jobs.approve` is for
+/// users only (job requisitions spec §7.2), as is scorecards.read_all (pipeline spec §7.1).
+pub fn key_may_hold_unit(permission: UnitPermission) -> bool {
+    !matches!(
+        permission,
+        UnitPermission::JobsApprove | UnitPermission::ScorecardsReadAll
+    )
 }
