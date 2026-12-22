@@ -195,7 +195,7 @@ pub fn contact_binding(
                 candidate
                     .tax_id
                     .as_ref()
-                    .map(|tax_id| (tax_id.kind.as_str(), &tax_id.digest.as_bytes()[..])),
+                    .map(|tax_id| (tax_id.kind.as_str(), tax_id.digest.as_bytes())),
                 candidate.linkedin_url.as_deref(),
             )
             .as_bytes(),

@@ -97,6 +97,7 @@ pub enum ExportFor {
 /// Assembles the versioned document and records the completed request and audit entry in the
 /// same transaction. Locking the candidate first keeps the export ordered against erasure,
 /// consent changes, and review updates.
+#[allow(clippy::too_many_arguments)]
 pub async fn export(
     tx: &mut TenantTx,
     reference: &CandidateRef,

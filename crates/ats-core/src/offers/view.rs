@@ -1,6 +1,7 @@
 //! Offers as staff read them (spec §7.2, **The offer response**) and their pay findings (§7.4).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -181,18 +182,18 @@ async fn assemble(
     for row in rows {
         let unit = BusinessUnitId::from_uuid(row.business_unit_id);
         let status = row.status()?;
-        if !jobs.contains_key(&row.job_id) {
+        if let Entry::Vacant(slot) = jobs.entry(row.job_id) {
             let job = repo::jobs::get(tx, unit, JobId::from_uuid(row.job_id))
                 .await?
                 .ok_or(OfferError::NotFound)?;
-            jobs.insert(row.job_id, job);
+            slot.insert(job);
         }
-        if !candidates.contains_key(&row.candidate_id) {
+        if let Entry::Vacant(slot) = candidates.entry(row.candidate_id) {
             let id = crate::ids::CandidateId::from_uuid(row.candidate_id);
             let candidate = repo::candidates::get(tx, unit, id)
                 .await?
                 .ok_or(OfferError::NotFound)?;
-            candidates.insert(row.candidate_id, candidate);
+            slot.insert(candidate);
         }
         let job = &jobs[&row.job_id];
         let candidate = &candidates[&row.candidate_id];

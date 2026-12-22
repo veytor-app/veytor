@@ -368,7 +368,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND s
 
 pub(super) async fn insert(tx: &mut TenantTx, row: &Row) -> Result<(), sqlx::Error> {
     let organization_id = tx.organization_id();
-    sqlx::query(&tenant_insert(INSERT))
+    sqlx::query(tenant_insert(INSERT))
         .bind(organization_id.as_uuid())
         .bind(row.business_unit_id)
         .bind(row.job_id)
