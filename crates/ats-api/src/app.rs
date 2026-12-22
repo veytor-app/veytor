@@ -778,6 +778,9 @@ impl PreparedApi {
                 }
             }
         };
+        // The consent predicate reads these rows (ADR 0012 section 5): a process installs its
+        // Country Pack before it serves, and the merge only ever raises a minimum.
+        ats_core::privacy::notice_minimums::install_country_pack_minimums(&pool).await?;
         let mut state = AppState::new(pool, digest_keys)
             .with_auth(config.auth.clone())
             .with_lock_timeout(config.database.lock_timeout)
