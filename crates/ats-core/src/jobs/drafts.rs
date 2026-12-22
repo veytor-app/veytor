@@ -16,10 +16,11 @@ use uuid::Uuid;
 
 use super::{
     AutopilotMode, Criterion, DisqualifyingAnswer, JobContent, JobLanguage, KnockoutQuestion,
-    Location, MAX_CITY_CHARS, MAX_CRITERIA, MAX_DESCRIPTION_CHARS, MAX_ITEM_DESCRIPTION_CHARS,
-    MAX_KNOCKOUT_QUESTIONS, MAX_NAME_CHARS, MAX_OPENINGS, MAX_QUESTION_CHARS,
-    MAX_SALARY_MINOR_UNITS, MAX_SCORECARD_ATTRIBUTES, MAX_TITLE_CHARS, MIN_OPENINGS, OpeningStatus,
-    Requirements, Salary, SalaryPeriod, ScorecardAttribute, ScorecardTemplate, WorkplaceType,
+    Location, MAX_CITY_CHARS, MAX_CRITERIA, MAX_DEPARTMENT_CHARS, MAX_DESCRIPTION_CHARS,
+    MAX_ITEM_DESCRIPTION_CHARS, MAX_KNOCKOUT_QUESTIONS, MAX_NAME_CHARS, MAX_OPENINGS,
+    MAX_QUESTION_CHARS, MAX_SALARY_MINOR_UNITS, MAX_SCORECARD_ATTRIBUTES, MAX_TITLE_CHARS,
+    MIN_OPENINGS, OpeningStatus, Requirements, Salary, SalaryPeriod, ScorecardAttribute,
+    ScorecardTemplate, WorkplaceType,
 };
 use crate::country_packs::{CountryCode, CountryPackRegistry, Currency};
 use crate::ids::{JobId, JobOpeningId};
@@ -87,6 +88,7 @@ pub struct ContentInput {
     pub currency: String,
     pub salary_period: Option<SalaryPeriod>,
     pub description: String,
+    pub department: Option<String>,
     pub criteria: Vec<CriterionInput>,
     pub knockout_questions: Vec<KnockoutQuestionInput>,
     pub scorecard_attributes: Vec<AttributeInput>,
@@ -125,6 +127,7 @@ impl ContentInput {
             currency: currency.as_str().to_owned(),
             salary_period: None,
             description: String::new(),
+            department: None,
             criteria: Vec::new(),
             knockout_questions: Vec::new(),
             scorecard_attributes: Vec::new(),
@@ -149,6 +152,7 @@ impl JobContent {
             currency: self.currency.as_str().to_owned(),
             salary_period: self.salary.map(|s| s.period),
             description: self.description.clone(),
+            department: self.department.clone(),
             criteria: self
                 .requirements
                 .criteria
@@ -313,6 +317,22 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
         .map(Some),
     };
 
+    let department = match input.department.as_deref() {
+        None => Some(None),
+        Some(department) => line(
+            department,
+            MAX_DEPARTMENT_CHARS,
+            LineCodes {
+                pointer: "/department".to_owned(),
+                length: "department.invalid_length",
+                length_message: "Enter 1 to 80 characters.",
+                control: "department.control_characters",
+            },
+            &mut issues,
+        )
+        .map(Some),
+    };
+
     let currency = Currency::parse(&input.currency);
     if currency.is_none() {
         issues.push(issue(
@@ -353,29 +373,33 @@ pub fn validate(input: ContentInput) -> Result<JobContent, Vec<JobIssue>> {
         ));
     }
 
-    match (title, country, city, currency, autopilot_mode) {
-        (Some(title), Some(country), Some(city), Some(currency), Some(autopilot_mode))
-            if issues.is_empty() =>
-        {
-            Ok(JobContent {
-                title,
-                language: input.language,
-                contract_type: input.contract_type,
-                workplace_type: input.workplace_type,
-                location: Location {
-                    country,
-                    subdivision: input.location_subdivision_code,
-                    city,
-                },
-                currency,
-                salary,
-                description: input.description,
-                requirements,
-                knockout_questions,
-                scorecard_template,
-                autopilot_mode,
-            })
-        }
+    match (title, country, city, department, currency, autopilot_mode) {
+        (
+            Some(title),
+            Some(country),
+            Some(city),
+            Some(department),
+            Some(currency),
+            Some(autopilot_mode),
+        ) if issues.is_empty() => Ok(JobContent {
+            title,
+            language: input.language,
+            contract_type: input.contract_type,
+            workplace_type: input.workplace_type,
+            location: Location {
+                country,
+                subdivision: input.location_subdivision_code,
+                city,
+            },
+            currency,
+            salary,
+            description: input.description,
+            department,
+            requirements,
+            knockout_questions,
+            scorecard_template,
+            autopilot_mode,
+        }),
         _ => Err(issues),
     }
 }

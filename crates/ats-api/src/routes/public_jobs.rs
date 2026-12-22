@@ -13,7 +13,9 @@
 
 use ats_core::ids::JobId;
 use ats_core::jobs::drafts::ListCursor;
-use ats_core::jobs::public::{self, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary};
+use ats_core::jobs::public::{
+    self, JobFilters, Page, PublicError, PublicJob, PublicJobList, PublicJobSummary,
+};
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -25,6 +27,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::career_site_contract::{CareerSiteJobFacets, CareerSiteJobFilters};
 use crate::error::{ApiError, FixedInstance, ProblemDetails};
 use crate::routes::jobs::{
     DEFAULT_LIMIT, JobLanguageName, LocationBody, MAX_LIMIT, SalaryBody, WorkplaceTypeName,
@@ -109,6 +112,9 @@ pub struct PublicJobSummaryBody {
     pub contract_type: Option<PublicContractTypeBody>,
     /// `null` when no salary is stated.
     pub salary: Option<SalaryBody>,
+    pub department: Option<String>,
+    /// The unit's slug when its career site is published.
+    pub career_site_slug: Option<String>,
     /// When the job was approved.
     #[schema(format = "date-time")]
     pub opened_at: String,
@@ -141,6 +147,10 @@ pub struct PublicJobListBody {
     pub items: Vec<PublicJobSummaryBody>,
     /// Pass it as `cursor` for the next page; `null` on the last page.
     pub next_cursor: Option<String>,
+    /// Present when `career_site` was given: what its open roles can be filtered by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub facets: Option<CareerSiteJobFacets>,
 }
 
 /// Query parameters of the public list.
@@ -180,6 +190,8 @@ fn summary_body(job: PublicJobSummary) -> PublicJobSummaryBody {
             currency: salary.currency,
             period: salary.period.into(),
         }),
+        department: job.department,
+        career_site_slug: job.career_site_slug,
         opened_at: job.opened_at.to_string(),
     }
 }
@@ -191,6 +203,10 @@ fn list_body(list: PublicJobList) -> PublicJobListBody {
         },
         items: list.items.into_iter().map(summary_body).collect(),
         next_cursor: list.next_cursor.map(ListCursor::encode),
+        facets: list.facets.map(|facets| CareerSiteJobFacets {
+            countries: facets.countries,
+            departments: facets.departments,
+        }),
     }
 }
 
@@ -230,6 +246,7 @@ pub(crate) fn no_store<T: IntoResponse>(body: T) -> Response {
     params(
         ("organization_slug" = String, Path, description = "The organization's slug."),
         PublicListQuery,
+        CareerSiteJobFilters,
     ),
     responses(
         (status = 200, description = "A page of the organization's open jobs.", body = PublicJobListBody),
@@ -241,9 +258,17 @@ pub async fn list_public_jobs(
     State(state): State<AppState>,
     slug: Result<Path<String>, PathRejection>,
     query: Result<Query<PublicListQuery>, QueryRejection>,
+    filters: Result<Query<CareerSiteJobFilters>, QueryRejection>,
 ) -> Result<Response, PublicRouteError> {
     let Path(slug) = slug.map_err(|_| PublicRouteError::NotFound)?;
     let Query(query) = query.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    let Query(filters) =
+        filters.map_err(|_| PublicRouteError::Other(ApiError::MalformedRequest))?;
+    let filters = JobFilters {
+        career_site: filters.career_site,
+        country_code: filters.country_code,
+        department: filters.department,
+    };
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(PublicRouteError::Other(ApiError::MalformedRequest));
@@ -254,7 +279,7 @@ pub async fn list_public_jobs(
         .map(|text| ListCursor::decode(text).ok_or(ApiError::MalformedRequest))
         .transpose()
         .map_err(PublicRouteError::Other)?;
-    let list = public::list_open(&state.pool, &slug, Page { after, limit }).await?;
+    let list = public::list_open(&state.pool, &slug, Page { after, limit }, &filters).await?;
     Ok(no_store((StatusCode::OK, Json(list_body(list)))))
 }
 

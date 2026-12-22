@@ -232,9 +232,15 @@ pub fn served_document() -> utoipa::openapi::OpenApi {
 /// The OpenAPI document of [`routes`].
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = served_document();
+    ats_core::career_site::document::close_block_variants(
+        document
+            .components
+            .as_mut()
+            .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
+            .expect("career site blocks"),
+    );
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
-    crate::career_site_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

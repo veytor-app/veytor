@@ -198,7 +198,7 @@ impl<'a> CheckedField<'a> {
 
 /// Every free text a candidate or the public sees (spec §6.3), with its JSON pointer and kind,
 /// in field order: the title, the description, each criterion's name and description, each
-/// knockout question, and the city when it is set. A knockout question's `disqualifying_answer`
+/// knockout question, and the city and the department when they are set. A knockout question's `disqualifying_answer`
 /// is not among them (spec decision P9).
 pub fn checked_fields(content: &JobContent) -> Vec<CheckedField<'_>> {
     let text = |pointer: &str, value| CheckedField::new(pointer.to_owned(), value, FieldKind::Text);
@@ -225,6 +225,9 @@ pub fn checked_fields(content: &JobContent) -> Vec<CheckedField<'_>> {
     }
     if let Some(city) = &content.location.city {
         fields.push(text("/location_city", city));
+    }
+    if let Some(department) = &content.department {
+        fields.push(text("/department", department));
     }
     fields
 }

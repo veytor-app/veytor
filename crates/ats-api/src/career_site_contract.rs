@@ -1,18 +1,16 @@
-//! Career site wire types, and the contract preview of the job fields that are not served yet.
+//! Career site wire types.
 
 use ats_core::career_site::document::{
-    self, CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
+    CareerSiteBlock, CareerSiteDocument, CareerSiteFontPair, CareerSiteThemeMode,
 };
 use ats_core::career_site::theme::{CareerSitePalette, CareerSiteSurfaces};
 use ats_core::ids::CareerSiteRevisionId;
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::{RefOr, schema::Schema};
-use utoipa::{IntoParams, PartialSchema, ToSchema};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ProblemDetails;
 use crate::routes::jobs::JobLanguageName;
-use crate::routes::patch::present;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -204,129 +202,8 @@ pub struct CareerSiteJobFilters {
     pub department: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct CareerSiteJobFacets {
     pub countries: Vec<String>,
     pub departments: Vec<String>,
-}
-
-/// Public job additions previewed alongside the career site public API.
-#[derive(Clone, Default, Deserialize, Serialize, ToSchema)]
-pub struct CareerSiteJobFields {
-    #[schema(min_length = 1, max_length = 80)]
-    pub department: Option<String>,
-    /// The unit's slug if it has a published career site.
-    pub career_site_slug: Option<String>,
-}
-
-#[derive(Deserialize, Serialize, ToSchema)]
-pub struct CareerSiteJobDepartment {
-    /// Job content field. 1 to 80 characters after trimming. Null clears the department.
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schema(value_type = Option<String>, min_length = 1, max_length = 80)]
-    pub department: Option<Option<String>>,
-}
-
-#[derive(Serialize, ToSchema)]
-struct CareerSiteJobListFields {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    facets: Option<CareerSiteJobFacets>,
-}
-
-pub(crate) fn add_to(document: &mut utoipa::openapi::OpenApi) {
-    let components = document.components.get_or_insert_default();
-    let blocks = components
-        .schemas
-        .get_mut(CareerSiteBlock::name().as_ref())
-        .expect("career site blocks");
-    document::close_block_variants(blocks);
-    components.schemas.insert(
-        CareerSiteJobFacets::name().into_owned(),
-        CareerSiteJobFacets::schema(),
-    );
-
-    // Response additions remain optional until S1 serves them.
-    let components = document.components.as_mut().expect("API components");
-    for (target, additions) in [
-        ("PublicJobSummaryBody", CareerSiteJobFields::schema()),
-        ("PublicJobListBody", CareerSiteJobListFields::schema()),
-        ("JobBody", CareerSiteJobFields::schema()),
-    ] {
-        let RefOr::T(Schema::Object(mut additions)) = additions else {
-            unreachable!("career site job additions are object schemas")
-        };
-        if target == "JobBody" {
-            additions.properties.remove("career_site_slug");
-        }
-        let Some(RefOr::T(Schema::Object(object))) = components.schemas.get_mut(target) else {
-            unreachable!("{target} is an object schema")
-        };
-        object.properties.append(&mut additions.properties);
-    }
-    let RefOr::T(Schema::Object(department)) = CareerSiteJobDepartment::schema() else {
-        unreachable!("career site department is an object schema")
-    };
-    for (live, preview, path, method) in [
-        (
-            "CreateJob",
-            "CreateJobCareerSitePreview",
-            "/v1/business-units/{business_unit_id}/jobs",
-            utoipa::openapi::path::HttpMethod::Post,
-        ),
-        (
-            "UpdateJob",
-            "UpdateJobCareerSitePreview",
-            "/v1/business-units/{business_unit_id}/jobs/{job_id}",
-            utoipa::openapi::path::HttpMethod::Patch,
-        ),
-    ] {
-        let Some(RefOr::T(Schema::Object(mut schema))) = components.schemas.get(live).cloned()
-        else {
-            unreachable!("{live} is an object schema")
-        };
-        schema.properties.extend(department.properties.clone());
-        schema.description =
-            Some("Career site contract preview. S1 will accept this job request.".to_owned());
-        schema
-            .extensions
-            .get_or_insert_with(Default::default)
-            .insert("x-contract-only".to_owned(), serde_json::Value::Bool(true));
-        components.schemas.insert(preview.to_owned(), schema.into());
-        let path = document.paths.paths.get_mut(path).expect("job write path");
-        let operation = match method {
-            utoipa::openapi::path::HttpMethod::Post => &mut path.post,
-            utoipa::openapi::path::HttpMethod::Patch => &mut path.patch,
-            _ => unreachable!("job writes use POST or PATCH"),
-        };
-        operation
-            .as_mut()
-            .expect("job write operation")
-            .description
-            .get_or_insert_with(String::new)
-            .push_str(&format!(
-                "\n\nThe live API returns 422 for `department` until S1. See `{preview}` for the future request shape."
-            ));
-    }
-
-    let operation = document
-        .paths
-        .paths
-        .get_mut("/v1/public/organizations/{organization_slug}/jobs")
-        .and_then(|path| path.get.as_mut())
-        .expect("public jobs list");
-    operation
-        .description
-        .get_or_insert_with(String::new)
-        .push_str("\n\nThe career site filters and facets are a contract preview.");
-    operation
-        .parameters
-        .get_or_insert_with(Vec::new)
-        .extend(CareerSiteJobFilters::into_params(|| {
-            Some(utoipa::openapi::path::ParameterIn::Query)
-        }));
 }

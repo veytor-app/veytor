@@ -65,6 +65,8 @@ impl Org {
         path: &str,
         body: Option<Value>,
     ) -> TestResponse {
+        // Revisions list newest first, so each request gets its own instant.
+        app.clock.advance(std::time::Duration::from_secs(1));
         let uri = format!("{}{path}", self.root());
         call(&app.router, method, &uri, &self.owner, body).await
     }
@@ -443,4 +445,73 @@ async fn only_a_user_with_career_site_manage_may_touch_the_site() {
             .status,
         404
     );
+}
+
+#[tokio::test]
+async fn the_open_roles_board_filters_the_units_open_jobs_by_country_and_department() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "acme").await;
+    let jobs = format!("/v1/business-units/{}/jobs", org.unit);
+    let post = async |uri: String, body: Option<Value>| {
+        let response = call(&app.router, "POST", &uri, &org.owner, body).await;
+        assert!(response.status.is_success(), "{uri}: {}", response.text);
+        response.json()
+    };
+    for (title, department) in [("Designer", " Design "), ("Engineer", "Engineering")] {
+        let content = json!({
+            "title": title,
+            "department": department,
+            "description": "Build the product.",
+            "contract_type": "full_time",
+            "location_subdivision_code": "US-TX",
+            "location_city": "Austin",
+            "salary_min_cents": 9_000_000,
+            "salary_max_cents": 12_000_000,
+            "salary_period": "year",
+            "requirements_json": { "criteria": [
+                { "name": "Craft", "description": "Shipped work.", "weight": 100, "must_have": true },
+            ] },
+            "scorecard_template": { "attributes": [ { "name": "Craft", "description": "Care." } ] },
+        });
+        let job = post(jobs.clone(), Some(content)).await;
+        assert_eq!(job["department"], department.trim());
+        let id = job["id"].as_str().unwrap().to_owned();
+        let pending = post(format!("{jobs}/{id}/submit"), None).await;
+        let approval = json!({ "approval_id": pending["pending_approval"]["id"] });
+        post(format!("{jobs}/{id}/approve"), Some(approval)).await;
+    }
+
+    let public = "/v1/public/organizations/acme/jobs";
+    let list = async |query: &str| common::get(&app.router, &format!("{public}{query}")).await;
+    // Before the site is published, a job names no site and no site filter finds one.
+    assert_eq!(org.slug(&app, "careers").await.status, 200);
+    let before = list("").await.json();
+    assert_eq!(before["items"][0]["career_site_slug"], Value::Null);
+    assert!(before.get("facets").is_none());
+    assert_eq!(list("?career_site=careers").await.status, 404);
+
+    let revision = org.save(&app, "Join us").await;
+    assert_eq!(org.publish(&app, &revision, &Value::Null).await.status, 200);
+
+    let all = list("?career_site=careers").await.json();
+    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+    assert_eq!(all["items"][0]["career_site_slug"], "careers");
+    assert_eq!(all["facets"]["countries"], json!(["US"]));
+    assert_eq!(
+        all["facets"]["departments"],
+        json!(["Design", "Engineering"])
+    );
+
+    let design = list("?career_site=careers&department=Design&country_code=US")
+        .await
+        .json();
+    assert_eq!(design["items"].as_array().unwrap().len(), 1);
+    assert_eq!(design["items"][0]["title"], "Designer");
+    assert_eq!(design["items"][0]["department"], "Design");
+    assert_eq!(design["facets"], all["facets"]);
+
+    let none = list("?career_site=careers&country_code=BR").await;
+    assert_eq!(none.status, 200, "{}", none.text);
+    assert_eq!(none.json()["items"], json!([]));
+    assert_eq!(list("?career_site=unknown").await.status, 404);
 }
