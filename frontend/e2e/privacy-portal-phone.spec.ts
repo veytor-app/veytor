@@ -1,0 +1,679 @@
+import type { Page } from "@playwright/test";
+
+import type { ApiPortalMe } from "../src/lib/portal";
+import { type AppDriver, expect, test } from "./support/app-test";
+import { CandidatePortalApi } from "./support/candidates";
+import { testClientAddress, useOwnClientAddress } from "./support/client-address";
+import { translate } from "./support/locale-bundles";
+import { emailedPortalLink, messageCount } from "./support/mailpit";
+import { openCandidate } from "./support/open-candidate";
+import { phoneDeliveries } from "./support/phone-delivery";
+import { answerTo, apiUrl, type PortalMe, replacePortalSession, requestPortalLinkOnPage } from "./support/portal";
+import { OwnerApi, uniqueEmail } from "./support/team-api";
+import { randomInt } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+test.beforeEach(async ({ page }) => {
+  await useOwnClientAddress(page);
+});
+
+test("recovery clears the fragment and masks the code", async ({ app, account, page }) => {
+  await app.open(`/privacy/${account.organizationSlug}/recover#fixture-handle`, { layout: "auth" });
+  await expect(page.getByTestId("page-privacy-recover")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash.length).toBe(0);
+  await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
+  await expect(page.getByTestId("portal-phone")).toHaveCount(0);
+});
+
+async function rejectWrongCode(app: AppDriver, page: Page, code: string) {
+  const url = apiUrl(app, "v1/portal/codes/verify");
+  app.monitor.expectErrorResponse({ url, status: 422 });
+  await page.getByTestId("portal-code").fill(code);
+  expect(await answerTo(page, "POST", url, () => page.getByTestId("portal-code-verify").click())).toBe(422);
+  await expect(page.getByTestId("portal-code-error")).toHaveText(app.t("privacy.phone.error"));
+  await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+  await expect(page.getByTestId("portal-unit-0")).toHaveCount(0);
+}
+
+test("an unknown phone receives no message and sees the same code form and help", async ({ app, account, page }) => {
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  try {
+    const organization_id = await owner.organizationId();
+    const destination = `+55119${randomInt(10000000, 100000000)}`;
+    app.monitor.expectErrorResponse({ url: new URL("v1/portal/me", app.monitor.apiBase).href, status: 401 });
+    await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+    await page.getByTestId("portal-phone-option").click();
+    await page.getByTestId("portal-phone").fill(destination);
+    const help = page.getByTestId("portal-code-help");
+    await expect(help).toBeVisible();
+    const before = (await help.textContent()) ?? "";
+    expect(before.trim()).not.toBe("");
+    await phoneDeliveries(
+      { organization_id, destination, kind: "code" },
+      async () => {
+        const accepted = page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            response.url() === new URL("v1/portal/codes", app.monitor.apiBase).href,
+        );
+        await page.getByTestId("portal-code-request").click();
+        const response = await accepted;
+        expect(response.status()).toBe(202);
+        expect(response.request().postDataJSON()).toEqual({
+          organization_slug: account.organizationSlug,
+          phone: destination,
+          locale: app.locale,
+        });
+      },
+      0,
+    );
+    await expect(page.getByTestId("portal-code")).toBeVisible();
+    await expect(help).toHaveText(before);
+    await expect(page.getByTestId("portal-code")).toHaveAttribute("type", "password");
+    await rejectWrongCode(app, page, "123456");
+    await expect(help).toHaveText(before);
+    await expect(page.getByTestId("page-privacy-recover")).toHaveCount(0);
+  } finally {
+    await owner.dispose();
+  }
+});
+
+test("a phone-only candidate can correct a wrong code and choose their unit", async ({ app, account, page }) => {
+  const destination = `+55119${randomInt(10000000, 100000000)}`;
+  const names = ["North", "South"].map((region) => `${region} ${destination.slice(-8)}`);
+  const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+  let organization_id: string;
+  try {
+    organization_id = await owner.organizationId();
+    for (const name of names) {
+      const unit = await owner.createUnit(name);
+      const id = await owner.createCandidate(unit, {
+        fullName: "Ada Candidate",
+        phone: destination,
+        locale: app.locale,
+      });
+      if (name === names[1]) await owner.enrollCandidatePhone(unit, id);
+    }
+  } finally {
+    await owner.dispose();
+  }
+  app.monitor.expectErrorResponse({ url: apiUrl(app, "v1/portal/me"), status: 401 });
+  await app.open(`/privacy/${account.organizationSlug}`, { layout: "auth" });
+  await page.getByTestId("portal-phone-option").click();
+  const help = page.getByTestId("portal-code-help");
+  const before = (await help.textContent()) ?? "";
+  expect(before.trim()).not.toBe("");
+  await page.getByTestId("portal-phone").fill(destination);
+  const delivery = await phoneDeliveries(
+    { organization_id, destination, kind: "code" },
+    async () => {
+      expect(
+        await answerTo(page, "POST", apiUrl(app, "v1/portal/codes"), () =>
+          page.getByTestId("portal-code-request").click(),
+        ),
+      ).toBe(202);
+    },
+    1,
+  );
+  if (!delivery) throw new Error("Missing phone delivery");
+  await rejectWrongCode(app, page, delivery.code === "123456" ? "654321" : "123456");
+  await page.getByTestId("portal-code").fill(delivery.code);
+  await page.getByTestId("portal-code-verify").click();
+  for (const name of names) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(help).toHaveText(before);
+  await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+  const overview = page.waitForResponse(apiUrl(app, `v1/portal/me?locale=${app.locale}`));
+  await page.getByRole("button", { name: names[1], exact: true }).click();
+  const phone = (await (await overview).json()) as ApiPortalMe;
+  expect(phone.controller.business_unit_name).toBe(names[1]);
+  await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+  expect(phone.grant_blocked_reason).toBe("shared_number");
+  await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.sharedNumber"));
+  await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
+  await expect(page.getByTestId("privacy-candidate-email")).toHaveCount(0);
+  await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+  await expect(page.getByTestId("privacy-evaluations")).toHaveCount(0);
+  await expect(page.getByTestId("privacy-export-download")).toHaveCount(0);
+  const days = phone.profile.response_days;
+  await expect(page.getByTestId("privacy-requests")).toContainText(
+    app.t("privacy.phone.policy", {
+      exportDays: String(days.export),
+      erasureDays: String(days.erasure),
+      reviewDays: String(days.review),
+    }),
+  );
+  const downloads: string[] = [];
+  page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  const filing = page.waitForResponse(
+    (r) => r.url() === apiUrl(app, "v1/portal/requests") && r.request().method() === "POST",
+  );
+  await page.getByTestId("phone-file-export").click();
+  const response = await filing;
+  expect(response.status()).toBe(201);
+  const request = await response.json();
+  expect(request).toMatchObject({ kind: "export", status: "awaiting_identity_check", due_at: null });
+  await expect(page.getByTestId(`privacy-request-status-${request.id}`)).toHaveText(
+    app.t("candidates.requests.statuses.awaiting_identity_check"),
+  );
+  const card = page.getByTestId(`privacy-request-${request.id}`);
+  await expect(card.getByRole("definition")).toHaveCount(2);
+  await expect(card.getByTestId(/due|overdue/)).toHaveCount(0);
+  await expect(page.getByTestId(`privacy-confirm-${request.id}`)).toHaveCount(0);
+  expect(downloads).toEqual([]);
+});
+
+for (const scenario of [
+  "export",
+  "erasure",
+  "replaced",
+  "consent",
+  "receipt-retry",
+  "staff",
+  "review",
+  "stale-export",
+  "stale-erasure",
+] as const) {
+  const consentScenario = scenario === "consent" || scenario === "receipt-retry";
+  const staleFiling = scenario === "stale-export" || scenario === "stale-erasure";
+  const kind = consentScenario
+    ? "consent"
+    : scenario === "erasure" || scenario === "stale-erasure"
+      ? "erasure"
+      : "export";
+  const title = staleFiling
+    ? `refresh a stale phone session before filing ${kind}`
+    : scenario === "review"
+      ? "a completed human review reveals its answer only after email sign-in"
+      : scenario === "staff"
+        ? "staff check identity and complete a waiting phone export"
+        : scenario === "receipt-retry"
+          ? "a phone grant receipt survives a failed overview only in its original session"
+          : consentScenario
+            ? "a fresh code after staff verification allows consent, a receipt and withdrawal"
+            : scenario === "replaced"
+              ? "a delayed phone request export cannot download after the email session changes"
+              : `file ${kind} by phone and confirm from the emailed link`;
+  test(title, async ({ app, account, page }) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const destination = `+55119${randomInt(10000000, 100000000)}`;
+    const otherPhone = `+55219${randomInt(10000000, 100000000)}`;
+    const email = uniqueEmail(account, "candidate");
+    const slug = account.organizationSlug;
+    const url = (path: string) => apiUrl(app, `v1/portal/${path}`);
+    async function switchDuringWrite(endpoint: string, button: string, target: typeof app.locale) {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        endpoint,
+        async (route) => {
+          await held;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const outgoing = page.waitForRequest(endpoint);
+      try {
+        await page.getByTestId(button).click();
+        await outgoing;
+        const read = page.waitForResponse(url(`me?locale=${target}`));
+        await app.switchLocale(target);
+        const before: ApiPortalMe = await (await read).json();
+        await expect(page.getByTestId("privacy-notice-text")).toHaveAttribute("lang", target);
+        await expect(page.getByTestId(button)).toBeVisible();
+        await expect(page.getByTestId(button)).toBeDisabled();
+        return before;
+      } finally {
+        release();
+      }
+    }
+    const post = (path: string) =>
+      page.waitForResponse((response) => response.url() === url(path) && response.request().method() === "POST");
+    const name = `Workforce Rights ${destination.slice(-8)}`;
+    let unit: string;
+    let id: string;
+    let organization_id: string;
+    try {
+      organization_id = await owner.organizationId();
+      unit = await owner.createUnit(name, { countryCode: scenario === "review" ? "US" : "BR" });
+      id = await owner.createCandidate(unit, {
+        fullName: "Ada Candidate",
+        ...(scenario === "review" ? { countryCode: "BR" } : {}),
+        email,
+        phone: destination,
+        locale: app.locale,
+      });
+      if (staleFiling)
+        await owner.createCandidate(unit, {
+          fullName: "Second Candidate",
+          phone: otherPhone,
+          locale: app.locale,
+        });
+      if (consentScenario) await owner.setPrivacyContact(unit, "rights@example.org");
+    } finally {
+      await owner.dispose();
+    }
+    const link = await emailedPortalLink(email, slug);
+    const answer = "We reviewed your application by hand.";
+    let reviewId = "";
+    if (scenario === "review") {
+      const candidate = await CandidatePortalApi.signIn(app.monitor.appOrigin, link);
+      try {
+        reviewId = await candidate.requestReview("human_review", "Please review my application.");
+      } finally {
+        await candidate.dispose();
+      }
+      const reviewer = await OwnerApi.signIn(app.monitor.appOrigin, account);
+      try {
+        await reviewer.resolveReview(unit, reviewId, { resolution: "confirmed", response: answer });
+      } finally {
+        await reviewer.dispose();
+      }
+    }
+    app.monitor.expectErrorResponse({ url: url("me"), status: 401 });
+    await app.open(`/privacy/${slug}`, { layout: "auth" });
+    await page.getByTestId("portal-phone-option").click();
+    await page.getByTestId("portal-phone").fill(destination);
+    const delivery = await phoneDeliveries(
+      { organization_id, destination, kind: "code" },
+      async () => {
+        expect(await answerTo(page, "POST", url("codes"), () => page.getByTestId("portal-code-request").click())).toBe(
+          202,
+        );
+      },
+      1,
+    );
+    if (!delivery) throw new Error("Missing phone delivery");
+    const input = page.getByTestId("portal-code");
+    await expect(input).toHaveAttribute("type", "password");
+    await input.fill(delivery.code);
+    const overview = page.waitForResponse(
+      (response) => response.url() === url(`me?locale=${app.locale}`) && response.status() === 200,
+    );
+    await page.getByTestId("portal-code-verify").click();
+    const phone = (await (await overview).json()) as ApiPortalMe;
+    await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+    if (scenario === "review") {
+      // The US unit has 45 days, but the Brazilian resident's review is due in 15.
+      expect(phone.profile.response_days.review).toBe(45);
+      const review = phone.requests.find((request) => request.id === reviewId);
+      if (!review) throw new Error("Missing completed review");
+      expect(review.due_at).toBeNull();
+      const due = new Date(review.created_at);
+      due.setUTCDate(due.getUTCDate() + 15);
+      const date = new Intl.DateTimeFormat(app.locale, { dateStyle: "medium", timeZone: "UTC" }).format(due);
+      await expect(page.getByTestId("privacy-requests")).not.toContainText(date);
+      await expect(page.getByTestId(`privacy-request-status-${reviewId}`)).toHaveText(
+        app.t("candidates.requests.statuses.completed"),
+      );
+      expect(JSON.stringify(phone)).not.toContain(answer);
+      await expect(page.locator("body")).not.toContainText(answer);
+      const detail = page.getByTestId(`privacy-request-link-${reviewId}`);
+      await expect(detail).toHaveCount(0);
+      await page.getByTestId("privacy-sign-out").click();
+      await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+      const next = (await messageCount(email)) + 1;
+      await requestPortalLinkOnPage(app, email);
+      const fresh = await emailedPortalLink(email, slug, next);
+      await page.goto(fresh.toString());
+      await detail.click();
+      await expect(page.getByTestId("privacy-request-detail-due")).toHaveText(date);
+      await expect(page.getByTestId("privacy-request-detail-response")).toHaveText(answer);
+      return;
+    }
+    expect(phone.candidate).toBeNull();
+    await expect(page.getByTestId("privacy-candidate")).toHaveCount(0);
+    const privacy = page.getByTestId("privacy-notice-text");
+    await expect(privacy).toHaveAttribute("lang", app.locale);
+    const recipient = consentScenario ? "rights@example.org" : phone.controller.organization_name;
+    const retention = phone.notices.privacy.text.split("\n").find((line) => line.endsWith(`${recipient}.`));
+    expect(retention).toBeTruthy();
+    await expect(privacy).toContainText((retention ?? "").replaceAll("**", ""));
+    await expect(privacy).not.toContainText("mailto:");
+    if (consentScenario) {
+      expect(phone.can_grant_consent).toBe(false);
+      await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+      const filing = post("requests");
+      await page.getByTestId("phone-file-export").click();
+      const entry = await (await filing).json();
+      expect(entry).toMatchObject({ kind: "export", status: "awaiting_identity_check" });
+      await expect(page.getByTestId(`privacy-request-${entry.id}`)).toBeVisible();
+      await openCandidate(page, app, unit, name, id);
+      await page.getByTestId("request-identity").click();
+      await page.getByTestId("request-via").selectOption("in_person");
+      await page.getByTestId("request-identity-checked").click();
+      await page.getByTestId("request-phone-checked").click();
+      const checked = page.waitForResponse(
+        apiUrl(app, `v1/business-units/${unit}/privacy-requests/${entry.id}/identity-check`),
+      );
+      await page.getByTestId("request-check-submit").click();
+      const check = await checked;
+      expect(check.ok()).toBe(true);
+      expect(check.request().postDataJSON()).toMatchObject({ phone_checked: true, phone_revision: expect.any(Number) });
+      const old = page.waitForResponse(url(`me?locale=${app.locale}`));
+      await page.goto(`/privacy/${slug}`);
+      expect(await (await old).json()).toMatchObject({
+        session_reference: phone.session_reference,
+        can_grant_consent: false,
+        grant_blocked_reason: "sign_in_again",
+      });
+      await expect(page.getByTestId("phone-grant-blocked")).toHaveText(app.t("privacy.phone.newCode"));
+      await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+      await page.getByTestId("privacy-sign-out").click();
+      await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+      await page.getByTestId("portal-phone-option").click();
+      await page.getByTestId("portal-phone").fill(destination);
+      const freshCode = await phoneDeliveries(
+        { organization_id, destination, kind: "code" },
+        async () => {
+          expect(
+            await answerTo(page, "POST", url("codes"), () => page.getByTestId("portal-code-request").click()),
+          ).toBe(202);
+        },
+        1,
+      );
+      if (!freshCode) throw new Error("Missing fresh sign-in code");
+      await input.fill(freshCode.code);
+      const freshRead = page.waitForResponse(url(`me?locale=${app.locale}`));
+      await page.getByTestId("portal-code-verify").click();
+      const fresh: ApiPortalMe = await (await freshRead).json();
+      expect(fresh.session_reference).not.toBe(phone.session_reference);
+      expect(fresh.can_grant_consent).toBe(true);
+      await expect(page.getByTestId("privacy-candidate-phone")).toHaveText(destination);
+      await expect(page.getByTestId("privacy-candidate-email")).toHaveText(email);
+      await expect(page.getByTestId("phone-grant-blocked")).toHaveCount(0);
+      const locale = app.locale === "en-US" ? "pt-BR" : "en-US";
+      const switched = page.waitForResponse(url(`me?locale=${locale}`));
+      await app.switchLocale(locale);
+      const localized: ApiPortalMe = await (await switched).json();
+      expect(localized.notices.ai_scoring.sha256).not.toBe(fresh.notices.ai_scoring.sha256);
+      for (const purpose of ["privacy", "ai_scoring"] as const) {
+        const region = purpose === "privacy" ? privacy : page.getByTestId("consent-notice-ai_scoring");
+        await expect(region).toHaveAttribute("lang", locale);
+        const heading = localized.notices[purpose].text.split("\n")[0]?.replace(/^#+\s*/, "");
+        if (!heading) throw new Error("Missing notice heading");
+        await expect(region.getByRole("heading").first()).toHaveText(heading);
+      }
+      const endpoint = url("consents/ai_scoring");
+      if (scenario === "receipt-retry") {
+        const overview = url(`me?locale=${locale}`);
+        app.monitor.expectErrorResponse({ url: overview, status: 503 });
+        let failures = 0;
+        await page.route(
+          overview,
+          (route) => {
+            failures++;
+            return route.fulfill({ status: 503, json: { status: 503, title: "Service Unavailable" } });
+          },
+          { times: 3 },
+        );
+        const grant = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
+        await page.getByTestId("consent-grant-ai_scoring").click();
+        expect((await grant).status()).toBe(200);
+        const { receipt } = await (await grant).json();
+        const proof = page.getByTestId("phone-receipt-ai_scoring");
+        await expect(page.getByTestId("privacy-portal-error")).toBeVisible({ timeout: 15000 });
+        expect(failures).toBe(3);
+        await expect(proof).toHaveCount(0);
+        await page.getByTestId("privacy-portal-error-retry").click();
+        await expect(proof.getByTestId("consent-receipt-id")).toHaveText(receipt.consent_id);
+        await expect(proof.getByTestId("consent-receipt-expires-at")).toHaveCount(0);
+
+        // Change just the session, leaving the same candidate and active ledger row.
+        await page.route(url(`me?locale=${app.locale}`), async (route) => {
+          const response = await route.fetch();
+          const data: ApiPortalMe = await response.json();
+          expect(data.consents.ai_scoring.receipt_id).toBe(receipt.consent_id);
+          await route.fulfill({ response, json: { ...data, session_reference: phone.session_reference } });
+        });
+        await app.switchLocale(app.locale);
+        await expect(page.getByTestId("privacy-notice-text")).toHaveAttribute("lang", app.locale);
+        await expect(page.getByTestId("consent-withdraw-ai_scoring")).toBeVisible();
+        await expect(proof).toHaveCount(0);
+        return;
+      }
+      for (const action of ["grant", "withdraw"] as const) {
+        const result = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === "PUT");
+        const request = page.waitForRequest((r) => r.url() === endpoint && r.method() === "PUT");
+        const button = `consent-${action}-ai_scoring`;
+        if (action === "grant") {
+          const before = await switchDuringWrite(endpoint, button, app.locale);
+          expect(before.session_reference).toBe(fresh.session_reference);
+          expect(before.consents.ai_scoring.status).not.toBe("active");
+        } else {
+          await page.getByTestId(button).click();
+        }
+        expect((await result).status()).toBe(200);
+        expect((await request).postDataJSON()).toMatchObject({
+          action,
+          session_reference: fresh.session_reference,
+          notice_sha256: (action === "grant" ? localized : fresh).notices.ai_scoring.sha256,
+        });
+        const receipt = (await (await result).json()).receipt;
+        if (action === "grant") {
+          expect(receipt.notice.locale).toBe(locale);
+          const proof = page.getByTestId("phone-receipt-ai_scoring");
+          await expect(proof.getByTestId("consent-receipt-id")).toHaveText(receipt.consent_id);
+          await expect(proof.getByTestId("consent-receipt-notice-hash")).toHaveText(
+            localized.notices.ai_scoring.sha256,
+          );
+          await expect(proof.getByTestId("consent-receipt-expires-at")).toHaveCount(0);
+        }
+        if (action === "withdraw") await expect(page.getByTestId("phone-receipt-ai_scoring")).toHaveCount(0);
+        await expect(page.getByTestId("consent-status-ai_scoring")).toHaveText(
+          translate(
+            app.locale,
+            action === "grant" ? "privacy.consents.status.active" : "privacy.consents.status.withdrawn",
+          ),
+        );
+        await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
+        await expect(page.getByTestId(/^consent-receipt-link-/)).toHaveCount(0);
+      }
+      return;
+    }
+    expect(phone.can_grant_consent).toBe(false);
+    await expect(page.getByTestId("phone-grant-blocked")).toBeVisible();
+    await expect(page.getByTestId(/^consent-grant-/)).toHaveCount(0);
+    await expect(page.getByTestId(/^consent-expires-/)).toHaveCount(0);
+    await expect(page.getByTestId("consent-notice-ai_scoring")).toHaveAttribute("lang", app.locale);
+    if (staleFiling) {
+      const headers = { Origin: app.monitor.appOrigin, "x-forwarded-for": testClientAddress() };
+      let challenge_token = "";
+      const second = await phoneDeliveries(
+        { organization_id, destination: otherPhone, kind: "code" },
+        async () => {
+          const asked = await page.request.post(url("codes"), {
+            headers,
+            data: { organization_slug: slug, phone: otherPhone, locale: app.locale },
+          });
+          expect(asked.status()).toBe(202);
+          challenge_token = (await asked.json()).challenge_token;
+        },
+        1,
+      );
+      if (!second) throw new Error("Missing replacement delivery");
+      const verified = await page.request.post(url("codes/verify"), {
+        headers,
+        data: { challenge_token, code: second.code },
+      });
+      expect(verified.status()).toBe(200);
+      const fresh = (await verified.json()) as ApiPortalMe;
+      expect(fresh.session_reference).not.toBe(phone.session_reference);
+      const submissions: unknown[] = [];
+      const downloads: string[] = [];
+      page.on("request", (r) => {
+        if (r.url() === url("requests") && r.method() === "POST") submissions.push(r.postDataJSON());
+      });
+      page.on("download", (file) => downloads.push(file.suggestedFilename()));
+      const file = () => page.getByTestId(`phone-file-${kind}`).click();
+      app.monitor.expectErrorResponse({ url: url("requests"), status: 409 });
+      expect(await answerTo(page, "POST", url("requests"), file)).toBe(409);
+      await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+      await expect(page.getByTestId("portal-phone-overview")).toHaveCount(0);
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
+      await page.getByTestId("privacy-refresh-overview").click();
+      await expect(page.getByTestId("portal-phone-overview")).toBeVisible();
+      await expect(page.getByTestId("privacy-requests-empty")).toBeVisible();
+      const previous = { kind, session_reference: phone.session_reference };
+      expect(submissions).toEqual([previous]);
+      const created = post("requests");
+      await file();
+      const result = await created;
+      expect(result.status()).toBe(201);
+      await expect(page.getByTestId(`privacy-request-${(await result.json()).id}`)).toBeVisible();
+      expect(submissions).toEqual([previous, { kind, session_reference: fresh.session_reference }]);
+      expect(downloads).toEqual([]);
+      return;
+    }
+    const filed = post("requests");
+    let filingCount = 0;
+    page.on("request", (r) => {
+      if (r.url() === url("requests") && r.method() === "POST") filingCount++;
+    });
+    const switchWhileFiling = scenario === "export" || scenario === "erasure";
+    if (switchWhileFiling) {
+      const target = app.locale === "en-US" ? "pt-BR" : "en-US";
+      const before = await switchDuringWrite(url("requests"), `phone-file-${kind}`, target);
+      expect(before.session_reference).toBe(phone.session_reference);
+      expect(before.requests).toHaveLength(0);
+    } else {
+      await page.getByTestId(`phone-file-${kind}`).click();
+    }
+    const response = await filed;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).toEqual({ kind, session_reference: phone.session_reference });
+    const request = (await response.json()) as { id: string };
+    expect(request).toMatchObject({ kind, status: "awaiting_identity_check" });
+    await expect(page.getByTestId(`privacy-request-${request.id}`)).toBeVisible();
+    await expect(page.getByTestId(`privacy-request-${request.id}`)).toHaveAttribute(
+      "data-status",
+      "awaiting_identity_check",
+    );
+    expect(filingCount).toBe(1);
+    if (switchWhileFiling) {
+      await app.switchLocale(app.locale);
+      await expect(privacy).toHaveAttribute("lang", app.locale);
+    }
+    const confirm = page.getByTestId(`privacy-confirm-${request.id}`);
+    await expect(confirm).toHaveCount(0);
+    await page.getByTestId("privacy-sign-out").click();
+    await expect(page.getByTestId("privacy-signed-out")).toBeVisible();
+    if (scenario === "staff") {
+      await openCandidate(page, app, unit, name, id);
+      const complete = page.getByTestId("request-complete");
+      await expect(page.getByTestId("request-identity")).toBeVisible();
+      await expect(complete).toHaveCount(0);
+      await page.getByTestId("request-identity").click();
+      await expect(page.getByRole("dialog")).toContainText(request.id);
+      await page.getByTestId("request-via").selectOption("in_person");
+      await expect(page.getByTestId("request-identity-checked")).not.toBeChecked();
+      await page.getByTestId("request-identity-checked").click();
+      const checked = page.waitForResponse(
+        apiUrl(app, `v1/business-units/${unit}/privacy-requests/${request.id}/identity-check`),
+      );
+      await page.getByTestId("request-check-submit").click();
+      expect((await checked).ok()).toBe(true);
+      await complete.click();
+      await expect(page.getByRole("dialog")).toContainText(request.id);
+      const downloaded = page.waitForEvent("download");
+      await page.getByTestId("request-complete-confirm").click();
+      expect(JSON.parse(await readFile(await (await downloaded).path(), "utf8")).candidate.email).toBe(email);
+      await app.open("/settings/privacy");
+      await expect(page.getByTestId(`privacy-register-row-${request.id}`)).toHaveAttribute("data-status", "completed");
+      return;
+    }
+    const opened = post("sessions");
+    await page.goto(link.toString());
+    const session = (await (await opened).json()) as PortalMe;
+    expect(session.session_reference).not.toBe(phone.session_reference);
+    if (scenario === "replaced") {
+      const downloads: string[] = [];
+      page.on("download", (file) => downloads.push(file.suggestedFilename()));
+      const endpoint = url(`requests/${request.id}/confirm`);
+      const cancelled = page.waitForEvent("requestfailed", (r) => r.url() === endpoint);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let finished!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      await page.route(
+        endpoint,
+        async (route) => {
+          const answer = await route.fetch();
+          expect(answer.status()).toBe(200);
+          expect(route.request().postDataJSON()).toEqual({
+            confirm: true,
+            session_reference: session.session_reference,
+          });
+          const replacement = await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+          expect(replacement.session_reference).not.toBe(session.session_reference);
+          const read = page.waitForResponse(url("me"));
+          await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+          expect((await (await read).json()).session_reference).toBe(replacement.session_reference);
+          await held;
+          try {
+            await route.fulfill({ response: answer });
+          } finally {
+            finished();
+          }
+        },
+        { times: 1 },
+      );
+      await confirm.click();
+      try {
+        await expect(confirm).toHaveCount(0);
+        expect((await cancelled).failure()?.errorText).toContain("ABORTED");
+      } finally {
+        release();
+      }
+      await settled;
+      await expect(page.getByTestId("privacy-export-done")).toHaveCount(0);
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
+      expect(downloads).toEqual([]);
+      return;
+    }
+    const path = `requests/${request.id}/confirm`;
+    const submissions: unknown[] = [];
+    const downloads: string[] = [];
+    page.on("request", (outgoing) => {
+      if (outgoing.url() === url(path) && outgoing.method() === "POST") submissions.push(outgoing.postDataJSON());
+    });
+    page.on("download", (file) => downloads.push(file.suggestedFilename()));
+    const submit = async () => {
+      await confirm.click();
+      if (kind === "erasure") await page.getByTestId("privacy-confirm-erase").click();
+    };
+
+    // A second tab replaces the cookie while the original overview stays on screen.
+    await expect(confirm).toBeVisible();
+    const replacement = await replacePortalSession(app, account, email, (await messageCount(email)) + 1);
+    expect(replacement.session_reference).not.toBe(session.session_reference);
+    app.monitor.expectErrorResponse({ url: url(path), status: 409 });
+    expect(await answerTo(page, "POST", url(path), submit)).toBe(409);
+    await expect(page.getByTestId("privacy-session-changed")).toHaveText(app.t("privacy.request.sessionChanged"));
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveCount(0);
+    await page.getByTestId("privacy-refresh-overview").click();
+    await expect(confirm).toBeVisible();
+    const stale = { confirm: true, session_reference: session.session_reference };
+    expect(submissions).toEqual([stale]);
+    expect(downloads).toEqual([]);
+
+    const confirmed = post(path);
+    const download = kind === "export" ? page.waitForEvent("download") : null;
+    await submit();
+    const result = await confirmed;
+    expect(result.status()).toBe(200);
+    expect(submissions).toEqual([stale, { confirm: true, session_reference: replacement.session_reference }]);
+    if (download) {
+      const file = await download;
+      expect(JSON.parse(await readFile(await file.path(), "utf8")).candidate.email).toBe(email);
+    } else {
+      await expect(page.getByTestId("privacy-erasure-receipt-id")).toHaveText(request.id);
+    }
+  });
+}

@@ -225,6 +225,49 @@ impl DigestKeys {
         ))
     }
 
+    /// The 6-digit code of a challenge: `u64_be(HMAC(K_org("code"), field(id) ‖ field(nonce))[0..8])
+    /// mod 10^6` (ADR 0010 section 5). It is derived when the code is sent and when it is checked,
+    /// and never stored.
+    pub fn challenge_code(
+        &self,
+        organization: OrganizationId,
+        challenge_id: uuid::Uuid,
+        nonce: &[u8],
+    ) -> String {
+        let mac = self.challenge_mac("code", organization, challenge_id, nonce);
+        let value = u64::from_be_bytes(mac[..8].try_into().expect("a MAC has 32 bytes"));
+        format!("{:06}", value % 1_000_000)
+    }
+
+    /// The handle of a recovery message, derived as the code is, under its own label. The row
+    /// stores only the SHA-256 of it.
+    pub fn recovery_handle(
+        &self,
+        organization: OrganizationId,
+        challenge_id: uuid::Uuid,
+        nonce: &[u8],
+    ) -> crate::auth::link_token::LinkToken {
+        crate::auth::link_token::LinkToken::from_bytes(self.challenge_mac(
+            "recovery-handle",
+            organization,
+            challenge_id,
+            nonce,
+        ))
+    }
+
+    fn challenge_mac(
+        &self,
+        label: &str,
+        organization: OrganizationId,
+        challenge_id: uuid::Uuid,
+        nonce: &[u8],
+    ) -> [u8; 32] {
+        let mut message = Vec::new();
+        field(&mut message, challenge_id.as_bytes());
+        field(&mut message, nonce);
+        hmac(&self.organization_key(label, organization), &message)
+    }
+
     /// A key for tests of digests that must differ by key.
     #[cfg(any(test, feature = "test-support"))]
     pub fn parse_for_tests(encoded: &str) -> Result<Self, ConfigError> {

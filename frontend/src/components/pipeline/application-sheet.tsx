@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -7,11 +9,16 @@ import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { applicationQuery, stagesQuery } from "@/lib/pipeline/api";
+import { isApiError } from "@/lib/api-client";
+import { refreshActive } from "@/lib/background-reads";
+import { applicationQuery, pipelineKey, stagesQuery } from "@/lib/pipeline/api";
+import { scorecardsQuery } from "@/lib/pipeline/scorecards";
+import { shouldRetryQuery } from "@/lib/query-client";
 
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
+import { DrawerDraft, useScorecardDraft } from "./scorecard-sheet";
 
 export function ApplicationSheet({
   unit,
@@ -27,6 +34,7 @@ export function ApplicationSheet({
   restoreFocus: () => void;
 }) {
   const { t } = useTranslation();
+  const viewer = useMe();
   return (
     <Sheet
       open={Boolean(applicationId)}
@@ -48,7 +56,14 @@ export function ApplicationSheet({
           <SheetTitle className="font-display">{t("pipeline.application")}</SheetTitle>
           <SheetDescription>{t("pipeline.applicationDescription")}</SheetDescription>
         </SheetHeader>
-        {applicationId && <ApplicationDetails key={applicationId} unit={unit} job={job} id={applicationId} />}
+        {applicationId && (
+          <ApplicationDetails
+            key={`${viewer?.organization.id}:${viewer?.user?.id}:${unit}:${job}:${applicationId}`}
+            unit={unit}
+            job={job}
+            id={applicationId}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -58,14 +73,58 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   const { t } = useTranslation();
   const formatDate = useFormatDateTime();
   const me = useMe();
-  const application = useQuery({
-    ...applicationQuery(unit, id),
-    // A run that is still queued ends on its own; follow it until it does.
-    refetchInterval: ({ state }) =>
-      state.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending") ? 2000 : false,
-  });
+  const client = useQueryClient();
+  const application = useQuery(applicationQuery(unit, id));
+  const pending = application.data?.automation_runs.some(({ status }) => status === "pending" || status === "sending");
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => {
+      const key = [...pipelineKey(unit), "application", id];
+      if (!client.isFetching({ queryKey: key })) void refreshActive(client, key).catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, unit, id, pending]);
   const valid = application.data?.job_id === job;
-  const stages = useQuery({ ...stagesQuery(unit, job), enabled: valid });
+  // The drawer key scopes confirmation to this viewer, unit, job and application.
+  // A transient reset failure can outlast every retry. Keep observers active so
+  // the next live refresh supplies background metadata even after that error.
+  const [confirmed, setConfirmed] = useState(valid);
+  const recovering = application.isPending || (application.isError && shouldRetryQuery(0, application.error));
+  useEffect(() => {
+    if (!recovering) setConfirmed(valid);
+  }, [recovering, valid]);
+  const enabled = recovering ? confirmed : valid;
+  const scorecards = useQuery({ ...scorecardsQuery(unit, id), enabled });
+  const stages = useQuery({ ...stagesQuery(unit, job), enabled });
+  const draft = useScorecardDraft();
+  const { open, setOpen, setDrafts, setRecommendation, setNotes } = draft;
+  const denied = [application.error, scorecards.error, stages.error].some(
+    (error) => isApiError(error) && [401, 403, 404].includes(error.status),
+  );
+  const erased = application.data?.candidate.anonymized;
+  const requested = scorecards.data?.stages
+    .find((entry) => entry.stage_id === open)
+    ?.panel.some((member) => member.user.id === me?.user?.id && member.status === "requested");
+  useEffect(() => {
+    if (denied || (application.isSuccess && !valid)) setOpen(undefined);
+    if (!open || denied || erased || (scorecards.isSuccess && !requested)) {
+      setDrafts({});
+      setRecommendation(undefined);
+      setNotes("");
+    }
+  }, [
+    open,
+    denied,
+    erased,
+    application.isSuccess,
+    valid,
+    scorecards.isSuccess,
+    requested,
+    setOpen,
+    setDrafts,
+    setRecommendation,
+    setNotes,
+  ]);
   if (application.isPending || (valid && stages.isPending)) {
     return <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />;
   }
@@ -120,12 +179,15 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
         </ol>
       </div>
       <AutomationRuns runs={application.data.automation_runs} history={application.data.history} stageName={name} />
-      <ApplicationScorecardsSection
-        unit={unit}
-        applicationId={id}
-        canManage={hasUnitPermission(me, unit, "applications.manage")}
-        stageName={name}
-      />
+      <DrawerDraft.Provider value={draft}>
+        <ApplicationScorecardsSection
+          scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+          unit={unit}
+          applicationId={id}
+          canManage={hasUnitPermission(me, unit, "applications.manage")}
+          stageName={name}
+        />
+      </DrawerDraft.Provider>
     </div>
   );
 }

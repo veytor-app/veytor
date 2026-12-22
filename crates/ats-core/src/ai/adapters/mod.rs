@@ -55,6 +55,7 @@ pub struct HttpClientError;
 pub struct ProviderHttp {
     client: reqwest::Client,
     clock: Arc<dyn Clock>,
+    private_http: reqwest::Client,
     egress: Option<Arc<Egress>>,
 }
 
@@ -100,14 +101,47 @@ pub fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-struct PublicOnlyResolver;
+#[derive(Clone, Copy)]
+enum AddressPolicy {
+    Public,
+    Private,
+}
 
-impl reqwest::dns::Resolve for PublicOnlyResolver {
+impl AddressPolicy {
+    fn filter_answers(
+        self,
+        answers: impl IntoIterator<Item = std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        answers
+            .into_iter()
+            .filter(|addr| self.permits(addr.ip()))
+            .collect()
+    }
+
+    fn permits(self, ip: std::net::IpAddr) -> bool {
+        if matches!(self, Self::Public) {
+            return !is_non_public_ip(ip);
+        }
+        match ip.to_canonical() {
+            std::net::IpAddr::V4(v) => {
+                v.is_private()
+                    || v.is_loopback()
+                    || v.is_link_local()
+                    || (v.octets()[0] == 100 && v.octets()[1] & 0xc0 == 64)
+            }
+            std::net::IpAddr::V6(v) => {
+                v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
+            }
+        }
+    }
+}
+
+impl reqwest::dns::Resolve for AddressPolicy {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let policy = *self;
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let kept: Vec<std::net::SocketAddr> =
-                found.filter(|addr| !is_non_public_ip(addr.ip())).collect();
+            let kept = policy.filter_answers(found);
             if kept.is_empty() {
                 return Err("no permitted address".into());
             }
@@ -148,28 +182,34 @@ impl ProviderHttp {
         Ok(Self {
             client,
             clock,
+            private_http: Self::restricted(AddressPolicy::Private)?,
             egress: None,
         })
     }
 
     /// Applies `LLM_PRIVATE_ENDPOINTS=deny` to stored endpoints.
     pub fn deny_private_endpoints(mut self) -> Result<Self, HttpClientError> {
-        let restricted = reqwest::Client::builder()
+        self.egress = Some(Arc::new(Egress {
+            restricted: Self::restricted(AddressPolicy::Public)?,
+        }));
+        Ok(self)
+    }
+
+    fn restricted(policy: AddressPolicy) -> Result<reqwest::Client, HttpClientError> {
+        reqwest::Client::builder()
             .no_proxy()
-            .dns_resolver(Arc::new(PublicOnlyResolver))
+            .dns_resolver(Arc::new(policy))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(concat!("veytor/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|_| HttpClientError)?;
-        self.egress = Some(Arc::new(Egress { restricted }));
-        Ok(self)
+            .map_err(|_| HttpClientError)
     }
 
     /// The client for `url`; a refused endpoint fails before any connection. `stored` is
     /// whether an organization stored the endpoint.
     fn client_for(&self, url: &str, stored: bool) -> Result<&reqwest::Client, LlmError> {
-        let Some(egress) = self.egress.as_ref().filter(|_| stored) else {
+        if !stored {
             return Ok(&self.client);
         };
         let parsed = reqwest::Url::parse(url).map_err(|_| LlmError::NotConfigured)?;
@@ -177,6 +217,19 @@ impl ProviderHttp {
             .host_str()
             .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
             .and_then(|host| host.parse::<std::net::IpAddr>().ok());
+        // Keep plaintext off proxies and filter the actual connection addresses, even
+        // when the operator permits private endpoints and DNS changes between calls.
+        if parsed.scheme() == "http" {
+            if self.egress.is_some()
+                || literal.is_some_and(|ip| !AddressPolicy::Private.permits(ip))
+            {
+                return Err(LlmError::ProviderUnavailable);
+            }
+            return Ok(&self.private_http);
+        }
+        let Some(egress) = &self.egress else {
+            return Ok(&self.client);
+        };
         if literal.is_some_and(is_non_public_ip) {
             return Err(LlmError::ProviderUnavailable);
         }
@@ -401,6 +454,62 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn stored_plaintext_never_selects_a_public_transport() {
+        let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock)).unwrap();
+        for client in [http.clone(), http.deny_private_endpoints().unwrap()] {
+            for url in [
+                "http://192.0.2.1/v1",
+                "http://[2001:db8::1]/",
+                "http://[::ffff:192.0.2.1]/",
+            ] {
+                assert!(matches!(
+                    client.client_for(url, true),
+                    Err(LlmError::ProviderUnavailable)
+                ));
+                assert!(client.client_for(url, false).is_ok());
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn stored_plaintext_rejects_public_literals_even_with_private_opt_in(
+            suffix in proptest::prelude::any::<[u8; 3]>(),
+            port in 1u16..=u16::MAX,
+        ) {
+            let http = ProviderHttp::direct(Arc::new(crate::ai::SystemClock)).unwrap();
+            let [a,b,c] = suffix;
+            let ip = format!("8.{a}.{b}.{c}");
+            for host in [ip.clone(), format!("[::ffff:{ip}]")] {
+                let url = format!("http://{host}:{port}/v1");
+                proptest::prop_assert!(matches!(http.client_for(&url, true), Err(LlmError::ProviderUnavailable)));
+            }
+        }
+    }
+
+    #[test]
+    fn public_dns_answers_exclude_private_and_mapped_private_addresses() {
+        let public = "8.8.8.8:443".parse().unwrap();
+        let private = "10.1.2.3:443".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:443".parse().unwrap();
+        let loopback = "[::ffff:127.0.0.1]:443".parse().unwrap();
+        assert_eq!(
+            AddressPolicy::Public.filter_answers([private, public, loopback, mapped]),
+            [public, mapped]
+        );
+    }
+
+    #[test]
+    fn plaintext_dns_answers_never_include_a_public_fallback() {
+        let public = "8.8.8.8:80".parse().unwrap();
+        let private = "10.1.2.3:80".parse().unwrap();
+        let mapped = "[::ffff:8.8.8.8]:80".parse().unwrap();
+        let policy = AddressPolicy::Private;
+        assert!(policy.filter_answers([public, mapped]).is_empty());
+        assert_eq!(policy.filter_answers([public, private, mapped]), [private]);
+    }
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()

@@ -59,8 +59,12 @@ pub type PurgeRateWindowsJob = Job<PurgeRateWindows, ()>;
 /// The step error of [`PURGE_RATE_WINDOWS_JOB`]: which purge failed. Underway logs a step error
 /// with its `Display`, so the text is fixed (never SQL or driver text) and names every purge
 /// that failed. The task is retried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PurgeExpiredFailed {
+    #[error("recovering abandoned Job Architect attempts failed")]
+    Recovery,
+    #[error("{0}; recovering abandoned Job Architect attempts failed")]
+    PurgeAndRecovery(Box<PurgeExpiredFailed>),
     #[error("purging expired LLM rate windows failed")]
     RateWindows,
     #[error("purging expired sessions and login throttling windows failed")]
@@ -86,11 +90,21 @@ pub async fn purge_expired(pool: &PgPool, clock: &dyn Clock) -> Result<(), Purge
     let auth = ats_core::auth::cleanup::purge_expired(pool, now)
         .await
         .is_ok();
-    match (rate_windows, auth) {
+    let purges = match (rate_windows, auth) {
         (true, true) => Ok(()),
         (false, true) => Err(PurgeExpiredFailed::RateWindows),
         (true, false) => Err(PurgeExpiredFailed::AuthExpiry),
         (false, false) => Err(PurgeExpiredFailed::Both),
+    };
+    match PgUsageStore::new(pool.clone())
+        .recover_abandoned_architect()
+        .await
+    {
+        Ok(()) => purges,
+        Err(_) => Err(match purges {
+            Ok(()) => PurgeExpiredFailed::Recovery,
+            Err(error) => PurgeExpiredFailed::PurgeAndRecovery(Box::new(error)),
+        }),
     }
 }
 
@@ -176,6 +190,45 @@ pub fn retention_sweep_schedule(cron: &str) -> Result<ZonedSchedule, WorkerError
         .map_err(|_| WorkerError::Schedule)
 }
 
+/// Queue name of the job that sweeps the live pipeline event outbox (ADR 0009 §2).
+pub const PIPELINE_EVENTS_SWEEP_JOB: &str = "pipeline.events_sweep";
+
+/// When [`PIPELINE_EVENTS_SWEEP_JOB`] runs: every minute, in UTC. The horizon samples it
+/// writes decide how far the stored sweep frontier may advance.
+pub const PIPELINE_EVENTS_SWEEP_SCHEDULE: &str = "0 * * * * *[UTC]";
+
+/// Input of [`PIPELINE_EVENTS_SWEEP_JOB`]. It carries no data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepPipelineEvents {}
+
+/// The [`PIPELINE_EVENTS_SWEEP_JOB`] job: runs [`ats_core::pipeline::events::sweep`].
+pub type SweepPipelineEventsJob = Job<SweepPipelineEvents, ()>;
+
+/// Builds [`PIPELINE_EVENTS_SWEEP_JOB`] on `pool`.
+pub async fn sweep_pipeline_events_job(
+    pool: PgPool,
+) -> Result<SweepPipelineEventsJob, WorkerError> {
+    let sweep_pool = pool.clone();
+    Ok(Job::builder()
+        .step(move |_cx, SweepPipelineEvents {}| {
+            let pool = sweep_pool.clone();
+            async move {
+                ats_core::pipeline::events::sweep(&pool)
+                    .await
+                    .map_err(|_| {
+                        underway::task::Error::Retryable(
+                            "sweeping pipeline events failed".to_owned(),
+                        )
+                    })?;
+                To::done()
+            }
+        })
+        .name(PIPELINE_EVENTS_SWEEP_JOB)
+        .pool(pool)
+        .build()
+        .await?)
+}
+
 /// What the workers need besides the pool.
 pub struct WorkerSettings {
     /// The identity digest keys, loaded and checked against the database by
@@ -195,6 +248,8 @@ pub struct WorkerSettings {
     pub retention_sweep: ZonedSchedule,
     /// Email delivery and recovery for candidate privacy notices.
     pub notice_dispatcher: Option<Dispatcher>,
+    /// The code channel and public origin for the phone privacy notice (ADR 0010 section 7).
+    pub phone_notices: Option<ats_core::identity::notice::NoticeLane>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
 }
 
@@ -218,6 +273,7 @@ impl WorkerSettings {
             storage: None,
             deletions_due: DueClock::Database,
             notice_dispatcher: None,
+            phone_notices: None,
             stage_entry: None,
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
                 .expect("the default retention sweep schedule parses"),
@@ -226,8 +282,8 @@ impl WorkerSettings {
 }
 
 /// The connections the started jobs hold while idle: two notification listeners per job's
-/// worker (up to 11 jobs), and an advisory lock and a listener per scheduler of a scheduled job (4).
-pub const IDLE_CONNECTIONS: u32 = 2 * 11 + 2 * 4;
+/// worker (up to 12 jobs), and an advisory lock and a listener per scheduler of a scheduled job (5).
+pub const IDLE_CONNECTIONS: u32 = 2 * 12 + 2 * 5;
 
 /// The size of the workers' own pool: the idle connections, and as many again as the API's
 /// default pool for the tasks that run.
@@ -244,6 +300,7 @@ pub struct Workers {
     retention_sweep: RetentionSweepJob,
     delete_due_objects: DeleteDueObjectsJob,
     enqueue_due_deletions: EnqueueDueDeletionsJob,
+    pipeline_events_sweep: SweepPipelineEventsJob,
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     handles: Vec<JobHandle>,
@@ -263,6 +320,7 @@ impl std::fmt::Debug for Workers {
                     privacy_jobs::RECOVER_KEY_NOTICES_JOB,
                     DELETE_DUE_OBJECTS_JOB,
                     ENQUEUE_DUE_DELETIONS_JOB,
+                    PIPELINE_EVENTS_SWEEP_JOB,
                 ],
             )
             .field("running", &self.handles.len())
@@ -321,6 +379,13 @@ impl Workers {
         purge_rate_windows
             .schedule(&schedule, &PurgeRateWindows {})
             .await?;
+        let pipeline_events_sweep = sweep_pipeline_events_job(pool.clone()).await?;
+        let every_minute: ZonedSchedule = PIPELINE_EVENTS_SWEEP_SCHEDULE
+            .parse()
+            .map_err(|_| WorkerError::Schedule)?;
+        pipeline_events_sweep
+            .schedule(&every_minute, &SweepPipelineEvents {})
+            .await?;
         let delete_objects =
             privacy_jobs::delete_objects_job(pool.clone(), settings.storage.clone()).await?;
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
@@ -353,6 +418,7 @@ impl Workers {
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
             dispatcher,
+            settings.phone_notices,
         )
         .await?;
         let recover_key_notices =
@@ -388,6 +454,7 @@ impl Workers {
             retention_sweep.start(),
             delete_due_objects.start(),
             enqueue_due_deletions.start(),
+            pipeline_events_sweep.start(),
         ];
         if let Some(job) = &deliver_notice {
             handles.push(job.start());
@@ -406,6 +473,7 @@ impl Workers {
             retention_sweep,
             delete_due_objects,
             enqueue_due_deletions,
+            pipeline_events_sweep,
             deliver_notice,
             stage_entry,
             handles,
@@ -435,6 +503,11 @@ impl Workers {
     /// The [`RETENTION_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
     pub fn retention_sweep(&self) -> &RetentionSweepJob {
         &self.retention_sweep
+    }
+
+    /// The [`PIPELINE_EVENTS_SWEEP_JOB`] job, for enqueueing a run outside its schedule.
+    pub fn pipeline_events_sweep(&self) -> &SweepPipelineEventsJob {
+        &self.pipeline_events_sweep
     }
 
     /// The [`DELETE_DUE_OBJECTS_JOB`] job.

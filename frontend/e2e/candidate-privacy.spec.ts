@@ -369,6 +369,7 @@ test.describe("Staff candidate and privacy pages", () => {
     }
     const calls = new ApiCalls(app);
     calls.add("v1/privacy-requests");
+    calls.add("v1/privacy/code-channel");
     const resolveUrl = calls.add(`v1/business-units/${unitId}/privacy-requests/${requestId}/resolve`);
 
     await test.step("the owner opens the register and resolves the dispute", async () => {

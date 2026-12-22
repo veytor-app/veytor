@@ -9,6 +9,7 @@ fn config(deadline: Option<&'static str>) -> Result<ApiConfig, ats_core::config:
     ApiConfig::from_lookup(|name| match name {
         "DATABASE_URL" => Some("postgres://user:secret@localhost/db".to_owned()),
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+        "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "VEYTOR_EMAIL_SEND_DEADLINE_SECS" => deadline.map(str::to_owned),
         _ => None,
     })

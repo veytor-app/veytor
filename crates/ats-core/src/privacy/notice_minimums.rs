@@ -6,7 +6,7 @@
 //! [`effective_min_notice_version`] is the one Rust definition: the greater of the table's value
 //! for the unit's country and this process's pack. It equals the SQL predicate
 //! `talvoro_consent_active`
-//! (migration `20261228000000_consent_notice_minimums.sql`), which reads the table alone
+//! (migration `20261228000100_consent_notice_minimums.sql`), which reads the table alone
 //! because every process writes its pack before it serves.
 
 use sqlx::PgPool;

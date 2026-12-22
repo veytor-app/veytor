@@ -13,6 +13,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { type ApiClient, type ApiError, apiClient, isApiError, onApiError } from "./api-client";
 import type { components } from "./api-types.gen";
+import { backgroundHeaders, backgroundRefetch } from "./background-reads";
 
 export type Me = components["schemas"]["Me"];
 export type SignInRequest = components["schemas"]["SignInRequest"];
@@ -33,9 +34,11 @@ export const INVALID_CREDENTIALS_TYPE = "urn:talvoro:problem:invalid-credentials
 export function sessionQueryOptions(client: ApiClient = apiClient) {
   return queryOptions({
     queryKey: SESSION_QUERY_KEY,
-    queryFn: async ({ signal }): Promise<Session> => {
+    refetchOnWindowFocus: backgroundRefetch,
+    refetchOnReconnect: backgroundRefetch,
+    queryFn: async (context): Promise<Session> => {
       try {
-        return await client.GET("/v1/me", { signal });
+        return await client.GET("/v1/me", { signal: context.signal, ...backgroundHeaders(context) });
       } catch (error) {
         if (isApiError(error) && error.status === 401) {
           return null;

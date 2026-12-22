@@ -112,6 +112,13 @@ pub struct CandidateBody {
     /// Country of residence, ISO 3166-1 alpha-2. Selects the second privacy profile.
     pub country_code: Option<String>,
     pub locale: CandidateLocale,
+    /// Incremented by every write that changes or clears the phone. A staff statement that names
+    /// the phone carries the value the user saw (`409 candidate.phone_changed` otherwise).
+    pub phone_revision: i32,
+    /// When the phone was enrolled or last used to sign in. `null` for a phone that nobody proved
+    /// or checked, and without a phone. A number staff typed is not enrolled.
+    #[schema(format = "date-time")]
+    pub phone_enrolled_at: Option<String>,
     #[schema(format = "date-time")]
     pub created_at: String,
     /// Set at creation and by every change to the record by staff.
@@ -210,6 +217,7 @@ impl fmt::Debug for CandidateBody {
             .field("linkedin_url", &"[REDACTED]")
             .field("country_code", &self.country_code)
             .field("locale", &self.locale)
+            .field("phone_revision", &self.phone_revision)
             .field("anonymized_at", &self.anonymized_at)
             .field("consents", &self.consents)
             .field("masked_fields", &self.masked_fields)
@@ -645,6 +653,57 @@ fn notice_audit(
     }
 }
 
+/// What the candidate's phone offers the privacy notice: the code channel's account decides
+/// between the notice row and `channel_unavailable` (ADR 0010 section 7).
+fn phone_channel(
+    state: &AppState,
+    organization: ats_core::ids::OrganizationId,
+    has_phone: bool,
+) -> ats_core::privacy::notice::PhoneChannel {
+    use ats_core::privacy::notice::PhoneChannel;
+    if !has_phone {
+        PhoneChannel::None
+    } else if state.extensions.code_channel.is_configured(organization) {
+        PhoneChannel::Configured
+    } else {
+        PhoneChannel::Unavailable
+    }
+}
+
+/// Gives the phone notice its first turn after the commit, when the candidate has an open row:
+/// the claim, the last check and the one provider call run in a background task, and the sweep
+/// is the retry. Nothing happens without a code channel account or a public origin.
+fn send_phone_notice(
+    state: &AppState,
+    organization: ats_core::ids::OrganizationId,
+    candidate: CandidateId,
+) {
+    let (true, Some(origin)) = (
+        state.extensions.code_channel.is_configured(organization),
+        state.auth.public_origin.clone(),
+    ) else {
+        return;
+    };
+    let lane = ats_core::identity::notice::NoticeLane {
+        channel: std::sync::Arc::clone(&state.extensions.code_channel),
+        clock: state.clock.clone(),
+        origin,
+    };
+    let pool = state.pool.clone();
+    state.background.spawn(async move {
+        let step =
+            ats_core::identity::notice::process_candidate(&pool, &lane, organization, candidate)
+                .await;
+        tracing::info!(
+            event = "candidate.privacy_notice",
+            step = ?step.as_ref().map_err(|_| "database_error"),
+            organization_id = %organization,
+            candidate_id = %candidate,
+            "privacy notice by phone"
+        );
+    });
+}
+
 /// Dispatches an attempt for a router running without the durable workers (in-process tests).
 /// The serving application enqueues the attempt in the candidate's transaction.
 fn send_notice(
@@ -690,7 +749,7 @@ async fn enqueue_notice(
 }
 
 /// The consent summaries of `found` (candidates of the scope's unit) at `now`.
-async fn consent_summaries(
+pub(crate) async fn consent_summaries(
     tx: &mut TenantTx,
     scope: &BusinessUnitScope,
     found: &[Candidate],
@@ -701,7 +760,7 @@ async fn consent_summaries(
     Ok(consents::summaries(tx, scope.business_unit.id, unit_country, found, now).await?)
 }
 
-fn summary_of(
+pub(crate) fn summary_of(
     summaries: &BTreeMap<CandidateId, BTreeMap<Purpose, ConsentState>>,
     candidate: CandidateId,
 ) -> ConsentSummary {
@@ -732,7 +791,7 @@ fn retention_until(
 }
 
 /// A candidate as `scope`'s caller may see it.
-fn body(
+pub(crate) fn body(
     scope: &BusinessUnitScope,
     state: &AppState,
     candidate: Candidate,
@@ -789,6 +848,8 @@ fn body(
         linkedin_url,
         country_code: candidate.country.map(|code| code.as_str().to_owned()),
         locale: candidate.locale.into(),
+        phone_revision: candidate.phone_revision,
+        phone_enrolled_at: candidate.phone_enrolled_at.map(|at| at.to_string()),
         created_at: candidate.created_at.to_string(),
         last_activity_at: candidate.last_activity_at.to_string(),
         retention_until: candidate.retention_until.to_string(),
@@ -886,6 +947,7 @@ pub async fn create_candidate(
     }
     let candidate = match repo::candidates::create(
         &mut tx,
+        &state.digest_keys,
         scope.business_unit.id,
         CandidateId::new(),
         &valid,
@@ -930,7 +992,7 @@ pub async fn create_candidate(
         scope.business_unit.id,
         candidate.id,
         valid.email.as_deref(),
-        valid.phone.is_some(),
+        phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some()),
         state.auth.public_origin.as_deref(),
         &notice_audit(&scope, &request_id),
         now,
@@ -957,6 +1019,7 @@ pub async fn create_candidate(
         "candidate created"
     );
     send_notice(&state, &scope, candidate.id, attempt, &request_id);
+    send_phone_notice(&state, scope.ctx.organization_id, candidate.id);
     let consents = summary_of(&summaries, candidate.id);
     let body = body(&scope, &state, candidate, consents);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1281,6 +1344,7 @@ pub async fn update_candidate(
         let summaries =
             consent_summaries(&mut tx, &scope, std::slice::from_ref(&current), now).await?;
         tx.commit().await?;
+        state.live.notify_poll();
         let consents = summary_of(&summaries, current.id);
         return Ok(Json(body(&scope, &state, current, consents)));
     }
@@ -1310,15 +1374,31 @@ pub async fn update_candidate(
             conflicts: visible_conflicts(&state, &scope, holders),
         });
     }
-    let (candidate, _) =
-        match repo::candidates::update(&mut tx, unit, id, &valid, now, retention_until).await {
-            Ok(updated) => updated.ok_or(ApiError::NotFound)?,
-            Err(WriteError::KeyHeld(_)) => {
-                drop(tx);
-                return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
-            }
-            Err(WriteError::Database(error)) => return Err(write_error(error)),
-        };
+    let (candidate, _) = match repo::candidates::update(
+        &mut tx,
+        &state.digest_keys,
+        unit,
+        id,
+        &valid,
+        now,
+        retention_until,
+    )
+    .await
+    {
+        Ok(updated) => updated.ok_or(ApiError::NotFound)?,
+        Err(WriteError::KeyHeld(_)) => {
+            drop(tx);
+            return Err(backstop_conflict(&scope, &state, Some(id), &valid).await);
+        }
+        Err(WriteError::Database(error)) => return Err(write_error(error)),
+    };
+    // A change of the name or email reaches every open board of the candidate's
+    // jobs as one IDs-only event (spec §7.10). The candidate row is locked.
+    if stored.full_name != valid.full_name || stored.email != valid.email {
+        ats_core::pipeline::events::record_candidates_changed(&mut tx, unit, id)
+            .await
+            .map_err(write_error)?;
+    }
     audit(
         &mut tx,
         &scope,
@@ -1339,19 +1419,41 @@ pub async fn update_candidate(
     let attempt = if !contact_changed {
         None
     } else {
-        notice::after_change(
+        let channel = phone_channel(&state, scope.ctx.organization_id, valid.phone.is_some());
+        let email_attempt = notice::after_change(
             &mut tx,
             &state.digest_keys,
             unit,
             id,
             stored.email.as_deref(),
             valid.email.as_deref(),
-            valid.phone.is_some(),
+            channel,
             state.auth.public_origin.as_deref(),
             &notice_audit(&scope, &request_id),
             now,
         )
-        .await?
+        .await?;
+        // A correction of the phone ends the number's open notice row and, when the notice is
+        // still owed by phone (or was sent to the number that changed), gives it to the new keys.
+        let phone_attempt = if stored.phone == valid.phone {
+            None
+        } else {
+            notice::after_phone_change(
+                &mut tx,
+                &state.digest_keys,
+                unit,
+                id,
+                stored.phone.as_deref(),
+                valid.phone.as_deref(),
+                valid.email.as_deref(),
+                channel,
+                state.auth.public_origin.as_deref(),
+                &notice_audit(&scope, &request_id),
+                now,
+            )
+            .await?
+        };
+        email_attempt.or(phone_attempt)
     };
     enqueue_notice(&state, &mut tx, unit, id, attempt).await?;
     let candidate = if contact_changed {
@@ -1365,6 +1467,7 @@ pub async fn update_candidate(
         consent_summaries(&mut tx, &scope, std::slice::from_ref(&candidate), now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     send_notice(&state, &scope, id, attempt, &request_id);
+    send_phone_notice(&state, scope.ctx.organization_id, id);
     send_key_notices(&state, scope.ctx.organization_id, key_notices);
     tracing::info!(candidate_id = %id, business_unit_id = %unit, "candidate updated");
     let consents = summary_of(&summaries, candidate.id);
@@ -1409,6 +1512,8 @@ mod tests {
             linkedin_url: Some("https://www.linkedin.com/in/ana-souza".to_owned()),
             country_code: None,
             locale: CandidateLocale::EnUs,
+            phone_revision: 0,
+            phone_enrolled_at: None,
             created_at: String::new(),
             last_activity_at: String::new(),
             retention_until: String::new(),

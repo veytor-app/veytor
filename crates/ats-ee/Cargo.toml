@@ -34,6 +34,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+uuid = { workspace = true }
 # The edition parity scenario and transcript (spec §9.3).
 ats-diff-oracle = { path = "../ats-diff-oracle", version = "0.1.0" }
 ats-core = { path = "../ats-core", version = "0.1.0", features = ["test-support"] }
@@ -54,4 +55,8 @@ tracing-subscriber = { workspace = true }
 [[bin]]
 name = "veytor-ee"
 path = "src/bin/veytor-ee.rs"
+required-features = ["enterprise"]
+
+[[example]]
+name = "phone_ee"
 required-features = ["enterprise"]
