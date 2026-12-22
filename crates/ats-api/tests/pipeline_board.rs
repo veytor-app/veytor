@@ -939,7 +939,10 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             || path.ends_with("/candidates/{candidate_id}")
         {
             for (method, operation) in methods.as_object().unwrap() {
-                if matches!(method.as_str(), "post" | "put" | "patch" | "delete") {
+                // A contract preview is not served, so it cannot write to a board.
+                if operation["x-contract-only"] != true
+                    && matches!(method.as_str(), "post" | "put" | "patch" | "delete")
+                {
                     writes.insert(operation["operationId"].as_str().unwrap());
                 }
             }

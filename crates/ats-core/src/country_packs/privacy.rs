@@ -22,13 +22,16 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use sha2::{Digest, Sha256};
 
 use super::PackId;
 
 /// A consent purpose: processing that needs the candidate's own opt-in in every pack (spec §6.1,
 /// decision P1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Purpose {
     /// Any AI evaluation, ranking, matching, or summary of the candidate's data.
     AiScoring,
@@ -107,9 +110,11 @@ impl fmt::Display for NoticeKind {
 }
 
 /// A locale that every notice is written in. `en-US` is the fallback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum NoticeLocale {
+    #[serde(rename = "en-US")]
     EnUs,
+    #[serde(rename = "pt-BR")]
     PtBr,
 }
 

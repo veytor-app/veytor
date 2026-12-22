@@ -341,6 +341,630 @@
         ],
         "type": "string"
       },
+      "ApplicationCodeChallenge": {
+        "properties": {
+          "challenge_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_token"
+        ],
+        "type": "object"
+      },
+      "ApplicationCodeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmation_token"
+        ],
+        "type": "object"
+      },
+      "ApplicationConfirmation": {
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/ApplicationConsentOutcome"
+          },
+          "granted": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationConsentPurpose"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed_at",
+          "consent",
+          "granted"
+        ],
+        "type": "object"
+      },
+      "ApplicationConfirmationToken": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "ApplicationConfirmedVia": {
+        "enum": [
+          "email_link",
+          "phone_code"
+        ],
+        "type": "string"
+      },
+      "ApplicationConsentChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "notice_sha256": {
+            "type": "string"
+          },
+          "notice_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ApplicationConsentPurpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "notice_version",
+          "notice_sha256"
+        ],
+        "type": "object"
+      },
+      "ApplicationConsentOutcome": {
+        "enum": [
+          "granted",
+          "none_ticked",
+          "not_recorded",
+          "portal_only"
+        ],
+        "type": "string"
+      },
+      "ApplicationConsentPurpose": {
+        "description": "The purposes the form offers.",
+        "enum": [
+          "ai_scoring",
+          "talent_pool"
+        ],
+        "type": "string"
+      },
+      "ApplicationController": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "privacy_contact_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "display_name",
+          "privacy_contact_email"
+        ],
+        "type": "object"
+      },
+      "ApplicationDuplicateHint": {
+        "properties": {
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateHintKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "ApplicationFileType": {
+        "enum": [
+          "pdf",
+          "docx",
+          "jpeg",
+          "png"
+        ],
+        "type": "string"
+      },
+      "ApplicationFiles": {
+        "properties": {
+          "accepted": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationFileType"
+            },
+            "type": "array"
+          },
+          "max_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "max_bytes"
+        ],
+        "type": "object"
+      },
+      "ApplicationForm": {
+        "properties": {
+          "files": {
+            "$ref": "#/components/schemas/ApplicationFiles"
+          },
+          "form_revision": {
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/ApplicationFormJob"
+          },
+          "knockout_questions": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationFormQuestion"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/ApplicationPrivacy"
+          },
+          "tax_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationTaxIdField"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job",
+          "form_revision",
+          "knockout_questions",
+          "tax_id",
+          "privacy",
+          "files"
+        ],
+        "type": "object"
+      },
+      "ApplicationFormJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "language"
+        ],
+        "type": "object"
+      },
+      "ApplicationFormQuestion": {
+        "description": "A knockout question, never its disqualifying answer.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "question"
+        ],
+        "type": "object"
+      },
+      "ApplicationIdentityField": {
+        "enum": [
+          "full_name",
+          "email",
+          "phone",
+          "linkedin_url",
+          "tax_id"
+        ],
+        "type": "string"
+      },
+      "ApplicationInput": {
+        "additionalProperties": false,
+        "description": "The `application` part. The contact key is the email when given, else the phone.",
+        "properties": {
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationConsentChoice"
+            },
+            "type": "array"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "form_revision": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "knockout_answers": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationKnockoutAnswer"
+            },
+            "type": "array"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locale": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ApplicationNoticeShown"
+          },
+          "referral_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "utm_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website": {
+            "description": "The honeypot the form hides. A person leaves it empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "locale",
+          "form_revision",
+          "knockout_answers",
+          "consents",
+          "privacy_notice",
+          "website"
+        ],
+        "type": "object"
+      },
+      "ApplicationIntake": {
+        "properties": {
+          "knockout_flagged": {
+            "type": "boolean"
+          },
+          "referral": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationReferral"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ApplicationSource"
+          },
+          "source_detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submissions": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ApplicationIntakeSubmission"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "source_detail",
+          "referral",
+          "knockout_flagged",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "ApplicationIntakeSubmission": {
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_via": {
+            "$ref": "#/components/schemas/ApplicationConfirmedVia"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "duplicate_hints": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationDuplicateHint"
+            },
+            "type": "array"
+          },
+          "form_revision": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "identity_mismatch": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationIdentityField"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ApplicationSubmissionKind"
+          },
+          "knockout": {
+            "$ref": "#/components/schemas/IntakeKnockout"
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/IntakePrivacyNotice"
+          },
+          "submitted_contact": {
+            "$ref": "#/components/schemas/IntakeSubmittedContact"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "created_at",
+          "confirmed_at",
+          "confirmed_via",
+          "document_id",
+          "knockout",
+          "privacy_notice",
+          "submitted_contact",
+          "identity_mismatch",
+          "duplicate_hints",
+          "form_revision"
+        ],
+        "type": "object"
+      },
+      "ApplicationKnockoutAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/KnockoutAnswerValue"
+          },
+          "question_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "ApplicationNoticeShown": {
+        "additionalProperties": false,
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "ApplicationPrivacy": {
+        "properties": {
+          "controller": {
+            "$ref": "#/components/schemas/ApplicationController"
+          },
+          "privacy_notice": {
+            "$ref": "#/components/schemas/ApplicationPrivacyNotice"
+          },
+          "purposes": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationPurpose"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "controller",
+          "privacy_notice",
+          "purposes"
+        ],
+        "type": "object"
+      },
+      "ApplicationPrivacyNotice": {
+        "properties": {
+          "pack": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pack",
+          "version",
+          "sha256",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ApplicationPurpose": {
+        "properties": {
+          "notice": {
+            "$ref": "#/components/schemas/ApplicationPurposeNotice"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ApplicationConsentPurpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "ApplicationPurposeNotice": {
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ApplicationReceipt": {
+        "properties": {
+          "challenge_token": {
+            "description": "Null exactly when the request named an email.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmation_token": {
+            "description": "Null exactly when the request named an email.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "confirmation_token",
+          "challenge_token"
+        ],
+        "type": "object"
+      },
+      "ApplicationReferral": {
+        "properties": {
+          "referrer": {
+            "$ref": "#/components/schemas/ApplicationReferrer"
+          }
+        },
+        "required": [
+          "referrer"
+        ],
+        "type": "object"
+      },
+      "ApplicationReferrer": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "ApplicationScorecards": {
         "properties": {
           "application_id": {
@@ -365,6 +989,63 @@
           "candidate",
           "job",
           "stages"
+        ],
+        "type": "object"
+      },
+      "ApplicationSource": {
+        "enum": [
+          "staff",
+          "talent_rediscovery",
+          "career_site",
+          "job_board",
+          "referral"
+        ],
+        "type": "string"
+      },
+      "ApplicationSubmissionKind": {
+        "enum": [
+          "initial",
+          "resubmission"
+        ],
+        "type": "string"
+      },
+      "ApplicationTaxIdField": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ApplicationTaxIdKind"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "type": "object"
+      },
+      "ApplicationTaxIdKind": {
+        "description": "Offered only where the job's Country Pack marks it customary at application.",
+        "enum": [
+          "cpf"
+        ],
+        "type": "string"
+      },
+      "ApplicationUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/ApplicationInput"
+          },
+          "resume": {
+            "description": "PDF, DOCX, JPEG, or PNG by magic bytes, at most 10 MiB.",
+            "format": "binary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application",
+          "resume"
         ],
         "type": "object"
       },
@@ -1032,6 +1713,96 @@
           "retention_until",
           "consents",
           "masked_fields"
+        ],
+        "type": "object"
+      },
+      "CandidateDocumentDownload": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "CandidateDocumentItem": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_kind": {
+            "$ref": "#/components/schemas/ApplicationFileType"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "Masked for a viewer who does not see candidate PII.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CandidateDocumentKind"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "submission_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "content_kind",
+          "size_bytes",
+          "file_name",
+          "application_id",
+          "submission_id",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "CandidateDocumentKind": {
+        "enum": [
+          "resume"
+        ],
+        "type": "string"
+      },
+      "CandidateDocumentList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/CandidateDocumentItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2274,6 +3045,38 @@
         "required": [
           "confirm",
           "session_reference"
+        ],
+        "type": "object"
+      },
+      "ConfirmationEmailUsage": {
+        "properties": {
+          "daily_ceiling": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "reached_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "daily_ceiling",
+          "sent",
+          "reached_at"
         ],
         "type": "object"
       },
@@ -3566,6 +4369,14 @@
         ],
         "type": "string"
       },
+      "DuplicateHintKey": {
+        "enum": [
+          "tax_id",
+          "linkedin_url",
+          "phone"
+        ],
+        "type": "string"
+      },
       "EditionInfo": {
         "description": "The edition shown before sign-in.",
         "properties": {
@@ -4504,6 +5315,121 @@
         ],
         "type": "object"
       },
+      "IntakeDropKind": {
+        "enum": [
+          "limit",
+          "cap",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "IntakeKnockout": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeKnockoutAnswer"
+            },
+            "type": "array"
+          },
+          "flagged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "flagged",
+          "answers"
+        ],
+        "type": "object"
+      },
+      "IntakeKnockoutAnswer": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/KnockoutAnswerValue"
+          },
+          "disqualifying": {
+            "type": "boolean"
+          },
+          "question": {
+            "type": "string"
+          },
+          "question_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "question",
+          "answer",
+          "disqualifying"
+        ],
+        "type": "object"
+      },
+      "IntakePrivacyNotice": {
+        "properties": {
+          "locale": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "pack": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pack",
+          "version",
+          "locale",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "IntakeSubmittedContact": {
+        "description": "A key the viewer does not see unmasked is null.",
+        "properties": {
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "full_name",
+          "email",
+          "phone",
+          "linkedin_url",
+          "country_code"
+        ],
+        "type": "object"
+      },
       "InventoryItem": {
         "properties": {
           "evaluations": {
@@ -4805,6 +5731,50 @@
         ],
         "type": "object"
       },
+      "JobIntakeDrop": {
+        "properties": {
+          "dropped_count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_dropped_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/IntakeDropKind"
+          }
+        },
+        "required": [
+          "reason",
+          "dropped_count",
+          "last_dropped_at"
+        ],
+        "type": "object"
+      },
+      "JobIntakeDrops": {
+        "properties": {
+          "confirmation_email_ceiling_reached_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobIntakeDrop"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "confirmation_email_ceiling_reached_at"
+        ],
+        "type": "object"
+      },
       "JobLanguageName": {
         "description": "The language of the job's content.",
         "enum": [
@@ -4865,6 +5835,13 @@
           "candidate_id"
         ],
         "type": "object"
+      },
+      "KnockoutAnswerValue": {
+        "enum": [
+          "yes",
+          "no"
+        ],
+        "type": "string"
       },
       "KnockoutQuestionBody": {
         "description": "A yes-or-no question asked when a candidate applies.",
@@ -6001,6 +6978,17 @@
                   "$ref": "#/components/schemas/PipelineTransition"
                 },
                 "type": "array"
+              },
+              "intake": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApplicationIntake",
+                    "description": "Null for an application without submissions."
+                  }
+                ]
               }
             },
             "required": [
@@ -6313,7 +7301,8 @@
       "PipelinePrincipalKind": {
         "enum": [
           "user",
-          "api_key"
+          "api_key",
+          "candidate"
         ],
         "type": "string"
       },
@@ -6941,6 +7930,17 @@
               "null"
             ]
           },
+          "completeness": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PrivacyRequestCompleteness",
+                "description": "Set on a completed export. Null otherwise."
+              }
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -7195,6 +8195,13 @@
         ],
         "type": "object"
       },
+      "PrivacyRequestCompleteness": {
+        "enum": [
+          "complete",
+          "partial"
+        ],
+        "type": "string"
+      },
       "PrivacyRequestReport": {
         "properties": {
           "deadline_adherence": {
@@ -7447,6 +8454,10 @@
             "properties": {
               "description": {
                 "description": "Plain text: blank lines separate paragraphs, and lines starting with `- ` are list items.\nNever HTML.",
+                "type": "string"
+              },
+              "form_revision": {
+                "description": "The `form_revision` of the application form.",
                 "type": "string"
               },
               "requirements": {
@@ -7948,6 +8959,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "completeness": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PrivacyRequestCompleteness",
+                "description": "Set on a completed export. Null otherwise."
+              }
             ]
           },
           "created_at": {
@@ -9299,6 +10321,36 @@
         ],
         "type": "object"
       },
+      "SubmissionErasureRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "identity_checked": {
+            "description": "Must be true: the user checked the person's identity.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "identity_checked"
+        ],
+        "type": "object"
+      },
+      "SubmissionErasureResult": {
+        "properties": {
+          "deleted": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
       "SubmissionInput": {
         "additionalProperties": false,
         "properties": {
@@ -9322,6 +10374,21 @@
         "required": [
           "ratings",
           "recommendation"
+        ],
+        "type": "object"
+      },
+      "SubmittedKnockoutAnswer": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/KnockoutAnswerValue"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
         ],
         "type": "object"
       },
@@ -9377,6 +10444,106 @@
         "required": [
           "kind",
           "value"
+        ],
+        "type": "object"
+      },
+      "UnconfirmedSubmission": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/UnconfirmedSubmissionDocument"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/UnconfirmedSubmissionJob"
+          },
+          "knockout_answers": {
+            "items": {
+              "$ref": "#/components/schemas/SubmittedKnockoutAnswer"
+            },
+            "type": "array"
+          },
+          "pending_purposes": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationConsentPurpose"
+            },
+            "type": "array"
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "job",
+          "created_at",
+          "document",
+          "knockout_answers",
+          "pending_purposes"
+        ],
+        "type": "object"
+      },
+      "UnconfirmedSubmissionDocument": {
+        "properties": {
+          "content_kind": {
+            "$ref": "#/components/schemas/ApplicationFileType"
+          },
+          "file_name": {
+            "description": "The submitter's input. Show it as plain text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file_name",
+          "content_kind"
+        ],
+        "type": "object"
+      },
+      "UnconfirmedSubmissionJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "UnconfirmedSubmissions": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnconfirmedSubmission"
+            },
+            "type": "array"
+          },
+          "linked_submission_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "linked_submission_id"
         ],
         "type": "object"
       },
@@ -9500,6 +10667,21 @@
         },
         "required": [
           "career_site_slug"
+        ],
+        "type": "object"
+      },
+      "UpdateConfirmationEmails": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_ceiling": {
+            "format": "int32",
+            "maximum": 100000,
+            "minimum": 100,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "daily_ceiling"
         ],
         "type": "object"
       },
@@ -12785,6 +13967,189 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents": {
+      "get": {
+        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "operationId": "listCandidateDocuments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateDocumentList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "candidates"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download": {
+      "post": {
+        "description": "Fast Apply contract preview. Requires candidates.read.",
+        "operationId": "downloadCandidateDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateDocumentDownload"
+                }
+              }
+            },
+            "description": "A signed URL valid for 5 minutes."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "candidates"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/erasure": {
       "post": {
         "description": "Needs `privacy.manage`, which only owner and admin users hold: no API key can erase. Without\na legal hold, the candidate's personal data is erased at once (`completed`); under one, every\nconsent is withdrawn at once and the erasure is `scheduled` for the end of the hold. Erasing\nagain returns the same receipt. The candidate row stays, without personal data, so counts do\nnot change.",
@@ -15594,6 +16959,88 @@
         "tags": [
           "jobs"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/intake-drops": {
+      "get": {
+        "description": "Fast Apply contract preview. Requires applications.read.",
+        "operationId": "getJobIntakeDrops",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobIntakeDrops"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings": {
@@ -20010,6 +21457,194 @@
         ]
       }
     },
+    "/v1/portal/application-confirmations": {
+      "post": {
+        "description": "Fast Apply contract preview. Requires Origin.",
+        "operationId": "redeemApplicationConfirmation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationConfirmationToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The confirmation session is open. Nothing is confirmed.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The `__Host-` confirmation session cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid-token."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/portal/application-submissions": {
+      "get": {
+        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link.",
+        "operationId": "listApplicationSubmissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnconfirmedSubmissions"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/portal/application-submissions/{submission_id}/confirmation": {
+      "post": {
+        "description": "Fast Apply contract preview. Requires a confirmation session, or a portal session opened by an email link. Requires Origin.",
+        "operationId": "confirmApplicationSubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationConfirmation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Submission-cap or job-state-conflict."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/portal/capabilities": {
       "get": {
         "description": "Both flags are `true` exactly when the organization has a code channel. They read no counter,\nso a spent allowance never changes them and they cannot tell anyone whether a number is held.",
@@ -20325,7 +21960,7 @@
     },
     "/v1/portal/codes/verify": {
       "post": {
-        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.",
+        "description": "A correct code for a number that one candidate holds opens a portal session and sets the\n`__Host-talvoro_portal` cookie. For a number held in several units it opens none and lists the\nunits, each with a selection token. Every failure is the same `422 code.invalid`: a wrong,\nexpired, used, exhausted, revoked, throttled or unknown code, and one that was never sent.\n\nContract preview: the code of a Fast Apply submission confirms it, answers with `ApplicationConfirmation`, and sets no portal cookie.",
         "operationId": "verifyPortalCode",
         "requestBody": {
           "content": {
@@ -21561,6 +23196,88 @@
         ]
       }
     },
+    "/v1/privacy/application-submission-erasures": {
+      "post": {
+        "description": "Fast Apply contract preview. Requires a user session with organization-wide privacy.manage.",
+        "operationId": "eraseApplicationSubmissions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionErasureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionErasureResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "privacy"
+        ],
+        "x-contract-only": true
+      }
+    },
     "/v1/privacy/code-channel": {
       "get": {
         "description": "Requires `privacy.read`. The counters are the reservations of the delivery claim; the\nallowances split the daily ceiling (a recovery reserve of 10% at least 10, a quarter each for\nconfirmations and notices, the rest for public sign-in) plus today's raise.",
@@ -21783,6 +23500,218 @@
         "tags": [
           "privacy"
         ]
+      }
+    },
+    "/v1/privacy/confirmation-emails": {
+      "get": {
+        "description": "Fast Apply contract preview. Requires privacy.read.",
+        "operationId": "getConfirmationEmails",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmationEmailUsage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "privacy"
+        ],
+        "x-contract-only": true
+      },
+      "put": {
+        "description": "Fast Apply contract preview. Requires privacy.manage.",
+        "operationId": "updateConfirmationEmails",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConfirmationEmails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmationEmailUsage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "privacy"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/application-codes": {
+      "post": {
+        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "operationId": "requestApplicationCode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationCodeChallenge"
+                }
+              }
+            },
+            "description": "Accepted. The same shape in every case."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/public/organizations/{organization_slug}/career-sites": {
@@ -22066,6 +23995,215 @@
         "tags": [
           "public-jobs"
         ]
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}/application-form": {
+      "get": {
+        "description": "Fast Apply contract preview. Public.",
+        "operationId": "getApplicationForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "en-US when absent.",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JobLanguageName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationForm"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications": {
+      "post": {
+        "description": "Fast Apply contract preview. Public. Requires Origin.",
+        "operationId": "submitApplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationReceipt"
+                }
+              }
+            },
+            "description": "Accepted. The same shape in every case."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Notice-changed or form-changed."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation-failed or unsupported-file."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited.",
+            "headers": {
+              "Retry-After": {
+                "description": "When the client may retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable: service unavailable."
+          }
+        },
+        "tags": [
+          "fast-apply"
+        ],
+        "x-contract-only": true
       }
     },
     "/v1/roles": {
@@ -22856,6 +24994,10 @@
     {
       "description": "Career site contract preview.",
       "name": "career-site"
+    },
+    {
+      "description": "Fast Apply contract preview.",
+      "name": "fast-apply"
     }
   ]
 }
