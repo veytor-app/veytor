@@ -319,10 +319,12 @@ proptest! {
     fn p1_tampered_keys(edited in edit()) {
         prop_assume!(edited.trim() != VALID_KEY.as_str());
         prop_assert!(verify(&edited, TRUSTED.as_slice()).is_err(), "{edited}");
-        // A comma splits the variable into several entries, none of them a key.
+        // A comma splits the variable into several entries. Only an entry that is the key
+        // itself (a comma added at either end) still grants what the key grants.
+        let kept = edited.split(',').any(|entry| entry.trim() == VALID_KEY.as_str());
         prop_assert_eq!(
             state_of_organization_one(&edited),
-            state_of_organization_one("")
+            state_of_organization_one(if kept { &VALID_KEY } else { "" })
         );
     }
 
