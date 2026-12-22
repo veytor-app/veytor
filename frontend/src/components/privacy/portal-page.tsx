@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
@@ -8,30 +8,47 @@ import { useTranslation } from "react-i18next";
 import { AuthCard, AuthNotice } from "@/components/auth/auth-card";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
-import { currentPortalMe, fetchPortalMe, isSignedOutOfPortal, PORTAL_ME_QUERY_KEY } from "@/lib/portal";
-import { isRecordedForAddress } from "@/lib/portal-session";
+import {
+  currentPortalMe,
+  fetchPortalOverview,
+  isSignedOutOfPortal,
+  lastPortalMe,
+  PORTAL_ME_QUERY_KEY,
+} from "@/lib/portal";
+import { isRecordedForAddress, readPortalSessionRecord } from "@/lib/portal-session";
 
+import { type Erased, ErasureReceiptView } from "./erasure-receipt";
+import { PhoneReceipts, usePhoneReceipts } from "./phone-receipts";
 import { PortalHome } from "./portal-home";
-import { PortalRequestCard } from "./portal-request-card";
+import { PortalRequestCard, type PortalRequestReason } from "./portal-request-card";
 
 /**
  * The overview's query, read again each time a page opens and when the tab regains focus: who may
  * read it can change at any time. It leaves the cache once no page shows it, so a later visit never
  * starts from the data of an earlier session. A `401` is an answer (no session), not a failure to
- * retry. The hook's `current` is the overview a page may show (`currentPortalMe`).
+ * retry. The hook's `current` is the overview a page may show (`currentPortalMe`), and `last` is
+ * what this mount read even when the latest refetch failed, for a page that holds a form.
  */
 export function usePortalMe(enabled = true) {
+  const { i18n } = useTranslation();
   const [mountedAt] = useState(() => Date.now());
+  const locale = readPortalSessionRecord()?.phoneSession ? (i18n.resolvedLanguage ?? i18n.language) : undefined;
   const query = useQuery({
-    queryKey: PORTAL_ME_QUERY_KEY,
-    queryFn: ({ signal }) => fetchPortalMe(signal),
+    queryKey: locale ? [...PORTAL_ME_QUERY_KEY, locale] : PORTAL_ME_QUERY_KEY,
+    placeholderData: locale ? keepPreviousData : undefined,
+    queryFn: ({ signal }) =>
+      fetchPortalOverview(signal, undefined, readPortalSessionRecord()?.phoneSession ? locale : undefined),
     refetchOnWindowFocus: "always",
     staleTime: 0,
     gcTime: 0,
     retry: (count, error) => !isSignedOutOfPortal(error) && count < 2,
     enabled,
   });
-  return { ...query, current: currentPortalMe(query, mountedAt) };
+  return {
+    ...query,
+    current: query.isFetchedAfterMount ? currentPortalMe(query, mountedAt) : undefined,
+    last: lastPortalMe(query, mountedAt),
+  };
 }
 
 /**
@@ -45,8 +62,6 @@ export function PortalPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const sessionChanged = notice === "session-changed";
-  const me = usePortalMe(!sessionChanged);
-
   if (sessionChanged) {
     return (
       <AuthCard
@@ -77,8 +92,25 @@ export function PortalPage() {
     );
   }
 
+  // A query reset clears its fetch count. Mount a fresh observer after the warning
+  // so the replacement overview must pass its own post-mount freshness check.
+  return <PortalOverview notice={notice} />;
+}
+
+function PortalOverview({ notice }: { notice?: PortalRequestReason }) {
+  const { organizationSlug } = useParams({ from: "/privacy/$organizationSlug/" });
+  const { t } = useTranslation();
+  const [erased, setErased] = useState<Erased | null>(null);
+  const me = usePortalMe(!erased);
+  const signedOut = me.isError && isSignedOutOfPortal(me.error);
+  const phoneReceipts = usePhoneReceipts(
+    erased || signedOut || me.current?.signed_in_with === "email_link" ? null : me.current?.session_reference,
+  );
+  if (erased)
+    return <ErasureReceiptView erased={erased} organizationSlug={organizationSlug} onBack={() => setErased(null)} />;
+
   // The error comes first: a failed read hides the data of the read before it.
-  if (me.isError && isSignedOutOfPortal(me.error)) {
+  if (signedOut) {
     return <PortalRequestCard organizationSlug={organizationSlug} reason={notice ?? "visit"} />;
   }
   if (me.isError) {
@@ -94,10 +126,23 @@ export function PortalPage() {
       </AuthCard>
     );
   }
-  const { current } = me;
+  // Preserve session-keyed mutation observers and retry keys while the translated
+  // overview loads. Never display or enable the previous locale's notices.
+  const current =
+    me.current ?? (me.isPlaceholderData && me.data?.signed_in_with !== "email_link" ? me.data : undefined);
   if (current) {
     return isRecordedForAddress(organizationSlug, current.controller) ? (
-      <PortalHome organizationSlug={organizationSlug} me={current} />
+      <PhoneReceipts value={phoneReceipts}>
+        <div className={me.isPlaceholderData ? "hidden" : "contents"}>
+          <PortalHome
+            key={current.session_reference}
+            onErased={setErased}
+            organizationSlug={organizationSlug}
+            me={current}
+          />
+        </div>
+        {me.isPlaceholderData && <QueryLoading testId="privacy-portal-loading" label={t("privacy.home.loading")} />}
+      </PhoneReceipts>
     ) : (
       <PortalRequestCard organizationSlug={organizationSlug} reason="organization-mismatch" />
     );

@@ -532,3 +532,32 @@ scenario("drops the create-and-add continuation after the initiating session end
     response.release();
   }
 });
+
+scenario("a refused stream retries and polls without extending the session", async ({ page }) => {
+  const fixture = pipelineFixture(2);
+  const opened = latch();
+  const retried = latch();
+  const refreshed = latch();
+  let connections = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/pipeline") && request.headers()["x-talvoro-background"] === "1") {
+      refreshed.release();
+    }
+  });
+  await openFixture(page, async (request) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/pipeline/events")) {
+      expect(url.searchParams.get("after")).toBe("fixture-events-position");
+      connections += 1;
+      if (connections === 1) opened.release();
+      else retried.release();
+      return new Response(null, { status: 429, headers: { "Retry-After": "10" } });
+    }
+    return fixture(request);
+  });
+  await opened.wait;
+  await expect(page.getByTestId("pipeline-live-status")).toHaveAttribute("data-live", "false");
+  await Promise.all([refreshed.wait, retried.wait]);
+  expect(connections).toBe(2);
+});

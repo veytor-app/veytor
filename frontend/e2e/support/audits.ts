@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 import { LEGACY_STRINGS } from "../fixtures/legacy-strings";
 import { apiBaseUrl } from "./api-base";
@@ -36,7 +36,7 @@ export class PageMonitor {
   readonly errorResponses: ErrorResponse[] = [];
   private readonly expectedErrors: ExpectedErrorResponse[] = [];
   private readonly expectedFailures: string[] = [];
-  private inFlight = 0;
+  private readonly inFlight = new Set<Request>();
   private idleWaiters: (() => void)[] = [];
 
   /**
@@ -59,11 +59,14 @@ export class PageMonitor {
       if (API_RESOURCE_TYPES.has(request.resourceType())) {
         this.apiCalls.push(request.url());
       }
-      this.inFlight += 1;
+      this.inFlight.add(request);
     });
-    page.on("requestfinished", () => this.settle());
-    page.on("requestfailed", () => this.settle());
+    page.on("requestfinished", (request) => this.settle(request));
+    page.on("requestfailed", (request) => this.settle(request));
     page.on("response", (response) => {
+      // An SSE body stays open for the lifetime of the board. Audit its
+      // response status as usual and settle the handshake when headers arrive.
+      if (response.request().resourceType() === "eventsource") this.settle(response.request());
       if (response.status() < 400) {
         return;
       }
@@ -129,9 +132,9 @@ export class PageMonitor {
     expect(this.unexpectedErrorResponses(), "same-origin or API responses with status >= 400").toEqual([]);
   }
 
-  /** Resolves when no request is in flight: an event-based wait, driven by `requestfinished` and `requestfailed`. */
+  /** Waits for ordinary requests to finish and stream handshakes to settle. */
   idle(): Promise<void> {
-    if (this.inFlight === 0) {
+    if (this.inFlight.size === 0) {
       return Promise.resolve();
     }
     return new Promise((resolve) => this.idleWaiters.push(resolve));
@@ -163,6 +166,11 @@ export class PageMonitor {
     return new URL("v1/me", this.apiBase).toString();
   }
 
+  /** The URL of the edition probe, `GET /v1/edition` on the API base: the sign-in page asks it to know whether to offer SSO. */
+  editionUrl(): string {
+    return new URL("v1/edition", this.apiBase).toString();
+  }
+
   /** The URL of sign-in and sign-out, `/v1/auth/sessions` and `/v1/auth/sessions/current`. */
   signInUrl(): string {
     return new URL("v1/auth/sessions", this.apiBase).toString();
@@ -172,9 +180,9 @@ export class PageMonitor {
     return new URL("v1/auth/sessions/current", this.apiBase).toString();
   }
 
-  private settle(): void {
-    this.inFlight = Math.max(0, this.inFlight - 1);
-    if (this.inFlight === 0) {
+  private settle(request: Request): void {
+    if (!this.inFlight.delete(request)) return;
+    if (this.inFlight.size === 0) {
       const waiters = this.idleWaiters;
       this.idleWaiters = [];
       for (const resolve of waiters) {

@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
@@ -16,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { loadVisiblePage } from "@/lib/background-reads";
 import { type BoardFilters, type Card, type Column, columnQuery, type Stage } from "@/lib/pipeline/api";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +64,7 @@ export function BoardColumn({
   const focusRequest = useRef<{ index: number; handle: boolean } | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const { setNodeRef, isOver } = useDroppable({ id: stage, disabled: !canMove || busy });
+  const client = useQueryClient();
   const query = useInfiniteQuery(columnQuery(unit, job, column, filters));
   const cards = new Map<string, Card>();
   for (const page of snapshot?.pages ?? query.data.pages) {
@@ -107,7 +109,7 @@ export function BoardColumn({
       observer?.disconnect();
       observer = new IntersectionObserver(
         ([entry]) => {
-          if (entry?.isIntersecting) void fetchNextPage({ cancelRefetch: false });
+          if (entry?.isIntersecting) loadVisiblePage(client, columnQuery(unit, job, column, filters).queryKey);
         },
         { root, rootMargin: `0px 0px ${root.clientHeight * 2}px 0px` },
       );
@@ -118,7 +120,7 @@ export function BoardColumn({
       resize.disconnect();
       observer?.disconnect();
     };
-  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, busy]);
+  }, [client, unit, job, column, filters, hasNextPage, isFetching, isFetchNextPageError, busy]);
 
   // Rows have a fixed height. A single scroll update avoids deferred virtualizer
   // corrections pulling the viewport back after the recruiter starts scrolling.

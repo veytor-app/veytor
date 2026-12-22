@@ -49,6 +49,35 @@ export async function waitForMessages(recipient: string, count: number): Promise
   return messages;
 }
 
+/** The subject and plain text of every message to `recipient` whose subject is `subject`. */
+export async function messagesWithSubject(
+  recipient: string,
+  subject: string,
+): Promise<{ subject: string; text: string }[]> {
+  const found: { subject: string; text: string }[] = [];
+  for (const summary of await messagesTo(recipient)) {
+    const message = await getJson<MailpitMessage>(`message/${summary.ID}`);
+    if (message.Subject === subject) found.push({ subject: message.Subject, text: message.Text });
+  }
+  return found;
+}
+
+/** Waits until `recipient` has received a message with `subject`, then returns the newest one's text. */
+export async function waitForSubject(recipient: string, subject: string): Promise<string> {
+  let text = "";
+  await expect
+    .poll(
+      async () => {
+        const [newest] = await messagesWithSubject(recipient, subject);
+        text = newest?.text ?? "";
+        return newest !== undefined;
+      },
+      { message: `an email to the test recipient with the subject "${subject}"`, timeout: 60_000 },
+    )
+    .toBe(true);
+  return text;
+}
+
 /** The number of messages `recipient` has received so far. */
 export async function messageCount(recipient: string): Promise<number> {
   return (await messagesTo(recipient)).length;

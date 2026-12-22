@@ -35,6 +35,8 @@ enum Requirement {
     /// A permission in the unit of the path, through `BusinessUnitScope` (an archived unit is
     /// `404` without `business_units.manage`).
     Unit(UnitPermission),
+    /// Archived or unreadable units are hidden even from stream subscribers.
+    LiveBoard,
     /// A permission in the unit of the path whose operation changes a job's status (job
     /// requisitions spec §7.4, §7.5). `403` exactly when the matrix denies it; whatever else a
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
@@ -399,6 +401,12 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{pj}/pipeline",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events") => (
+            LiveBoard,
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/pipeline/events",
+            None,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications") => (
             Unit(UnitPermission::ApplicationsRead),
             "GET",
@@ -560,6 +568,37 @@ fn requirement(
         ("delete", "/v1/portal/sessions/current") => {
             (Nothing, "DELETE", "/v1/portal/sessions/current", None)
         }
+        // Sign-in by a one-time phone code (ADR 0010 section 5): public.
+        ("post", "/v1/portal/codes") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes",
+            Some(json!({ "organization_slug": "nobody", "phone": "+14155550100" })),
+        ),
+        ("post", "/v1/portal/codes/verify") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/verify",
+            Some(json!({ "challenge_token": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/recover") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/recover",
+            Some(json!({ "handle": "unknown", "code": "000000" })),
+        ),
+        ("post", "/v1/portal/codes/select") => (
+            Nothing,
+            "POST",
+            "/v1/portal/codes/select",
+            Some(json!({ "selection_token": "unknown" })),
+        ),
+        ("get", "/v1/portal/capabilities") => (
+            Nothing,
+            "GET",
+            "/v1/portal/capabilities?organization_slug=nobody",
+            None,
+        ),
         ("get", "/v1/portal/me") => (Nothing, "GET", "/v1/portal/me", None),
         ("put", "/v1/portal/consents/{purpose}") => (
             Nothing,
@@ -670,6 +709,84 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/candidates/{c}/erasure",
             Some(json!({ "confirm": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/recovery-code",
+            Some(json!({
+                "received_via": "phone_call", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/phone-enrollment",
+            Some(json!({
+                "received_via": "in_person", "received_on": "2026-11-30",
+                "identity_checked": false, "phone_checked": true, "phone_revision": 0,
+            })),
+        ),
+        ("get", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyRead),
+            "GET",
+            "/v1/privacy/code-channel",
+            None,
+        ),
+        ("put", "/v1/privacy/code-channel") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel",
+            Some(json!({ "daily_ceiling": 100 })),
+        ),
+        ("put", "/v1/privacy/code-channel/today") => (
+            Organization(OrgPermission::PrivacyManage),
+            "PUT",
+            "/v1/privacy/code-channel/today",
+            Some(json!({ "today_ceiling": 500 })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/consents/ai_scoring/withdrawal",
+            Some(json!({
+                "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check") => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/privacy-requests/{review}/identity-check",
+            Some(json!({ "identity_checked": false })),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        ) => (
+            StaffErasure,
+            "POST",
+            "/v1/business-units/{u}/candidates/{c}/privacy-requests",
+            Some(json!({
+                "kind": "export", "received_via": "letter", "received_on": "2026-11-30",
+                "identity_checked": false,
+            })),
+        ),
+        ("post", "/v1/portal/requests/{id}/confirm") => (
+            Nothing,
+            "POST",
+            "/v1/portal/requests/{review}/confirm",
+            Some(json!({ "confirm": true })),
         ),
         ("get", "/v1/api-keys") => (
             Organization(OrgPermission::ApiKeysManage),
@@ -914,7 +1031,41 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
-        let response = common::call(&app.router, verb, &uri, &token, body).await;
+        // An authorized stream never finishes. Inspect its handshake and first frame.
+        let response = if matches!(needs, Requirement::LiveBoard) {
+            use http_body_util::BodyExt;
+            use tower::ServiceExt;
+            let request = common::session_request(verb, &uri, Some(&token), None);
+            let mut stream = app.router.clone().oneshot(request).await.unwrap();
+            let bytes = if stream.status().is_success() {
+                assert_eq!(stream.headers()["content-type"], "text/event-stream");
+                let frame = tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    stream.body_mut().frame(),
+                )
+                .await
+                .expect("initial event")
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+                assert!(
+                    std::str::from_utf8(&frame)
+                        .unwrap()
+                        .contains("event: resync")
+                );
+                frame
+            } else {
+                stream.body_mut().collect().await.unwrap().to_bytes()
+            };
+            common::TestResponse {
+                status: stream.status(),
+                headers: stream.headers().clone(),
+                text: String::from_utf8(bytes.to_vec()).unwrap(),
+            }
+        } else {
+            common::call(&app.router, verb, &uri, &token, body).await
+        };
         let diagnostic = if uri == "/v1/api-keys" && response.status == 201 {
             "[creation response redacted]"
         } else {
@@ -942,6 +1093,18 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     "urn:talvoro:problem:forbidden"
                 };
                 assert_eq!(response.json()["type"], expected, "{what}");
+            }
+            Requirement::LiveBoard => {
+                let allowed =
+                    |permission| spec_matrix::user_holds_in(user.role, membership, permission);
+                let expected = if archived || !allowed(UnitPermission::BusinessUnitRead) {
+                    404
+                } else if !allowed(UnitPermission::ApplicationsRead) {
+                    403
+                } else {
+                    200
+                };
+                assert_eq!(response.status, expected, "{what}");
             }
             Requirement::Unit(permission) => {
                 if archived && !holds(OrgPermission::BusinessUnitsManage) {

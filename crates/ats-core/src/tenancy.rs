@@ -17,26 +17,91 @@
 
 use std::time::Duration;
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{
+    PgConnection, PgPool, Postgres, TransactionManager, pool::PoolConnection,
+    postgres::PgTransactionManager,
+};
 use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::OrganizationId;
 
+// SQLx 0.8 records transaction depth only after PostgreSQL acknowledges BEGIN.
+// Until then its normal rollback-on-drop is a no-op. Keep checkout and every
+// subsequent query in the caller, shielding only the BEGIN round trip.
+async fn begin_transaction(pool: &PgPool) -> Result<ScopedTransaction, DbError> {
+    let conn = pool.acquire().await?;
+    let limit = pool.options().get_acquire_timeout();
+    tokio::spawn(ScopedTransaction::start(conn, limit))
+        .await
+        .map_err(|error| DbError::Query(Box::new(error)))?
+}
+
+#[derive(Debug)]
+struct ScopedTransaction {
+    conn: PoolConnection<Postgres>,
+    state: TransactionState,
+}
+
+#[derive(Debug)]
+enum TransactionState {
+    Starting,
+    Open,
+    Finished,
+}
+
+impl ScopedTransaction {
+    async fn start(conn: PoolConnection<Postgres>, limit: Duration) -> Result<Self, DbError> {
+        let mut tx = Self {
+            conn,
+            state: TransactionState::Starting,
+        };
+        tokio::time::timeout(limit, PgTransactionManager::begin(&mut tx.conn, None))
+            .await
+            .map_err(|_| sqlx::Error::Io(std::io::ErrorKind::TimedOut.into()))??;
+        tx.state = TransactionState::Open;
+        Ok(tx)
+    }
+
+    async fn commit(mut self) -> Result<(), sqlx::Error> {
+        PgTransactionManager::commit(&mut self.conn).await?;
+        self.state = TransactionState::Finished;
+        Ok(())
+    }
+
+    async fn rollback(mut self) -> Result<(), sqlx::Error> {
+        PgTransactionManager::rollback(&mut self.conn).await?;
+        self.state = TransactionState::Finished;
+        Ok(())
+    }
+}
+
+impl Drop for ScopedTransaction {
+    fn drop(&mut self) {
+        match self.state {
+            // Never recycle a connection whose BEGIN outcome is unknown.
+            TransactionState::Starting => self.conn.close_on_drop(),
+            // Includes a completed task whose caller left before collecting it.
+            TransactionState::Open => PgTransactionManager::start_rollback(&mut self.conn),
+            TransactionState::Finished => {}
+        }
+    }
+}
+
 // Lock-based operations must see transactions committed while the lock was unavailable.
-async fn begin_read_committed(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
-    let mut tx = pool.begin().await?;
+async fn begin_read_committed(pool: &PgPool) -> Result<ScopedTransaction, DbError> {
+    let mut tx = begin_transaction(pool).await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
+        .execute(&mut *tx.conn)
         .await?;
     Ok(tx)
 }
 
 // Use one snapshot for read operations that assemble a response from several queries.
-async fn begin_read_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
-    let mut tx = pool.begin().await?;
+async fn begin_read_snapshot(pool: &PgPool) -> Result<ScopedTransaction, DbError> {
+    let mut tx = begin_transaction(pool).await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
+        .execute(&mut *tx.conn)
         .await?;
     Ok(tx)
 }
@@ -64,7 +129,7 @@ impl TenantScope {
 /// [`crate::privacy::guard::ConsentProof`]) is refused by every other (ADR 0004 §2).
 #[derive(Debug)]
 pub struct TenantTx {
-    tx: Transaction<'static, Postgres>,
+    tx: ScopedTransaction,
     organization_id: OrganizationId,
     identity: Uuid,
 }
@@ -72,7 +137,7 @@ pub struct TenantTx {
 impl TenantTx {
     /// Begins a transaction and binds it to the scope's organization for its whole lifetime.
     pub async fn begin(pool: &PgPool, scope: &TenantScope) -> Result<Self, DbError> {
-        Self::bind_scope(pool.begin().await?, scope).await
+        Self::bind_scope(begin_transaction(pool).await?, scope).await
     }
 
     /// Begins a tenant transaction whose reads share a single PostgreSQL snapshot.
@@ -80,9 +145,9 @@ impl TenantTx {
         pool: &PgPool,
         scope: &TenantScope,
     ) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        let mut tx = begin_transaction(pool).await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            .execute(&mut *tx)
+            .execute(&mut *tx.conn)
             .await?;
         Self::bind_scope(tx, scope).await
     }
@@ -97,13 +162,10 @@ impl TenantTx {
         Self::bind_scope(begin_read_snapshot(pool).await?, scope).await
     }
 
-    async fn bind_scope(
-        mut tx: Transaction<'static, Postgres>,
-        scope: &TenantScope,
-    ) -> Result<Self, DbError> {
+    async fn bind_scope(mut tx: ScopedTransaction, scope: &TenantScope) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
             .bind(scope.organization_id.to_string())
-            .execute(&mut *tx)
+            .execute(&mut *tx.conn)
             .await?;
         Ok(Self {
             tx,
@@ -122,9 +184,9 @@ impl TenantTx {
         scope: &TenantScope,
         lock_timeout: Duration,
     ) -> Result<Self, DbError> {
-        let mut tx = pool.begin().await?;
+        let mut tx = begin_transaction(pool).await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .execute(&mut *tx)
+            .execute(&mut *tx.conn)
             .await?;
         sqlx::query(
             "SELECT set_config('talvoro.organization_id', $1, true), \
@@ -132,7 +194,7 @@ impl TenantTx {
         )
         .bind(scope.organization_id.to_string())
         .bind(lock_timeout_setting(lock_timeout))
-        .execute(&mut *tx)
+        .execute(&mut *tx.conn)
         .await?;
         Ok(Self {
             tx,
@@ -155,7 +217,7 @@ impl TenantTx {
     }
 
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
-        &mut self.tx
+        &mut self.tx.conn
     }
 
     /// The random identity this transaction got when it began.
@@ -177,7 +239,7 @@ fn lock_timeout_setting(timeout: Duration) -> String {
 /// row-level security applies as for any tenant transaction.
 #[derive(Debug)]
 pub struct PublicReadTx {
-    tx: Transaction<'static, Postgres>,
+    tx: ScopedTransaction,
     organization_id: OrganizationId,
 }
 
@@ -190,7 +252,7 @@ impl PublicReadTx {
         let mut tx = begin_read_snapshot(pool).await?;
         sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
             .bind(organization_id.to_string())
-            .execute(&mut *tx)
+            .execute(&mut *tx.conn)
             .await?;
         Ok(Self {
             tx,
@@ -208,7 +270,7 @@ impl PublicReadTx {
     }
 
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
-        &mut self.tx
+        &mut self.tx.conn
     }
 }
 
@@ -216,21 +278,21 @@ impl PublicReadTx {
 /// one.
 #[derive(Debug)]
 pub(crate) struct SystemTx {
-    tx: Transaction<'static, Postgres>,
+    tx: ScopedTransaction,
 }
 
 impl SystemTx {
     pub(crate) async fn begin(pool: &PgPool) -> Result<Self, DbError> {
-        Self::bind_scope(pool.begin().await?).await
+        Self::bind_scope(begin_transaction(pool).await?).await
     }
 
     pub(crate) async fn begin_read_committed(pool: &PgPool) -> Result<Self, DbError> {
         Self::bind_scope(begin_read_committed(pool).await?).await
     }
 
-    async fn bind_scope(mut tx: Transaction<'static, Postgres>) -> Result<Self, DbError> {
+    async fn bind_scope(mut tx: ScopedTransaction) -> Result<Self, DbError> {
         sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
-            .execute(&mut *tx)
+            .execute(&mut *tx.conn)
             .await?;
         Ok(Self { tx })
     }
@@ -244,13 +306,98 @@ impl SystemTx {
     }
 
     pub(crate) fn conn(&mut self) -> &mut PgConnection {
-        &mut self.tx
+        &mut self.tx.conn
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interrupted_begin_discards_uncertain_connections_and_rolls_back_unclaimed_starts() {
+        use sqlx::Connection;
+
+        let db = crate::testing::TestDatabase::create().await;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(db.connect_options())
+            .await
+            .unwrap();
+        let limit = Duration::from_secs(4);
+        let pid = "SELECT pg_backend_pid()";
+        let mut conn = pool.acquire().await.unwrap();
+        let before: i32 = sqlx::query_scalar(pid).fetch_one(&mut *conn).await.unwrap();
+        {
+            // A local BEGIN can finish on its first poll. Queue it behind a query
+            // blocked by another session so SQLx cannot receive its acknowledgment.
+            let mut blocker = PgConnection::connect_with(&db.connect_options())
+                .await
+                .unwrap();
+            let mut lock = blocker.begin().await.unwrap();
+            let acquire = "SELECT pg_advisory_xact_lock(pg_backend_pid()::bigint)";
+            sqlx::query("SELECT pg_advisory_xact_lock($1::bigint)")
+                .bind(i64::from(before))
+                .execute(&mut *lock)
+                .await
+                .unwrap();
+            tokio::select! {
+                result = sqlx::query(acquire).execute(&mut *conn) => panic!("unexpected lock result: {result:?}"),
+                ready = tokio::time::timeout(limit, async {
+                    while !sqlx::query_scalar::<_, bool>("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))")
+                        .bind(before)
+                        .fetch_one(&mut *lock)
+                        .await
+                        .unwrap()
+                    {
+                        tokio::task::yield_now().await;
+                    }
+                }) => ready.expect("query never blocked"),
+            }
+            let mut start = Box::pin(ScopedTransaction::start(conn, limit));
+            std::future::poll_fn(|cx| {
+                assert!(start.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            drop(start);
+            lock.rollback().await.unwrap();
+        }
+        let mut replacement = pool.acquire().await.unwrap();
+        let after: i32 = sqlx::query_scalar(pid)
+            .fetch_one(&mut *replacement)
+            .await
+            .unwrap();
+        assert_ne!(before, after);
+
+        // Drop the completed result without ever taking delivery of it.
+        let start = tokio::spawn(ScopedTransaction::start(replacement, limit));
+        tokio::time::timeout(limit, async {
+            while !start.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(start);
+        let mut reused = tokio::time::timeout(limit, pool.acquire())
+            .await
+            .unwrap()
+            .unwrap();
+        let recovered: i32 = sqlx::query_scalar(pid)
+            .fetch_one(&mut *reused)
+            .await
+            .unwrap();
+        assert_eq!(after, recovered);
+        drop(reused);
+        begin_read_snapshot(&pool)
+            .await
+            .unwrap()
+            .rollback()
+            .await
+            .unwrap();
+        pool.close().await;
+    }
 
     #[test]
     fn the_lock_timeout_is_never_zero() {

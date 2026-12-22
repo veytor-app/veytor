@@ -16,6 +16,7 @@ export type PortalNotice = { version: number; sha256: string; text: string };
 
 /** The parts of `PortalMe` the scenarios read. */
 export type PortalMe = {
+  consents: Record<string, { status: string; receipt_id: string | null }>;
   session_reference: string;
   candidate: { full_name: string; email: string; locale: string };
   controller: { organization_name: string; business_unit_name: string };
@@ -37,6 +38,11 @@ export type PortalCandidate = { unitId: string; email: string; fullName: string;
 
 export function apiUrl(app: AppDriver, path: string): string {
   return new URL(path, app.monitor.apiBase).toString();
+}
+
+/** What the request page asks, to offer sign-in by phone code where the deployment sends codes. */
+export function capabilitiesUrl(app: AppDriver, organizationSlug: string): string {
+  return apiUrl(app, `v1/portal/capabilities?organization_slug=${organizationSlug}`);
 }
 
 /** Saves a full-page screenshot with no focus ring, under the test's output folder. */

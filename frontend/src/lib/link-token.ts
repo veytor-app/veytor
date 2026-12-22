@@ -20,8 +20,16 @@ export function readLinkToken(hash: string): string | null {
   return token ? token : null;
 }
 
-/** The paths of the pages that open emailed links. */
-export type LinkTokenPath = "/auth/accept-invitation" | "/auth/reset-password" | "/privacy/$organizationSlug/open";
+/** Recovery messages use a bare, URL-safe handle instead of an email token parameter. */
+export function readRecoveryHandle(hash: string): string | null {
+  return /^#[A-Za-z0-9_-]+$/.test(hash) ? hash.slice(1) : null;
+}
+
+export type LinkTokenPath =
+  | "/auth/accept-invitation"
+  | "/auth/reset-password"
+  | "/privacy/$organizationSlug/open"
+  | "/privacy/$organizationSlug/recover";
 
 /**
  * The token of the link that opened `path`. The fragment is read on the first render and removed
@@ -31,7 +39,8 @@ export type LinkTokenPath = "/auth/accept-invitation" | "/auth/reset-password" |
  */
 export function useLinkToken(path: LinkTokenPath): string | null {
   const navigate = useNavigate();
-  const [token] = useState(() => (typeof window === "undefined" ? null : readLinkToken(window.location.hash)));
+  const read = path === "/privacy/$organizationSlug/recover" ? readRecoveryHandle : readLinkToken;
+  const [token] = useState(() => (typeof window === "undefined" ? null : read(window.location.hash)));
 
   useEffect(() => {
     if (window.location.hash !== "") {
@@ -43,13 +52,13 @@ export function useLinkToken(path: LinkTokenPath): string | null {
 
   useEffect(() => {
     const onHashChange = () => {
-      if (readLinkToken(window.location.hash)) {
+      if (read(window.location.hash)) {
         window.location.reload();
       }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [read]);
 
   return token;
 }

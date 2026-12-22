@@ -189,6 +189,15 @@ async fn stage_changes_preserve_the_default_labels_and_terminal_order() {
         .await;
     assert_eq!(response.status, 200, "{}", response.text);
     assert!(response.json()["archived_at"].is_string());
+    common::assert_pipeline_events(
+        &pipeline.app,
+        pipeline.org,
+        pipeline.unit,
+        pipeline.job.parse().unwrap(),
+        &pipeline.session,
+        &[stage, screening, screening, stage].map(|id| ("stages_changed", json!([id]), json!([]))),
+    )
+    .await;
     for (suffix, expected) in [("", false), ("?include_archived=true", true)] {
         let stages = pipeline.call("GET", suffix, None).await.json();
         assert_eq!(
@@ -228,6 +237,23 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         BusinessUnitRole::Interviewer,
     )
     .await;
+    let masked = testing::insert_user(
+        &pipeline.app.pool,
+        pipeline.org,
+        "masked@example.test",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::set_business_unit_state(&pipeline.app.pool, pipeline.unit, false, true).await;
+    testing::insert_membership(
+        &pipeline.app.pool,
+        pipeline.org,
+        masked,
+        pipeline.unit,
+        BusinessUnitRole::ClientReviewer,
+    )
+    .await;
     for (automation, code) in [
         (
             json!({"type": "send_candidate_email", "subject":"Hello {{unknown}}", "body":"Message"}),
@@ -235,6 +261,10 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
         ),
         (
             json!({"type": "notify_users", "user_ids":[denied]}),
+            "automation.recipient_without_access",
+        ),
+        (
+            json!({"type": "notify_users", "user_ids":[masked]}),
             "automation.recipient_without_access",
         ),
     ] {
@@ -278,6 +308,15 @@ async fn automation_validation_checks_placeholder_and_recipient_access_and_audit
     assert_eq!(response.status, 200, "{}", response.text);
     let returned = response.json();
     assert!(returned["entry_automations"][0]["id"].is_string());
+    common::assert_pipeline_events(
+        &pipeline.app,
+        pipeline.org,
+        pipeline.unit,
+        pipeline.job.parse().unwrap(),
+        &pipeline.session,
+        &[stage["id"].as_str().unwrap(); 2].map(|id| ("stages_changed", json!([id]), json!([]))),
+    )
+    .await;
     assert!(returned["entry_automations"][1]["id"].is_string());
     assert_ne!(
         returned["entry_automations"][0]["id"],

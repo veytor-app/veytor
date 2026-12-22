@@ -1002,3 +1002,153 @@ async fn invalid_configuration_reports_its_field_without_storing_a_row() {
     );
     pool.close().await;
 }
+
+/// An identity provider for two tenants: a code is good only at the issuer that issued it.
+#[derive(Debug)]
+struct TwoTenantProvider;
+
+impl SsoProvider for TwoTenantProvider {
+    fn discover<'a>(
+        &'a self,
+        _issuer: &'a str,
+        _mode: DiscoveryMode,
+        _now: jiff::Timestamp,
+    ) -> BoxFuture<'a, Result<AuthorizationEndpoint, DiscoveryError>> {
+        Box::pin(async { Ok("https://identity.example.com/authorize".parse().unwrap()) })
+    }
+
+    fn exchange<'a>(
+        &'a self,
+        request: CodeExchange<'a>,
+    ) -> BoxFuture<'a, Result<VerifiedIdentity, ExchangeError>> {
+        Box::pin(async move {
+            // The ID token carries the issuer that signed it; the flow's own issuer must match.
+            let signed_by = request.code.strip_prefix("issued-by-").unwrap_or_default();
+            if request.issuer != format!("https://{signed_by}.example.com/") {
+                return Err(ExchangeError::IdTokenInvalid);
+            }
+            Ok(VerifiedIdentity {
+                email: Some("owner@example.com".to_owned()),
+                email_verified: Some(true),
+            })
+        })
+    }
+}
+
+/// A flow of organization A always meets A's configured identity provider: a code issued by the
+/// provider configured for B fails as a wrong issuer, and A's own code still signs in.
+#[tokio::test]
+async fn a_flow_of_one_organization_never_meets_the_identity_provider_of_another() {
+    let (_db, pool, owner_a, _) = setup().await;
+    let (org_b, _) = testing::create_organization(&pool, "sso-other").await;
+    let user_b =
+        testing::insert_user(&pool, org_b, "owner@example.com", OrgRole::Owner, None).await;
+    let owner_b = common::session_for(&pool, org_b, user_b).await;
+
+    let state = state(pool.clone());
+    let mut extensions = state.extensions.clone();
+    extensions.edition = ats_core::extensions::Edition::Enterprise;
+    extensions.sso_provider = Some(Arc::new(TwoTenantProvider));
+    let keys = SecretKeys::parse(&Secret::new(
+        "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+    ))
+    .unwrap();
+    let app = router(
+        state
+            .with_extensions(extensions)
+            .with_secrets(Arc::new(keys)),
+        LayerConfig::default(),
+    );
+    for (owner, name) in [(&owner_a, "a"), (&owner_b, "b")] {
+        let saved = common::call(
+            &app,
+            "PUT",
+            PATH,
+            owner,
+            Some(json!({
+                "issuer": format!("https://{name}.example.com/"),
+                "client_id": "client",
+                "client_secret": "synthetic-oidc-secret",
+                "allowed_email_domains": ["example.com"],
+                "enabled": true,
+            })),
+        )
+        .await;
+        assert_eq!(saved.status, 200, "{}", saved.text);
+    }
+
+    let begin = |slug: &'static str| {
+        let app = app.clone();
+        async move {
+            let start = common::send(
+                &app,
+                common::session_request(
+                    "POST",
+                    "/v1/auth/sso/start",
+                    None,
+                    Some(&json!({
+                        "organization_slug": slug,
+                        "email": "owner@example.com",
+                        "redirect": "/jobs",
+                    })),
+                ),
+            )
+            .await;
+            assert_eq!(start.status, 200, "{}", start.text);
+            let url: AuthorizationEndpoint = start.json()["authorization_url"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let state = url
+                .query_pairs()
+                .find(|(name, _)| name == "state")
+                .unwrap()
+                .1
+                .into_owned();
+            (
+                start.set_cookie().split(';').next().unwrap().to_owned(),
+                state,
+            )
+        }
+    };
+    let sessions_before = testing::snapshot(&pool, "sessions").await;
+
+    let (cookie, state) = begin("sso-config").await;
+    let foreign = callback_request(&format!("code=issued-by-b&state={state}"), &cookie, "none");
+    assert_callback_failure(common::send(&app, foreign).await, "failed");
+    assert_eq!(testing::snapshot(&pool, "sessions").await, sessions_before);
+
+    let (cookie, state) = begin("sso-config").await;
+    let own = callback_request(&format!("code=issued-by-a&state={state}"), &cookie, "none");
+    let signed_in = common::send(&app, own).await;
+    assert_eq!(signed_in.status, 303, "{}", signed_in.text);
+    assert_eq!(signed_in.headers["location"], "/jobs");
+    pool.close().await;
+}
+
+/// A start that succeeds is released from the per-IP window: far more than `IP_LIMIT` of them
+/// from one address in one window are all answered, and none is rate limited.
+#[tokio::test]
+async fn successful_starts_do_not_count_toward_the_per_ip_limit() {
+    let (_db, pool, owner, _) = setup().await;
+    let (app, _clock) = configured_callback_app(&pool, &owner).await;
+    for attempt in 0..(ats_core::auth::throttle::IP_LIMIT + 5) {
+        let start = common::send(
+            &app,
+            common::session_request(
+                "POST",
+                "/v1/auth/sso/start",
+                None,
+                Some(&json!({
+                    "organization_slug": "sso-config",
+                    "email": "owner@example.com",
+                    "redirect": "/jobs",
+                })),
+            ),
+        )
+        .await;
+        assert_eq!(start.status, 200, "start {attempt}: {}", start.text);
+    }
+    pool.close().await;
+}

@@ -437,11 +437,19 @@ async fn portal_credentials_after_a_stop_then_start_upgrade() {
     )
     .unwrap();
     let mut tx = testing::tenant_tx(&new_api, org).await;
-    let updated = repo::candidates::update(&mut tx, unit, candidate, &corrected, now, now)
-        .await
-        .unwrap()
-        .expect("the email correction succeeds")
-        .0;
+    let updated = repo::candidates::update(
+        &mut tx,
+        &ats_core::testing::digest_keys(),
+        unit,
+        candidate,
+        &corrected,
+        now,
+        now,
+    )
+    .await
+    .unwrap()
+    .expect("the email correction succeeds")
+    .0;
     assert_eq!(updated.email.as_deref(), Some(corrected_email));
     tx.commit().await.unwrap();
 

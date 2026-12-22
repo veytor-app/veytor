@@ -217,11 +217,73 @@ pub const SWITCH_STEPS: [(&str, &str); 66] = [
 
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
-pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[(
-    "post",
-    "/v1/compliance-exports",
-    "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
-)];
+pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
+    (
+        "post",
+        "/v1/compliance-exports",
+        "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/recovery-code",
+        "Needs a candidate with a phone: the operations pass covers foreign IDs, portal_codes its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment",
+        "Needs a candidate with a phone: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-requests",
+        "Records a request for a candidate: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/privacy-requests/{id}/identity-check",
+        "Needs a request waiting in a phone session: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/requests/{id}/confirm",
+        "Needs a request waiting in a phone session and a link session: the operations pass covers foreign IDs, portal_phone_grant its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes",
+        "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/verify",
+        "Public and needs a sent code: the identity_verify and portal_codes tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/recover",
+        "Public and needs a sent recovery code: the portal_codes tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/portal/codes/select",
+        "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
+    ),
+    (
+        "put",
+        "/v1/privacy/code-channel",
+        "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "put",
+        "/v1/privacy/code-channel/today",
+        "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of identity_send_quota.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal",
+        "Withdraws a consent for a candidate: the operations pass covers foreign IDs, recorded_withdrawal its write.",
+    ),
+];
 
 /// The owner's passwords: at sign-up, after the change, and after the reset.
 const PASSWORDS: [&str; 3] = [

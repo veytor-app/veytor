@@ -42,6 +42,7 @@ struct World {
     application: ApplicationId,
     stages: [PipelineStageId; 2],
     attribute: Uuid,
+    queue: testing::pipeline::TestStageEntryQueue,
     _database: TestDatabase,
 }
 
@@ -92,6 +93,7 @@ impl World {
             .unwrap();
         }
         tx.commit().await.unwrap();
+        let queue = testing::pipeline::stage_entry_queue(&pool).await;
         Self {
             pool,
             org,
@@ -101,6 +103,7 @@ impl World {
             application: ApplicationId::from_uuid(fixture.application_id),
             stages,
             attribute,
+            queue,
             _database: database,
         }
     }
@@ -352,7 +355,7 @@ proptest! {
                             job: None, to_stage: world.stages[stage],
                             items: vec![MoveItem { application: world.application, from_stage: world.stages[current] }],
                             moved_by: CreatedBy::User(world.owner), trace_id: None, at: at(),
-                        }).await;
+                        }, &world.queue).await;
                         if erased {
                             assert!(matches!(moved, Err(applications::ApplicationError::Anonymized)));
                         } else {

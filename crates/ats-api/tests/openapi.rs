@@ -295,7 +295,38 @@ async fn unknown_routes_and_methods_still_get_problem_details() {
 
 /// The request body schema of an operation, resolved through `$ref`.
 fn request_schema<'a>(doc: &'a Value, operation: &'a Value) -> &'a Value {
-    let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+    resolve_schema(
+        doc,
+        &operation["requestBody"]["content"]["application/json"]["schema"],
+    )
+}
+
+#[test]
+fn portal_confirmation_returns_an_export_or_an_erasure_receipt() {
+    let doc = document();
+    let operation = &doc["paths"]["/v1/portal/requests/{id}/confirm"]["post"];
+    assert_eq!(operation["operationId"], "confirmPortalPrivacyRequest");
+    let schema = resolve_schema(
+        &doc,
+        &operation["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    let mut alternatives: Vec<_> = schema["oneOf"]
+        .as_array()
+        .expect("confirmation response oneOf")
+        .iter()
+        .map(|variant| variant["$ref"].as_str().expect("response reference"))
+        .collect();
+    alternatives.sort_unstable();
+    assert_eq!(
+        alternatives,
+        [
+            "#/components/schemas/CandidateExport",
+            "#/components/schemas/ErasureBody"
+        ]
+    );
+}
+
+fn resolve_schema<'a>(doc: &'a Value, schema: &'a Value) -> &'a Value {
     match schema["$ref"].as_str() {
         Some(reference) => {
             let name = reference.trim_start_matches("#/components/schemas/");
@@ -495,5 +526,48 @@ fn pipeline_contract_exposes_the_typed_live_operations() {
             format!("#/components/schemas/{response}"),
             "{verb} {path}"
         );
+    }
+}
+
+/// Consent spec §7.11: no staff route writes a consent grant. The only staff consent operation
+/// is the withdrawal, and its request cannot name an action; the portal's decision body, which
+/// can grant, is referenced by no staff operation.
+#[test]
+fn no_staff_operation_writes_a_consent_grant() {
+    let doc = document();
+    let mut consent = Vec::new();
+    for (path, method, operation) in operations(&doc) {
+        if !path.starts_with("/v1/business-units/") || !path.contains("/consents") {
+            continue;
+        }
+        consent.push(format!("{method} {path}"));
+        assert!(path.ends_with("/withdrawal"), "{method} {path}");
+        let schema = request_schema(&doc, &operation);
+        let mut fields: Vec<&str> = schema["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            ["identity_checked", "received_on", "received_via"],
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        consent,
+        [
+            "post /v1/business-units/{business_unit_id}/candidates/{candidate_id}/consents/{purpose}/withdrawal"
+        ]
+    );
+    for (path, method, operation) in operations(&doc) {
+        if path.starts_with("/v1/business-units/") {
+            assert!(
+                !operation.to_string().contains("ConsentDecision"),
+                "{method} {path}"
+            );
+        }
     }
 }

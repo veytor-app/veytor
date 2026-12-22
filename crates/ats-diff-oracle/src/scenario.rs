@@ -1254,6 +1254,19 @@ pub async fn run(binary: &Binary) -> String {
     assert_eq!(stages.status, 200, "{}", stages.body);
     let applied = id(&stages.body["items"][0]["id"]);
     let screening = id(&stages.body["items"][1]["id"]);
+    let configured = run
+        .call(
+            "configure the screening stage email",
+            owner,
+            Method::PATCH,
+            &format!("{job}/stages/{screening}"),
+            Request::json(json!({
+                "entry_automations": [{ "type": "send_candidate_email",
+                    "subject": "Hello {{candidate_name}}", "body": "Thank you for applying." }]
+            })),
+        )
+        .await;
+    assert_eq!(configured.status, 200, "{}", configured.body);
     let application = run
         .call(
             "the owner adds a candidate to the open job",
@@ -1278,6 +1291,26 @@ pub async fn run(binary: &Binary) -> String {
         .await;
     assert_eq!(moved.status, 200, "{}", moved.body);
     assert_eq!(moved.body["stage_id"], screening);
+    assert_eq!(moved.body["automation_runs"][0]["status"], "pending");
+    let message = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(message) = email.sent().into_iter().find(|message| {
+                message["to"] == json!(["carla@candidates.example"])
+                    && message["subject"] == "Hello Carla Candidate"
+            }) {
+                return message;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the stage entry email");
+    assert_eq!(message["text"], "Thank you for applying.");
+    let _ = writeln!(
+        run.out,
+        "email to {}: {}",
+        message["to"], message["subject"]
+    );
 
     // Blind scorecards (ATS-004 S3): the same lock and instant unlock hold in both editions.
     let membership = run

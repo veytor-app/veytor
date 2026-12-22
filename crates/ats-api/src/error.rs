@@ -167,6 +167,21 @@ pub enum ApiError {
     /// and privacy spec §4, §7.6).
     #[error("erasure scheduled")]
     ErasureScheduled,
+    /// A staff statement names a `phone_revision` that is no longer the candidate's (ADR 0010 §7).
+    #[error("phone changed")]
+    PhoneChanged,
+    /// No recovery code can be sent today: the lane's allowance or the number's cap is spent.
+    #[error("recovery unavailable")]
+    RecoveryUnavailable,
+    /// A consent grant on the proof of a phone that is not enrolled for grants (ADR 0010 §5).
+    #[error("phone not enrolled")]
+    PhoneNotEnrolled,
+    /// A consent grant on the proof of a number that another record of the organization holds.
+    #[error("phone number is shared")]
+    PhoneSharedNumber,
+    /// A portal session opened by a phone code asks to export or erase directly.
+    #[error("identity check required")]
+    IdentityCheckRequired,
     /// A portal erasure from a portal session opened more than 15 minutes ago (consent and
     /// privacy spec §4, §7.6).
     #[error("recent sign-in required")]
@@ -194,6 +209,8 @@ pub enum ApiError {
     JobNotReady(Vec<FieldError>),
     #[error("rate limited")]
     RateLimited { retry_after: Duration },
+    #[error("too many streams")]
+    TooManyStreams { retry_after: Duration },
     #[error("budget exhausted")]
     BudgetExhausted { retry_after: Duration },
     /// The organization has no usable LLM configuration for the AI Job Architect (job
@@ -291,6 +308,11 @@ impl ApiError {
             Self::NoticeChanged => &NOTICE_CHANGED,
             Self::PortalSessionChanged => &PORTAL_SESSION_CHANGED,
             Self::ErasureScheduled => &ERASURE_SCHEDULED,
+            Self::PhoneChanged => &PHONE_CHANGED,
+            Self::RecoveryUnavailable => &RECOVERY_UNAVAILABLE,
+            Self::PhoneNotEnrolled => &PHONE_NOT_ENROLLED,
+            Self::PhoneSharedNumber => &PHONE_SHARED_NUMBER,
+            Self::IdentityCheckRequired => &IDENTITY_CHECK_REQUIRED,
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::JobStateConflict { .. }
             | Self::JobTransitionConflict { .. }
@@ -298,6 +320,7 @@ impl ApiError {
             Self::SelfApprovalNotAllowed => &SELF_APPROVAL_NOT_ALLOWED,
             Self::JobNotReady(_) => &JOB_NOT_READY,
             Self::RateLimited { .. } => &RATE_LIMITED,
+            Self::TooManyStreams { .. } => &TOO_MANY_STREAMS,
             Self::BudgetExhausted { .. } => &BUDGET_EXHAUSTED,
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
@@ -325,6 +348,7 @@ impl ApiError {
         match self {
             Self::RateLimited { retry_after }
             | Self::BudgetExhausted { retry_after }
+            | Self::TooManyStreams { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
             _ => None,
         }
@@ -535,6 +559,16 @@ kinds! {
         "The portal session changed. Reload the overview and decide again.";
     ERASURE_SCHEDULED: "erasure-scheduled", CONFLICT, "Erasure Scheduled",
         "You asked us to erase your data. Until the erasure runs, you cannot give consent.";
+    PHONE_CHANGED: "candidate.phone_changed", CONFLICT, "Phone Changed",
+        "The candidate's phone changed since you saw it. Reload the candidate and check the person again.";
+    RECOVERY_UNAVAILABLE: "recovery-unavailable", CONFLICT, "Recovery Unavailable",
+        "No recovery code can be sent to this candidate today. Try again tomorrow or record a request instead.";
+    PHONE_NOT_ENROLLED: "consent.phone_not_enrolled", FORBIDDEN, "Phone Not Enrolled",
+        "Sign in with the link sent to your email to give consent, or ask the organization to check your identity.";
+    PHONE_SHARED_NUMBER: "consent.phone_shared_number", FORBIDDEN, "Phone Number Shared",
+        "Another record holds this phone number, so consent cannot be given from a phone code.";
+    IDENTITY_CHECK_REQUIRED: "identity-check-required", FORBIDDEN, "Identity Check Required",
+        "A phone sign-in cannot export or erase data directly. File a request instead.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
@@ -545,6 +579,8 @@ kinds! {
         "The job is incomplete or breaks a legal guardrail rule. See errors for details.";
     RATE_LIMITED: "rate-limited", TOO_MANY_REQUESTS, "Rate Limited",
         "Too many requests. Retry after the time given in the Retry-After header.";
+    TOO_MANY_STREAMS: "too-many-streams", TOO_MANY_REQUESTS, "Too Many Streams",
+        "This session, organization or server has too many live board streams open. Retry after the time given in the Retry-After header.";
     BUDGET_EXHAUSTED: "budget-exhausted", TOO_MANY_REQUESTS, "Budget Exhausted",
         "The usage budget for this period is exhausted. Retry after the time given in the Retry-After header.";
     AI_NOT_CONFIGURED: "ai-not-configured", CONFLICT, "AI Not Configured",

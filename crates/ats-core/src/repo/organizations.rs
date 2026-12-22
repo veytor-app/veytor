@@ -100,3 +100,34 @@ pub async fn key_share(tx: &mut TenantTx) -> Result<bool, DbError> {
         .await?;
     Ok(row.is_some())
 }
+
+/// The organization's daily code send ceiling; `None` when it uses the default
+/// (consent spec §7.13).
+pub async fn code_send_ceiling(tx: &mut TenantTx) -> Result<Option<i32>, DbError> {
+    let organization_id = tx.organization_id();
+    let ceiling = sqlx::query_scalar(&tenant_sql(
+        "SELECT daily_code_send_ceiling FROM organizations WHERE /*tenant*/id = $1",
+    ))
+    .bind(organization_id.as_uuid())
+    .fetch_one(tx.conn())
+    .await?;
+    Ok(ceiling)
+}
+
+/// Sets the organization's daily code send ceiling and returns the previous value (`None` when it
+/// was the default). The caller validates the range and holds the organization lock.
+pub async fn set_code_send_ceiling(
+    tx: &mut TenantTx,
+    ceiling: i32,
+) -> Result<Option<i32>, DbError> {
+    let previous = code_send_ceiling(tx).await?;
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(
+        "UPDATE organizations SET daily_code_send_ceiling = $2 WHERE /*tenant*/id = $1",
+    ))
+    .bind(organization_id.as_uuid())
+    .bind(ceiling)
+    .execute(tx.conn())
+    .await?;
+    Ok(previous)
+}

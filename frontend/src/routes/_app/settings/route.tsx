@@ -9,7 +9,7 @@ export const Route = createFileRoute("/_app/settings")({
 
 function SettingsLayout() {
   return (
-    <div className="grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
       <SettingsNav />
       <div className="min-w-0">
         <Outlet />

@@ -107,6 +107,27 @@ fn reference(me: &Value) -> &str {
     me["session_reference"].as_str().unwrap()
 }
 
+/// A request waiting for an identity check, as a phone session files an export or an erasure.
+async fn waiting_request(app: &AuthApp, org: &Org, candidate: CandidateId) -> String {
+    let id = uuid::Uuid::new_v4();
+    let now = app.clock.now();
+    let mut tx = testing::tenant_tx(&app.pool, org.id).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO privacy_requests
+                 (id, organization_id, business_unit_id, candidate_id, kind, status,
+                  requested_by, created_at, due_at)
+             VALUES ('{id}', '{}', '{}', '{candidate}', 'export', 'awaiting_identity_check',
+                     'candidate', '{now}', '{now}')",
+            org.id, org.unit
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    id.to_string()
+}
+
 fn assert_conflict(response: &TestResponse, references: &[&str]) {
     assert_problem(response, 409, "portal-session-changed");
     for reference in references {
@@ -148,6 +169,10 @@ async fn every_protected_action_rejects_all_three_genuine_foreign_references_wit
     assert!(wrong.iter().all(|r| *r != current));
     let notice = &me["notices"]["ai_scoring"];
     let consent = |action| json!({"action": action, "notice_version": notice["version"], "notice_sha256": notice["sha256"]});
+    let waiting = format!(
+        "/v1/portal/requests/{}/confirm",
+        waiting_request(&app, &acme, target).await
+    );
     let actions = [
         ("GET", "/v1/portal/export", None, 200),
         (
@@ -172,6 +197,12 @@ async fn every_protected_action_rejects_all_three_genuine_foreign_references_wit
             "PUT",
             "/v1/portal/consents/ai_scoring",
             Some(consent("withdraw")),
+            200,
+        ),
+        (
+            "POST",
+            waiting.as_str(),
+            Some(json!({"confirm": true})),
             200,
         ),
         (
@@ -282,6 +313,7 @@ async fn reference_conflict_precedes_stale_notice_and_replay_but_recent_sign_in_
     )
     .await;
     assert_eq!(response.status, 201);
+    let review = response.json()["id"].as_str().unwrap().to_owned();
     drop(response);
     let (cookie, me) = sign_in(&app, &acme, target).await;
     let before = effects(&app, &sender).await;
@@ -320,6 +352,55 @@ async fn reference_conflict_precedes_stale_notice_and_replay_but_recent_sign_in_
     )
     .await;
     assert_problem(&notice, 409, "notice-changed");
+    // The reference conflict also precedes the confirm route's own rejections by request state
+    // and ownership: a review request never waits for an identity check, and an unknown ID is no
+    // 404 while the reference is wrong.
+    let review_path = format!("/v1/portal/requests/{review}/confirm");
+    let stale = action(
+        &app,
+        "POST",
+        &review_path,
+        &cookie,
+        Some(json!({"confirm": true})),
+        Some(reference(&old)),
+        None,
+    )
+    .await;
+    assert_conflict(&stale, &[reference(&old), reference(&me)]);
+    let not_waiting = action(
+        &app,
+        "POST",
+        &review_path,
+        &cookie,
+        Some(json!({"confirm": true})),
+        Some(reference(&me)),
+        None,
+    )
+    .await;
+    assert_problem(&not_waiting, 409, "conflict");
+    let unknown = format!("/v1/portal/requests/{}/confirm", uuid::Uuid::new_v4());
+    let hidden = action(
+        &app,
+        "POST",
+        &unknown,
+        &cookie,
+        Some(json!({"confirm": true})),
+        Some(reference(&old)),
+        None,
+    )
+    .await;
+    assert_conflict(&hidden, &[reference(&old), reference(&me)]);
+    let absent = action(
+        &app,
+        "POST",
+        &unknown,
+        &cookie,
+        Some(json!({"confirm": true})),
+        Some(reference(&me)),
+        None,
+    )
+    .await;
+    assert_problem(&absent, 404, "not-found");
     app.clock.advance(Duration::from_secs(15 * 60 + 1));
     let erase = action(
         &app,
@@ -347,6 +428,7 @@ async fn non_string_references_are_validated_after_authentication_and_recent_sig
     let unknown = ats_core::auth::sessions::SessionToken::generate();
     let notice = &me["notices"]["ai_scoring"];
     let consent = |action| json!({"action": action, "notice_version": notice["version"], "notice_sha256": notice["sha256"]});
+    let confirm = format!("/v1/portal/requests/{}/confirm", uuid::Uuid::new_v4());
     let actions = [
         (
             "POST",
@@ -358,6 +440,7 @@ async fn non_string_references_are_validated_after_authentication_and_recent_sig
             "/v1/portal/requests",
             json!({"kind": "dispute", "message": "Correct my application."}),
         ),
+        ("POST", confirm.as_str(), json!({"confirm": true})),
         ("PUT", "/v1/portal/consents/ai_scoring", consent("grant")),
         ("PUT", "/v1/portal/consents/ai_scoring", consent("withdraw")),
         ("POST", "/v1/portal/erasure", json!({"confirm": true})),
