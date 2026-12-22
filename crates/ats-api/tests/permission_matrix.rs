@@ -255,7 +255,7 @@ fn requirement(
             Unit(UnitPermission::CareerSiteManage),
             "PATCH",
             "/v1/business-units/{u}/career-site",
-            Some(json!({ "career_site_slug": "matrix-site" })),
+            Some(json!({ "career_site_slug": "{slug}" })),
         ),
         ("get", "/v1/business-units/{business_unit_id}/career-site/revisions") => (
             Unit(UnitPermission::CareerSiteManage),
@@ -290,7 +290,7 @@ fn requirement(
             Unit(UnitPermission::CareerSiteManage),
             "POST",
             "/v1/business-units/{u}/career-site/revisions/{rev}/publish",
-            Some(json!({ "expected_published_revision_id": null })),
+            Some(json!({ "expected_published_revision_id": "{published}" })),
         ),
         ("get", "/v1/public/organizations/{organization_slug}/career-sites") => (
             Nothing,
@@ -948,7 +948,17 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         common::start_time(),
     )
     .await;
-    let revision = career_site_revision(app, tenant.id, unit.id, tenant.users[0].id).await;
+    // The world publishes a site in the first unit, whose slug is then fixed.
+    let (site_slug, published) = if unit.id == tenant.units[0].id {
+        (
+            tenant.career_site_slug.clone(),
+            json!(tenant.career_site_revision),
+        )
+    } else {
+        ("matrix-site".to_owned(), Value::Null)
+    };
+    let revision =
+        career_site_revision(app, tenant.id, unit.id, tenant.users[0].id, &site_slug).await;
     let pipeline = ats_core::testing::pipeline::insert_application(
         &app.pool,
         tenant.id,
@@ -1091,7 +1101,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         let body = body.map(|body| {
             let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
-                .replace("{k}", &format!("k{n}x{i}"));
+                .replace("{k}", &format!("k{n}x{i}"))
+                .replace("{slug}", &site_slug)
+                .replace("\"{published}\"", &published.to_string());
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
@@ -1328,6 +1340,7 @@ async fn career_site_revision(
     organization: ats_core::ids::OrganizationId,
     unit: ats_core::ids::BusinessUnitId,
     author: ats_core::ids::UserId,
+    slug: &str,
 ) -> ats_core::ids::CareerSiteRevisionId {
     use ats_core::career_site::revisions::{self, NewDraft};
 
@@ -1337,7 +1350,7 @@ async fn career_site_revision(
     let mut document: serde_json::Value = document.expect("the fixture is JSON");
     document["theme"]["logo_url"] = serde_json::Value::Null;
     let mut tx = ats_core::testing::tenant_tx(&app.pool, organization).await;
-    ats_core::repo::business_units::set_career_site_slug(&mut tx, unit, "matrix-site")
+    ats_core::repo::business_units::set_career_site_slug(&mut tx, unit, slug)
         .await
         .expect("the slug");
     let revision = revisions::insert(
