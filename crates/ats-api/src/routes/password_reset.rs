@@ -379,9 +379,7 @@ pub async fn change_password(
     // `REPEATABLE READ` cannot fail a locked read with a serialization error, and a bounded
     // `lock_timeout`, so a lock held for long answers the retryable `503` and writes nothing.
     let lock_timeout = state.lock_timeout;
-    let mut tx = TenantTx::begin_guarded(&state.pool, session.scope(), lock_timeout)
-        .await
-        .map_err(|error| database_error(error, lock_timeout))?;
+    let mut tx = ctx.guarded_tx(lock_timeout).await?;
     let locked_write = guarded_checks(&mut tx, &state, &session, stored.as_deref()).await;
     let may_write = locked_write.map_err(|error| database_error(error, lock_timeout))?;
     if !may_write {
