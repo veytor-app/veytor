@@ -248,6 +248,7 @@ pub async fn portal_export(
         Actor::Candidate(ctx.principal.candidate_id),
         ExportFor::NewRequest,
         TraceId::parse(trace_id(&request_id)),
+        &state.digest_keys,
     )
     .await
     .map_err(|error| match error {
@@ -329,6 +330,7 @@ pub async fn staff_export(
         Actor::User(user_id),
         target,
         TraceId::parse(trace_id(&request_id)),
+        &state.digest_keys,
     )
     .await
     .map_err(|error| match error {

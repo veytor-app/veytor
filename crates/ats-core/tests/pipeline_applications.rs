@@ -75,6 +75,7 @@ impl World {
             items: vec![MoveItem {
                 application: ApplicationId::from_uuid(application),
                 from_stage: PipelineStageId::from_uuid(self.fixture.applied_stage_id),
+                expected_revision: 0,
             }],
             moved_by: CreatedBy::User(self.user),
             trace_id: None,
@@ -687,6 +688,7 @@ async fn stage_left_and_foreign_transition_send_nothing() {
     let mut movement = world.movement(world.fixture.application_id);
     movement.to_stage = PipelineStageId::from_uuid(world.fixture.applied_stage_id);
     movement.items[0].from_stage = PipelineStageId::from_uuid(world.fixture.interview_stage_id);
+    movement.items[0].expected_revision = 1;
     applications::move_stage(&mut tx, world.unit, movement, &world.queue)
         .await
         .unwrap();
@@ -1619,6 +1621,7 @@ async fn bulk_move_enqueues_only_released_applications_and_release_never_replays
     batch.items.push(MoveItem {
         application: held,
         from_stage: PipelineStageId::from_uuid(world.fixture.applied_stage_id),
+        expected_revision: 0,
     });
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     applications::move_stage(&mut tx, world.unit, batch, &world.queue)
@@ -1661,6 +1664,7 @@ async fn bulk_move_enqueues_only_released_applications_and_release_never_replays
     let mut movement = world.movement(held.as_uuid());
     movement.to_stage = PipelineStageId::from_uuid(world.fixture.applied_stage_id);
     movement.items[0].from_stage = PipelineStageId::from_uuid(world.fixture.interview_stage_id);
+    movement.items[0].expected_revision = 1;
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
     applications::move_stage(&mut tx, world.unit, movement, &world.queue)
         .await
@@ -1781,6 +1785,7 @@ async fn held_bulk_moves_leave_no_runs_for_delivery_or_recovery() {
         items.push(MoveItem {
             application: id,
             from_stage: PipelineStageId::from_uuid(world.fixture.applied_stage_id),
+            expected_revision: 0,
         });
     }
     let ids: Vec<_> = items.iter().map(|item| item.application).collect();

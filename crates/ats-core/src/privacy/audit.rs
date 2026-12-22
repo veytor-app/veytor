@@ -16,8 +16,8 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ConsentId, JobApprovalId,
-    JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, StageAutomationRunId,
-    UserId,
+    JobId, JobOfferId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -107,10 +107,26 @@ pub enum AuditAction {
     CodeChannelCeilingChanged,
     /// A `privacy.manage` user raised today's code send ceiling; it adds to recovery only.
     CodeChannelCeilingRaisedToday,
+    /// `offer.created` (offers spec §7.2): IDs, statuses and field names only.
+    OfferCreated,
+    /// `offer.updated` (offers spec §7.2): IDs, statuses and field names only.
+    OfferUpdated,
+    /// `offer.submitted` (offers spec §7.2): IDs, statuses and field names only.
+    OfferSubmitted,
+    /// `offer.approved` (offers spec §7.2): IDs, statuses and field names only.
+    OfferApproved,
+    /// `offer.rejected` (offers spec §7.2): IDs, statuses and field names only.
+    OfferRejected,
+    /// `offer.recalled` (offers spec §7.2): IDs, statuses and field names only.
+    OfferRecalled,
+    /// `offer.reopened` (offers spec §7.2): IDs, statuses and field names only.
+    OfferReopened,
+    /// `offer.withdrawn` (offers spec §7.2): IDs, statuses and field names only.
+    OfferWithdrawn,
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 60] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -163,6 +179,14 @@ impl AuditAction {
         Self::JobFilled,
         Self::CodeChannelCeilingChanged,
         Self::CodeChannelCeilingRaisedToday,
+        Self::OfferCreated,
+        Self::OfferUpdated,
+        Self::OfferSubmitted,
+        Self::OfferApproved,
+        Self::OfferRejected,
+        Self::OfferRecalled,
+        Self::OfferReopened,
+        Self::OfferWithdrawn,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -220,6 +244,14 @@ impl AuditAction {
             Self::JobFilled => "job.filled",
             Self::CodeChannelCeilingChanged => "code_channel.ceiling_changed",
             Self::CodeChannelCeilingRaisedToday => "code_channel.ceiling_raised_today",
+            Self::OfferCreated => "offer.created",
+            Self::OfferUpdated => "offer.updated",
+            Self::OfferSubmitted => "offer.submitted",
+            Self::OfferApproved => "offer.approved",
+            Self::OfferRejected => "offer.rejected",
+            Self::OfferRecalled => "offer.recalled",
+            Self::OfferReopened => "offer.reopened",
+            Self::OfferWithdrawn => "offer.withdrawn",
         }
     }
 
@@ -578,6 +610,38 @@ pub enum AuditEvent {
     },
     /// The job's last open opening was filled, so the job is `filled`.
     JobFilled,
+    OfferCreated {
+        offer_id: JobOfferId,
+    },
+    /// The names of the changed fields, never their values.
+    OfferUpdated {
+        offer_id: JobOfferId,
+        fields: Vec<&'static str>,
+    },
+    OfferSubmitted {
+        offer_id: JobOfferId,
+        revision: i32,
+        approver_user_ids: Vec<UserId>,
+    },
+    OfferApproved {
+        offer_id: JobOfferId,
+        revision: i32,
+        self_approved: bool,
+    },
+    OfferRejected {
+        offer_id: JobOfferId,
+        revision: i32,
+    },
+    OfferRecalled {
+        offer_id: JobOfferId,
+    },
+    OfferReopened {
+        offer_id: JobOfferId,
+    },
+    OfferWithdrawn {
+        offer_id: JobOfferId,
+        reason: &'static str,
+    },
     /// The names of the fields that changed, never their values.
     CandidateUpdated {
         fields: Vec<CandidateField>,
@@ -778,6 +842,14 @@ impl AuditEvent {
             Self::JobOpeningCancelled { .. } => AuditAction::JobOpeningCancelled,
             Self::JobOpeningReopened { .. } => AuditAction::JobOpeningReopened,
             Self::JobFilled => AuditAction::JobFilled,
+            Self::OfferCreated { .. } => AuditAction::OfferCreated,
+            Self::OfferUpdated { .. } => AuditAction::OfferUpdated,
+            Self::OfferSubmitted { .. } => AuditAction::OfferSubmitted,
+            Self::OfferApproved { .. } => AuditAction::OfferApproved,
+            Self::OfferRejected { .. } => AuditAction::OfferRejected,
+            Self::OfferRecalled { .. } => AuditAction::OfferRecalled,
+            Self::OfferReopened { .. } => AuditAction::OfferReopened,
+            Self::OfferWithdrawn { .. } => AuditAction::OfferWithdrawn,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -929,6 +1001,33 @@ impl AuditEvent {
             Self::JobOpeningFilled { opening_id }
             | Self::JobOpeningCancelled { opening_id }
             | Self::JobOpeningReopened { opening_id } => json!({ "opening_id": opening_id }),
+            Self::OfferCreated { offer_id }
+            | Self::OfferRecalled { offer_id }
+            | Self::OfferReopened { offer_id } => json!({ "offer_id": offer_id }),
+            Self::OfferUpdated { offer_id, fields } => {
+                json!({ "offer_id": offer_id, "fields": fields })
+            }
+            Self::OfferSubmitted {
+                offer_id,
+                revision,
+                approver_user_ids,
+            } => json!({
+                "offer_id": offer_id, "revision": revision,
+                "approver_user_ids": approver_user_ids,
+            }),
+            Self::OfferApproved {
+                offer_id,
+                revision,
+                self_approved,
+            } => json!({
+                "offer_id": offer_id, "revision": revision, "self_approved": self_approved,
+            }),
+            Self::OfferRejected { offer_id, revision } => {
+                json!({ "offer_id": offer_id, "revision": revision })
+            }
+            Self::OfferWithdrawn { offer_id, reason } => {
+                json!({ "offer_id": offer_id, "reason": reason })
+            }
             Self::CandidateUpdated { fields } => {
                 json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() })
             }

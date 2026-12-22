@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::privacy::ExportAudience;
@@ -50,6 +51,18 @@ pub trait CandidateDataProvider: Send + Sync {
         audience: &'a ExportAudience,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>>;
 
+    /// [`Self::export`] with the candidate's current contact binding (offers spec §7.16), for a
+    /// provider whose records are listed only under the address they were made under.
+    fn export_bound<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        candidate: &'a CandidateRef,
+        audience: &'a ExportAudience,
+        _binding: &'a str,
+    ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
+        self.export(tx, candidate, audience)
+    }
+
     /// Removes personal data. The caller has already locked the candidate and opened the
     /// transaction that will store the erasure receipt and queue deletion of the returned keys.
     fn erase<'a>(
@@ -65,6 +78,7 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &AiAudit,
     &PortalSignIn,
     &IdentityProofs,
+    &crate::offers::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
     &Applications,
@@ -91,6 +105,7 @@ pub async fn export(
     actor: Actor,
     target: ExportFor,
     trace_id: Option<TraceId>,
+    keys: &DigestKeys,
 ) -> Result<Value, PrivacyError> {
     let matched = match audience {
         ExportAudience::Candidate(principal) => {
@@ -119,6 +134,7 @@ pub async fn export(
     let country = repo::business_units::country_code(tx, unit)
         .await?
         .ok_or(PrivacyError::NotFound)?;
+    let binding = crate::offers::contact_binding(keys, tx.organization_id(), &candidate);
     let kind = RequestKind::Export;
     let now = reference.at;
     if let ExportFor::Request(id) = target {
@@ -145,7 +161,7 @@ pub async fn export(
                 now,
             )
             .await?;
-        return assemble(tx, reference, audience, now).await;
+        return assemble(tx, reference, audience, &binding, now).await;
     }
     let request = PrivacyRequest {
         id: Uuid::new_v4(),
@@ -177,13 +193,14 @@ pub async fn export(
             now,
         )
         .await?;
-    assemble(tx, reference, audience, now).await
+    assemble(tx, reference, audience, &binding, now).await
 }
 
 async fn assemble(
     tx: &mut TenantTx,
     reference: &CandidateRef,
     audience: &ExportAudience,
+    binding: &str,
     now: Timestamp,
 ) -> Result<Value, PrivacyError> {
     let mut document = Map::from_iter([
@@ -192,7 +209,10 @@ async fn assemble(
         ("generated_at".into(), json!(now.to_string())),
     ]);
     for provider in PROVIDERS {
-        for (name, section) in provider.export(tx, reference, audience).await? {
+        for (name, section) in provider
+            .export_bound(tx, reference, audience, binding)
+            .await?
+        {
             if document.insert(name, section).is_some() {
                 return Err(DbError::Query("duplicate candidate export section".into()).into());
             }

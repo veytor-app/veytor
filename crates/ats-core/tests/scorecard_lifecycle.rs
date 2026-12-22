@@ -139,6 +139,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::User(second),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
+        &ats_core::testing::digest_keys(),
     )
     .await
     .unwrap();
@@ -170,6 +171,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::Candidate(candidate),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
+        &ats_core::testing::digest_keys(),
     )
     .await
     .unwrap();
@@ -252,6 +254,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         Actor::User(second),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
+        &ats_core::testing::digest_keys(),
     )
     .await
     .unwrap();

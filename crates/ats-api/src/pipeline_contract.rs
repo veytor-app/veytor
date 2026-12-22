@@ -271,6 +271,10 @@ pub struct PipelineApplicationCard {
     pub candidate: PipelineCandidate,
     #[schema(value_type = String, format = "uuid")]
     pub stage_id: Uuid,
+    /// Grows with every committed move; a move sends it back.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub revision: i64,
     #[schema(format = DateTime)]
     pub stage_entered_at: String,
     #[schema(format = DateTime)]
@@ -413,6 +417,8 @@ pub struct MovePipelineApplication {
     pub from_stage_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub to_stage_id: Uuid,
+    /// The application's `revision` as the caller read it.
+    pub expected_revision: i64,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -422,6 +428,7 @@ pub struct BulkStageMoveItem {
     pub application_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub from_stage_id: Uuid,
+    pub expected_revision: i64,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -460,6 +467,32 @@ pub struct PipelineMoveConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
     pub current_stage_id: Option<Uuid>,
+    /// The application's current revision, for a stage conflict.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub revision: Option<i64>,
+}
+
+/// An application with a live offer, in a refused bulk move.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct LiveOfferApplication {
+    #[schema(value_type = String, format = "uuid")]
+    pub application_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub offer_id: Uuid,
+}
+
+/// `offer-exists` and `offer-live` name the offer; a bulk move lists every refused item.
+#[derive(Serialize, ToSchema)]
+pub struct OfferProblem<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub offer_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub items: Option<Vec<LiveOfferApplication>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -468,6 +501,7 @@ pub struct StalePipelineApplication {
     pub application_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub current_stage_id: Uuid,
+    pub revision: i64,
 }
 
 /// A bulk move can return a stage or pipeline conflict.

@@ -249,6 +249,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                 items: vec![MoveItem {
                     application: ApplicationId::from_uuid(application),
                     from_stage: PipelineStageId::from_uuid(stage),
+                    expected_revision: 0,
                 }],
                 moved_by: CreatedBy::User(UserId::from_uuid(Uuid::nil())),
                 trace_id: None,

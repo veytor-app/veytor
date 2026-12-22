@@ -150,6 +150,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         Actor::Candidate(reference.candidate_id),
         ats_core::privacy::registry::ExportFor::NewRequest,
         None,
+        &ats_core::testing::digest_keys(),
     )
     .await
     .unwrap();

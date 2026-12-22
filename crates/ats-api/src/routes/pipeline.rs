@@ -34,9 +34,9 @@ use crate::live;
 use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
     CreatePipelineStage, GetPipelineBoard, GetPipelineEvents, ListPipelineApplications,
-    ListPipelineStages, MovePipelineApplication, MovePipelineApplications, PipelineApplication,
-    PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
-    PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
+    ListPipelineStages, LiveOfferApplication, MovePipelineApplication, MovePipelineApplications,
+    PipelineApplication, PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun,
+    PipelineBoard, PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
     PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
     PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
     StalePipelineApplication, UpdatePipelineStage,
@@ -517,6 +517,13 @@ fn application_error(error: ApplicationError, lock_timeout: std::time::Duration)
             || ApiError::internal("stage conflict has no application"),
             |item| ApiError::StageConflict {
                 current_stage: item.current_stage.as_uuid(),
+                revision: item.revision,
+            },
+        ),
+        ApplicationError::OfferLive(held) => held.first().map_or_else(
+            || ApiError::internal("offer conflict has no offer"),
+            |(_, offer)| ApiError::OfferLive {
+                offer_id: offer.as_uuid(),
             },
         ),
     }
@@ -546,6 +553,7 @@ fn card_body(
             anonymized: card.anonymized,
         },
         stage_id: card.current_stage_id,
+        revision: card.revision,
         stage_entered_at: timestamp(card.stage_entered_at)?,
         created_at: timestamp(card.created_at)?,
         scorecards: PipelineScorecardCounts {
@@ -1076,6 +1084,16 @@ fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -
                 .map(|item| StalePipelineApplication {
                     application_id: item.application.as_uuid(),
                     current_stage_id: item.current_stage.as_uuid(),
+                    revision: item.revision,
+                })
+                .collect(),
+        },
+        ApplicationError::OfferLive(held) => ApiError::BulkOfferLive {
+            items: held
+                .into_iter()
+                .map(|(application, offer)| LiveOfferApplication {
+                    application_id: application.as_uuid(),
+                    offer_id: offer.as_uuid(),
                 })
                 .collect(),
         },
@@ -1124,6 +1142,7 @@ pub async fn move_pipeline_application(
         items: vec![MoveItem {
             application,
             from_stage: PipelineStageId::from_uuid(request.from_stage_id),
+            expected_revision: request.expected_revision,
         }],
         moved_by: created_by(&scope.ctx),
         trace_id: TraceId::parse(trace_id(&request_id)),
@@ -1187,6 +1206,7 @@ pub async fn move_pipeline_applications(
             .map(|item| MoveItem {
                 application: ApplicationId::from_uuid(item.application_id),
                 from_stage: PipelineStageId::from_uuid(item.from_stage_id),
+                expected_revision: item.expected_revision,
             })
             .collect(),
         moved_by: created_by(&scope.ctx),

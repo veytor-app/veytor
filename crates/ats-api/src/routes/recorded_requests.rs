@@ -651,6 +651,7 @@ pub async fn confirm_portal_request(
                 Actor::Candidate(principal.candidate_id),
                 ExportFor::Request(id),
                 trace,
+                &state.digest_keys,
             )
             .await
             .map_err(privacy_error)?;

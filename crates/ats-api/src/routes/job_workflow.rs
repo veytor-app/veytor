@@ -249,6 +249,7 @@ fn conflict(err: WorkflowError) -> ApiError {
         WorkflowError::JobState(status) => ApiError::JobTransitionConflict { status },
         WorkflowError::OpeningState(status) => ApiError::OpeningStateConflict { status },
         WorkflowError::SelfApproval => ApiError::SelfApprovalNotAllowed,
+        WorkflowError::OfferHoldsOpening => ApiError::OfferHoldsOpening,
         WorkflowError::NotReady(issues) => ApiError::JobNotReady(
             issues
                 .into_iter()

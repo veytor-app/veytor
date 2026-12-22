@@ -18,6 +18,9 @@ jobs.manage | business_unit | owner, admin | recruiter | admin, recruiter
 jobs.approve | business_unit | owner, admin | hiring_manager | -
 applications.read | business_unit | owner, admin | recruiter, hiring_manager, client_reviewer | admin, recruiter, hiring_manager
 applications.manage | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
+offers.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager
+offers.manage | business_unit | owner, admin | recruiter | admin, recruiter
+offers.approve | business_unit | owner, admin | hiring_manager | -
 candidates.read | business_unit | owner, admin | recruiter, hiring_manager, client_reviewer | admin, recruiter, hiring_manager
 candidates.manage | business_unit | owner, admin | recruiter | admin, recruiter
 candidates.pii.read | business_unit | owner, admin | recruiter, hiring_manager | admin, recruiter, hiring_manager

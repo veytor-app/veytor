@@ -192,6 +192,47 @@ impl DigestKeys {
         ))
     }
 
+    /// The contact binding of a candidate without an email (offers spec §7.16): a keyed digest of
+    /// the other contact keys, each empty when unset. A plain hash of a phone number would be a
+    /// lookup table.
+    pub fn contact_binding(
+        &self,
+        organization: OrganizationId,
+        phone: Option<&str>,
+        tax_id: Option<(&str, &[u8])>,
+        linkedin_url: Option<&str>,
+    ) -> Digest {
+        let mut message = Vec::new();
+        field(&mut message, phone.unwrap_or_default().as_bytes());
+        field(&mut message, tax_id.map_or("", |(kind, _)| kind).as_bytes());
+        field(&mut message, tax_id.map_or(&[][..], |(_, digest)| digest));
+        field(&mut message, linkedin_url.unwrap_or_default().as_bytes());
+        Digest(hmac(
+            &self.organization_key("contact-binding", organization),
+            &message,
+        ))
+    }
+
+    /// The `recipient.tag` of an offer response (offers spec §7.2): it names the recipient frozen
+    /// at a submission without carrying a digest of the address.
+    pub fn offer_recipient_tag(
+        &self,
+        organization: OrganizationId,
+        offer: uuid::Uuid,
+        revision: i32,
+        binding: &str,
+    ) -> [u8; 16] {
+        let mut message = Vec::new();
+        field(&mut message, offer.as_bytes());
+        field(&mut message, &revision.to_be_bytes());
+        field(&mut message, binding.as_bytes());
+        let mac = hmac(
+            &self.organization_key("offer-recipient", organization),
+            &message,
+        );
+        std::array::from_fn(|index| mac[index])
+    }
+
     /// Whether `stored` is the digest of the key `current` that the candidate holds now: the
     /// check of a portal link or session against the key it proved. A candidate that holds no key
     /// of that kind (`None`) matches nothing.

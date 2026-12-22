@@ -68,6 +68,9 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::CandidatesPiiRead => &[Recruiter, HiringManager],
         UnitPermission::InterviewsFeedbackWrite => &[Recruiter, HiringManager, Interviewer],
         UnitPermission::ScorecardsReadAll => &[Recruiter, HiringManager],
+        UnitPermission::OffersRead => &[Recruiter, HiringManager],
+        UnitPermission::OffersManage => &[Recruiter],
+        UnitPermission::OffersApprove => &[HiringManager],
     };
     granted.contains(&role)
 }
@@ -96,6 +99,8 @@ pub fn unit_key_holds(permission: OrgPermission) -> bool {
 pub fn key_may_hold_unit(permission: UnitPermission) -> bool {
     !matches!(
         permission,
-        UnitPermission::JobsApprove | UnitPermission::ScorecardsReadAll
+        UnitPermission::JobsApprove
+            | UnitPermission::ScorecardsReadAll
+            | UnitPermission::OffersApprove
     )
 }

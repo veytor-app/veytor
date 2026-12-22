@@ -103,6 +103,9 @@ pub enum WorkflowError {
     /// The opening's status does not allow the operation. Carries the current status.
     #[error("opening state conflict")]
     OpeningState(OpeningStatus),
+    /// A live offer holds an opening the operation would take away (offers spec §7.14).
+    #[error("an offer holds the opening")]
+    OfferHoldsOpening,
     /// The approver is the user who submitted the job, and is not an owner (spec §7.4, Q1).
     #[error("self approval not allowed")]
     SelfApproval,
@@ -191,6 +194,20 @@ async fn lock_job(
     repo::jobs::get_for_update(tx, unit, id)
         .await?
         .ok_or(WorkflowError::NotFound)
+}
+
+/// Refuses to take a job from a live offer. Called under the job's lock, which every submission
+/// and dispatch of an offer waits for.
+async fn require_no_offer(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: JobId,
+) -> Result<(), WorkflowError> {
+    if crate::offers::holds_opening(tx, unit, id, None).await? {
+        Err(WorkflowError::OfferHoldsOpening)
+    } else {
+        Ok(())
+    }
 }
 
 /// The job and its openings as a transition returns them.
@@ -605,6 +622,7 @@ pub async fn unpublish(
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Open])?;
     repository::lock_openings(tx, ctx.unit, id).await?;
+    require_no_offer(tx, ctx.unit, id).await?;
     changed(
         repository::set_job_status(
             tx,
@@ -630,6 +648,7 @@ pub async fn close(
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Draft, JobStatus::Open])?;
     repository::lock_openings(tx, ctx.unit, id).await?;
+    require_no_offer(tx, ctx.unit, id).await?;
     let cancelled = repository::cancel_open_openings(tx, ctx.unit, id, ctx.now).await?;
     changed(
         repository::set_job_status(

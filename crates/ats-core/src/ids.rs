@@ -49,6 +49,10 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// An offer of employment to the candidate of one application.
+    JobOfferId;
+    /// One approver's row for one submitted revision of an offer.
+    OfferApprovalId;
     /// An organization: the tenant.
     OrganizationId;
     /// A business unit of one organization.
