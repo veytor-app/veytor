@@ -6,6 +6,7 @@ pub mod background;
 pub mod cli;
 pub mod emails;
 pub mod error;
+pub mod fast_apply_contract;
 pub mod health;
 pub mod live;
 pub mod openapi;

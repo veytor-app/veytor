@@ -332,6 +332,8 @@ pub struct PipelineBoard {
 pub enum PipelinePrincipalKind {
     User,
     ApiKey,
+    /// The candidate, for an application that a Fast Apply confirmation created.
+    Candidate,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]

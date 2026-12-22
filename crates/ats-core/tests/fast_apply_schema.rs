@@ -156,7 +156,7 @@ async fn every_new_table_isolates_organizations() {
 
     let mut tx = scoped(&pool, first.org).await;
     for (sql, id) in rows {
-        assert_eq!(run(&mut *tx, sql, &first, id).await.unwrap(), 1, "{sql}");
+        assert_eq!(run(&mut tx, sql, &first, id).await.unwrap(), 1, "{sql}");
     }
     tx.commit().await.unwrap();
 
@@ -183,7 +183,7 @@ async fn every_new_table_isolates_organizations() {
     for (sql, _) in rows {
         let mut tx = scoped(&pool, second.org).await;
         assert_eq!(
-            code(run(&mut *tx, sql, &first, Uuid::new_v4()).await),
+            code(run(&mut tx, sql, &first, Uuid::new_v4()).await),
             RLS_VIOLATION,
             "{sql}"
         );
@@ -203,7 +203,7 @@ async fn every_new_table_isolates_organizations() {
         let mut tx = scoped(&pool, second.org).await;
         assert_eq!(
             // Another reason: the row of the first organization holds (job, `limit`).
-            code(run(&mut *tx, &sql.replace("'limit'", "'cap'"), &mixed, id).await),
+            code(run(&mut tx, &sql.replace("'limit'", "'cap'"), &mixed, id).await),
             FOREIGN_KEY_VIOLATION,
             "{sql}"
         );
@@ -216,8 +216,8 @@ async fn a_confirmation_sets_all_of_its_columns_or_none() {
     let t = tenant(&pool, "confirm").await;
     let (document, submission) = (Uuid::new_v4(), Uuid::new_v4());
     let mut tx = scoped(&pool, t.org).await;
-    run(&mut *tx, DOCUMENT, &t, document).await.unwrap();
-    run(&mut *tx, SUBMISSION, &t, submission).await.unwrap();
+    run(&mut tx, DOCUMENT, &t, document).await.unwrap();
+    run(&mut tx, SUBMISSION, &t, submission).await.unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = scoped(&pool, t.org).await;
@@ -225,11 +225,11 @@ async fn a_confirmation_sets_all_of_its_columns_or_none() {
                    WHERE organization_id = $1 AND business_unit_id = $2 AND job_id = $4 \
                    AND $3::uuid IS NOT NULL AND $5::uuid IS NOT NULL AND $6::uuid IS NOT NULL";
     assert_eq!(
-        code(run(&mut *tx, partial, &t, document).await),
+        code(run(&mut tx, partial, &t, document).await),
         CHECK_VIOLATION
     );
     let mut tx = scoped(&pool, t.org).await;
-    assert_eq!(run(&mut *tx, CONFIRM, &t, document).await.unwrap(), 1);
+    assert_eq!(run(&mut tx, CONFIRM, &t, document).await.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -262,12 +262,12 @@ async fn the_widened_constraints_accept_only_the_specified_values() {
     };
     for sql in accepted {
         let mut tx = scoped(&pool, t.org).await;
-        let done = run(&mut *tx, &with_all(sql), &t, Uuid::new_v4()).await;
+        let done = run(&mut tx, &with_all(sql), &t, Uuid::new_v4()).await;
         assert_eq!(done.unwrap(), 1, "{sql}");
     }
     for sql in refused {
         let mut tx = scoped(&pool, t.org).await;
-        let done = run(&mut *tx, &with_all(sql), &t, Uuid::new_v4()).await;
+        let done = run(&mut tx, &with_all(sql), &t, Uuid::new_v4()).await;
         assert_eq!(code(done), CHECK_VIOLATION, "{sql}");
     }
     let ceiling: i32 = {
@@ -291,7 +291,7 @@ async fn the_ledger_accepts_the_application_form_source() {
             'application_form', now()
         WHERE $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL";
     let mut tx = scoped(&pool, t.org).await;
-    assert_eq!(run(&mut *tx, grant, &t, Uuid::new_v4()).await.unwrap(), 1);
+    assert_eq!(run(&mut tx, grant, &t, Uuid::new_v4()).await.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -329,6 +329,9 @@ async fn an_export_or_erasure_fails_closed_while_nothing_handles_a_fast_apply_re
     ));
 }
 
+/// Whether a value reads as one of the JSON column types.
+type Parses = fn(Value) -> bool;
+
 #[test]
 fn the_json_columns_reject_unknown_members_and_default_optional_ones() {
     let contact: SubmittedContact =
@@ -340,7 +343,7 @@ fn the_json_columns_reject_unknown_members_and_default_optional_ones() {
     .unwrap();
     assert_eq!(upload.content_kind, DocumentContentKind::Docx);
 
-    let shapes: [(Value, fn(Value) -> bool); 5] = [
+    let shapes: [(Value, Parses); 5] = [
         (json!({ "full_name": "Example" }), |v| {
             serde_json::from_value::<SubmittedContact>(v).is_ok()
         }),
