@@ -6,6 +6,7 @@ use ats_core::career_site::document::{
 };
 use ats_core::career_site::validate::validate;
 use proptest::prelude::*;
+use serde_json::json;
 
 fn document(headline: &str, logo_url: Option<&str>) -> CareerSiteDocument {
     CareerSiteDocument {
@@ -102,6 +103,110 @@ fn a_logo_url_with_user_information_or_too_long_is_rejected() {
             codes(&document("Join us", Some(url))),
             [("/theme/logo_url".to_owned(), "career_site.logo_url")]
         );
+    }
+}
+
+/// One block of every type, each list at its minimum.
+fn full_document() -> serde_json::Value {
+    let feature = json!({ "title": "t", "description": "d", "icon": "star" });
+    json!({
+        "version": 1,
+        "theme": {
+            "theme_mode": "light",
+            "brand_primary_color": "#1A2B3C",
+            "font_pair": "veytor",
+            "logo_url": null,
+        },
+        "blocks": [
+            { "type": "hero", "headline": "h", "subheadline": "", "cta_label": "c" },
+            { "type": "stats_strip", "items": [
+                { "value": "v", "label": "l" }, { "value": "v", "label": "l" },
+            ] },
+            { "type": "culture_values", "title": "t", "items": [feature, feature] },
+            { "type": "benefits_grid", "title": "t", "items": [feature, feature] },
+            { "type": "team_testimonials", "title": "t", "items": [
+                { "quote": "q", "author_name": "n", "author_role": "" },
+            ] },
+            { "type": "open_roles_board", "title": "t",
+              "filters": { "country": true, "department": true } },
+            { "type": "faq_accordion", "title": "t", "items": [
+                { "question": "q", "answer": "a" },
+            ] },
+            { "type": "cta_banner", "headline": "h", "button_label": "b" },
+        ],
+    })
+}
+
+fn codes_with(pointer: &str, value: serde_json::Value) -> Vec<(String, &'static str)> {
+    let mut json = full_document();
+    *json.pointer_mut(pointer).expect("a member of the document") = value;
+    codes(&serde_json::from_value(json).expect("a well-formed document"))
+}
+
+#[test]
+fn every_text_member_is_held_to_its_length_in_characters() {
+    for (pointer, min, max) in [
+        ("/blocks/0/headline", 1, 120),
+        ("/blocks/0/subheadline", 0, 300),
+        ("/blocks/0/cta_label", 1, 40),
+        ("/blocks/1/items/1/value", 1, 16),
+        ("/blocks/1/items/1/label", 1, 60),
+        ("/blocks/2/title", 1, 80),
+        ("/blocks/2/items/1/title", 1, 60),
+        ("/blocks/2/items/1/description", 1, 300),
+        ("/blocks/3/title", 1, 80),
+        ("/blocks/3/items/1/title", 1, 60),
+        ("/blocks/3/items/1/description", 1, 300),
+        ("/blocks/4/title", 1, 80),
+        ("/blocks/4/items/0/quote", 1, 500),
+        ("/blocks/4/items/0/author_name", 1, 80),
+        ("/blocks/4/items/0/author_role", 0, 80),
+        ("/blocks/5/title", 1, 80),
+        ("/blocks/6/title", 1, 80),
+        ("/blocks/6/items/0/question", 1, 200),
+        ("/blocks/6/items/0/answer", 1, 1000),
+        ("/blocks/7/headline", 1, 120),
+        ("/blocks/7/button_label", 1, 40),
+    ] {
+        let refused = [(pointer.to_owned(), "career_site.length")];
+        for allowed in [min, max] {
+            // A two-byte character: the limits count characters, not bytes.
+            assert_eq!(
+                codes_with(pointer, json!("é".repeat(allowed))),
+                [],
+                "{pointer}"
+            );
+        }
+        assert_eq!(
+            codes_with(pointer, json!("é".repeat(max + 1))),
+            refused,
+            "{pointer}"
+        );
+        if min > 0 {
+            assert_eq!(codes_with(pointer, json!("")), refused, "{pointer}");
+        }
+    }
+}
+
+#[test]
+fn every_list_is_held_to_its_item_count() {
+    for (pointer, min, max) in [
+        ("/blocks/1/items", 2, 4),
+        ("/blocks/2/items", 2, 6),
+        ("/blocks/3/items", 2, 12),
+        ("/blocks/4/items", 1, 6),
+        ("/blocks/6/items", 1, 12),
+    ] {
+        let item = full_document()
+            .pointer(&format!("{pointer}/0"))
+            .expect("a first item")
+            .clone();
+        let of = |count| codes_with(pointer, json!(vec![item.clone(); count]));
+        let refused = [(pointer.to_owned(), "career_site.item_count")];
+        assert_eq!(of(min), [], "{pointer}");
+        assert_eq!(of(max), [], "{pointer}");
+        assert_eq!(of(min - 1), refused, "{pointer}");
+        assert_eq!(of(max + 1), refused, "{pointer}");
     }
 }
 
