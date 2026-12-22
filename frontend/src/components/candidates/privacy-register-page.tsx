@@ -17,6 +17,7 @@ import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isResolvable, type PrivacyRequest, privacyRegisterQueryOptions } from "@/lib/candidates";
 
 import { useRequestLabels } from "./candidate-labels";
+import { CodeChannelPanel } from "./code-channel-panel";
 import { PrivacyRequestStatus } from "./privacy-request-status";
 import { ReviewResolutionDialog } from "./review-resolution-dialog";
 
@@ -58,6 +59,7 @@ export function PrivacyRegisterPage() {
       {register.data && register.data.items.length > 0 ? (
         <RegisterTable requests={register.data.items} onResolve={setResolving} />
       ) : null}
+      <CodeChannelPanel />
       <ReviewResolutionDialog
         request={resolving}
         onOpenChange={(open) => {
@@ -116,6 +118,7 @@ function RegisterTable({
                     <span className="text-sm font-medium" data-testid="privacy-register-kind">
                       {labels.kind(request.kind)}
                     </span>
+                    <RequestOrigin request={request} />
                     {activeUnit?.id === request.business_unit_id ? (
                       <Link
                         to="/candidates/$candidateId"
@@ -167,5 +170,18 @@ function RegisterTable({
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+export function RequestOrigin({ request }: { request: Pick<PrivacyRequest, "requested_by" | "received_via"> }) {
+  const { t } = useTranslation();
+  if (request.requested_by !== "staff") return null;
+  const via = request.received_via;
+  const known = via === "phone_call" || via === "in_person" || via === "letter" || via === "other";
+  return (
+    <span className="text-muted-foreground text-xs whitespace-normal" data-testid="privacy-register-origin">
+      {t("privacy.staffRecord.byStaff")}
+      {known ? <> · {t(`candidates.notice.methods.${via}`)}</> : null}
+    </span>
   );
 }

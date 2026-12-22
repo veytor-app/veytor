@@ -701,3 +701,77 @@ async fn the_ai_audit_chain_verifies_after_erasures_and_counts_erased_entries() 
     );
     tx.commit().await.unwrap();
 }
+
+#[tokio::test]
+async fn email_link_reads_the_committed_date_when_a_due_retry_precedes_the_sweep() {
+    let app = AuthApp::new().await;
+    let org = org(&app, "due-retry").await;
+    let id = candidate(
+        &app,
+        &org,
+        json!({"full_name":"Alex Hold","email":"alex@example.com","country_code":"US"}),
+    )
+    .await;
+    let first = staff_erase(&app, &org.owner_token, &org, id, true)
+        .await
+        .json();
+    let path = format!(
+        "/v1/portal/requests/{}",
+        first["request_id"].as_str().unwrap()
+    );
+    let due = app.clock.now() + SignedDuration::from_hours(365 * 24);
+    assert_eq!(first["execute_after"], due.to_string());
+    app.clock.advance(Duration::from_secs(3600));
+    let changed = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/business-units/{}/candidates/{id}", org.unit),
+        &org.owner_token,
+        Some(json!({"full_name":"Alex Taylor"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let later = due + SignedDuration::from_hours(1);
+    app.clock
+        .advance(Duration::from_secs((365 * 24 - 8) * 3600));
+    let erasure =
+        ats_core::privacy::erasure::Erasure::new(app.pool.clone(), testing::digest_keys());
+    let early = ats_core::privacy::sweep::sweep_organization(&erasure, org.id, app.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(early.scheduled_erasures, 0);
+    let session = portal_session(&app, &org, id).await;
+    let detail = portal_call(&app.router, "GET", &path, &session, None)
+        .await
+        .json();
+    assert_eq!(detail["status"], "scheduled");
+    assert_eq!(detail["execute_after"], due.to_string());
+    app.clock.advance(Duration::from_secs(7 * 3600 + 1));
+    let session = portal_session(&app, &org, id).await;
+    for _ in 0..2 {
+        let retry = portal_call(
+            &app.router,
+            "POST",
+            "/v1/portal/erasure",
+            &session,
+            Some(json!({"confirm":true})),
+        )
+        .await;
+        assert_eq!(retry.status, 200, "{}", retry.text);
+        assert_eq!(retry.json()["request_id"], first["request_id"]);
+        for body in [
+            retry.json(),
+            portal_call(&app.router, "GET", &path, &session, None)
+                .await
+                .json(),
+        ] {
+            assert_eq!(body["status"], "scheduled");
+            assert_eq!(body["execute_after"], later.to_string());
+        }
+    }
+    app.clock.advance(Duration::from_secs(17 * 3600 - 1));
+    let next = ats_core::privacy::sweep::sweep_organization(&erasure, org.id, app.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(next.scheduled_erasures, 1);
+}

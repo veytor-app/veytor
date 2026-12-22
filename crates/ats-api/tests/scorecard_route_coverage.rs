@@ -89,6 +89,8 @@ fn expected_readers() -> BTreeSet<String> {
         "post /v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
         "post /v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",
         "get /v1/portal/export",
+        // A link session can download the same candidate export when confirming a waiting request.
+        "post /v1/portal/requests/{id}/confirm",
     ].into_iter().map(str::to_owned).collect()
 }
 
@@ -97,7 +99,11 @@ fn only_reviewed_operations_can_return_evaluation_content() {
     let document = serde_json::to_value(ats_api::openapi::document()).unwrap();
     let (content, other_media) = readers(&document);
     assert_eq!(content, expected_readers());
-    let reviewed_non_json = BTreeSet::from(["get /v1/files/{token}".to_owned()]);
+    let reviewed_non_json = BTreeSet::from([
+        "get /v1/files/{token}".to_owned(),
+        // Pipeline events carry IDs and control frames, never evaluation content.
+        "get /v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events".to_owned(),
+    ]);
     let unreviewed: Vec<_> = other_media
         .difference(&reviewed_non_json)
         .filter(|operation| !content.contains(*operation))

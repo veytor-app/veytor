@@ -30,9 +30,10 @@ import { bindToIdentity } from "@/lib/session";
 
 import { AutomationEditor } from "./automation-editor";
 import { isAutomationConflict, pipelineError, stageName } from "./labels";
+import { ScorecardTemplateEditor } from "./scorecard-template-editor";
 
 type StageEditorMode = { mode: "add" } | { mode: "rename" | "reorder" | "archive"; stage: Stage };
-type Editor = StageEditorMode | { mode: "automation"; stage: Stage };
+type Editor = StageEditorMode | { mode: "automation"; stage: Stage } | { mode: "template"; stage: Stage };
 type StageCreate = { name: string; after: string | null; requestKey: string };
 type StageWrite = StageCreate | { id: string; update: StageUpdate } | { archive: string };
 const FIRST = "first";
@@ -185,7 +186,14 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
                 <p className="text-muted-foreground text-xs">
                   {stage.archived_at
                     ? t("pipeline.settings.archived")
-                    : t("pipeline.settings.automationCount", { count: stage.entry_automations.length })}
+                    : [
+                        t("pipeline.settings.automationCount", { count: stage.entry_automations.length }),
+                        t(
+                          stage.has_scorecard_template
+                            ? "pipeline.scorecards.template.has"
+                            : "pipeline.scorecards.template.none",
+                        ),
+                      ].join(" · ")}
                 </p>
               </div>
               {!stage.archived_at && (
@@ -215,6 +223,14 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
                     onClick={() => open({ mode: "automation", stage })}
                   >
                     {t("pipeline.settings.automations")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid={`pipeline-stage-template-${stage.id}`}
+                    onClick={() => open({ mode: "template", stage })}
+                  >
+                    {t("pipeline.scorecards.template.open")}
                   </Button>
                   {stage.category === "active" && (
                     <Button
@@ -250,7 +266,10 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
           }
         />
       )}
-      {editor && editor.mode !== "automation" && (
+      {editor?.mode === "template" && (
+        <ScorecardTemplateEditor unit={unit} job={job} stage={editor.stage} close={close} />
+      )}
+      {editor && editor.mode !== "automation" && editor.mode !== "template" && (
         <StageEditor
           editor={editor}
           active={active}

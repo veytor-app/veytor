@@ -1,19 +1,34 @@
+import { Link } from "@tanstack/react-router";
+
+import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useRequestLabels } from "@/components/candidates/candidate-labels";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { PortalPrivacyRequest } from "@/lib/portal";
+import type { PortalMe } from "@/lib/portal";
 
+import type { Erased } from "./erasure-receipt";
+import { PortalConfirmation } from "./portal-confirmation";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalRequestStatus } from "./portal-request-status";
 import { PortalSection } from "./portal-section";
 
 /**
  * The candidate's privacy requests (spec §7.3 `requests`, §9 S8 AC 1): each with its kind, status,
- * dates, and deadline.
+ * dates, and deadline, and a link to its page, where an answer is read.
  */
-export function PortalRequests({ requests }: { requests: PortalPrivacyRequest[] }) {
+export function PortalRequests({
+  organizationSlug,
+  me,
+  onErased,
+}: {
+  organizationSlug: string;
+  me: PortalMe;
+  onErased: (value: Erased) => void;
+}) {
   const { t } = useTranslation();
+  const { requests } = me;
   const labels = useRequestLabels();
   const formatDate = useFormatDate();
 
@@ -23,6 +38,18 @@ export function PortalRequests({ requests }: { requests: PortalPrivacyRequest[] 
       title={t("privacy.requests.title")}
       description={t("privacy.requests.description")}
     >
+      <div>
+        <Button variant="outline" asChild>
+          <Link
+            to="/privacy/$organizationSlug/requests/new"
+            params={{ organizationSlug }}
+            data-testid="privacy-review-new"
+          >
+            <MessageSquare size={16} strokeWidth={1.75} aria-hidden="true" />
+            {t("privacy.requests.new")}
+          </Link>
+        </Button>
+      </div>
       {requests.length === 0 ? (
         <p className="bg-card text-muted-foreground rounded-md border p-5 text-sm" data-testid="privacy-requests-empty">
           {t("privacy.requests.empty")}
@@ -48,7 +75,24 @@ export function PortalRequests({ requests }: { requests: PortalPrivacyRequest[] 
                   data-status={request.status}
                 >
                   <TableCell>
-                    <span className="font-medium">{labels.kind(request.kind)}</span>
+                    <Link
+                      to="/privacy/$organizationSlug/requests/$requestId"
+                      params={{ organizationSlug, requestId: request.id }}
+                      data-testid={`privacy-request-link-${request.id}`}
+                      className="text-foreground focus-visible:ring-ring/50 rounded-sm font-medium underline underline-offset-4 outline-hidden focus-visible:ring-[3px]"
+                    >
+                      {labels.kind(request.kind)}
+                    </Link>
+                    {request.status === "awaiting_identity_check" &&
+                    (request.kind === "export" || request.kind === "erasure") ? (
+                      <PortalConfirmation
+                        me={me}
+                        organizationSlug={organizationSlug}
+                        id={request.id}
+                        kind={request.kind}
+                        onErased={onErased}
+                      />
+                    ) : null}
                     {request.has_response ? (
                       <span
                         className="text-muted-foreground ml-2 text-xs"

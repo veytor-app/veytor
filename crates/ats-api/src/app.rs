@@ -20,11 +20,14 @@ use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
+use ats_core::pipeline::automations::StageEntryDispatch;
+use ats_core::pipeline::events::{CursorKeys, LiveSettings};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::DEFAULT_RETENTION_SWEEP_SCHEDULE;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
+use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
@@ -33,12 +36,13 @@ use axum::response::Response;
 use ipnet::IpNet;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OnceCell, Semaphore};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::background::BackgroundTasks;
 use crate::error::{self, ApiError};
 use crate::health::ReadinessConfig;
+use crate::live::LiveHub;
 use crate::request_id::{self, RequestId};
 
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
@@ -97,6 +101,14 @@ pub struct ApiConfig {
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
     pub identity_digest_key: Secret<String>,
+    /// `PIPELINE_CURSOR_KEY`: 32 bytes, base64url, shared by every API instance (ADR 0009 §5).
+    /// Required: the API refuses to start without it.
+    pub pipeline_cursor_key: Secret<String>,
+    /// `PIPELINE_CURSOR_PREVIOUS_KEY`: the key of the hour after a rotation. It opens cursors
+    /// but never seals one.
+    pub pipeline_cursor_previous_key: Option<Secret<String>>,
+    /// The live board's intervals and limits (ADR 0009 §2, §4, §6).
+    pub live: LiveSettings,
 }
 
 /// Settings of authentication and its HTTP checks (spec §7.1, §7.3).
@@ -245,6 +257,24 @@ impl ApiConfig {
             privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
                 .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
+            pipeline_cursor_key: {
+                let raw = ats_core::config::require_var(
+                    &lookup,
+                    ats_core::pipeline::events::CURSOR_KEY_VARIABLE,
+                )?;
+                let previous = lookup_var(
+                    &lookup,
+                    ats_core::pipeline::events::PREVIOUS_CURSOR_KEY_VARIABLE,
+                );
+                CursorKeys::parse(&raw, previous.as_deref())?;
+                Secret::new(raw)
+            },
+            pipeline_cursor_previous_key: lookup_var(
+                &lookup,
+                ats_core::pipeline::events::PREVIOUS_CURSOR_KEY_VARIABLE,
+            )
+            .map(Secret::new),
+            live: LiveSettings::from_lookup(&lookup)?,
         })
     }
 }
@@ -289,6 +319,7 @@ pub struct AppState {
     privacy_notice_trusted_origins: Vec<String>,
     privacy_notice_recovery_origin: Option<String>,
     pub(crate) deliver_notice: Option<ats_core::privacy::jobs::DeliverNoticeJob>,
+    stage_entry: Arc<OnceCell<Arc<dyn StageEntryDispatch>>>,
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
@@ -310,6 +341,8 @@ pub struct AppState {
     /// only when `LLM_PROVIDER=fake`. `None` in a state that never builds it (most tests):
     /// a route that needs it then answers as unconfigured.
     pub llm_gateway: Option<LlmGateway>,
+    /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
+    pub live: Arc<LiveHub>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -322,6 +355,7 @@ impl std::fmt::Debug for AppState {
             .field("email", &self.email.is_some())
             .field("secrets", &self.secrets)
             .field("llm_gateway", &self.llm_gateway.is_some())
+            .field("live_streams", &self.live.open_streams())
             .field("lock_timeout", &self.lock_timeout)
             .field("email_send_deadline", &self.email_send_deadline)
             .finish_non_exhaustive()
@@ -332,6 +366,12 @@ impl AppState {
     /// Community state with the system clock, Argon2id passwords, and the default
     /// [`AuthConfig`] (no `PUBLIC_ORIGIN`), without object storage.
     pub fn new(pool: PgPool, digest_keys: DigestKeys) -> Self {
+        let live = LiveHub::for_tests(
+            LiveSettings::default(),
+            Arc::new(CursorKeys::for_tests(0x42)),
+            Arc::new(SystemClock),
+            pool.clone(),
+        );
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
@@ -355,11 +395,44 @@ impl AppState {
             privacy_notice_trusted_origins: Vec::new(),
             privacy_notice_recovery_origin: None,
             deliver_notice: None,
+            stage_entry: Arc::new(OnceCell::new()),
             secrets: None,
             lock_timeout: DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
+            live,
         }
+    }
+
+    /// Uses the configured live board hub instead of the test default.
+    pub fn with_live(mut self, live: Arc<LiveHub>) -> Self {
+        self.live = live;
+        self
+    }
+
+    fn stage_entry_settings(&self) -> StageEntrySettings {
+        StageEntrySettings {
+            sender: self.email.clone(),
+            clock: self.clock.clone(),
+            public_origin: self.auth.public_origin.clone(),
+            lock_timeout: self.lock_timeout,
+            send_deadline: self.email_send_deadline,
+        }
+    }
+
+    /// Production initializes the queue from its running worker. A directly composed router
+    /// registers its producer on first use, without starting background workers.
+    pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryDispatch, ApiError> {
+        let queue = self
+            .stage_entry
+            .get_or_try_init(|| async {
+                StageEntryJob::build(self.pool.clone(), self.stage_entry_settings())
+                    .await
+                    .map(|job| Arc::new(job) as Arc<dyn StageEntryDispatch>)
+                    .map_err(ApiError::internal)
+            })
+            .await?;
+        Ok(queue.as_ref())
     }
 
     /// What sends the privacy notice emails (consent and privacy spec §7.12): `None` without an
@@ -373,6 +446,16 @@ impl AppState {
             public_origin: self.auth.public_origin.clone()?,
             trusted_origins: self.privacy_notice_trusted_origins.clone(),
             recovery_origin: self.privacy_notice_recovery_origin.clone(),
+        })
+    }
+
+    /// What sends the privacy notice by phone: `None` without a `PUBLIC_ORIGIN`. Whether the
+    /// organization has a messaging account is the channel's own answer, per organization.
+    pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
+        Some(ats_core::identity::notice::NoticeLane {
+            channel: std::sync::Arc::clone(&self.extensions.code_channel),
+            clock: self.clock.clone(),
+            origin: self.auth.public_origin.clone()?,
         })
     }
 
@@ -467,15 +550,27 @@ async fn log_request(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned())
         .unwrap_or_default();
+    // Classify the read for the volume budgets without logging any query value.
+    let filtered = request.uri().query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            matches!(
+                pair.split_once('=').map(|(key, _)| key),
+                Some("q" | "entered_after" | "entered_before" | "scorecards")
+            )
+        })
+    });
     let started = Instant::now();
     let response = next.run(request).await;
     let route = route.as_deref().unwrap_or("<unmatched>");
     let status = response.status().as_u16();
-    let latency_ms = started.elapsed().as_millis() as u64;
+    let elapsed = started.elapsed();
+    let latency_ms = elapsed.as_millis() as u64;
+    // Microseconds too: the volume run (`ats-load`) reads its percentiles from this line.
+    let latency_us = elapsed.as_micros() as u64;
     if matches!(route, "/healthz" | "/readyz") {
-        tracing::debug!(%method, route, status, latency_ms, trace_id, "request");
+        tracing::debug!(%method, route, status, latency_ms, latency_us, trace_id, "request");
     } else {
-        tracing::info!(%method, route, status, latency_ms, trace_id, "request");
+        tracing::info!(%method, route, status, latency_ms, latency_us, trace_id, filtered, "request");
     }
     response
 }
@@ -513,6 +608,9 @@ pub enum StartupError {
     /// usable TLS root certificate).
     #[error(transparent)]
     LlmHttp(#[from] ats_core::ai::HttpClientError),
+    /// A setting is missing or invalid at startup.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
 }
 
 /// Builds the one LLM gateway the API keeps in its state (ADR 0005 §5): the environment's
@@ -550,9 +648,7 @@ pub fn build_llm_gateway(
         gateway = gateway.with_provider(adapter_for(kind, &http));
     }
     if config.llm.provider() == Some(ProviderKind::Fake) {
-        let fake = Arc::new(FakeProvider::new());
-        architect::register_fixtures(&fake);
-        gateway = gateway.with_provider(fake);
+        gateway = gateway.with_provider(Arc::new(served_fake()));
     }
     Ok(gateway)
 }
@@ -691,6 +787,33 @@ impl PreparedApi {
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
+        // The live board: its cursor key, its limits, and a one-connection pool for the
+        // poller so streams and refetches cannot starve it (ADR 0009 §2).
+        let cursor_keys = Arc::new(CursorKeys::parse(
+            config.pipeline_cursor_key.expose(),
+            config
+                .pipeline_cursor_previous_key
+                .as_ref()
+                .map(|key| key.expose().as_str()),
+        )?);
+        let poll_pool = {
+            let mut settings = config.database.clone();
+            settings.max_connections = 1;
+            match db::connect(&settings).await {
+                Ok(pool) => pool,
+                Err(err) => {
+                    state.pool.close().await;
+                    return Err(err.into());
+                }
+            }
+        };
+        let clock = state.clock.clone();
+        state = state.with_live(LiveHub::new(
+            config.live.clone(),
+            cursor_keys,
+            clock,
+            poll_pool,
+        ));
         match build_llm_gateway(config, &state.pool, state.clock.clone()) {
             Ok(gateway) => state.llm_gateway = Some(gateway),
             Err(err) => {
@@ -709,6 +832,11 @@ impl PreparedApi {
     pub fn with_extensions(mut self, extensions: Extensions) -> Self {
         self.state.extensions = extensions;
         self
+    }
+
+    /// The same task tracker used by the request handlers and graceful shutdown.
+    pub fn background(&self) -> BackgroundTasks {
+        self.state.background.clone()
     }
 
     pub fn router(&self) -> Router {
@@ -730,6 +858,8 @@ impl PreparedApi {
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
+            phone_notices: self.state.phone_notice_lane(),
+            stage_entry: Some(self.state.stage_entry_settings()),
         };
         let workers = match Workers::start_with(self.state.pool.clone(), settings).await {
             Ok(workers) => workers,
@@ -739,10 +869,21 @@ impl PreparedApi {
             }
         };
         self.state.deliver_notice = workers.deliver_notice().cloned();
+        if let Some(queue) = workers.stage_entry() {
+            self.state.stage_entry = Arc::new(OnceCell::new_with(Some(
+                Arc::new(queue.clone()) as Arc<dyn StageEntryDispatch>
+            )));
+        }
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");
         }
+        self.state.live.spawn();
+        let live = Arc::clone(&self.state.live);
+        let shutdown = async move {
+            shutdown.await;
+            live.shutdown();
+        };
         let app = app.into_make_service_with_connect_info::<SocketAddr>();
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(shutdown)
@@ -779,4 +920,45 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
     let report = report?;
     tracing::info!(applied = report.applied.len(), "migrations are up to date");
     Ok(())
+}
+
+fn served_fake() -> FakeProvider {
+    let fake = FakeProvider::non_recording();
+    architect::register_fixtures(&fake);
+    fake
+}
+
+#[tokio::test]
+async fn served_fake_discards_prompts_and_embeddings() {
+    use ats_core::ai::provider::{LlmProvider, ProviderEmbedRequest, ProviderRequest};
+    let fake = served_fake();
+    let config = ats_core::ai::ProviderConfig {
+        endpoint_source: ats_core::ai::EndpointSource::Operator,
+        provider: ProviderKind::Fake,
+        base_url: None,
+        model: "fake-model".into(),
+        api_key: Default::default(),
+        embedding_model: None,
+    };
+    let request = ProviderRequest {
+        purpose: architect::PURPOSE,
+        model: config.model.clone(),
+        instructions: "fixture".into(),
+        content: "brief-canary".into(),
+        schema: serde_json::json!({"type":"object"}),
+        max_output_tokens: 500,
+    };
+    fake.complete(&config, &request).await.unwrap();
+    fake.embed(
+        &config,
+        &ProviderEmbedRequest {
+            purpose: architect::PURPOSE,
+            model: config.model.clone(),
+            inputs: vec!["embedding-canary".into()],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(fake.requests().is_empty());
+    assert!(fake.embed_requests().is_empty());
 }

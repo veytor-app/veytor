@@ -2,17 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use ats_core::auth::UserStatus;
-use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::auth::permissions::UnitPermission;
+use ats_core::auth::sessions;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
+use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
 use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, PipelineStageField, Subject, TraceId};
 use ats_core::repo;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::header::{AUTHORIZATION, HeaderMap};
+use axum::response::sse::Sse;
 use axum::{Extension, Json};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -21,17 +24,18 @@ use uuid::Uuid;
 use ats_core::tenancy::TenantTx;
 
 use crate::app::AppState;
-use crate::auth::BusinessUnitScope;
+use crate::auth::{AuthContext, BusinessUnitScope, Principal, StreamGuard, session_token};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::live;
 use crate::pipeline_contract::{
     BulkPipelineMoveConflict, BulkStageMove, CandidateApplications, CreatePipelineApplication,
-    CreatePipelineStage, GetPipelineBoard, ListPipelineApplications, ListPipelineStages,
-    MovePipelineApplication, MovePipelineApplications, PipelineApplication,
-    PipelineApplicationCard, PipelineApplicationPage, PipelineBoard, PipelineBoardColumn,
-    PipelineBoardJob, PipelineCandidate, PipelineFilters, PipelineIntakeConflict,
-    PipelineMoveConflict, PipelineScorecardCounts, PipelineStage, PipelineStages,
-    PipelineTransition, StageEntryAutomation, StageEntryAutomationInput, StalePipelineApplication,
-    UpdatePipelineStage,
+    CreatePipelineStage, GetPipelineBoard, GetPipelineEvents, ListPipelineApplications,
+    ListPipelineStages, MovePipelineApplication, MovePipelineApplications, PipelineApplication,
+    PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun, PipelineBoard,
+    PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
+    PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
+    PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
+    StalePipelineApplication, UpdatePipelineStage,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -256,7 +260,7 @@ async fn validate_automations(
                     ));
                 }
                 for (recipient, id) in user_ids.iter().copied().enumerate() {
-                    if !recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
+                    if !automations::recipient_can_read(tx, unit, UserId::from_uuid(id)).await? {
                         return Err(ApiError::Validation(vec![FieldError::with_code(
                             format!("{pointer}/user_ids/{recipient}"),
                             "automation.recipient_without_access",
@@ -283,23 +287,6 @@ async fn validate_automations(
         automations.push(automation);
     }
     Ok(automations)
-}
-
-async fn recipient_can_read(
-    tx: &mut TenantTx,
-    unit: BusinessUnitId,
-    id: UserId,
-) -> Result<bool, ApiError> {
-    let Some(user) = repo::users::get(tx, id).await? else {
-        return Ok(false);
-    };
-    if user.status != UserStatus::Active {
-        return Ok(false);
-    }
-    let memberships = repo::memberships::for_user(tx, id).await?;
-    let permissions = Permissions::for_user(user.org_role, &memberships);
-    Ok(permissions.has_in(unit, UnitPermission::ApplicationsRead)
-        && permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
 }
 
 fn validate_placeholders(mut text: &str, pointer: &str) -> Result<(), ApiError> {
@@ -368,6 +355,7 @@ pub async fn create_pipeline_stage(
     }
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok((
         if created {
             StatusCode::CREATED
@@ -458,6 +446,7 @@ pub async fn update_pipeline_stage(
         .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -497,6 +486,7 @@ pub async fn archive_pipeline_stage(
         .map_err(|error| database_error(error, state.lock_timeout))?;
     let body = stage_body(stage)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -594,7 +584,26 @@ async fn application_body(
         })
     })
     .collect::<Result<_, ApiError>>()?;
+    let automation_runs = repo::stage_automation_runs::summaries(tx, unit, application.as_uuid())
+        .await?
+        .into_iter()
+        .map(|run| {
+            Ok(PipelineAutomationRun {
+                id: run.id,
+                transition_id: run.transition_id,
+                automation_id: run.automation_id,
+                automation_type: decode(Value::String(run.automation_type))?,
+                status: decode(Value::String(run.status))?,
+                outcome_code: run
+                    .outcome_code
+                    .map(|code| decode(Value::String(code)))
+                    .transpose()?,
+                completed_at: run.completed_at.map(timestamp).transpose()?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
     Ok(PipelineApplication {
+        automation_runs,
         card: card_body(state, scope, card)?,
         history,
     })
@@ -631,6 +640,7 @@ pub async fn create_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Intake {
         job,
@@ -640,11 +650,12 @@ pub async fn create_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let application = applications::create(&mut tx, unit, input)
+    let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok((StatusCode::CREATED, Json(body)))
 }
 
@@ -790,6 +801,14 @@ pub async fn get_pipeline_board(
     let limit = page_limit(query.limit_per_stage.as_deref(), "/limit_per_stage")?;
     let filters = search_filters(&state, &scope, query.filters)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    // The live position first (spec §7.10): every later statement of this read
+    // then shows every event below it.
+    let horizon = ats_core::pipeline::events::read_horizon(&mut tx).await?;
+    let events_position = state.live.seal(
+        scope.ctx.organization_id,
+        job,
+        ats_core::pipeline::events::Position::at_horizon(horizon),
+    );
     let filtered = !filters.is_empty();
     let rows = if filtered {
         match repo::applications::board_filtered(&mut tx, unit, job, limit + 1, &filters).await? {
@@ -832,7 +851,93 @@ pub async fn get_pipeline_board(
             })
         })
         .collect::<Result<_, ApiError>>()?;
-    Ok(Json(PipelineBoard { job, stages }))
+    Ok(Json(PipelineBoard {
+        job,
+        stages,
+        events_position,
+    }))
+}
+
+/// The board's live stream of `text/event-stream` frames (spec §7.10,
+/// ADR 0009). It is authorized like the board read, accepts cookie sessions
+/// only, and re-checks its authorization every check interval without touching
+/// the session.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline/events", tag = "pipeline",
+    operation_id = "getPipelineEvents",
+    description = "Stream the board's live events. Requires applications.read. Cookie sessions only: an API key answers 403.",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("job_id" = String, Path, format = "uuid"), GetPipelineEvents),
+    responses(
+        (status = 200, description = "The event stream (text/event-stream). Each frame's id is an opaque cursor; the control events are resync, delayed, live, ended and reconnect.", content_type = "text/event-stream", body = String),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden, or an API key.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "The resource is outside the caller's scope or does not exist.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "pipeline-not-ready.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "too-many-streams, with Retry-After.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_pipeline_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((raw_unit, raw_job)): Path<(String, String)>,
+    Query(query): Query<GetPipelineEvents>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    // The stream is for cookie sessions; a key reads the board by polling it.
+    if headers.contains_key(AUTHORIZATION) {
+        return Err(ApiError::Forbidden);
+    }
+    let token = session_token(&headers).ok_or(ApiError::Unauthenticated)?;
+    let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
+        .await?
+        .ok_or(ApiError::Unauthenticated)?;
+    let ctx = AuthContext::for_session(session, staff, state.pool.clone()).await?;
+    let unit = Uuid::parse_str(&raw_unit)
+        .map(BusinessUnitId::from_uuid)
+        .map_err(|_| ApiError::NotFound)?;
+    let job = job_id(&raw_job)?;
+    let mut tx = ctx.tenant_read_snapshot().await?;
+    let unit_row = repo::business_units::get(&mut tx, unit).await?;
+    let unit = crate::auth::scope::live_unit(ctx.permissions(), unit_row)?;
+    repo::jobs::get(&mut tx, unit.id, job)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let stages = repo::pipeline::list_stages(&mut tx, unit.id, job, false).await?;
+    tx.commit().await?;
+    if !stages.iter().any(|stage| stage.category == "active") {
+        return Err(ApiError::PipelineNotReady);
+    }
+    let session_id = ctx.session_id.ok_or(ApiError::Forbidden)?;
+    let user = match ctx.principal {
+        Principal::User { user_id, .. } => user_id,
+        Principal::ApiKey { .. } => return Err(ApiError::Forbidden),
+    };
+    // `Last-Event-ID` wins over `after`; a value that does not open starts the
+    // stream with a resync, and the answer does not say why.
+    let cursor = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .or(query.after);
+    let after = cursor.and_then(|cursor| state.live.open(ctx.organization_id, job, &cursor));
+    let guard = StreamGuard::new(state.pool.clone(), token, unit.id, job, state.clock.clone());
+    let receiver = live::open_stream(
+        &state,
+        &state.live,
+        guard,
+        ctx.organization_id,
+        job,
+        session_id,
+        user,
+        after,
+    )
+    .await?;
+    Ok((
+        [(
+            axum::http::HeaderName::from_static("x-accel-buffering"),
+            axum::http::HeaderValue::from_static("no"),
+        )],
+        Sse::new(receiver),
+    ))
 }
 
 #[utoipa::path(
@@ -1008,6 +1113,7 @@ pub async fn move_pipeline_application(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: None,
@@ -1020,11 +1126,19 @@ pub async fn move_pipeline_application(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    applications::move_stage(&mut tx, unit, input)
+    applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
+    // A poller may see the committed move before the COMMIT response arrives.
+    // Include the commit round trip conservatively, logging only successful writes.
+    let commit_started_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    tracing::debug!(target: "pipeline_commit", %commit_started_us, "move committed");
+    state.live.notify_poll();
     Ok(Json(body))
 }
 
@@ -1059,6 +1173,7 @@ pub async fn move_pipeline_applications(
     scope
         .ctx
         .require_in(unit, UnitPermission::ApplicationsManage)?;
+    let queue = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let input = Move {
         job: Some(job),
@@ -1075,7 +1190,7 @@ pub async fn move_pipeline_applications(
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
     };
-    let moved = applications::move_stage(&mut tx, unit, input)
+    let moved = applications::move_stage(&mut tx, unit, input, queue)
         .await
         .map_err(|error| bulk_move_error(error, state.lock_timeout))?;
     let mut items = Vec::with_capacity(moved.applications.len());
@@ -1086,6 +1201,7 @@ pub async fn move_pipeline_applications(
         .bulk_move
         .ok_or_else(|| ApiError::internal("bulk move has no ID"))?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
+    state.live.notify_poll();
     Ok(Json(BulkStageMove {
         bulk_move_id,
         items,

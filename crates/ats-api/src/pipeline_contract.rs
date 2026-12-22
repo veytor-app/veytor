@@ -232,6 +232,14 @@ pub struct GetPipelineBoard {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+pub struct GetPipelineEvents {
+    /// Opaque cursor from the board read's `events_position` (or a frame's `id`). A
+    /// `Last-Event-ID` header wins over it.
+    pub after: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListPipelineApplications {
     #[param(value_type = String, format = "uuid")]
     pub stage_id: Uuid,
@@ -314,6 +322,9 @@ pub struct PipelineBoardJob {
 pub struct PipelineBoard {
     pub job: PipelineBoardJob,
     pub stages: Vec<PipelineBoardColumn>,
+    /// The live-event position this read covers (spec §7.10): pass it as `after` when
+    /// opening the board's stream. Opaque; compare it for equality only.
+    pub events_position: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -346,11 +357,58 @@ pub struct PipelineTransition {
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationType {
+    SendCandidateEmail,
+    NotifyUsers,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationStatus {
+    Pending,
+    Sending,
+    Sent,
+    Skipped,
+    Failed,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineAutomationOutcome {
+    StageLeft,
+    CandidateErased,
+    NoEmail,
+    NoRecipient,
+    SendFailed,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+pub struct PipelineAutomationRun {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub transition_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub automation_id: Uuid,
+    #[serde(rename = "type")]
+    pub automation_type: PipelineAutomationType,
+    pub status: PipelineAutomationStatus,
+    #[schema(required = true)]
+    pub outcome_code: Option<PipelineAutomationOutcome>,
+    #[schema(format = DateTime, required = true)]
+    pub completed_at: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct PipelineApplication {
     #[serde(flatten)]
     pub card: PipelineApplicationCard,
     /// Most recent transition first.
     pub history: Vec<PipelineTransition>,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub automation_runs: Vec<PipelineAutomationRun>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

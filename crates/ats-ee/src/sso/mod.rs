@@ -685,3 +685,55 @@ impl SsoProvider for OidcProvider {
         Box::pin(self.exchange_flow(request))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn discovery_rejects_non_public_https_jwks_and_token_hosts() {
+        let provider = OidcProvider::new(SsoSettings::default()).unwrap();
+        let issuer = "https://8.8.8.8/issuer";
+        let document = serde_json::json!({
+            "issuer": issuer,
+            "authorization_endpoint": "https://8.8.8.8/authorize",
+            "token_endpoint": "https://8.8.8.8/token",
+            "jwks_uri": "https://8.8.8.8/jwks",
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"]
+        });
+        let control = serde_json::from_value(document.clone()).unwrap();
+        provider.validate_metadata(issuer, &control).await.unwrap();
+
+        for host in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "[::]",
+            "[ff02::1]",
+            "224.0.0.1",
+            "255.255.255.255",
+            "[::1]",
+            "[fd00::1]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            for (field, path) in [("jwks_uri", "jwks"), ("token_endpoint", "token")] {
+                let mut candidate = document.clone();
+                candidate[field] = format!("https://{host}/{path}").into();
+                let metadata = serde_json::from_value(candidate).unwrap();
+                assert_eq!(
+                    provider.validate_metadata(issuer, &metadata).await,
+                    Err(DiscoveryError::InvalidDiscovery),
+                    "{field} with host {host}"
+                );
+            }
+        }
+    }
+}

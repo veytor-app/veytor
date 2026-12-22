@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
 
 import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -9,13 +8,10 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { saveJsonFile } from "@/lib/download";
-import {
-  endPortalSession,
-  fetchPortalExport,
-  fetchPortalMe,
-  isPortalSessionChanged,
-  isSignedOutOfPortal,
-} from "@/lib/portal";
+import { fetchPortalExport, fetchPortalMe, isPortalSessionChanged, isSignedOutOfPortal } from "@/lib/portal";
+
+import { RightRow } from "./right-row";
+import { useLeavePortal } from "./use-leave-portal";
 
 type ExportOutcome = { kind: "saved"; fileName: string } | { kind: "cancelled" } | { kind: "session-changed" };
 
@@ -37,8 +33,8 @@ export function PortalExport({
   sessionReference: string;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
+
+  const leavePortal = useLeavePortal(organizationSlug);
   const pending = useRef<AbortController | null>(null);
 
   // Runs when the page unmounts or its overview's session changes: the export on its way is for a
@@ -46,21 +42,12 @@ export function PortalExport({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reference only scopes the cleanup to its session.
   useEffect(() => () => pending.current?.abort(), [sessionReference]);
 
-  function leave(notice: "session-changed" | "session-ended") {
-    endPortalSession(queryClient);
-    void navigate({
-      to: "/privacy/$organizationSlug",
-      params: { organizationSlug },
-      search: { notice },
-      replace: true,
-    });
-  }
-
-  const download = useMutation<ExportOutcome>({
-    mutationFn: async () => {
-      const controller = new AbortController();
-      pending.current = controller;
+  const download = useMutation<ExportOutcome, Error, AbortController>({
+    mutationFn: async (controller) => {
       try {
+        if (controller.signal.aborted) {
+          return { kind: "cancelled" };
+        }
         const file = await fetchPortalExport(sessionReference, controller.signal);
         const current = await fetchPortalMe(controller.signal);
         if (controller.signal.aborted) {
@@ -85,14 +72,14 @@ export function PortalExport({
     gcTime: 0,
     onSuccess: (outcome) => {
       if (outcome.kind === "session-changed") {
-        leave("session-changed");
+        leavePortal("session-changed");
       }
     },
     onError: (error) => {
       if (isPortalSessionChanged(error)) {
-        leave("session-changed");
+        leavePortal("session-changed");
       } else if (isSignedOutOfPortal(error)) {
-        leave("session-ended");
+        leavePortal("session-ended");
       }
     },
   });
@@ -101,42 +88,41 @@ export function PortalExport({
   const failed = download.isError && !isPortalSessionChanged(download.error) && !isSignedOutOfPortal(download.error);
 
   return (
-    <section
-      aria-labelledby="privacy-export-title"
-      data-testid="privacy-export"
-      className="bg-card text-card-foreground flex flex-col gap-3 rounded-md border p-5"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 id="privacy-export-title" className="font-display text-base font-semibold tracking-tight">
-            {t("privacy.export.title")}
-          </h2>
-          <p className="text-muted-foreground text-sm">{t("privacy.export.description")}</p>
-        </div>
+    <RightRow
+      testId="privacy-export"
+      title={t("privacy.export.title")}
+      description={t("privacy.export.description")}
+      action={
         <Button
           variant="outline"
           data-testid="privacy-export-download"
           disabled={download.isPending}
-          onClick={() => download.mutate()}
+          onClick={() => {
+            // An offline mutation can stay paused until after this page unmounts.
+            const controller = new AbortController();
+            pending.current = controller;
+            download.mutate(controller);
+          }}
         >
           <Download size={16} strokeWidth={1.75} aria-hidden="true" />
           {download.isPending ? t("privacy.export.downloading") : t("privacy.export.download")}
         </Button>
-      </div>
-      <div role="status" aria-live="polite">
+      }
+    >
+      <div className="empty:hidden" role="status" aria-live="polite">
         {saved ? (
           <AuthNotice testId="privacy-export-done">
             <p>{t("privacy.export.done", { file: saved.fileName })}</p>
           </AuthNotice>
         ) : null}
       </div>
-      <div role="alert" aria-live="assertive">
+      <div className="empty:hidden" role="alert" aria-live="assertive">
         {failed ? (
           <AuthNotice testId="privacy-export-error" tone="error">
             <p>{t("privacy.export.failed")}</p>
           </AuthNotice>
         ) : null}
       </div>
-    </section>
+    </RightRow>
   );
 }

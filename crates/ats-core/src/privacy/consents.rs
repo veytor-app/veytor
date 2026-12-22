@@ -13,7 +13,8 @@ use jiff::{Timestamp, ToSpan};
 
 use crate::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale, Purpose};
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId, ConsentId};
+use crate::ids::{BusinessUnitId, CandidateId, ConsentId, UserId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, ReceivedVia, Subject, TraceId};
 use crate::repo;
 use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
@@ -54,17 +55,25 @@ impl fmt::Display for ConsentAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConsentSource {
     Portal,
+    /// A `privacy.manage` user recorded a withdrawal the person asked for outside the portal
+    /// (consent spec §7.11). There is no staff-recorded grant.
+    StaffRecorded,
 }
 
 impl ConsentSource {
+    pub const ALL: [Self; 2] = [Self::Portal, Self::StaffRecorded];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Portal => "portal",
+            Self::StaffRecorded => "staff_recorded",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        (value == "portal").then_some(Self::Portal)
+        Self::ALL
+            .into_iter()
+            .find(|source| source.as_str() == value)
     }
 }
 
@@ -240,6 +249,75 @@ pub async fn summaries(
             (candidate.id, states)
         })
         .collect())
+}
+
+/// Records a withdrawal that staff took outside the portal (consent spec §7.11): a `withdrawn`
+/// row with `source: staff_recorded`, no evidence ID, and the notice of the grant it ends, under
+/// the candidate lock the caller holds. It is effective at once, because every consent check
+/// reads the pair's latest row. Idempotent when the purpose is not active (no row is written).
+/// The audit row names the user, how the person asked, and that the identity was checked.
+#[allow(clippy::too_many_arguments)]
+pub async fn withdraw_recorded(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate_id: CandidateId,
+    purpose: Purpose,
+    user: UserId,
+    received_via: ReceivedVia,
+    now: Timestamp,
+    trace_id: Option<TraceId>,
+) -> Result<ConsentState, DbError> {
+    let unit_row = repo::business_units::get(tx, unit)
+        .await?
+        .ok_or_else(|| DbError::Query("the business unit of a candidate is gone".into()))?;
+    let country = CountryCode::parse(&unit_row.country_code)
+        .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
+    let min_version = CountryPackRegistry::privacy_profile(country)
+        .min_valid_notice_version
+        .get(&purpose)
+        .copied()
+        .unwrap_or(1);
+    let latest = repo::privacy_consents::latest(tx, unit, candidate_id, purpose).await?;
+    let state = ConsentState::of(latest.as_ref(), now, min_version, false);
+    let Some(grant) = latest.filter(|_| state.is_active()) else {
+        return Ok(state);
+    };
+    let record = ConsentRecord {
+        id: ConsentId::new(),
+        business_unit_id: unit,
+        candidate_id,
+        purpose,
+        action: ConsentAction::Withdrawn,
+        notice: grant.notice,
+        source: ConsentSource::StaffRecorded,
+        evidence_message_id: None,
+        expires_at: None,
+        occurred_at: next_occurred_at(Some(grant.occurred_at), now),
+    };
+    repo::privacy_consents::append(tx, &record).await?;
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: Actor::User(user),
+            subject: Subject::Candidate(candidate_id),
+            event: AuditEvent::ConsentWithdrawnByStaff {
+                purpose,
+                consent_id: record.id,
+                notice_version: record.notice.version,
+                received_via,
+            },
+            trace_id,
+            occurred_at: record.occurred_at,
+        },
+    )
+    .await?;
+    Ok(ConsentState::of(
+        Some(&record),
+        now.max(record.occurred_at),
+        min_version,
+        false,
+    ))
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ import {
 
 import { BusinessUnitSwitcher } from "./business-unit-switcher";
 import { type NavItem, SETTINGS_NAV, SETTINGS_SUB_NAV, WORKSPACE_NAV } from "./nav-items";
-import { useCanAccess } from "./use-nav-access";
+import { useCanOpen } from "./use-nav-access";
 
 // The active item gets the Signal Teal indicator (theming rule 7). TanStack Router sets
 // `aria-current="page"` on the active link.
@@ -44,9 +44,9 @@ function NavLink({ item }: { item: NavItem }) {
 export function AppSidebar() {
   const { t } = useTranslation();
   // Pages the user's permissions do not allow are not listed (spec §11 S5 AC 5).
-  const canAccess = useCanAccess();
-  const workspaceNav = WORKSPACE_NAV.filter((item) => canAccess(item.access));
-  const showSettings = SETTINGS_SUB_NAV.some((item) => canAccess(item.access));
+  const canOpen = useCanOpen();
+  const workspaceNav = WORKSPACE_NAV.filter(canOpen);
+  const showSettings = SETTINGS_SUB_NAV.some(canOpen);
 
   return (
     <Sidebar

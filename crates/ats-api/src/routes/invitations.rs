@@ -798,9 +798,9 @@ pub async fn look_up_invitation(
         ),
         (status = 400, description = "Invalid Token: the link is unknown, expired, accepted, revoked, or replaced by a newer one.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, so it signs nothing in. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The invitation requires an Enterprise feature, or `Origin` is missing or not the public origin. Nothing changes and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "Conflict: a user of this organization has had this email address since the invitation was sent.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`; or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `password.too_short`, `password.too_long`, `password.equals_email`, `memberships.archived_unit` (no grant remains for a reviewer); or a field is missing, unknown, or of the wrong type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock wait timed out (`Retry-After` says when to retry). Nothing changed and the invitation still works.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -853,6 +853,12 @@ pub async fn accept_invitation(
                 detail: EMAIL_TAKEN_SINCE,
             }
         }
+        AcceptError::EnterpriseFeature => ApiError::EnterpriseFeature,
+        AcceptError::ReviewerGrantLost => ApiError::Validation(vec![FieldError::with_code(
+            "/memberships",
+            "memberships.archived_unit",
+            "A reviewer membership of this invitation can no longer be granted; ask for a new invitation.",
+        )]),
         AcceptError::Hashing => ApiError::internal(AcceptError::Hashing),
         AcceptError::Database(err) => database_error(err, state.lock_timeout),
     })?;

@@ -139,3 +139,16 @@ describe("portal session record", () => {
     expect(page.isRecordedForAddress("acme", { ...CONTROLLER, organization_name: "Other" })).toBe(false);
   });
 });
+
+it("rejects a stale overview after changing units or signing out", async () => {
+  stubBrowser();
+  const page = await loadPage();
+  page.recordPortalSession(RECORD);
+  expect(page.isRecordedForAddress("acme", CONTROLLER)).toBe(true);
+  page.recordPortalSession({ ...RECORD, businessUnitName: "South" });
+  expect(page.isRecordedForAddress("acme", CONTROLLER)).toBe(false);
+  const current = { ...CONTROLLER, business_unit_name: "South" };
+  expect(page.isRecordedForAddress("acme", current)).toBe(true);
+  page.clearPortalSessionRecord();
+  expect(page.isRecordedForAddress("acme", current)).toBe(false);
+});

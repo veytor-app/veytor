@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 use crate::ids::{AiAuditEntryId, BusinessUnitId, CandidateId, UserId};
+use crate::privacy::audit::ReceivedVia;
 use crate::privacy::requests::{
-    PrivacyRequest, RequestKind, RequestStatus, RequestedBy, Resolution,
+    IdentityConfirmedVia, Intake, PrivacyRequest, RequestKind, RequestStatus, RequestedBy,
+    Resolution,
 };
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -17,7 +19,8 @@ use crate::tenancy::TenantTx;
 macro_rules! columns {
     () => {
         "id, business_unit_id, candidate_id, kind, status, ai_audit_entry_id, message, resolution,
-         response, resolved_by, requested_by,
+         response, resolved_by, requested_by, received_via, identity_checked_by,
+         identity_confirmed_via, identity_checked_phone_revision,
          (extract(epoch FROM due_at) * 1000000)::bigint AS due_at,
          (extract(epoch FROM execute_after) * 1000000)::bigint AS execute_after,
          (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
@@ -34,8 +37,8 @@ const LIST: &str = concat!(
         AND ($4::text IS NULL OR status = $4)
         AND ($5::text IS NULL OR kind = $5)
         AND ($7::boolean IS NULL OR $7 =
-             (status IN ('open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)))
-      ORDER BY (status IN ('open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)) DESC,
+             (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)))
+      ORDER BY (status IN ('awaiting_identity_check', 'open', 'scheduled') AND due_at < to_timestamp($6::float8 / 1000000)) DESC,
                created_at DESC, id DESC"
 );
 
@@ -50,10 +53,12 @@ const FIND: &str = concat!(
 const INSERT: &str = "INSERT INTO privacy_requests (
     organization_id, business_unit_id, candidate_id, id, kind, status, ai_audit_entry_id,
     message, resolution, response, resolved_by, requested_by, created_at, due_at, completed_at,
-    execute_after, client_request_id
+    execute_after, client_request_id, received_via, identity_checked_by, identity_confirmed_via,
+    identity_checked_phone_revision
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
-    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17)";
+    to_timestamp($15::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17,
+    $18, $19, $20, $21)";
 
 const FIND_BY_KEY: &str = concat!(
     "SELECT ",
@@ -111,6 +116,20 @@ fn read(row: PgRow) -> Result<PrivacyRequest, DbError> {
         completed_at: row
             .try_get::<Option<i64>, _>("completed_at")?
             .map(from_micros),
+        intake: Intake {
+            received_via: row
+                .try_get::<Option<&str>, _>("received_via")?
+                .map(|value| closed(value, ReceivedVia::parse))
+                .transpose()?,
+            identity_checked_by: row
+                .try_get::<Option<Uuid>, _>("identity_checked_by")?
+                .map(UserId::from_uuid),
+            identity_confirmed_via: row
+                .try_get::<Option<&str>, _>("identity_confirmed_via")?
+                .map(|value| closed(value, IdentityConfirmedVia::parse))
+                .transpose()?,
+            identity_checked_phone_revision: row.try_get("identity_checked_phone_revision")?,
+        },
     })
 }
 
@@ -208,6 +227,15 @@ pub async fn insert_keyed(
         .bind(request.completed_at.map(micros))
         .bind(request.execute_after.map(micros))
         .bind(key)
+        .bind(request.intake.received_via.map(ReceivedVia::as_str))
+        .bind(request.intake.identity_checked_by.map(UserId::as_uuid))
+        .bind(
+            request
+                .intake
+                .identity_confirmed_via
+                .map(IdentityConfirmedVia::as_str),
+        )
+        .bind(request.intake.identity_checked_phone_revision)
         .execute(tx.conn())
         .await?;
     Ok(())
@@ -272,7 +300,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 
 /// The candidate's erasure request, if there is one: at most one exists per candidate, so a
 /// repeated erasure finds the first one's receipt. The caller holds the candidate's row.
-pub(crate) async fn erasure_request(
+pub async fn erasure_request(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -314,6 +342,32 @@ pub(crate) async fn erasure_scheduled(
         .await?)
 }
 
+/// Move a scheduled erasure later under the candidate lock. Never shorten an existing hold.
+pub(crate) async fn defer_erasure(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    until: Timestamp,
+) -> Result<PrivacyRequest, DbError> {
+    const DEFER: &str = concat!(
+        "UPDATE privacy_requests
+         SET execute_after = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND kind = 'erasure' AND status = 'scheduled'
+           AND execute_after < to_timestamp($4::float8 / 1000000)
+         RETURNING ",
+        columns!()
+    );
+    let row = sqlx::query(&tenant_sql(DEFER))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(micros(until))
+        .fetch_one(tx.conn())
+        .await?;
+    read(row)
+}
+
 /// Marks a scheduled erasure completed at `now`. The caller holds the candidate's row.
 pub(crate) async fn complete_erasure(
     tx: &mut TenantTx,
@@ -325,7 +379,7 @@ pub(crate) async fn complete_erasure(
         "UPDATE privacy_requests
          SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000)
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-           AND kind = 'erasure' AND status = 'scheduled'
+           AND kind = 'erasure' AND status IN ('awaiting_identity_check', 'open', 'scheduled')
          RETURNING ",
         columns!()
     );
@@ -334,6 +388,120 @@ pub(crate) async fn complete_erasure(
         .bind(unit.as_uuid())
         .bind(id)
         .bind(micros(now))
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// The request, locked for the change that follows. The caller holds the candidate's row, so this
+/// only orders two releases of one request.
+pub async fn find_for_update(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const FIND_FOR_UPDATE: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM privacy_requests
+          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+          FOR UPDATE"
+    );
+    sqlx::query(&tenant_sql(FIND_FOR_UPDATE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// How an `awaiting_identity_check` request is released.
+#[derive(Debug, Clone, Copy)]
+pub struct Release {
+    pub via: IdentityConfirmedVia,
+    pub checked_by: Option<UserId>,
+    pub phone_revision: Option<i32>,
+}
+
+/// Moves a request out of `awaiting_identity_check` into `open`, recording who checked the
+/// person, how, and the phone revision a statement was bound to. `None` when it is not waiting.
+pub async fn release(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    release: Release,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const RELEASE: &str = concat!(
+        "UPDATE privacy_requests
+         SET status = 'open', identity_confirmed_via = $4, identity_checked_by = $5,
+             identity_checked_phone_revision = $6
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND status = 'awaiting_identity_check'
+         RETURNING ",
+        columns!()
+    );
+    sqlx::query(&tenant_sql(RELEASE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(release.via.as_str())
+        .bind(release.checked_by.map(UserId::as_uuid))
+        .bind(release.phone_revision)
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// Completes an `open` export request at `now`.
+pub async fn complete_export(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const COMPLETE: &str = concat!(
+        "UPDATE privacy_requests
+         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND kind = 'export' AND status = 'open'
+         RETURNING ",
+        columns!()
+    );
+    sqlx::query(&tenant_sql(COMPLETE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(micros(now))
+        .fetch_optional(tx.conn())
+        .await?
+        .map(read)
+        .transpose()
+}
+
+/// Turns an `open` erasure request into `scheduled` for the end of a legal hold.
+pub async fn schedule_erasure(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+    execute_after: Timestamp,
+) -> Result<Option<PrivacyRequest>, DbError> {
+    const SCHEDULE: &str = concat!(
+        "UPDATE privacy_requests
+         SET status = 'scheduled', execute_after = to_timestamp($4::float8 / 1000000)
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+           AND kind = 'erasure' AND status = 'open'
+         RETURNING ",
+        columns!()
+    );
+    sqlx::query(&tenant_sql(SCHEDULE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .bind(micros(execute_after))
         .fetch_optional(tx.conn())
         .await?
         .map(read)
