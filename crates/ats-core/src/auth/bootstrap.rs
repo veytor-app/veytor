@@ -143,7 +143,7 @@ pub async fn bootstrap_with_id(
         .map_err(|_| BootstrapError::Hashing)?
         .map_err(|_| BootstrapError::Hashing)?;
 
-    let organization_id = requested_id.unwrap_or_else(OrganizationId::new);
+    let organization_id = requested_id.unwrap_or_default();
     let business_unit_id = BusinessUnitId::new();
     let owner_id = UserId::new();
     let defaults = CountryPackRegistry::for_country(valid.country).defaults(valid.country);
