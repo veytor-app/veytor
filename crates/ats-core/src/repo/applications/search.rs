@@ -12,6 +12,7 @@
 //! in a materialized CTE, and returns candidate IDs only.
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{BoardColumn, Card, Cursor};
@@ -20,23 +21,37 @@ use crate::ids::{BusinessUnitId, JobId};
 use crate::repo::{micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
-/// The scorecard status of an application over its counters, every stage included (§5.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The text of each [`ScorecardStatus`], shared by the query parameter and the statements.
+macro_rules! scorecard_status {
+    (pending) => {
+        "pending"
+    };
+    (complete) => {
+        "complete"
+    };
+    (none) => {
+        "none"
+    };
+}
+
+// The scorecard status of an application over its counters, every stage included (§5.2).
+// `Pending`: at least one `requested` row. `Complete`: none requested and at least one
+// `submitted`. `None`: no scorecard row. Plain comments keep the published schema unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = PipelineScorecardFilter)]
 pub enum ScorecardStatus {
-    /// At least one `requested` row.
     Pending,
-    /// No `requested` row and at least one `submitted` row.
     Complete,
-    /// No scorecard row.
     None,
 }
 
 impl ScorecardStatus {
     pub(super) fn as_str(self) -> &'static str {
         match self {
-            Self::Pending => "pending",
-            Self::Complete => "complete",
-            Self::None => "none",
+            Self::Pending => scorecard_status!(pending),
+            Self::Complete => scorecard_status!(complete),
+            Self::None => scorecard_status!(none),
         }
     }
 }
@@ -132,19 +147,25 @@ macro_rules! filter_sql {
             "::text IS NULL
                   OR (",
             $cards,
-            " = 'pending' AND ",
+            " = '",
+            scorecard_status!(pending),
+            "' AND ",
             $a,
             ".scorecards_requested > 0)
                   OR (",
             $cards,
-            " = 'complete' AND ",
+            " = '",
+            scorecard_status!(complete),
+            "' AND ",
             $a,
             ".scorecards_requested = 0 AND ",
             $a,
             ".scorecards_submitted > 0)
                   OR (",
             $cards,
-            " = 'none' AND ",
+            " = '",
+            scorecard_status!(none),
+            "' AND ",
             $a,
             ".scorecards_requested = 0 AND ",
             $a,
@@ -431,4 +452,24 @@ pub async fn column_page_filtered(
         .collect();
     cards.sort_unstable_by_key(|card| (card.stage_entered_at, card.id));
     Ok(Searched::Found(Some(cards)))
+}
+
+#[cfg(test)]
+mod scorecard_status_tests {
+    use serde::de::{IntoDeserializer, value};
+
+    use super::*;
+
+    #[test]
+    fn the_parameter_text_and_the_statement_text_are_the_same() {
+        for status in [
+            ScorecardStatus::Pending,
+            ScorecardStatus::Complete,
+            ScorecardStatus::None,
+        ] {
+            let text: value::StrDeserializer<'_, value::Error> =
+                status.as_str().into_deserializer();
+            assert_eq!(ScorecardStatus::deserialize(text), Ok(status));
+        }
+    }
 }

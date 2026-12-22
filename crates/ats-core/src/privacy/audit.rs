@@ -16,7 +16,8 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, ChannelAccountId, ConsentId,
-    JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId, UserId,
+    JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId,
+    StageAutomationRunId, UserId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -530,7 +531,7 @@ pub enum AuditEvent {
         job_id: JobId,
     },
     AutomationEmailSent {
-        run_id: Uuid,
+        run_id: StageAutomationRunId,
         transition_id: Uuid,
         automation_id: Uuid,
         outcome: AutomationEmailOutcome,
