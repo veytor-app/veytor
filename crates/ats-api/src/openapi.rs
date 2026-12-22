@@ -222,6 +222,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::career_site_contract::add_to(&mut document);
+    crate::fast_apply_contract::add_to(&mut document);
     for item in document.paths.paths.values_mut() {
         for operation in [
             &mut item.get,

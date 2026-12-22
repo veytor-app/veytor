@@ -557,6 +557,12 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     // secrets, and the SHA-256 keys of the login and password reset throttling counters.
     let hashes = [
         "api_keys.secret_hash",
+        // Career site spec §§5.7, 5.9: the keyed digests of the email or phone a submission or a
+        // confirmation session proves (ADR 0010 section 2).
+        "application_confirmation_sessions.proof_key_digest",
+        "application_submissions.contact_key_digest",
+        // Which kind of key it is, `email` or `phone`: no key material.
+        "application_submissions.contact_key_kind",
         "login_throttle_windows.key_hash",
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
@@ -577,7 +583,12 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     ];
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.
-    let object_keys = ["object_deletions.object_key"];
+    // Candidate documents and upload orphans name their objects the same way (ADR 0014 A5).
+    let object_keys = [
+        "candidate_documents.object_key",
+        "object_deletions.object_key",
+        "upload_orphans.object_key",
+    ];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";
     // The pipeline migration restricts this localization key to the six default stages.
