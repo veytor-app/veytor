@@ -385,7 +385,7 @@ async fn revoked_expired_deactivated_and_mixed_credentials_do_not_authenticate()
     for (method, uri) in [
         ("GET", "/v1/api-keys"),
         ("GET", "/v1/me/mcp-keys"),
-        ("GET", "/v1/auth/me"),
+        ("GET", "/v1/me"),
     ] {
         let response = send(
             &app.router,
@@ -484,7 +484,7 @@ async fn a_password_change_and_a_reset_revoke_every_key_even_one_about_to_expire
             "POST",
             "/v1/auth/password-reset/confirm",
             None,
-            Some(&json!({ "token": token.to_string_token(), "new_password": "a third long password 7" })),
+            Some(&json!({ "token": token.expose(), "new_password": "a third long password 7" })),
         ),
     )
     .await;
@@ -688,15 +688,15 @@ async fn tool_errors_are_the_problem_details_of_the_rest_operation() {
 
 /// An open job of `unit` whose latest approval was at `opened_at`.
 async fn open_job(app: &AuthApp, org: &Org, unit: BusinessUnitId, opened_at: &str) -> String {
-    let id = testing::insert_job(&app.pool, org.id, unit).await;
-    let mut tx = testing::tenant_tx(&app.pool, org.id).await;
-    sqlx::query("UPDATE jobs SET status = 'open', opened_at = $2::timestamptz WHERE id = $1")
-        .bind(id)
-        .bind(opened_at)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    let id = testing::pipeline::insert_job(&app.pool, org.id, unit).await;
+    testing::system_execute(
+        &app.pool,
+        &format!(
+            "UPDATE jobs SET status = 'open', opened_at = '{opened_at}'::timestamptz
+             WHERE id = '{id}'"
+        ),
+    )
+    .await;
     id.to_string()
 }
 
@@ -707,7 +707,7 @@ async fn open_jobs_of_the_readable_units_are_paged_latest_opened_first() {
     let oldest = open_job(&app, &acme, acme.unit, "2026-01-01T00:00:00Z").await;
     let middle = open_job(&app, &acme, acme.other_unit, "2026-01-02T00:00:00Z").await;
     let newest = open_job(&app, &acme, acme.unit, "2026-01-03T00:00:00Z").await;
-    testing::insert_job(&app.pool, acme.id, acme.unit).await;
+    testing::pipeline::insert_job(&app.pool, acme.id, acme.unit).await;
     let (_, owner) = new_key(&app, &acme.session).await;
     let (_, session) = member(&app, &acme, BusinessUnitRole::Recruiter).await;
     let (_, recruiter) = new_key(&app, &session).await;
@@ -730,7 +730,7 @@ async fn open_jobs_of_the_readable_units_are_paged_latest_opened_first() {
         json!({ "limit": 2, "cursor": cursor }),
     )
     .await;
-    assert_eq!(ids(&second), [oldest.clone()]);
+    assert_eq!(ids(&second), std::slice::from_ref(&oldest));
     assert_eq!(second["structuredContent"]["next_cursor"], Value::Null);
     // A unit without `jobs.read` is skipped, and asked for by name is refused.
     let own = tool(&app, &recruiter, "ats_list_open_jobs", json!({})).await;

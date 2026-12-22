@@ -201,7 +201,7 @@ pub async fn create(
     expires_at: Timestamp,
 ) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(INSERT))
+    sqlx::query(INSERT)
         .bind(organization_id.as_uuid())
         .bind(id.as_uuid())
         .bind(token.key_id())

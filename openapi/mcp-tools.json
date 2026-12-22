@@ -1,0 +1,345 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "List open jobs, latest opened first.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The arguments of `ats_list_open_jobs`.",
+        "properties": {
+          "business_unit_id": {
+            "description": "Only the jobs of this business unit. Without it, every unit where you may read jobs.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "description": "The `next_cursor` of the previous page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "1 to 50. Default 20.",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "ats_list_open_jobs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Create a draft job in a business unit. Only `title` and `business_unit_id` are required. A draft is not published: a person submits and approves it.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "A new draft job. Completeness is checked at submission.",
+        "properties": {
+          "autopilot_mode": {
+            "description": "Only `off` exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "business_unit_id": {
+            "description": "The business unit that gets the job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "contract_type": {
+            "description": "A contract type ID of the pack of `location_country_code`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "description": "ISO 4217. Default: the business unit's currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "Plain text, at most 20,000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knockout_questions": {
+            "description": "At most 10.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A knockout question as a request gives it.",
+              "properties": {
+                "disqualifying_answer": {
+                  "description": "The answer to a knockout question that does not meet the requirement.",
+                  "enum": [
+                    "yes",
+                    "no"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Assigned when missing.",
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "question": {
+                  "description": "1 to 300 characters after trimming.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "disqualifying_answer"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Default `en-US`.",
+                "enum": [
+                  "en-US",
+                  "pt-BR"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "location_city": {
+            "description": "1 to 120 characters after trimming.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_country_code": {
+            "description": "ISO 3166-1 alpha-2, uppercase. Default: the business unit's country.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_subdivision_code": {
+            "description": "ISO 3166-2, a subdivision of `location_country_code`, such as `US-CO`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "openings": {
+            "description": "1 to 100 openings. Default: one opening without a target start date.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One opening of a job, as a request gives it.",
+              "properties": {
+                "id": {
+                  "description": "An opening of the job, to keep it; without one, a new `open` opening.",
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "target_start_date": {
+                  "description": "`YYYY-MM-DD`, or `null`.",
+                  "format": "date",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requirements_json": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The job's weighted criteria: 0 to 20 while a draft.",
+                "properties": {
+                  "criteria": {
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A weighted criterion as a request gives it.",
+                      "properties": {
+                        "description": {
+                          "description": "At most 500 characters.",
+                          "type": "string"
+                        },
+                        "id": {
+                          "description": "Assigned when missing; keep it to keep the criterion's identity.",
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "must_have": {
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "description": "1 to 120 characters after trimming.",
+                          "type": "string"
+                        },
+                        "weight": {
+                          "description": "1 to 100. The weights of a job's criteria sum to exactly 100.",
+                          "format": "int64",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "weight"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "salary_max_cents": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_min_cents": {
+            "description": "Minor units of `currency`. Both bounds or neither; `0 ≤ min ≤ max ≤ 100000000000`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "salary_period": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Required with a salary, and only with one.",
+                "enum": [
+                  "year",
+                  "month",
+                  "week",
+                  "day",
+                  "hour"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "scorecard_template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The scorecard template: at most 20 attributes.",
+                "properties": {
+                  "attributes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A scorecard attribute as a request gives it.",
+                      "properties": {
+                        "criterion_id": {
+                          "description": "`null`, or the ID of a criterion of this job.",
+                          "format": "uuid",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "description": {
+                          "description": "At most 500 characters.",
+                          "type": "string"
+                        },
+                        "id": {
+                          "description": "Assigned when missing.",
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "1 to 120 characters after trimming.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": {
+            "description": "1 to 200 characters after trimming.",
+            "type": "string"
+          },
+          "workplace_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Default `onsite`.",
+                "enum": [
+                  "onsite",
+                  "hybrid",
+                  "remote"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "name": "ats_create_job_draft"
+    }
+  ]
+}

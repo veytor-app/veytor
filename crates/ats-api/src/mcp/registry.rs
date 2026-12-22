@@ -106,6 +106,7 @@ fn input_schema<T: ToSchema + PartialSchema>() -> Value {
 /// `createJob`'s body and the unit, which the REST route takes from its path.
 fn create_job_draft_schema() -> Value {
     let mut schema = input_schema::<CreateJob>();
+    schema["description"] = json!("A new draft job. Completeness is checked at submission.");
     schema["properties"]["business_unit_id"] = json!({
         "type": "string",
         "format": "uuid",

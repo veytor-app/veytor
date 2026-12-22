@@ -125,7 +125,8 @@ exit 0
 <       "llm_credentials.manage",
 <       "privacy.read",
 <       "privacy.manage",
-<       "sso.manage"
+<       "sso.manage",
+<       "mcp_keys.manage_own"
 <     ]
 <   },
 <   "user": {
@@ -188,7 +189,8 @@ exit 0
 <       "llm_credentials.manage",
 <       "privacy.read",
 <       "privacy.manage",
-<       "sso.manage"
+<       "sso.manage",
+<       "mcp_keys.manage_own"
 <     ]
 <   },
 <   "user": {
@@ -383,6 +385,19 @@ exit 0
 <       "id": "sso.manage",
 <       "organization_roles": [
 <         "owner"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "mcp_keys.manage_own",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
 <       ],
 <       "scope": "organization"
 <     },
@@ -793,7 +808,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "organization": [
 <       "organization.read",
 <       "users.read",
-<       "roles.read"
+<       "roles.read",
+<       "mcp_keys.manage_own"
 <     ]
 <   },
 <   "user": {
@@ -1691,7 +1707,8 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "llm_credentials.manage",
 <       "privacy.read",
 <       "privacy.manage",
-<       "sso.manage"
+<       "sso.manage",
+<       "mcp_keys.manage_own"
 <     ]
 <   },
 <   "user": {
@@ -3735,3 +3752,104 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "trace_id": "<id-70>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
+
+## 94. the owner creates an MCP key
+
+> POST /v1/me/mcp-keys
+> cookie: session
+> {
+>   "current_password": "parity owner long password",
+>   "expires_at": "<timestamp>",
+>   "name": "Parity agent"
+> }
+< 201 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "display_prefix": "<api-key>",
+<   "expires_at": "<timestamp>",
+<   "id": "<id-71>",
+<   "key": "<api-key>",
+<   "name": "Parity agent"
+< }
+
+## 95. the MCP client initializes
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "initialize",
+>   "params": {
+>     "protocolVersion": "2025-11-25"
+>   }
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {
+<     "capabilities": {
+<       "tools": {
+<         "listChanged": false
+<       }
+<     },
+<     "instructions": "Tools of the Veytor applicant tracking system: ats_list_open_jobs and ats_create_job_draft. You act as the person whose key you use. A decision at a human gate is recorded as that person, so only the person makes it.",
+<     "protocolVersion": "2025-11-25",
+<     "serverInfo": {
+<       "name": "veytor",
+<       "version": "0.1.0"
+<     }
+<   }
+< }
+
+## 96. the MCP client pings
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "ping",
+>   "params": {}
+> }
+< 200 application/json
+< {
+<   "id": 1,
+<   "jsonrpc": "2.0",
+<   "result": {}
+< }
+
+## 97. the MCP client calls an unknown tool
+
+> POST /mcp
+> authorization: Bearer <api-key>
+> (no Origin)
+> {
+>   "id": 1,
+>   "jsonrpc": "2.0",
+>   "method": "tools/call",
+>   "params": {
+>     "name": "ats_drop_database"
+>   }
+> }
+< 200 application/json
+< {
+<   "error": {
+<     "code": -32602,
+<     "data": {
+<       "pointer": "/params/name"
+<     },
+<     "message": "Invalid params"
+<   },
+<   "id": 1,
+<   "jsonrpc": "2.0"
+< }
+
+## 98. the owner revokes the MCP key
+
+> DELETE /v1/me/mcp-keys/<id-71>
+> cookie: session
+< 204 -
