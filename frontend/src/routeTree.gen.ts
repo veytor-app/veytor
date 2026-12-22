@@ -42,6 +42,7 @@ import { Route as CareersOrganizationSlugIndexRouteImport } from './routes/caree
 import { Route as PrivacyOrganizationSlugIndexRouteImport } from './routes/privacy/$organizationSlug/index'
 import { Route as PrivacyOrganizationSlugEraseRouteImport } from './routes/privacy/$organizationSlug/erase'
 import { Route as PrivacyOrganizationSlugOpenRouteImport } from './routes/privacy/$organizationSlug/open'
+import { Route as PrivacyOrganizationSlugRecoverRouteImport } from './routes/privacy/$organizationSlug/recover'
 import { Route as AppJobsJobIdPipelineRouteImport } from './routes/_app/jobs/$jobId_.pipeline'
 import { Route as CareersOrganizationSlugJobsJobIdRouteImport } from './routes/careers/$organizationSlug/jobs/$jobId'
 import { Route as PrivacyOrganizationSlugReceiptsConsentIdRouteImport } from './routes/privacy/$organizationSlug/receipts/$consentId'
@@ -220,6 +221,12 @@ const PrivacyOrganizationSlugOpenRoute =
     path: '/open',
     getParentRoute: () => PrivacyOrganizationSlugRoute,
   } as any)
+const PrivacyOrganizationSlugRecoverRoute =
+  PrivacyOrganizationSlugRecoverRouteImport.update({
+    id: '/recover',
+    path: '/recover',
+    getParentRoute: () => PrivacyOrganizationSlugRoute,
+  } as any)
 const AppJobsJobIdPipelineRoute = AppJobsJobIdPipelineRouteImport.update({
   id: '/jobs/$jobId_/pipeline',
   path: '/jobs/$jobId/pipeline',
@@ -284,6 +291,7 @@ export interface FileRoutesByFullPath {
   '/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/candidates/': typeof AppCandidatesIndexRoute
   '/jobs/': typeof AppJobsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -320,6 +328,7 @@ export interface FileRoutesByTo {
   '/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/candidates': typeof AppCandidatesIndexRoute
   '/jobs': typeof AppJobsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -362,6 +371,7 @@ export interface FileRoutesById {
   '/_app/settings/team': typeof AppSettingsTeamRoute
   '/privacy/$organizationSlug/erase': typeof PrivacyOrganizationSlugEraseRoute
   '/privacy/$organizationSlug/open': typeof PrivacyOrganizationSlugOpenRoute
+  '/privacy/$organizationSlug/recover': typeof PrivacyOrganizationSlugRecoverRoute
   '/_app/candidates/': typeof AppCandidatesIndexRoute
   '/_app/jobs/': typeof AppJobsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -404,6 +414,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/candidates/'
     | '/jobs/'
     | '/settings/'
@@ -440,6 +451,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/candidates'
     | '/jobs'
     | '/settings'
@@ -481,6 +493,7 @@ export interface FileRouteTypes {
     | '/_app/settings/team'
     | '/privacy/$organizationSlug/erase'
     | '/privacy/$organizationSlug/open'
+    | '/privacy/$organizationSlug/recover'
     | '/_app/candidates/'
     | '/_app/jobs/'
     | '/_app/settings/'
@@ -734,6 +747,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyOrganizationSlugOpenRouteImport
       parentRoute: typeof PrivacyOrganizationSlugRoute
     }
+    '/privacy/$organizationSlug/recover': {
+      id: '/privacy/$organizationSlug/recover'
+      path: '/recover'
+      fullPath: '/privacy/$organizationSlug/recover'
+      preLoaderRoute: typeof PrivacyOrganizationSlugRecoverRouteImport
+      parentRoute: typeof PrivacyOrganizationSlugRoute
+    }
     '/_app/jobs/$jobId_/pipeline': {
       id: '/_app/jobs/$jobId_/pipeline'
       path: '/jobs/$jobId/pipeline'
@@ -878,6 +898,7 @@ const CareersOrganizationSlugRouteWithChildren =
 interface PrivacyOrganizationSlugRouteChildren {
   PrivacyOrganizationSlugEraseRoute: typeof PrivacyOrganizationSlugEraseRoute
   PrivacyOrganizationSlugOpenRoute: typeof PrivacyOrganizationSlugOpenRoute
+  PrivacyOrganizationSlugRecoverRoute: typeof PrivacyOrganizationSlugRecoverRoute
   PrivacyOrganizationSlugIndexRoute: typeof PrivacyOrganizationSlugIndexRoute
   PrivacyOrganizationSlugReceiptsConsentIdRoute: typeof PrivacyOrganizationSlugReceiptsConsentIdRoute
   PrivacyOrganizationSlugRequestsRequestIdRoute: typeof PrivacyOrganizationSlugRequestsRequestIdRoute
@@ -888,6 +909,7 @@ const PrivacyOrganizationSlugRouteChildren: PrivacyOrganizationSlugRouteChildren
   {
     PrivacyOrganizationSlugEraseRoute: PrivacyOrganizationSlugEraseRoute,
     PrivacyOrganizationSlugOpenRoute: PrivacyOrganizationSlugOpenRoute,
+    PrivacyOrganizationSlugRecoverRoute: PrivacyOrganizationSlugRecoverRoute,
     PrivacyOrganizationSlugIndexRoute: PrivacyOrganizationSlugIndexRoute,
     PrivacyOrganizationSlugReceiptsConsentIdRoute:
       PrivacyOrganizationSlugReceiptsConsentIdRoute,

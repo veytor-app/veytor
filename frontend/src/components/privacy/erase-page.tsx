@@ -36,7 +36,7 @@ import {
 } from "@/lib/portal";
 import { clearPortalSessionRecord } from "@/lib/portal-session";
 
-import { MONO_CLASSES, USER_CONTENT, useFormatDate, useFormatDateTime } from "./portal-format";
+import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
 import { PortalMeGate } from "./portal-me-gate";
 import { PortalBackLink, PortalPageHeader, PortalRow, PortalSection } from "./portal-section";
 import { useLeavePortal } from "./use-leave-portal";
@@ -45,9 +45,7 @@ import { useLeavePortal } from "./use-leave-portal";
 const REMOVED = ["record", "messages", "evaluations", "files", "sessions"] as const;
 const KEPT = ["counts", "consents", "requests", "audit"] as const;
 
-/** A completed erasure: the receipt the API answered with, and who held the data. */
-type Erased = { receipt: ErasureReceipt; organizationName: string };
-
+import { type Erased, ErasureReceiptView } from "./erasure-receipt";
 /**
  * `/privacy/{organization_slug}/erase` (spec §7.6, §9 S8 AC 2, R2): what erasure removes and keeps,
  * a confirmation step before anything happens, a new link when the portal session is older than 15
@@ -344,48 +342,6 @@ function EraseView({
           </AlertDialog>
         )}
       </div>
-    </section>
-  );
-}
-
-/** The receipt of a completed erasure, from the API's answer: the session and the data are gone. */
-function ErasureReceiptView({ organizationSlug, erased }: { organizationSlug: string; erased: Erased }) {
-  const { t } = useTranslation();
-  const formatDateTime = useFormatDateTime();
-  const { receipt, organizationName } = erased;
-  return (
-    <section
-      data-testid="privacy-erasure-receipt"
-      data-status={receipt.status}
-      aria-labelledby="privacy-erasure-receipt-title"
-      className="flex w-full max-w-3xl flex-col gap-6"
-    >
-      <PortalPageHeader
-        id="privacy-erasure-receipt-title"
-        title={t("privacy.erase.receiptTitle")}
-        description={t("privacy.erase.receiptDescription")}
-      />
-      <dl className="bg-card text-card-foreground rounded-md border px-5 py-2">
-        <PortalRow label={t("privacy.home.organization")} testId="privacy-erasure-receipt-organization">
-          <span {...USER_CONTENT}>{organizationName}</span>
-        </PortalRow>
-        {receipt.erased_at ? (
-          <PortalRow label={t("privacy.erase.erasedAt")} testId="privacy-erasure-receipt-erased-at">
-            <span className={MONO_CLASSES} {...USER_CONTENT}>
-              {formatDateTime(receipt.erased_at)}
-            </span>
-          </PortalRow>
-        ) : null}
-        <PortalRow label={t("privacy.receipt.receiptId")} testId="privacy-erasure-receipt-id">
-          <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-            {receipt.request_id}
-          </span>
-        </PortalRow>
-      </dl>
-      <p className="text-muted-foreground text-sm" data-testid="privacy-erasure-receipt-signed-out">
-        {t("privacy.erase.receiptSignedOut")}
-      </p>
-      <PortalBackLink organizationSlug={organizationSlug} testId="privacy-erasure-receipt-back" />
     </section>
   );
 }

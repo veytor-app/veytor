@@ -40,6 +40,11 @@ export function apiUrl(app: AppDriver, path: string): string {
   return new URL(path, app.monitor.apiBase).toString();
 }
 
+/** What the request page asks, to offer sign-in by phone code where the deployment sends codes. */
+export function capabilitiesUrl(app: AppDriver, organizationSlug: string): string {
+  return apiUrl(app, `v1/portal/capabilities?organization_slug=${organizationSlug}`);
+}
+
 /** Saves a full-page screenshot with no focus ring, under the test's output folder. */
 export async function screenshot(page: Page, name: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

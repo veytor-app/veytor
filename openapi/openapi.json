@@ -1278,6 +1278,12 @@
             "format": "date",
             "type": "string"
           },
+          "deferred_privacy_notices": {
+            "description": "Unclaimed pending privacy notices still within their delivery window across all units.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "lanes": {
             "$ref": "#/components/schemas/CodeChannelLanes"
           },
@@ -1302,6 +1308,7 @@
           "day",
           "daily_ceiling",
           "today_ceiling",
+          "deferred_privacy_notices",
           "lanes"
         ],
         "type": "object"

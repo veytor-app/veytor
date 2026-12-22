@@ -10,19 +10,21 @@
  */
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
+import { z } from "zod";
+
 import { type ApiClient, type ApiError, createApiClient, isApiError } from "./api-client";
 import type { components } from "./api-types.gen";
 import { clearPortalSessionRecord, recordPortalSession } from "./portal-session";
 import { bindToIdentity } from "./session";
 
-type ApiPortalMe = components["schemas"]["PortalMe"];
+export type ApiPortalMe = components["schemas"]["PortalMe"];
 type ApiPortalPrivacyRequest = components["schemas"]["PortalPrivacyRequest"];
 /** A privacy request as an email-link session reads it: it always carries its deadline. */
 export type PortalPrivacyRequest = Omit<ApiPortalPrivacyRequest, "due_at"> & { due_at: string };
 /**
  * The overview of an email-link session. A phone session reads less (no candidate on an
- * unenrolled phone, no AI evaluations, no retention date, no deadlines); its pages come with the
- * phone sign-in screens, so this portal shows only link sessions (`linkSession`).
+ * unenrolled phone, no AI evaluations, no retention date, no deadlines); the email-only
+ * pages require the narrower shape returned by `linkSession`.
  */
 export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profile" | "requests"> & {
   candidate: NonNullable<ApiPortalMe["candidate"]>;
@@ -31,7 +33,7 @@ export type PortalMe = Omit<ApiPortalMe, "candidate" | "ai_evaluations" | "profi
   requests: PortalPrivacyRequest[];
 };
 
-/** Narrows an overview to an email-link session, the only kind these pages show. */
+/** Narrows an overview to an email-link session, for email-only pages. */
 export function linkSession(me: ApiPortalMe): PortalMe {
   const { candidate, ai_evaluations: evaluations, profile } = me;
   if (me.signed_in_with !== "email_link" || !candidate || !evaluations || !profile.retention_until) {
@@ -68,7 +70,7 @@ type ApiRequestEntry = components["schemas"]["RequestEntry"];
  */
 export type PortalRequestDetail = ApiRequestEntry & { response?: string | null };
 
-/** Narrows a request detail to an email-link session, the only kind these pages show. */
+/** Narrows a request detail to an email-link session, for email-only pages. */
 export function linkRequest(detail: ApiPortalRequestDetail): PortalRequestDetail {
   if (!("business_unit_id" in detail)) {
     throw new Error("This page needs a session opened by an email link.");
@@ -127,6 +129,14 @@ export const portalClient = createApiClient({ baseUrl: import.meta.env.VITE_API_
 
 /** The signed-in candidate's overview. Its key is the same for every organization slug. */
 export const PORTAL_ME_QUERY_KEY = ["portal", "me"] as const;
+
+// A locale switch may have started its first read before the write committed.
+// Invalidation alone would reuse that in-flight read when it has no data yet.
+export async function refreshPhoneOverview(client: QueryClient) {
+  const filters = { queryKey: PORTAL_ME_QUERY_KEY };
+  await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
+}
 
 export function portalRequestQueryKey(requestId: string) {
   return ["portal", "request", requestId] as const;
@@ -248,8 +258,20 @@ export async function openPortalSession(
 
 /** `GET /v1/portal/me`. A `401` means there is no portal session, and its record goes with it. */
 export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = portalClient): Promise<PortalMe> {
+  return linkSession(await fetchPortalOverview(signal, client));
+}
+
+export async function fetchPortalOverview(
+  signal?: AbortSignal,
+  client: ApiClient = portalClient,
+  locale?: string,
+): Promise<ApiPortalMe> {
   try {
-    return linkSession(await client.GET("/v1/portal/me", signal ? { signal } : {}));
+    const me = await client.GET("/v1/portal/me", {
+      ...(signal ? { signal } : {}),
+      ...(locale ? { params: { query: { locale } } } : {}),
+    });
+    return me.signed_in_with === "email_link" ? linkSession(me) : me;
   } catch (error) {
     if (isSignedOutOfPortal(error)) {
       clearPortalSessionRecord();
@@ -264,9 +286,9 @@ export async function fetchPortalMe(signal?: AbortSignal, client: ApiClient = po
  * and a failed read hides it: the error is checked before the data.
  */
 export function currentPortalMe(
-  query: { isError: boolean; dataUpdatedAt: number; data: PortalMe | undefined },
+  query: { isError: boolean; dataUpdatedAt: number; data: ApiPortalMe | undefined },
   mountedAt: number,
-): PortalMe | undefined {
+): ApiPortalMe | undefined {
   return !query.isError && query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
@@ -276,9 +298,9 @@ export function currentPortalMe(
  * submission, through a failed refetch; data from before the mount still never shows.
  */
 export function lastPortalMe(
-  query: { dataUpdatedAt: number; data: PortalMe | undefined },
+  query: { dataUpdatedAt: number; data: ApiPortalMe | undefined },
   mountedAt: number,
-): PortalMe | undefined {
+): ApiPortalMe | undefined {
   return query.dataUpdatedAt >= mountedAt ? query.data : undefined;
 }
 
@@ -421,4 +443,87 @@ export function endPortalSession(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["portal", "receipt"] });
   queryClient.removeQueries({ queryKey: ["portal", "request"] });
   void queryClient.resetQueries({ queryKey: PORTAL_ME_QUERY_KEY });
+}
+
+type Confirmation = { kind: "export"; file: PortalExportFile } | { kind: "erasure"; receipt: ErasureReceipt };
+
+const timestamp = z.iso.datetime({ offset: true });
+const rows = z.array(z.record(z.string(), z.unknown()));
+// Validate the envelope without stripping fields from the downloaded document.
+const exportEnvelope = z.strictObject({
+  format: z.literal("talvoro.candidate-export"),
+  version: z.literal(1),
+  generated_at: timestamp,
+  candidate: z.object({
+    id: z.uuid(),
+    business_unit_id: z.uuid(),
+    full_name: z.string(),
+    locale: z.string(),
+    created_at: timestamp,
+    last_activity_at: timestamp,
+    retention_until: timestamp,
+  }),
+  controller: z.object({ business_unit_name: z.string(), country_code: z.string(), organization_name: z.string() }),
+  scorecards: z.object({ submissions: rows, omitted_stages: rows }),
+  ai_evaluations: rows,
+  applications: rows,
+  consents: rows,
+  files: rows,
+  requests: rows,
+});
+const receiptEnvelope = z.discriminatedUnion("status", [
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("completed"),
+    erased_at: timestamp,
+    execute_after: z.null().optional(),
+  }),
+  z.strictObject({
+    request_id: z.uuid(),
+    status: z.literal("scheduled"),
+    execute_after: timestamp,
+    erased_at: z.null().optional(),
+  }),
+]);
+
+function confirmationResult(
+  id: string,
+  kind: Confirmation["kind"],
+  data: components["schemas"]["PortalConfirmation"],
+  disposition: string | null,
+): Confirmation {
+  if (kind === "export") {
+    if (exportEnvelope.safeParse(data).success && "format" in data) {
+      return { kind, file: { data, fileName: exportFileName(disposition) ?? EXPORT_FALLBACK_FILE_NAME } };
+    }
+  } else {
+    const receipt = receiptEnvelope.safeParse(data);
+    if (receipt.success && receipt.data.request_id === id) return { kind, receipt: receipt.data };
+  }
+  throw new Error("Unexpected portal confirmation response");
+}
+
+export async function confirmPortalRequest(
+  id: string,
+  kind: Confirmation["kind"],
+  sessionReference: string,
+  signal: AbortSignal,
+  fetchImpl: (request: Request) => Promise<Response> = (request) => globalThis.fetch(request),
+): Promise<Confirmation> {
+  let disposition: string | null = null;
+  const client = createApiClient({
+    baseUrl: import.meta.env.VITE_API_BASE_URL,
+    fetch: async (request) => {
+      const response = await fetchImpl(request);
+      disposition = response.headers.get("content-disposition");
+      return response;
+    },
+  });
+  const data = await client.POST("/v1/portal/requests/{id}/confirm", {
+    params: { path: { id } },
+    body: { confirm: true, session_reference: sessionReference },
+    signal,
+  });
+  signal.throwIfAborted();
+  return confirmationResult(id, kind, data, disposition);
 }

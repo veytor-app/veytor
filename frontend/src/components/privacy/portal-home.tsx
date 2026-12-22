@@ -7,12 +7,16 @@ import { useTranslation } from "react-i18next";
 import { AuthNotice } from "@/components/auth/auth-card";
 import { useCountryName } from "@/components/business-units/use-country-name";
 import { Button } from "@/components/ui/button";
-import { CONSENT_PURPOSES, type PortalMe, signOutOfPortal } from "@/lib/portal";
+import { type ApiPortalMe, CONSENT_PURPOSES, linkSession, signOutOfPortal } from "@/lib/portal";
 
 import { ConsentCard } from "./consent-card";
+import type { Erased } from "./erasure-receipt";
 import { NoticeText } from "./notice-text";
+import { PhoneFiling } from "./phone-filing";
+import { PhoneRequests } from "./phone-requests";
 import { PortalEvaluations } from "./portal-evaluations";
 import { MONO_CLASSES, USER_CONTENT, useFormatDate } from "./portal-format";
+import { CodeHelp } from "./portal-phone";
 import { PortalRequests } from "./portal-requests";
 import { PortalRights } from "./portal-rights";
 import { PortalDetail, PortalSection } from "./portal-section";
@@ -23,13 +27,19 @@ import { PortalDetail, PortalSection } from "./portal-section";
  * data, their privacy requests, and their rights (S8 AC 1). Signing out ends the
  * portal session and shows the request form again.
  */
-export function PortalHome({ organizationSlug, me }: { organizationSlug: string; me: PortalMe }) {
-  const { t } = useTranslation();
+export function PortalHome({
+  organizationSlug,
+  me,
+  onErased,
+}: {
+  onErased: (value: Erased) => void;
+  organizationSlug: string;
+  me: ApiPortalMe;
+}) {
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const countryName = useCountryName();
-  const formatDate = useFormatDate();
-  const { candidate, controller, notices, consents, profile } = me;
+
   const signOut = useMutation({
     mutationFn: () => signOutOfPortal(queryClient),
     onSuccess: () => {
@@ -74,6 +84,81 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
         ) : null}
       </div>
 
+      {me.signed_in_with === "email_link" ? (
+        <EmailOverview onErased={onErased} organizationSlug={organizationSlug} overview={me} />
+      ) : (
+        <div className="grid gap-4" data-testid="portal-phone-overview">
+          <h2 className="font-display text-lg font-semibold" {...USER_CONTENT}>
+            {me.controller.business_unit_name}
+          </h2>
+          <p className="text-sm">{t("privacy.phone.limits")}</p>
+          {me.candidate ? (
+            <PortalSection id="privacy-candidate" title={t("privacy.home.youTitle")}>
+              <dl className="grid gap-3">
+                <CandidateContacts candidate={me.candidate} />
+              </dl>
+            </PortalSection>
+          ) : null}
+          <PortalSection id="privacy-notice" title={t("privacy.home.noticeTitle")}>
+            <NoticeText
+              text={me.notices.privacy.text}
+              lang={i18n.resolvedLanguage ?? i18n.language}
+              testId="privacy-notice-text"
+              label={t("privacy.home.noticeTitle")}
+            />
+          </PortalSection>
+          <PhoneFiling
+            key={me.session_reference}
+            organizationSlug={organizationSlug}
+            sessionReference={me.session_reference}
+          />
+          <PhoneRequests requests={me.requests} days={me.profile.response_days} />
+          <PortalSection id="privacy-consents" title={t("privacy.consents.title")}>
+            {!me.can_grant_consent ? (
+              <p className="text-sm" data-testid="phone-grant-blocked">
+                {me.grant_blocked_reason === "sign_in_again"
+                  ? t("privacy.phone.newCode")
+                  : me.grant_blocked_reason === "shared_number" && me.signed_in_with === "phone_code"
+                    ? t("privacy.phone.sharedNumber")
+                    : t("privacy.phone.consentIdentityCheck")}
+              </p>
+            ) : null}
+            {CONSENT_PURPOSES.map((purpose) => (
+              <ConsentCard
+                key={`${me.session_reference}-${purpose}`}
+                organizationSlug={organizationSlug}
+                purpose={purpose}
+                state={me.consents[purpose]}
+                notice={me.notices[purpose]}
+                noticeLocale={i18n.resolvedLanguage ?? i18n.language}
+                sessionReference={me.session_reference}
+                phone={{ canGrant: me.can_grant_consent }}
+              />
+            ))}
+          </PortalSection>
+          <CodeHelp controller={signOut.isPending ? undefined : me.controller} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EmailOverview({
+  organizationSlug,
+  overview,
+  onErased,
+}: {
+  onErased: (value: Erased) => void;
+  organizationSlug: string;
+  overview: ApiPortalMe;
+}) {
+  const { t } = useTranslation();
+  const countryName = useCountryName();
+  const formatDate = useFormatDate();
+  const me = linkSession(overview);
+  const { candidate, controller, notices, consents, profile } = me;
+  return (
+    <>
       <div className="grid gap-4 sm:grid-cols-2">
         <section
           aria-labelledby="privacy-candidate-title"
@@ -84,16 +169,7 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
             {t("privacy.home.youTitle")}
           </h2>
           <dl className="grid gap-3">
-            <PortalDetail label={t("privacy.home.name")} testId="privacy-candidate-name">
-              <span className="font-medium" {...USER_CONTENT}>
-                {candidate.full_name}
-              </span>
-            </PortalDetail>
-            <PortalDetail label={t("auth.fields.email")} testId="privacy-candidate-email">
-              <span className="break-all" {...USER_CONTENT}>
-                {candidate.email}
-              </span>
-            </PortalDetail>
+            <CandidateContacts candidate={candidate} />
             <PortalDetail label={t("privacy.home.retentionUntil")} testId="privacy-retention-until">
               <span className={MONO_CLASSES} {...USER_CONTENT}>
                 {formatDate(profile.retention_until)}
@@ -176,8 +252,40 @@ export function PortalHome({ organizationSlug, me }: { organizationSlug: string;
       </PortalSection>
 
       <PortalEvaluations evaluations={me.ai_evaluations} />
-      <PortalRequests key={me.session_reference} organizationSlug={organizationSlug} requests={me.requests} />
+      <PortalRequests
+        key={`requests-${me.session_reference}`}
+        organizationSlug={organizationSlug}
+        me={me}
+        onErased={onErased}
+      />
       <PortalRights organizationSlug={organizationSlug} sessionReference={me.session_reference} />
-    </section>
+    </>
+  );
+}
+
+function CandidateContacts({ candidate }: { candidate: NonNullable<ApiPortalMe["candidate"]> }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <PortalDetail label={t("privacy.home.name")} testId="privacy-candidate-name">
+        <span className="font-medium" {...USER_CONTENT}>
+          {candidate.full_name}
+        </span>
+      </PortalDetail>
+      {candidate.email ? (
+        <PortalDetail label={t("auth.fields.email")} testId="privacy-candidate-email">
+          <span className="break-all" {...USER_CONTENT}>
+            {candidate.email}
+          </span>
+        </PortalDetail>
+      ) : null}
+      {candidate.phone ? (
+        <PortalDetail label={t("candidates.create.fields.phone")} testId="privacy-candidate-phone">
+          <bdi className={MONO_CLASSES} {...USER_CONTENT}>
+            {candidate.phone}
+          </bdi>
+        </PortalDetail>
+      ) : null}
+    </>
   );
 }

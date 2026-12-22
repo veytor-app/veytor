@@ -1,7 +1,11 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+
 import { describe, expect, it } from "vitest";
 
 import { type ApiClient, ApiError } from "./api-client";
 import {
+  confirmPortalRequest,
+  createReviewRequest,
   currentPortalMe,
   EXPORT_FALLBACK_FILE_NAME,
   eraseMyData,
@@ -15,7 +19,9 @@ import {
   isRetryablePortalFailure,
   lastPortalMe,
   newIdempotencyKey,
+  PORTAL_ME_QUERY_KEY,
   type PortalMe,
+  refreshPhoneOverview,
 } from "./portal";
 
 function problem(type: string, status: number) {
@@ -156,4 +162,126 @@ describe("portal export", () => {
     const file = await fetchPortalExport("ref", undefined, async () => exportResponse());
     expect(file.fileName).toBe(EXPORT_FALLBACK_FILE_NAME);
   });
+});
+
+it.each(["export", "erasure"] as const)("files %s only as a request for the displayed session", async (kind) => {
+  const calls: unknown[] = [];
+  const client = {
+    POST: async (...args: unknown[]) => {
+      calls.push(args);
+    },
+  } as unknown as ApiClient;
+  await createReviewRequest({ kind, session_reference: "displayed" }, "submission", client);
+  expect(calls).toEqual([
+    [
+      "/v1/portal/requests",
+      { body: { kind, session_reference: "displayed" }, params: { header: { "Idempotency-Key": "submission" } } },
+    ],
+  ]);
+});
+
+describe("email-link confirmation", () => {
+  const id = "c3e14506-00ad-49f9-83eb-8b531730a275";
+  const date = "2026-12-20T18:00:00Z";
+  const receipt = { request_id: id, status: "scheduled", execute_after: date };
+  const data = {
+    format: "talvoro.candidate-export",
+    version: 1,
+    generated_at: date,
+    candidate: {
+      id,
+      business_unit_id: id,
+      full_name: "Example",
+      locale: "en-US",
+      created_at: date,
+      last_activity_at: date,
+      retention_until: date,
+      phone: null,
+    },
+    controller: { business_unit_name: "Unit", country_code: "US", organization_name: "Example" },
+    scorecards: { submissions: [], omitted_stages: [] },
+    ai_evaluations: [],
+    applications: [],
+    consents: [],
+    files: [],
+    requests: [],
+  };
+  it.each(["export", "erasure"] as const)("rejects ambiguous or malformed %s responses", async (kind) => {
+    for (const body of [
+      null,
+      {},
+      { ...data, ...receipt },
+      { ...data, status: "scheduled" },
+      { ...data, requests: [null] },
+      { ...data, candidate: {} },
+      { ...receipt, execute_after: "invalid" },
+      { ...receipt, request_id: "c3e14506-00ad-49f9-83eb-8b531730a276" },
+      { ...receipt, erased_at: date },
+    ]) {
+      await expect(
+        confirmPortalRequest(id, kind, "shown", new AbortController().signal, async () => Response.json(body)),
+      ).rejects.toThrow("Unexpected portal confirmation");
+    }
+  });
+  it("accepts a completed receipt for this request", async () => {
+    const completed = { request_id: id, status: "completed", erased_at: date };
+    await expect(
+      confirmPortalRequest(id, "erasure", "shown", new AbortController().signal, async () => Response.json(completed)),
+    ).resolves.toEqual({ kind: "erasure", receipt: completed });
+  });
+  it.each(["export", "erasure"] as const)("confirms %s once with the displayed reference", async (kind) => {
+    const sent: unknown[] = [];
+    const result = await confirmPortalRequest(id, kind, "shown", new AbortController().signal, async (request) => {
+      sent.push([request.method, new URL(request.url).pathname, await request.json()]);
+      return Response.json(kind === "export" ? data : receipt, {
+        headers: { "Content-Disposition": 'attachment; filename="mine.json"' },
+      });
+    });
+    expect(sent).toEqual([
+      ["POST", `/v1/portal/requests/${id}/confirm`, { confirm: true, session_reference: "shown" }],
+    ]);
+    expect(result).toEqual(kind === "export" ? { kind, file: { data, fileName: "mine.json" } } : { kind, receipt });
+  });
+  it.each(["export", "erasure"] as const)("rejects a mismatched %s outcome", async (kind) => {
+    await expect(
+      confirmPortalRequest(id, kind, "shown", new AbortController().signal, async () =>
+        Response.json(kind === "export" ? receipt : data),
+      ),
+    ).rejects.toThrow("Unexpected portal confirmation");
+  });
+  it("discards a successful export after the displayed session ends", async () => {
+    const controller = new AbortController();
+    await expect(
+      confirmPortalRequest(id, "export", "shown", controller.signal, async () => {
+        controller.abort();
+        return Response.json(data);
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+it("replaces an unfinished locale read when a phone write commits", async () => {
+  const client = new QueryClient();
+  const queryKey = [...PORTAL_ME_QUERY_KEY, "pt-BR"];
+  let reads = 0;
+  let release!: (value: string) => void;
+  const stale = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: () => (++reads === 1 ? stale : Promise.resolve("committed")),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    expect(reads).toBe(1);
+    await refreshPhoneOverview(client);
+    release("stale");
+    await stale;
+    expect(reads).toBe(2);
+    expect(client.getQueryData(queryKey)).toBe("committed");
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });

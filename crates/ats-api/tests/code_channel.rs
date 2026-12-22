@@ -64,6 +64,7 @@ fn lanes(status: &Value) -> Value {
 async fn the_status_reports_the_four_lanes_of_the_default_ceiling() {
     let f = fixture().await;
     let status = f.get().await;
+    assert_eq!(status["deferred_privacy_notices"], 0);
     assert_eq!(status["channel_configured"], true);
     assert_eq!(status["phone_sign_in"], true);
     assert_eq!(status["phone_form"], true);
@@ -96,6 +97,7 @@ async fn the_ceiling_changes_within_its_range_and_is_audited() {
         .await;
     assert_eq!(changed.status, 200, "{}", changed.text);
     let status = changed.json();
+    assert_eq!(status["deferred_privacy_notices"], 0);
     assert_eq!(status["daily_ceiling"], 40);
     assert_eq!(status["today_ceiling"], 40);
     // The minimum ceiling keeps a public allowance of at least 10.
@@ -135,6 +137,7 @@ async fn raising_today_adds_to_recovery_only_and_the_next_day_starts_from_the_da
         .await;
     assert_eq!(raised.status, 200, "{}", raised.text);
     let status = raised.json();
+    assert_eq!(status["deferred_privacy_notices"], 0);
     assert_eq!(status["today_ceiling"], 260);
     assert_eq!(lanes(&status)["recovery"]["allowance"], 80, "20 + 60");
     assert_eq!(lanes(&status)["public"]["allowance"], 80, "unchanged");
@@ -224,4 +227,63 @@ async fn a_key_can_read_but_not_change_the_ceiling() {
     )
     .await;
     assert_problem(&write, 403, "forbidden");
+}
+
+#[tokio::test]
+async fn deferred_notices_span_units_but_only_count_live_unclaimed_rows_of_this_tenant() {
+    let f = fixture().await;
+    let pool = &f.app.pool;
+    let other = org(&f.app, "other").await;
+    let second = testing::create_business_unit(pool, f.org.id, "Second").await;
+    let now = f.app.clock.now();
+    let unit = f.org.unit;
+    // All rows predate today's counters. Only the first two are still eligible.
+    for (index, (tenant, business_unit, outcome, delivery, days)) in [
+        (&f.org, unit, "pending", "pending", 1),
+        (&f.org, second, "pending", "pending", 2),
+        (&other, other.unit, "pending", "pending", 1),
+        (&f.org, unit, "pending", "pending", 0),
+        (&f.org, unit, "pending", "pending", -1),
+        (&f.org, unit, "pending", "claimed", 1),
+        (&f.org, unit, "pending", "failed", 1),
+        (&f.org, unit, "pending", "ambiguous", 1),
+        (&f.org, unit, "cancelled", "pending", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let candidate = testing::insert_candidate(
+            pool,
+            tenant.id,
+            business_unit,
+            tenant.owner,
+            "Notice",
+            &format!("notice{index}@example.com"),
+            now,
+        )
+        .await;
+        testing::system_execute(pool, &format!(
+            "INSERT INTO privacy_notices
+             (id, organization_id, business_unit_id, candidate_id, phone_digest, created_at,
+              due_at, outcome, delivery, closed_at)
+             VALUES (gen_random_uuid(), '{}', '{business_unit}', '{candidate}', repeat('a',32)::bytea,
+                     '{now}'::timestamptz - interval '2 days',
+                     '{now}'::timestamptz + interval '{days} days', '{outcome}', '{delivery}',
+                     CASE WHEN '{outcome}' = 'pending' THEN NULL ELSE '{now}'::timestamptz END)",
+            tenant.id)).await;
+    }
+    let before = f.get().await;
+    assert_eq!(before["deferred_privacy_notices"], 2);
+    testing::system_execute(
+        pool,
+        &format!(
+            "UPDATE privacy_notices SET outcome = 'sent', delivery = 'sent', closed_at = '{now}'
+         WHERE organization_id = '{}' AND business_unit_id = '{second}'",
+            f.org.id
+        ),
+    )
+    .await;
+    let after = f.get().await;
+    assert_eq!(after["deferred_privacy_notices"], 1);
+    assert_eq!(lanes(&before), lanes(&after));
 }

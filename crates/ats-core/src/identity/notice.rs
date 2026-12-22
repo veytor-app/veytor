@@ -41,6 +41,18 @@ const SWEEP_BATCH: i64 = 100;
 /// A closed row stays this long, then the purge deletes it.
 pub const RETAIN_CLOSED: SignedDuration = SignedDuration::from_hours(90 * 24);
 
+/// Notices still awaiting delivery across all units, regardless of the day or quota lane usage.
+pub async fn deferred_count(tx: &mut TenantTx, now: Timestamp) -> Result<i64, DbError> {
+    const COUNT: &str = "SELECT count(*) FROM privacy_notices
+WHERE /*tenant*/organization_id = $1 AND outcome = 'pending' AND delivery = 'pending'
+  AND due_at > to_timestamp($2::float8 / 1000000)";
+    Ok(sqlx::query_scalar(&tenant_sql(COUNT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(micros(now))
+        .fetch_one(tx.conn())
+        .await?)
+}
+
 /// Opens the notice row of the candidate's current phone, and ends any open row of another
 /// number. Idempotent: the row of the current number is kept. The caller holds the candidate's
 /// lock.

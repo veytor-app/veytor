@@ -2752,6 +2752,11 @@ export interface components {
              * @description The UTC day the counters and the raise belong to.
              */
             day: string;
+            /**
+             * Format: int64
+             * @description Unclaimed pending privacy notices still within their delivery window across all units.
+             */
+            deferred_privacy_notices: number;
             lanes: components["schemas"]["CodeChannelLanes"];
             /** @description The career form offers the phone as a key (the channel; it reads no counter). */
             phone_form: boolean;

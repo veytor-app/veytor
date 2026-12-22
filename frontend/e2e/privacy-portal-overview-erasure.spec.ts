@@ -16,6 +16,7 @@ import { emailedPortalLink, messageCount } from "./support/mailpit";
 import {
   answerTo,
   apiUrl,
+  capabilitiesUrl,
   type PortalMe,
   portalDate,
   requestPortalLinkOnPage,
@@ -95,7 +96,12 @@ test.describe("Privacy portal overview and erasure", () => {
       portalDate(app.locale, request.due_at),
     );
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+      ],
     });
     await screenshot(page, "privacy-overview-lists");
   });
@@ -110,7 +116,12 @@ test.describe("Privacy portal overview and erasure", () => {
     const meUrl = apiUrl(app, "v1/portal/me");
     const linksUrl = apiUrl(app, "v1/portal/links");
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
-    const baseRequests = [meUrl, linksUrl, apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      linksUrl,
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { email, fullName, me } = await signInToPortal(app, account);
     expect(me.profile.legal_hold_until ?? null, "no legal hold for this candidate").toBeNull();
 
@@ -221,6 +232,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await useOwnClientAddress(page);
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
       apiUrl(app, "v1/portal/me"),
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
@@ -316,7 +328,12 @@ test.describe("Privacy portal overview and erasure", () => {
     const slug = account.organizationSlug;
     const linksUrl = apiUrl(app, "v1/portal/links");
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
-    const baseRequests = [apiUrl(app, "v1/portal/me"), linksUrl, apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      apiUrl(app, "v1/portal/me"),
+      linksUrl,
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const { email } = await signInToPortal(app, account);
 
     // A real session cannot age 15 minutes in a test, so the answer is the API's documented body.
@@ -437,7 +454,12 @@ test.describe("Privacy portal overview and erasure", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const first = await signInToPortal(app, account);
 
     // The original overview stays on screen while another tab replaces the session; no refetch.
@@ -489,7 +511,12 @@ test.describe("Privacy portal overview and erasure", () => {
     await useOwnClientAddress(page);
     const meUrl = apiUrl(app, "v1/portal/me");
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
-    const baseRequests = [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")];
+    const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
+      meUrl,
+      apiUrl(app, "v1/portal/links"),
+      apiUrl(app, "v1/portal/sessions"),
+    ];
     const first = await signInToPortal(app, account);
 
     // The original overview stays on screen while another tab replaces the session.
@@ -570,7 +597,13 @@ test.describe("Privacy portal overview and erasure", () => {
     await requestPortalLinkOnPage(app, "candidate@example.test");
     expect((await requested).postDataJSON()).toEqual({ organization_slug: otherSlug, email: "candidate@example.test" });
     await app.expectGlobalCriteria("privacy.erase.title", {
-      apiRequests: [apiUrl(app, "v1/portal/me"), linkUrl, apiUrl(app, "v1/portal/sessions")],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        apiUrl(app, "v1/portal/me"),
+        linkUrl,
+        capabilitiesUrl(app, otherSlug),
+        apiUrl(app, "v1/portal/sessions"),
+      ],
     });
   });
 
@@ -694,7 +727,12 @@ test.describe("Privacy portal overview and erasure", () => {
     // The record of the session's organization ended with it.
     expect((await page.context().cookies()).filter((cookie) => cookie.name === RECORD_COOKIE)).toEqual([]);
     await app.expectGlobalCriteria("privacy.home.title", {
-      apiRequests: [meUrl, apiUrl(app, "v1/portal/links"), apiUrl(app, "v1/portal/sessions")],
+      apiRequests: [
+        capabilitiesUrl(app, account.organizationSlug),
+        meUrl,
+        apiUrl(app, "v1/portal/links"),
+        apiUrl(app, "v1/portal/sessions"),
+      ],
     });
   });
 
@@ -707,6 +745,7 @@ test.describe("Privacy portal overview and erasure", () => {
     await useOwnClientAddress(page);
     const erasureUrl = apiUrl(app, "v1/portal/erasure");
     const baseRequests = [
+      capabilitiesUrl(app, account.organizationSlug),
       apiUrl(app, "v1/portal/me"),
       apiUrl(app, "v1/portal/links"),
       apiUrl(app, "v1/portal/sessions"),
