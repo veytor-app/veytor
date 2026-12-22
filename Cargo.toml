@@ -47,6 +47,12 @@ uuid = { version = "1", features = ["v4"] }
 
 # Argon2id runs on every sign-in test. Unoptimized, one verification at the policy parameters
 # (19 MiB, 2 iterations) takes seconds; optimized, milliseconds.
+# Dependencies only (workspace crates stay unoptimized): the integration tests spend much of their
+# time in sqlx, serde and the HTTP stack. One 8-case tenant isolation run took 231 s with this and
+# 378 s without. A first build of the dependencies takes longer; later builds do not.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.dev.package.argon2]
 opt-level = 3
 
