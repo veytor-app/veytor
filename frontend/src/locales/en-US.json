@@ -329,8 +329,13 @@
       "writeFailed": "The change could not be saved. Check the inputs and try again.",
       "saved": "Changes saved.",
       "publish": "Publish",
-      "conflict": "Someone changed the publication. The latest published version has been loaded. Review it before publishing again.",
-      "publishedBy": "Revision created by {{author}} · published {{time}}",
+      "conflicts": {
+        "published": "Another revision was published first. The latest published version has been loaded. Review it before publishing again.",
+        "slugFixed": "The site address cannot change after the first publish. Review the address and publish again.",
+        "needsSlug": "Set the site address slug before publishing."
+      },
+      "publishedNow": "Published now: {{revision}} ·",
+      "outdated": "A newer revision exists. Your unsaved edits are kept: save them as the newest revision, or discard them to load the newer one.",
       "chat": "Conversation",
       "language": "Site language",
       "english": "English (US)",

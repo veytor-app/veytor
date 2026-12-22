@@ -329,8 +329,13 @@
       "writeFailed": "Não foi possível salvar a alteração. Verifique os campos e tente novamente.",
       "saved": "Alterações salvas.",
       "publish": "Publicar",
-      "conflict": "Alguém alterou a publicação. A versão publicada mais recente foi carregada. Revise antes de publicar novamente.",
-      "publishedBy": "Revisão criada por {{author}} · publicada em {{time}}",
+      "conflicts": {
+        "published": "Outra revisão foi publicada antes. A versão publicada mais recente foi carregada. Revise-a antes de publicar novamente.",
+        "slugFixed": "O endereço do site não pode mudar após a primeira publicação. Revise o endereço e publique novamente.",
+        "needsSlug": "Defina o slug do endereço do site antes de publicar."
+      },
+      "publishedNow": "Publicada agora: {{revision}} ·",
+      "outdated": "Existe uma revisão mais recente. Suas edições não salvas foram mantidas: salve-as como a revisão mais recente ou descarte-as para carregar a outra.",
       "chat": "Conversa",
       "language": "Idioma do site",
       "english": "Inglês (EUA)",

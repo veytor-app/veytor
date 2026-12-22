@@ -49,10 +49,13 @@ export function CareerSiteBuilder({ unitId }: { unitId: string }) {
   const unit = useQuery(businessUnitQueryOptions(unitId));
   if (settings.isPending || unit.isPending)
     return <QueryLoading testId="career-site-loading" label={t("jobs.careerSite.loading")} />;
-  if (settings.isError || unit.isError)
+  // A failed background refetch keeps the cached data and whatever is being edited. A 403 means the
+  // permission is gone, so it still replaces the builder.
+  const error = settings.error ?? unit.error;
+  if (!settings.data || !unit.data || (isApiError(error) && error.status === 403))
     return (
       <QueryError
-        error={settings.error ?? unit.error}
+        error={error}
         message={t("jobs.careerSite.failed")}
         retryLabel={t("jobs.retry")}
         onRetry={() => {
@@ -90,10 +93,11 @@ function Builder({
   const [mobile, setMobile] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
   const [slug, setSlug] = useState(settings.career_site_slug ?? "");
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState<"published" | "slugFixed" | "needsSlug" | null>(null);
   const [notice, setNotice] = useState(false);
-  const [editedRevision, setEditedRevision] = useState<string | null>(null);
-  const unsaved = editedRevision !== null && editedRevision === settings.latest_revision_id;
+  // The revision that unsaved edits started from. It outlives a newer revision made elsewhere.
+  const [editedRevision, setEditedRevision] = useState<CareerRevision | null>(null);
+  const unsaved = editedRevision !== null;
   const revision = useQuery({
     ...careerRevision(unitId, settings.latest_revision_id ?? ""),
     enabled: !!settings.latest_revision_id,
@@ -125,21 +129,25 @@ function Builder({
       setTarget(null);
       setNotice(true);
       await client.invalidateQueries({ queryKey: careerKey(unitId) });
+      if (action.kind === "save") setEditedRevision(null);
     },
     onError: async (error, action) => {
       if (action.epoch !== getIdentityEpoch()) return;
-      if (isApiError(error) && error.type.endsWith(":career-site-conflict")) {
-        setConflict(true);
-        setTarget(null);
-        await client.invalidateQueries({ queryKey: careerKey(unitId) });
-      } else if (action.kind === "publish") {
-        await client.invalidateQueries({ queryKey: careerKey(unitId) });
-      }
+      const conflicted = isApiError(error) && error.type.endsWith(":career-site-conflict");
+      if (!conflicted && action.kind !== "publish") return;
+      if (conflicted) setTarget(null);
+      await client.invalidateQueries({ queryKey: careerKey(unitId) });
+      if (!conflicted || action.kind !== "publish") return;
+      // One problem type covers three rules, so the reloaded settings say which one was broken.
+      const current = await client.fetchQuery(careerSettings(unitId));
+      if (action.epoch !== getIdentityEpoch()) return;
+      if (current.published_revision_id !== action.target.expected) setConflict("published");
+      else setConflict(current.career_site_slug ? "slugFixed" : "needsSlug");
     },
   });
   const busy = mutation.isPending;
   function submit(action: ActionInput) {
-    setConflict(false);
+    setConflict(null);
     setNotice(false);
     mutation.mutate({ ...action, epoch: getIdentityEpoch() });
   }
@@ -149,6 +157,8 @@ function Builder({
     setSlug(settings.career_site_slug ?? "");
   }
   const published = history.data?.find((item) => item.id === settings.published_revision_id);
+  const editing = editedRevision ?? revision.data;
+  const outdated = unsaved && editedRevision.id !== settings.latest_revision_id && !busy;
   const address = settings.public_url ?? `${window.location.origin}/careers/${organizationSlug}/${slug}`;
   return (
     <div className="grid gap-5" data-testid="career-site-builder">
@@ -181,13 +191,11 @@ function Builder({
       )}
       {conflict ? (
         <div role="alert" className="bg-warning-subtle rounded-md border p-3 text-sm" data-testid="career-conflict">
-          {t("jobs.careerSite.conflict")}
-          {published && (
-            <p className="font-mono break-all">
-              {t("jobs.careerSite.publishedBy", {
-                author: published.created_by,
-                time: new Date(published.published_at ?? published.created_at).toLocaleString(i18n.language),
-              })}
+          {t(`jobs.careerSite.conflicts.${conflict}`)}
+          {conflict === "published" && published?.published_at && (
+            <p className="mt-1 break-words" data-testid="career-conflict-revision">
+              {t("jobs.careerSite.publishedNow", { revision: published.prompt ?? t("jobs.careerSite.manual") })}{" "}
+              <span className="font-mono">{new Date(published.published_at).toLocaleString(i18n.language)}</span>
             </p>
           )}
         </div>
@@ -254,16 +262,18 @@ function Builder({
                 : t(settings.latest_revision_id ? "jobs.careerSite.refine" : "jobs.careerSite.generate")}
             </Button>
           </form>
-          {revision.data && (
+          {outdated && (
+            <p role="status" className="bg-warning-subtle rounded-md border p-3 text-sm" data-testid="career-outdated">
+              {t("jobs.careerSite.outdated")}
+            </p>
+          )}
+          {editing && (
             <ManualEditor
-              key={revision.data.id}
-              revision={revision.data}
+              key={editing.id}
+              revision={editing}
               busy={busy}
-              onDirty={(dirty) => setEditedRevision(dirty ? revision.data.id : null)}
-              save={(document) =>
-                revision.data &&
-                submit({ kind: "save", document, parent: revision.data.id, language: revision.data.language })
-              }
+              onDirty={(dirty) => setEditedRevision(dirty ? editing : null)}
+              save={(document) => submit({ kind: "save", document, parent: editing.id, language: editing.language })}
             />
           )}
         </div>

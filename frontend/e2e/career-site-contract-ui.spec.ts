@@ -164,35 +164,146 @@ scenario("requires the career site permission", async ({ page, appLocale, appThe
   await expect(page.getByTestId("forbidden-page")).toBeVisible();
 });
 
-scenario("reloads the current publication when a competing publish wins", async ({ page, appLocale, appTheme }) => {
-  await prepare(page, appLocale, appTheme);
-  await page.goto("/settings/career-site");
+const unitSite = `/v1/business-units/${ids.businessUnit}/career-site`;
+
+/** Another recruiter saves a manual edit of the latest revision, and optionally publishes it. */
+async function saveElsewhere(page: Page, publish = false) {
+  await page.evaluate(
+    async ({ base, publish }) => {
+      const send = async (path: string, body?: unknown) =>
+        (await fetch(`${base}${path}`, body ? { method: "POST", body: JSON.stringify(body) } : undefined)).json();
+      const settings = await send("");
+      const latest = await send(`/revisions/${settings.latest_revision_id}`);
+      const saved = await send("/revisions", {
+        language: latest.language,
+        document: latest.document,
+        parent_revision_id: latest.id,
+      });
+      if (publish)
+        await send(`/revisions/${saved.id}/publish`, {
+          expected_published_revision_id: settings.published_revision_id,
+        });
+    },
+    { base: unitSite, publish },
+  );
+}
+
+/** The window regains focus after the cached data went stale, so React Query refetches it. */
+async function returnToTab(page: Page) {
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+}
+
+async function generateAndEdit(page: Page, locale: AppOptions["appLocale"]) {
   await page.getByTestId("career-prompt").fill("Create our career site.");
   await page.getByTestId("career-generate").click();
   await expect(page.getByTestId("career-block-hero")).toBeVisible();
-  await page.getByTestId("career-publish").click();
-  await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
-  await page.getByTestId("career-confirm-publish").click();
-  await expect(page.getByTestId("career-public-link")).toBeVisible();
-  await page.getByTestId("career-prompt").fill("Move open roles right below the hero");
-  await page.getByTestId("career-generate").click();
-  await expect(page.getByTestId(/^career-block-/).nth(1)).toHaveAttribute("data-testid", board);
-  await page.route(
-    "**/career-site/revisions/*/publish",
-    (route) =>
-      route.fallback({
-        postData: JSON.stringify({ expected_published_revision_id: null }),
-      }),
-    { times: 1 },
-  );
-  await page.getByTestId("career-publish").click();
-  await page.getByTestId("career-confirm-publish").click();
-  await expect(page.getByTestId("career-conflict")).toContainText(translate(appLocale, "jobs.careerSite.conflict"));
-  await expect(page.getByTestId("career-conflict")).toContainText(ids.author);
-  await expect(page.getByTestId("career-confirm-publish")).toHaveCount(0);
-  await page.goto(publicPath);
-  await expect(page.getByTestId(/^career-block-/).last()).toHaveAttribute("data-testid", board);
+  await page.getByTestId("career-edit-document").click();
+  const hero = page.getByTestId("career-edit-hero");
+  await hero.locator("summary").click();
+  const headline = hero.getByLabel(translate(locale, "jobs.careerSite.fields.headline"), { exact: true });
+  await headline.fill("My unsaved headline");
+  return headline;
+}
+
+scenario(
+  "names the published revision, and no person, when another publish wins",
+  async ({ page, appLocale, appTheme }) => {
+    await prepare(page, appLocale, appTheme);
+    await page.goto("/settings/career-site");
+    await page.getByTestId("career-prompt").fill("Create our career site.");
+    await page.getByTestId("career-generate").click();
+    await expect(page.getByTestId("career-block-hero")).toBeVisible();
+    await page.getByTestId("career-publish").click();
+    await page.getByTestId("career-slug").fill(ids.careerSiteSlug);
+    await page.getByTestId("career-confirm-publish").click();
+    await expect(page.getByTestId("career-public-link")).toBeVisible();
+    await page.getByTestId("career-prompt").fill("Move open roles right below the hero");
+    await page.getByTestId("career-generate").click();
+    await expect(page.getByTestId(/^career-block-/).nth(1)).toHaveAttribute("data-testid", board);
+    await page.getByTestId("career-publish").click();
+    await saveElsewhere(page, true);
+    await page.getByTestId("career-confirm-publish").click();
+    const conflict = page.getByTestId("career-conflict");
+    await expect(conflict).toContainText(translate(appLocale, "jobs.careerSite.conflicts.published"));
+    const revision = page.getByTestId("career-conflict-revision");
+    await expect(revision).toContainText(translate(appLocale, "jobs.careerSite.manual"));
+    await expect(revision).toContainText("2026");
+    await expect(page.getByTestId("career-site-builder")).not.toContainText(ids.author);
+    await expect(page.getByTestId("career-confirm-publish")).toHaveCount(0);
+  },
+);
+
+scenario("keeps unsaved edits when a newer revision arrives", async ({ page, appLocale, appTheme }) => {
+  await page.clock.install();
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  const headline = await generateAndEdit(page, appLocale);
+  await saveElsewhere(page);
+  await returnToTab(page);
+  await expect(page.getByTestId("career-outdated")).toHaveText(translate(appLocale, "jobs.careerSite.outdated"));
+  await expect(headline).toHaveValue("My unsaved headline");
+  await expect(page.getByTestId("career-publish")).toBeDisabled();
+  await page.getByTestId("career-prompt").fill("Refine it");
+  await expect(page.getByTestId("career-generate")).toBeDisabled();
+  await page.getByTestId("career-save").click();
+  await expect(page.getByTestId("career-block-hero")).toContainText("My unsaved headline");
+  await expect(page.getByTestId("career-outdated")).toHaveCount(0);
+  await expect(page.getByTestId("career-publish")).toBeEnabled();
 });
+
+scenario("loads the newer revision after the edits are discarded", async ({ page, appLocale, appTheme }) => {
+  await page.clock.install();
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  await generateAndEdit(page, appLocale);
+  await saveElsewhere(page);
+  await returnToTab(page);
+  await page.getByTestId("career-discard").click();
+  await expect(page.getByTestId("career-outdated")).toHaveCount(0);
+  await expect(page.getByTestId("career-publish")).toBeEnabled();
+  await expect(page.getByTestId(/^career-revision-[a-f0-9-]+$/)).toHaveCount(2);
+});
+
+scenario("keeps the builder when a background refetch fails", async ({ page, appLocale, appTheme }) => {
+  await page.clock.install();
+  await prepare(page, appLocale, appTheme);
+  await page.goto("/settings/career-site");
+  const headline = await generateAndEdit(page, appLocale);
+  await page.getByTestId("career-prompt").fill("A request not sent yet");
+  await page.route(`**${unitSite}`, (route) => route.abort());
+  const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith(unitSite));
+  await returnToTab(page);
+  await failed;
+  // Run the two query retries, so the query is in its error state.
+  const retried = page.waitForEvent("requestfailed", (request) => request.url().endsWith(unitSite));
+  await page.clock.fastForward(2_000);
+  await retried;
+  const last = page.waitForEvent("requestfailed", (request) => request.url().endsWith(unitSite));
+  await page.clock.fastForward(4_000);
+  await last;
+  await expect(page.getByTestId("career-site-error")).toHaveCount(0);
+  await expect(headline).toHaveValue("My unsaved headline");
+  await expect(page.getByTestId("career-prompt")).toHaveValue("A request not sent yet");
+});
+
+for (const mode of ["light", "dark"] as const) {
+  for (const status of [404, 500]) {
+    scenario(
+      `a ${mode} site reads well in the other app theme when jobs return ${status}`,
+      async ({ page, appLocale }) => {
+        await prepare(page, appLocale, mode === "light" ? "dark" : "light");
+        await useCareerSiteFixture(page, { published: true, themeMode: mode });
+        await page.route("**/v1/public/organizations/*/jobs?*", (route) =>
+          route.fulfill({ status, contentType: "application/problem+json", json: { title: "failed", status } }),
+        );
+        await page.goto(publicPath);
+        await expect(page.getByTestId(status === 404 ? "careers-not-found" : "careers-error")).toBeVisible();
+        expect(await findContrastFailures(page, "[data-testid=career-site-renderer]")).toEqual([]);
+      },
+    );
+  }
+}
 
 scenario("shows a translated not-found page for an unpublished site", async ({ page, appLocale, appTheme }) => {
   await prepare(page, appLocale, appTheme);
