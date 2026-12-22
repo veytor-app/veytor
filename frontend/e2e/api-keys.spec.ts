@@ -217,10 +217,11 @@ async function revokeByUi(app: AppDriver, name: string): Promise<void> {
   await expect(row.getByTestId("api-key-revoke")).toHaveCount(0);
 }
 
+test.use({ trace: "off" });
+
 test.describe("API keys page", () => {
   // One shared key list per organization: the scenarios must not change it at the same time.
   test.describe.configure({ mode: "serial" });
-  test.use({ trace: "off" });
   test.beforeEach(async ({ page }) => {
     await redactCreatedKeys(page);
   });
