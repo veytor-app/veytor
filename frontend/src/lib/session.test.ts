@@ -26,6 +26,7 @@ const ORIGIN = "http://app.test";
 
 const ME: Me = {
   edition: "community",
+  enterprise_modules: [],
   user: {
     id: "8b0d8d3e-0000-4000-8000-000000000001",
     email: "ada@example.com",

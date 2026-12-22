@@ -1,5 +1,6 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 
+import { E2E_LICENSE_KEY } from "./e2e/fixtures/licenses";
 import type { AppOptions } from "./e2e/support/app-test";
 import { boardWriterOrigin, e2ePorts, enterpriseAppOrigin } from "./e2e/support/editions";
 import { phoneDirectory } from "./e2e/support/phone-launch";
@@ -168,7 +169,11 @@ function localConfig(): PlaywrightTestConfig<AppOptions> {
         command: "exec cargo run --locked --quiet -p ats-ee --features enterprise --example phone_ee",
         cwd: "..",
         gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
-        env: apiEnvironment(enterpriseApiPort, enterpriseOrigin, "ee", smtpPort, { privateIssuers: true }),
+        env: {
+          ...apiEnvironment(enterpriseApiPort, enterpriseOrigin, "ee", smtpPort, { privateIssuers: true }),
+          // Signed with the committed test key, which only test servers trust.
+          VEYTOR_LICENSE_KEY: E2E_LICENSE_KEY,
+        },
         url: `${enterpriseApiOrigin}/healthz`,
         timeout: 15 * 60_000,
         reuseExistingServer: false,
