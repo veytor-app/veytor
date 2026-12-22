@@ -1,5 +1,6 @@
 //! Wire types and OpenAPI operations for the pipeline contract (ATS-004 §§7.2–7.4 and 7.11).
 
+use ats_core::repo::applications::ScorecardStatus;
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, Schema};
@@ -193,14 +194,6 @@ pub struct CreatePipelineApplication {
     pub candidate_id: Uuid,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PipelineScorecardFilter {
-    Pending,
-    Complete,
-    None,
-}
-
 #[derive(Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PipelineFilters {
@@ -216,7 +209,7 @@ pub struct PipelineFilters {
     #[param(format = DateTime)]
     pub entered_before: Option<String>,
     /// Scorecard status over the application's counters, every stage included.
-    #[param(value_type = Option<PipelineScorecardFilter>)]
+    #[param(value_type = Option<ScorecardStatus>)]
     pub scorecards: Option<String>, // text: a bad value answers 422 with a pointer
 }
 
@@ -488,7 +481,7 @@ pub struct BulkPipelineMoveConflict<'a> {
 
 #[derive(OpenApi)]
 #[openapi(
-    components(schemas(PipelineScorecardFilter)),
+    components(schemas(ScorecardStatus)),
     tags((name = "pipeline", description = "Pipeline stages, applications, and stage moves.")),
 )]
 struct PipelineContract;
