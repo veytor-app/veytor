@@ -18,12 +18,12 @@
 
 ## 4. Verification Gate
 - Never push directly to `main`. Work on an isolated feature branch and open a pull request.
-- Before opening or updating a PR, run `/verify` (`.claude/skills/verify/SKILL.md`). All of these must pass with zero warnings:
+- Every PR passes `/verify` (`.claude/skills/verify/SKILL.md`) before it merges. All of these must pass with zero warnings. The full test suites and the full Playwright suite run in CI on the PR; run everything else, the tests of what you changed and the mapped E2E scenarios locally before opening or updating it:
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --exclude ats-ee --no-default-features --all-targets -- -D warnings`
   - `cargo clippy --workspace --all-features --all-targets -- -D warnings`
-  - `cargo nextest run --workspace --exclude ats-ee --no-default-features` and `cargo test --doc --workspace --exclude ats-ee --no-default-features` (Community Edition)
-  - `cargo nextest run --workspace --all-features` and `cargo test --doc --workspace --all-features` (Enterprise Edition)
+  - `cargo nextest run --workspace --exclude ats-ee --no-default-features` and `cargo test --doc --workspace --exclude ats-ee --no-default-features` (Community Edition, in CI)
+  - `cargo nextest run --workspace --all-features` and `cargo test --doc --workspace --all-features` (Enterprise Edition, in CI)
   - nextest runs one process per test and no doctests, hence the separate `cargo test --doc`. Install it pinned: `cargo install cargo-nextest --version 0.9.152 --locked`.
   - Frontend typecheck, lint, and build, plus headless Playwright E2E for the scenarios mapped in `FEATURE_MAP.md`, in `en-US` and `pt-BR`, Light and Dark themes.
 - Zero `sleep` / `waitForTimeout` / `test.skip` / `#[ignore]` in tests. Max 3 repair rounds before escalating to human review.
