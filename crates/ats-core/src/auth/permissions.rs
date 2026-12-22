@@ -47,6 +47,9 @@ pub enum OrgPermission {
     SsoManage,
     /// Read the organization's license status (enterprise license spec §7.1).
     LicenseRead,
+    /// Manage webhook endpoints and read their deliveries (MCP and webhooks spec §7.1). Users
+    /// only, never an API key.
+    WebhooksManage,
 }
 
 /// A permission checked in one business unit.
@@ -69,7 +72,7 @@ pub enum UnitPermission {
 }
 
 impl OrgPermission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::OrganizationRead,
         Self::OrganizationManage,
         Self::OwnersManage,
@@ -83,6 +86,7 @@ impl OrgPermission {
         Self::PrivacyManage,
         Self::SsoManage,
         Self::LicenseRead,
+        Self::WebhooksManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -100,6 +104,7 @@ impl OrgPermission {
             Self::PrivacyManage => "privacy.manage",
             Self::SsoManage => "sso.manage",
             Self::LicenseRead => "license.read",
+            Self::WebhooksManage => "webhooks.manage",
         }
     }
 
@@ -114,6 +119,7 @@ impl OrgPermission {
                 | Self::LlmCredentialsManage
                 | Self::PrivacyManage
                 | Self::SsoManage
+                | Self::WebhooksManage
         )
     }
 }
@@ -298,7 +304,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 24] = [
+pub const MATRIX: [MatrixRow; 25] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -324,6 +330,7 @@ pub const MATRIX: [MatrixRow; 24] = [
     org(OrgPermission::PrivacyManage, &[Owner, Admin], &[]),
     org(OrgPermission::SsoManage, &[Owner], &[]),
     org(OrgPermission::LicenseRead, &[Owner, Admin], &[]),
+    org(OrgPermission::WebhooksManage, &[Owner, Admin], &[]),
     unit(
         UnitPermission::BusinessUnitRead,
         &[Recruiter, HiringManager, Interviewer, ClientReviewer],

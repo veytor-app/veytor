@@ -26,6 +26,7 @@ use crate::jobs::drafts::JobIssue;
 use crate::jobs::guardrail::{ComplianceReport, JobGuardrail};
 use crate::jobs::{ApprovalDecision, JobContent, JobStatus, OpeningStatus};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::webhooks::{self, GateEvent, WebhookQueue};
 use crate::repo;
 use crate::repo::candidates::CreatedBy;
 use crate::repo::jobs::{Job, Opening};
@@ -333,6 +334,7 @@ pub async fn submit(
     tx: &mut TenantTx,
     ctx: &Context,
     id: JobId,
+    webhooks: &dyn WebhookQueue,
 ) -> Result<Transition, WorkflowError> {
     let job = lock_job(tx, ctx.unit, id).await?;
     require_status(&job, &[JobStatus::Draft])?;
@@ -378,7 +380,24 @@ pub async fn submit(
         },
     )
     .await?;
-    finish(tx, ctx.unit, id).await
+    let transition = finish(tx, ctx.unit, id).await?;
+    // Last: webhook rows come last in every lock order (ADR 0020 B3).
+    webhooks::emit(
+        tx,
+        webhooks,
+        GateEvent::JobApprovalRequested {
+            business_unit_id: ctx.unit,
+            job_id: id,
+            approval_id: approval.id,
+            submitted_by_user_id: match ctx.by {
+                CreatedBy::User(user) => Some(user),
+                CreatedBy::ApiKey(_) => None,
+            },
+        },
+        ctx.now,
+    )
+    .await?;
+    Ok(transition)
 }
 
 /// The pending approval of a `pending_approval` job, locked. The partial unique index and this

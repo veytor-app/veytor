@@ -49,6 +49,12 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// A webhook endpoint of one organization.
+    WebhookEndpointId;
+    /// One outbox event: the `id` of a webhook payload.
+    WebhookEventId;
+    /// One event for one endpoint: `X-Veytor-Delivery`.
+    WebhookDeliveryId;
     /// An organization: the tenant.
     OrganizationId;
     /// A business unit of one organization.

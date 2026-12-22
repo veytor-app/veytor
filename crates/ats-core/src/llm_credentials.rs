@@ -50,6 +50,7 @@ pub fn key_context(organization_id: OrganizationId) -> SecretContext {
         organization_id,
         table: TABLE,
         column: KEY_COLUMN,
+        row_id: None,
     }
 }
 
