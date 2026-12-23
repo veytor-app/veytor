@@ -23,6 +23,7 @@ pub mod session;
 pub mod start;
 pub mod tokens;
 pub mod turns;
+pub mod view;
 pub mod window;
 
 use std::fmt;

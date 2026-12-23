@@ -1245,3 +1245,99 @@ WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candida
         .fetch_one(tx.conn())
         .await?)
 }
+
+/// A session as staff read it. It names a candidate's session: no `Debug`.
+#[derive(sqlx::FromRow)]
+pub(crate) struct ViewRow {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub candidate_id: Uuid,
+    pub channel: String,
+    pub status: String,
+    pub end_reason: Option<String>,
+    pub recipient_unverified: bool,
+    pub recipient_confirmed: Option<Json<Value>>,
+    pub ai_review: String,
+    pub ai_review_refusal: Option<String>,
+    pub locale: String,
+    pub started_by: Json<Value>,
+    pub started_at_micros: i64,
+    pub ended_at_micros: Option<i64>,
+    pub questions_snapshot: Json<Value>,
+}
+
+/// The session `session` of `unit`, or else every session of `application`, newest first.
+pub(crate) async fn view(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Option<Uuid>,
+    session: Option<Uuid>,
+) -> Result<Vec<ViewRow>, DbError> {
+    const VIEW: &str = "SELECT id, application_id, candidate_id, channel, status, end_reason,
+    recipient_unverified_at IS NOT NULL AS recipient_unverified, recipient_confirmed, ai_review,
+    ai_review_refusal, locale, started_by,
+    (extract(epoch FROM started_at) * 1000000)::bigint AS started_at_micros,
+    (extract(epoch FROM ended_at) * 1000000)::bigint AS ended_at_micros, questions_snapshot
+FROM messaging_sessions
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+    AND ($3::uuid IS NULL OR application_id = $3) AND ($4::uuid IS NULL OR id = $4)
+ORDER BY started_at DESC, id";
+    Ok(sqlx::query_as(&tenant_sql(VIEW))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .bind(session)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Whether `application` is one of `unit`.
+pub(crate) async fn application_exists(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<bool, DbError> {
+    const EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM applications
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)";
+    Ok(sqlx::query_scalar(&tenant_sql(EXISTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(application)
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// A message of a session's timeline. It holds candidate data: no `Debug`.
+#[derive(sqlx::FromRow)]
+pub(crate) struct TimelineRow {
+    pub id: Uuid,
+    pub direction: String,
+    pub role: String,
+    pub turn: i32,
+    pub question_id: Option<Uuid>,
+    pub content_kind: String,
+    pub body: Option<String>,
+    pub template: Option<Json<Value>>,
+    pub delivery_status: Option<String>,
+    pub outcome_code: Option<String>,
+    pub at_micros: i64,
+}
+
+pub(crate) async fn timeline(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+) -> Result<Vec<TimelineRow>, DbError> {
+    const TIMELINE: &str = "SELECT id, direction, role, turn, question_id, content_kind, body,
+    template, delivery_status, outcome_code,
+    (extract(epoch FROM coalesce(received_at, created_at)) * 1000000)::bigint AS at_micros
+FROM messaging_messages
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
+ORDER BY turn, created_at, id";
+    Ok(sqlx::query_as(&tenant_sql(TIMELINE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .fetch_all(tx.conn())
+        .await?)
+}

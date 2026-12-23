@@ -8,6 +8,7 @@ use ats_core::country_packs::{CountryCode, NoticeLocale, Purpose};
 use ats_core::ids::{BusinessUnitId, CandidateId, ConsentId};
 use ats_core::messaging::ChannelKind;
 use ats_core::messaging::operations::{OperationError, cancel, confirm_recipient};
+use ats_core::messaging::view::{self, Session};
 use ats_core::privacy::audit::Actor;
 use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
 use ats_core::repo;
@@ -213,4 +214,78 @@ async fn a_correction_reaches_a_session_that_already_ended() {
 
     assert_eq!(state(&fixture).await, "expired cancelled true");
     assert_eq!(latest(&fixture, "ai_scoring").await, "withdrawn screening");
+}
+
+/// Stores an inbound answer of the only session.
+async fn answered(fixture: &Fixture, body: &str) {
+    fixture
+        .run(&format!(
+            "INSERT INTO messaging_messages
+                 (id, organization_id, business_unit_id, session_id, candidate_id, channel,
+                  direction, role, turn, content_kind, body, received_at, created_at, updated_at)
+             SELECT gen_random_uuid(), organization_id, business_unit_id, id, candidate_id,
+                 channel, 'inbound', 'answer', 2, 'text', '{body}', now(), now(), now()
+             FROM messaging_sessions"
+        ))
+        .await;
+}
+
+async fn read(fixture: &Fixture, session: Uuid, reveals: bool) -> Session {
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    view::session(&mut tx, fixture.unit, session, reveals)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn bodies(session: &Session) -> Vec<(&str, bool)> {
+    session
+        .timeline
+        .iter()
+        .map(|entry| (entry.direction.as_str(), entry.body.is_some()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_read_hides_what_the_viewer_or_the_quarantine_does_not_allow() {
+    let (fixture, session) = started().await;
+    answered(&fixture, "Because.").await;
+
+    let full = read(&fixture, session, true).await;
+    assert_eq!(bodies(&full), [("outbound", true), ("inbound", true)]);
+    assert!(full.timeline[1].sender_unverified);
+    assert!(!full.timeline[0].sender_unverified);
+    assert_eq!(full.header.status, "initiated");
+    assert_eq!(full.questions.len(), 1);
+
+    // A viewer who does not see every PII field gets no candidate text.
+    let masked = read(&fixture, session, false).await;
+    assert_eq!(bodies(&masked), [("outbound", true), ("inbound", false)]);
+
+    set_phone(&fixture, "+15551239999").await;
+    let quarantined = read(&fixture, session, true).await;
+    assert!(quarantined.header.recipient_unverified);
+    assert_eq!(
+        bodies(&quarantined),
+        [("outbound", false), ("inbound", false)]
+    );
+}
+
+#[tokio::test]
+async fn a_read_stays_in_its_unit_and_lists_an_application() {
+    let (fixture, session) = started().await;
+    let application = fixture.uuid("SELECT id FROM applications").await;
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    let elsewhere = view::session(&mut tx, BusinessUnitId::new(), session, true)
+        .await
+        .unwrap();
+    assert!(elsewhere.is_none());
+    let listed = view::list(&mut tx, fixture.unit, application)
+        .await
+        .unwrap();
+    assert_eq!(listed.unwrap().len(), 1);
+    let unknown = view::list(&mut tx, fixture.unit, Uuid::new_v4())
+        .await
+        .unwrap();
+    assert!(unknown.is_none());
 }
