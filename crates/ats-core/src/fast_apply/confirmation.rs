@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 use crate::ai::Clock;
 use crate::candidates::identity::{Digest, DigestKeys, IdentityValues, identity_mismatch};
+
+pub mod phone;
 use crate::candidates::{self, ValidCandidate};
 use crate::country_packs::CountryCode;
 use crate::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
@@ -39,6 +41,7 @@ use crate::privacy::consents::{
 };
 use crate::repo;
 use crate::repo::candidates::{Candidate, CreatedBy, WriteError};
+use crate::repo::phone_state;
 use crate::repo::{from_micros, micros, record_query, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
@@ -50,6 +53,10 @@ pub const SUBMISSIONS_PER_APPLICATION: i64 = 5;
 pub enum ConsentResult {
     Granted,
     NoneTicked,
+    /// A phone proof created the candidate, but the number is not exclusively theirs.
+    NotRecorded,
+    /// A phone proof attached to a record the number cannot grant for.
+    PortalOnly,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +94,8 @@ impl From<sqlx::Error> for ConfirmError {
 enum Stop {
     /// A staff write created a holder of the email while this one did: start again.
     Retry,
+    /// The application is full: the submission was deleted, and that must be committed.
+    Cap,
     Fail(ConfirmError),
 }
 
@@ -106,8 +115,22 @@ impl From<ApplicationError> for Stop {
     }
 }
 
-/// What the confirmation reads from the session, before any lock.
+/// How the contact key was proven.
+#[derive(Clone, Copy)]
+enum Method {
+    EmailLink,
+    PhoneCode {
+        challenge: Uuid,
+        issue_seq: i64,
+        /// No candidate held the number and no unit's mark was newer than the request, read
+        /// under the number lock before anything was created.
+        exclusive: bool,
+    },
+}
+
+/// What the confirmation reads from the session or the challenge, before any lock.
 struct Proven {
+    method: Method,
     organization: OrganizationId,
     unit: BusinessUnitId,
     digest: [u8; 32],
@@ -148,7 +171,7 @@ const SUBMISSION: &str = "SELECT job_id, contact_key_digest, submitted_contact, 
     (extract(epoch FROM confirmed_at) * 1000000)::bigint AS confirmed_at, candidate_id
 FROM application_submissions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-  AND contact_key_kind = 'email'";
+  AND contact_key_kind = $4";
 
 const LOCK_SUBMISSIONS: &str = "SELECT id FROM application_submissions
 WHERE /*tenant*/organization_id = $1 AND id = ANY($2)
@@ -234,6 +257,10 @@ async fn read_submission(
         .bind(proven.organization.as_uuid())
         .bind(proven.unit.as_uuid())
         .bind(id.as_uuid())
+        .bind(match proven.method {
+            Method::EmailLink => "email",
+            Method::PhoneCode { .. } => "phone",
+        })
         .fetch_optional(tx.conn())
         .await?
     else {
@@ -284,6 +311,7 @@ async fn prove(
     row.map(|row| {
         let digest: Vec<u8> = row.try_get("proof_key_digest")?;
         Ok(Proven {
+            method: Method::EmailLink,
             organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
             unit: BusinessUnitId::from_uuid(row.try_get("business_unit_id")?),
             digest: digest
@@ -335,12 +363,13 @@ impl Confirming<'_> {
     ) -> Result<Confirmation, ConfirmError> {
         match self.attempt(proof, submission).await {
             Ok(confirmation) => Ok(confirmation),
+            Err(Stop::Cap) => Err(ConfirmError::SubmissionCap),
             Err(Stop::Fail(error)) => Err(error),
             // The staff write committed, so the next attempt attaches to its candidate.
             Err(Stop::Retry) => match self.attempt(proof, submission).await {
                 Ok(confirmation) => Ok(confirmation),
                 Err(Stop::Fail(error)) => Err(error),
-                Err(Stop::Retry) => Err(ConfirmError::Db(DbError::Query(
+                Err(Stop::Retry | Stop::Cap) => Err(ConfirmError::Db(DbError::Query(
                     "a confirmation collided twice".into(),
                 ))),
             },
@@ -380,23 +409,7 @@ impl Confirming<'_> {
             return Err(ConfirmError::Unauthenticated.into());
         }
 
-        let application = match holder {
-            Some(candidate) => sqlx::query(&tenant_sql(APPLICATION))
-                .bind(organization)
-                .bind(unit.as_uuid())
-                .bind(candidate.as_uuid())
-                .bind(seen.job.as_uuid())
-                .fetch_optional(tx.conn())
-                .await?
-                .map(|row| {
-                    Ok::<_, DbError>((
-                        row.try_get::<Uuid, _>("id")?,
-                        row.try_get::<String, _>("source")?,
-                    ))
-                })
-                .transpose()?,
-            None => None,
-        };
+        let application = self.application(&mut tx, unit, holder, seen.job).await?;
         let job = repo::jobs::get_for_share(&mut tx, unit, seen.job)
             .await?
             .ok_or(ConfirmError::NotFound)?;
@@ -450,16 +463,65 @@ impl Confirming<'_> {
             return Err(ConfirmError::JobState(job.status).into());
         }
 
+        let found = Found {
+            id,
+            submission,
+            holder,
+            application,
+            now,
+        };
+        let outcome = self.complete(&mut tx, &proven, found).await;
+        settle(tx, outcome).await
+    }
+
+    /// The holder's application to the job, locked: its ID and source.
+    async fn application(
+        &self,
+        tx: &mut TenantTx,
+        unit: BusinessUnitId,
+        holder: Option<CandidateId>,
+        job: JobId,
+    ) -> Result<Option<(Uuid, String)>, DbError> {
+        let Some(candidate) = holder else {
+            return Ok(None);
+        };
+        let row = sqlx::query(&tenant_sql(APPLICATION))
+            .bind(tx.organization_id().as_uuid())
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .bind(job.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?;
+        row.map(|row| Ok((row.try_get("id")?, row.try_get("source")?)))
+            .transpose()
+    }
+
+    /// Writes the confirmation of a submission whose holder and application were read under
+    /// their locks. The caller commits, also on [`Stop::Cap`].
+    async fn complete(
+        &self,
+        tx: &mut TenantTx,
+        proven: &Proven,
+        found: Found,
+    ) -> Result<Confirmation, Stop> {
+        let Found {
+            id,
+            submission,
+            holder,
+            application,
+            now,
+        } = found;
+        let organization = proven.organization.as_uuid();
+        let unit = proven.unit;
         let (candidate, created) = match holder {
             Some(candidate) => {
-                let candidate = repo::candidates::get_for_update(&mut tx, unit, candidate)
+                let candidate = repo::candidates::get_for_update(tx, unit, candidate)
                     .await?
                     .ok_or(ConfirmError::NotFound)?;
                 (candidate, false)
             }
             None => (
-                self.create_candidate(&mut tx, unit, &submission, email, now)
-                    .await?,
+                self.create_candidate(tx, proven, &submission, now).await?,
                 true,
             ),
         };
@@ -467,7 +529,7 @@ impl Confirming<'_> {
         let (application, kind) = match &application {
             None => {
                 let application = applications::create(
-                    &mut tx,
+                    tx,
                     unit,
                     Intake {
                         job: submission.job,
@@ -498,7 +560,7 @@ impl Confirming<'_> {
                     .fetch_one(tx.conn())
                     .await?;
                 if confirmed >= SUBMISSIONS_PER_APPLICATION {
-                    dispose::unconfirmed(&mut tx, id.as_uuid(), now).await?;
+                    dispose::unconfirmed(tx, id.as_uuid(), now).await?;
                     sqlx::query(&tenant_sql(COUNT_DROP))
                         .bind(organization)
                         .bind(unit.as_uuid())
@@ -507,10 +569,9 @@ impl Confirming<'_> {
                         .bind(micros(now))
                         .execute(tx.conn())
                         .await?;
-                    self.audit_drop(&mut tx, unit, submission.job, "cap", now)
+                    self.audit_drop(tx, unit, submission.job, "cap", now)
                         .await?;
-                    tx.commit().await?;
-                    return Err(ConfirmError::SubmissionCap.into());
+                    return Err(Stop::Cap);
                 }
                 // Nothing changes at application level for an application staff created.
                 if source != "staff" && submission.flagged {
@@ -520,16 +581,16 @@ impl Confirming<'_> {
                         .execute(tx.conn())
                         .await?;
                 }
-                applications::record_activity(&mut tx, unit, &candidate, now).await?;
+                applications::record_activity(tx, unit, &candidate, now).await?;
                 events::record(
-                    &mut tx,
+                    tx,
                     unit,
                     submission.job,
                     NewEvent::new(EventKind::CandidatesChanged).applications([*application]),
                 )
                 .await?;
                 self.audit(
-                    &mut tx,
+                    tx,
                     unit,
                     candidate.id,
                     AuditEvent::ApplicationResubmitted {
@@ -546,17 +607,12 @@ impl Confirming<'_> {
             }
         };
 
-        let (document, object_key) = write_document(
-            &mut tx,
-            unit,
-            candidate.id,
-            application,
-            &submission.upload,
-            now,
-        )
-        .await?;
-        let granted = self
-            .grant(&mut tx, &proven, candidate.id, &submission, now)
+        let (document, object_key) =
+            write_document(tx, unit, candidate.id, application, &submission.upload, now).await?;
+        self.record_code_proof(tx, proven, candidate.id, created, now)
+            .await?;
+        let consent = self
+            .consent(tx, proven, &candidate, created, &submission, now)
             .await?;
         let mismatch = mismatch(&submission, &candidate);
         sqlx::query(&tenant_sql(CONFIRM))
@@ -567,7 +623,7 @@ impl Confirming<'_> {
             .bind(document.as_uuid())
             .bind(kind.as_str())
             .bind(micros(now))
-            .bind(ConfirmedVia::EmailLink.as_str())
+            .bind(via(proven.method).as_str())
             .bind(
                 mismatch
                     .iter()
@@ -578,41 +634,38 @@ impl Confirming<'_> {
             .execute(tx.conn())
             .await?;
         self.audit(
-            &mut tx,
+            tx,
             unit,
             candidate.id,
             AuditEvent::ApplicationSubmissionConfirmed {
                 application_id: application.as_uuid(),
                 job_id: submission.job,
-                confirmed_via: ConfirmedVia::EmailLink.as_str(),
+                confirmed_via: via(proven.method).as_str(),
                 source: (kind == SubmissionKind::Initial).then(|| submission.source.as_str()),
             },
             now,
         )
         .await?;
         if created {
-            self.audit(
-                &mut tx,
-                unit,
-                candidate.id,
-                AuditEvent::CandidateCreated,
-                now,
-            )
-            .await?;
+            self.audit(tx, unit, candidate.id, AuditEvent::CandidateCreated, now)
+                .await?;
         }
-        tx.commit().await?;
-        Ok(confirmation(now, granted))
+        Ok(consent.into_confirmation(now))
     }
 
-    /// A candidate that holds only the proven email, with the submitted name and country.
+    /// A candidate that holds only the proven key, with the submitted name and country.
     async fn create_candidate(
         &self,
         tx: &mut TenantTx,
-        unit: BusinessUnitId,
+        proven: &Proven,
         submission: &Submission,
-        email: &str,
         now: Timestamp,
     ) -> Result<Candidate, Stop> {
+        let unit = proven.unit;
+        let (email, phone) = match proven.method {
+            Method::EmailLink => (submission.contact.email.clone(), None),
+            Method::PhoneCode { .. } => (None, submission.contact.phone.clone()),
+        };
         let controller = repo::business_units::get(tx, unit)
             .await?
             .ok_or(ConfirmError::NotFound)?;
@@ -631,8 +684,8 @@ impl Confirming<'_> {
         let id = CandidateId::new();
         let new = ValidCandidate {
             full_name: submission.contact.full_name.clone(),
-            email: Some(email.to_owned()),
-            phone: None,
+            email,
+            phone,
             tax_id: None,
             linkedin_url: None,
             country,
@@ -653,6 +706,38 @@ impl Confirming<'_> {
             WriteError::KeyHeld(_) => Stop::Retry,
             WriteError::Database(error) => Stop::Fail(ConfirmError::Db(error)),
         })
+    }
+
+    /// Records the ticked consents the proof may give.
+    async fn consent(
+        &self,
+        tx: &mut TenantTx,
+        proven: &Proven,
+        candidate: &Candidate,
+        created: bool,
+        submission: &Submission,
+        now: Timestamp,
+    ) -> Result<Consent, ConfirmError> {
+        let refused = match proven.method {
+            _ if submission.pending.is_empty() => None,
+            Method::EmailLink => None,
+            Method::PhoneCode { exclusive, .. } if created => {
+                (!exclusive).then_some(ConsentResult::NotRecorded)
+            }
+            Method::PhoneCode { issue_seq, .. } => {
+                phone_state::grant_gate(tx, proven.unit, candidate.id, issue_seq, now)
+                    .await?
+                    .err()
+                    .map(|_| ConsentResult::PortalOnly)
+            }
+        };
+        let granted = if refused.is_some() {
+            Vec::new()
+        } else {
+            self.grant(tx, proven, candidate.id, submission, now)
+                .await?
+        };
+        Ok(Consent { granted, refused })
     }
 
     /// The consents the person ticked, for each notice that is still current.
@@ -872,6 +957,54 @@ fn mismatch(submission: &Submission, candidate: &Candidate) -> Vec<IdentityField
             tax_id: candidate.tax_id.as_ref().map(|tax_id| &tax_id.digest),
         },
     )
+}
+
+/// What was found under the locks.
+struct Found {
+    id: ApplicationSubmissionId,
+    submission: Submission,
+    holder: Option<CandidateId>,
+    /// The holder's application to the job: its ID and source.
+    application: Option<(Uuid, String)>,
+    now: Timestamp,
+}
+
+/// Commits what a confirmation wrote, when it must be kept.
+async fn settle(tx: TenantTx, outcome: Result<Confirmation, Stop>) -> Result<Confirmation, Stop> {
+    match outcome {
+        Ok(confirmation) => {
+            tx.commit().await?;
+            Ok(confirmation)
+        }
+        Err(Stop::Cap) => {
+            tx.commit().await?;
+            Err(Stop::Cap)
+        }
+        Err(stop) => Err(stop),
+    }
+}
+
+fn via(method: Method) -> ConfirmedVia {
+    match method {
+        Method::EmailLink => ConfirmedVia::EmailLink,
+        Method::PhoneCode { .. } => ConfirmedVia::PhoneCode,
+    }
+}
+
+/// The ticked purposes that were granted, or why a phone proof could not grant them.
+struct Consent {
+    granted: Vec<Purpose>,
+    refused: Option<ConsentResult>,
+}
+
+impl Consent {
+    fn into_confirmation(self, confirmed_at: Timestamp) -> Confirmation {
+        let mut confirmation = confirmation(confirmed_at, self.granted);
+        if let Some(refused) = self.refused {
+            confirmation.consent = refused;
+        }
+        confirmation
+    }
 }
 
 fn confirmation(confirmed_at: Timestamp, granted: Vec<Purpose>) -> Confirmation {

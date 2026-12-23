@@ -7446,6 +7446,10 @@
           {
             "$ref": "#/components/schemas/PortalCodeUnits",
             "description": "Several units hold the number: choose one."
+          },
+          {
+            "$ref": "#/components/schemas/ApplicationConfirmation",
+            "description": "The code of an application: it is confirmed, and no portal session opens."
           }
         ]
       },
@@ -21031,7 +21035,7 @@
                 }
               }
             },
-            "description": "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            "description": "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             "headers": {
               "Set-Cookie": {
                 "description": "The `__Host-talvoro_portal` session cookie, when signed in.",
@@ -21060,6 +21064,16 @@
               }
             },
             "description": "CSRF Rejected: `Origin` is missing or not the public origin."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "submission-cap or job-state-conflict, for the code of an application. The submission is deleted."
           },
           "422": {
             "content": {

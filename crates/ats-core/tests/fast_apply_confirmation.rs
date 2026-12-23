@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use ats_core::ai::ManualClock;
 use ats_core::auth::link_token::LinkToken;
-use ats_core::candidates::identity::DigestKeys;
+use ats_core::candidates::identity::{DigestKeys, ProofKind};
+use ats_core::candidates::{CandidateDraft, ValidationContext, validate};
 use ats_core::country_packs::CountryCode;
 use ats_core::country_packs::privacy::{NoticeKind, NoticeLocale, Purpose};
 use ats_core::db;
@@ -15,6 +16,7 @@ use ats_core::email::{
 };
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::pipeline::applications::{self, Move, MoveItem};
+use ats_core::repo;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing::mailpit::Mailpit;
 use ats_core::testing::until_waiters_on;
@@ -39,6 +41,15 @@ use uuid::Uuid;
 const AT: &str = "2026-01-01T09:00:00Z";
 const ORIGIN: &str = "https://ats.example.test";
 const EMAIL: &str = "new@example.test";
+
+#[path = "fast_apply_confirmation/phone.rs"]
+mod phone;
+
+/// The contact key of a test submission.
+enum Key<'a> {
+    Email(&'a str),
+    Phone(&'a str, LinkToken),
+}
 
 struct Fixture {
     database: TestDatabase,
@@ -140,6 +151,19 @@ impl Fixture {
         questions: &[KnockoutQuestion],
         pending: Vec<PendingConsent>,
     ) -> ApplicationSubmissionId {
+        self.store_submission(Key::Email(email), name, file, questions, pending)
+            .await
+            .0
+    }
+
+    async fn store_submission(
+        &self,
+        contact: Key<'_>,
+        name: &str,
+        file: char,
+        questions: &[KnockoutQuestion],
+        pending: Vec<PendingConsent>,
+    ) -> (ApplicationSubmissionId, intake::Outcome) {
         let orphan = Uuid::new_v4();
         let key = format!("orgs/{}/resumes/{orphan}", self.org.as_uuid());
         self.run(&format!(
@@ -150,23 +174,27 @@ impl Fixture {
         ))
         .await;
         let id = ApplicationSubmissionId::from_uuid(Uuid::new_v4());
-        let digest = self.keys.proof_key_digest(
-            self.org,
-            ats_core::candidates::identity::ProofKind::Email,
-            email,
-        );
+        let (kind, proof, value, challenge_token) = match contact {
+            Key::Email(email) => (ContactKeyKind::Email, ProofKind::Email, email, None),
+            Key::Phone(phone, token) => {
+                (ContactKeyKind::Phone, ProofKind::Phone, phone, Some(token))
+            }
+        };
+        let digest = self.keys.proof_key_digest(self.org, proof, value);
+        let email = (proof == ProofKind::Email).then(|| value.to_owned());
+        let phone = (proof == ProofKind::Phone).then(|| value.to_owned());
         let new = NewSubmission {
             id,
             business_unit_id: self.unit,
             job_id: self.job,
             orphan_id: orphan,
             reference: "ABCD1234".to_owned(),
-            contact_key_kind: ContactKeyKind::Email,
+            contact_key_kind: kind,
             contact_key_digest: digest.to_array(),
             submitted_contact: SubmittedContact {
                 full_name: name.to_owned(),
-                email: Some(email.to_owned()),
-                phone: None,
+                email,
+                phone,
                 linkedin_url: None,
                 country_code: None,
             },
@@ -178,8 +206,8 @@ impl Fixture {
                 sha256: file.to_string().repeat(64),
                 file_name: Some("cv.pdf".to_owned()),
             },
-            confirmation_token_sha256: None,
-            challenge_token: None,
+            confirmation_token_sha256: challenge_token.as_ref().map(|_| "0".repeat(64)),
+            challenge_token,
             form_revision: self.keys.form_revision(self.org, questions),
             answers: questions
                 .iter()
@@ -196,7 +224,7 @@ impl Fixture {
             pending_consents: pending,
         };
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-        intake::store(
+        let outcome = intake::store(
             &self.pool,
             &self.keys,
             self.org,
@@ -207,7 +235,7 @@ impl Fixture {
         )
         .await
         .unwrap();
-        id
+        (id, outcome)
     }
 
     fn clock_now(&self) -> Timestamp {
@@ -236,11 +264,7 @@ impl Fixture {
         )
     }
 
-    async fn confirm(
-        &self,
-        proof: &EmailProof,
-        submission: ApplicationSubmissionId,
-    ) -> Result<Confirmation, ConfirmError> {
+    fn confirming(&self) -> Confirming<'_> {
         Confirming {
             pool: &self.pool,
             keys: &self.keys,
@@ -248,8 +272,14 @@ impl Fixture {
             clock: &self.clock,
             trace_id: None,
         }
-        .by_email(proof, submission)
-        .await
+    }
+
+    async fn confirm(
+        &self,
+        proof: &EmailProof,
+        submission: ApplicationSubmissionId,
+    ) -> Result<Confirmation, ConfirmError> {
+        self.confirming().by_email(proof, submission).await
     }
 }
 

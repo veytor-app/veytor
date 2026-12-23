@@ -13,11 +13,14 @@ use ats_core::auth::link_token::LinkToken;
 use ats_core::auth::validate::normalize_slug;
 use ats_core::candidates::identity::{ProofKind, normalize_phone};
 use ats_core::country_packs::{CountryCode, NoticeLocale};
+use ats_core::fast_apply::confirmation::phone::ByCode;
+use ats_core::fast_apply::confirmation::{ConfirmError, Confirming};
 use ats_core::identity::challenge::{Issued, SignInRequest, issue_sign_in, organization_by_slug};
 use ats_core::identity::send::{Sender, deliver};
 use ats_core::identity::verify::{self, Opened, Verified};
 use ats_core::portal::PortalAccess;
 use ats_core::portal::overview;
+use ats_core::privacy::audit::TraceId;
 use axum::extract::{Query, State};
 use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderValue, StatusCode};
@@ -30,7 +33,9 @@ use crate::app::AppState;
 use crate::auth::ClientIp;
 use crate::auth::portal::{admit_portal_request, portal_cookie};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use crate::fast_apply_contract::ApplicationConfirmation;
 use crate::request_id::RequestId;
+use crate::routes::application_submissions::confirmed;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::{NoAuthorization, PortalMe, portal_me, public_origin};
 
@@ -142,6 +147,8 @@ pub enum PortalCodeVerified {
     Me(Box<PortalMe>),
     /// Several units hold the number: choose one.
     Units(PortalCodeUnits),
+    /// The code of an application: it is confirmed, and no portal session opens.
+    Application(ApplicationConfirmation),
 }
 
 /// What the portal may offer without signing in. Organization-level facts, never data about
@@ -373,12 +380,13 @@ pub(crate) fn spawn_delivery(state: &AppState, challenge_id: uuid::Uuid, trace: 
     responses(
         (
             status = 200,
-            description = "Signed in (the overview, with the cookie), or the units to choose from (no cookie).",
+            description = "Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie).",
             body = PortalCodeVerified,
             headers(("Set-Cookie" = String, description = "The `__Host-talvoro_portal` session cookie, when signed in.")),
         ),
         (status = 401, description = "Unauthenticated: the request carries an `Authorization` header, which no portal request may.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "submission-cap or job-state-conflict, for the code of an application. The submission is deleted.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation Failed. Code: `code.invalid`, for every code that does not open a session.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable. No cookie is set; request a new code.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
@@ -393,11 +401,46 @@ pub async fn verify_portal_code(
     let _admission = admit_portal_request(&state)?;
     // A token of the wrong shape is a token that names no row: the same work and the same answer.
     let token = LinkToken::parse(&request.challenge_token).unwrap_or_else(LinkToken::generate);
-    let verified = verify::verify(
+    let Some(challenge) = verify::prove(
         &state.pool,
         &state.digest_keys,
         &token,
         &request.code,
+        false,
+        state.clock.as_ref(),
+    )
+    .await?
+    else {
+        return Err(code_invalid());
+    };
+    let confirming = Confirming {
+        pool: &state.pool,
+        keys: &state.digest_keys,
+        queue: state.stage_entry_queue().await?,
+        clock: state.clock.as_ref(),
+        trace_id: TraceId::parse(&trace),
+    };
+    match confirming.by_code(challenge).await {
+        Ok(ByCode::NotSubmission) => {}
+        Ok(ByCode::Invalid) => return Err(code_invalid()),
+        Ok(ByCode::Confirmed(confirmation)) => {
+            state.live.notify_poll();
+            let body = PortalCodeVerified::Application(confirmed(confirmation));
+            let mut response = Json(body).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return Ok(response);
+        }
+        Err(ConfirmError::SubmissionCap) => return Err(ApiError::SubmissionCap),
+        Err(ConfirmError::JobState(status)) => return Err(ApiError::JobStateConflict { status }),
+        Err(ConfirmError::NotFound | ConfirmError::Unauthenticated) => return Err(code_invalid()),
+        Err(ConfirmError::Db(error)) => return Err(error.into()),
+    }
+    let verified = verify::finalize(
+        &state.pool,
+        &state.digest_keys,
+        challenge,
         state.clock.as_ref(),
     )
     .await?;

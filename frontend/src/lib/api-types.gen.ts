@@ -5075,7 +5075,7 @@ export interface components {
             units: components["schemas"]["PortalUnitChoice"][];
         };
         /** @description What a verified code answers. */
-        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"];
+        PortalCodeVerified: components["schemas"]["PortalMe"] | components["schemas"]["PortalCodeUnits"] | components["schemas"]["ApplicationConfirmation"];
         /** @description A code to check. */
         PortalCodeVerifyRequest: {
             challenge_token: string;
@@ -13993,7 +13993,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Signed in (the overview, with the cookie), or the units to choose from (no cookie). */
+            /** @description Signed in (the overview, with the cookie), the units to choose from, or the confirmation of an application (no cookie). */
             200: {
                 headers: {
                     /** @description The `__Host-talvoro_portal` session cookie, when signed in. */
@@ -14015,6 +14015,15 @@ export interface operations {
             };
             /** @description CSRF Rejected: `Origin` is missing or not the public origin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description submission-cap or job-state-conflict, for the code of an application. The submission is deleted. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

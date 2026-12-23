@@ -7,7 +7,7 @@
 use ats_core::auth::link_token::LinkToken;
 use ats_core::country_packs::privacy::Purpose;
 use ats_core::fast_apply::DocumentContentKind;
-use ats_core::fast_apply::confirmation::{ConfirmError, Confirming, ConsentResult};
+use ats_core::fast_apply::confirmation::{ConfirmError, Confirmation, Confirming, ConsentResult};
 use ats_core::fast_apply::session::{self, EmailProof, Listing, RedeemError};
 use ats_core::ids::ApplicationSubmissionId;
 use ats_core::jobs::DisqualifyingAnswer;
@@ -57,6 +57,24 @@ fn purpose(purpose: Purpose) -> Option<ApplicationConsentPurpose> {
         Purpose::TalentPool => Some(ApplicationConsentPurpose::TalentPool),
         // The application form offers no other purpose.
         _ => None,
+    }
+}
+
+/// The body of a confirmation, by link or by code.
+pub(crate) fn confirmed(confirmation: Confirmation) -> ApplicationConfirmation {
+    ApplicationConfirmation {
+        confirmed_at: confirmation.confirmed_at.to_string(),
+        consent: match confirmation.consent {
+            ConsentResult::Granted => ApplicationConsentOutcome::Granted,
+            ConsentResult::NoneTicked => ApplicationConsentOutcome::NoneTicked,
+            ConsentResult::NotRecorded => ApplicationConsentOutcome::NotRecorded,
+            ConsentResult::PortalOnly => ApplicationConsentOutcome::PortalOnly,
+        },
+        granted: confirmation
+            .granted
+            .into_iter()
+            .filter_map(purpose)
+            .collect(),
     }
 }
 
@@ -212,18 +230,7 @@ pub async fn confirm_application_submission(
         match confirming.by_email(&proof, id).await {
             Ok(confirmation) => {
                 state.live.notify_poll();
-                let body = ApplicationConfirmation {
-                    confirmed_at: confirmation.confirmed_at.to_string(),
-                    consent: match confirmation.consent {
-                        ConsentResult::Granted => ApplicationConsentOutcome::Granted,
-                        ConsentResult::NoneTicked => ApplicationConsentOutcome::NoneTicked,
-                    },
-                    granted: confirmation
-                        .granted
-                        .into_iter()
-                        .filter_map(purpose)
-                        .collect(),
-                };
+                let body = confirmed(confirmation);
                 return Ok(no_store(Json(body).into_response()));
             }
             // The other credential may prove the email of this submission.

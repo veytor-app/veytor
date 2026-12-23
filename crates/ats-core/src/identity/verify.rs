@@ -162,7 +162,7 @@ pub async fn prove(
 }
 
 /// A fresh evidence ID: 16 random bytes in hex at the reserved domain, holding no personal data.
-fn new_evidence_id() -> String {
+pub(crate) fn new_evidence_id() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
