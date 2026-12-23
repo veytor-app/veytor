@@ -119,8 +119,8 @@ struct World {
     session: Uuid,
     last_reply: Option<(String, Say, bool, Option<String>, Timestamp)>,
     replies: u32,
-    /// The stored messages that were bound to an opening when they arrived.
-    bound: Vec<String>,
+    /// The stored replies: the ID, whether a button was pressed, and the digest of what it replies to.
+    replied: Vec<(Uuid, bool, Option<String>)>,
 }
 
 impl World {
@@ -167,7 +167,7 @@ impl World {
             session: started.session,
             last_reply: None,
             replies: 0,
-            bound: Vec::new(),
+            replied: Vec::new(),
         }
     }
 
@@ -225,24 +225,15 @@ impl World {
         let button_payload = digit
             .filter(|_| button && self.kind == ChannelKind::Whatsapp)
             .map(|digit| self.fixture.page_key.choice_payload(self.session, digit));
-        let mut bound = button_payload.is_some();
-        if let Some(context) = context {
-            let hash = self.fixture.hash_key.message_id_digest(
+        let pressed = button_payload.is_some();
+        let context_hash = context.map(|context| {
+            hex::encode(self.fixture.hash_key.message_id_digest(
                 self.fixture.org,
                 self.kind,
                 account.id,
                 context,
-            );
-            bound |= self
-                .fixture
-                .count(&format!(
-                    "SELECT count(*) FROM messaging_messages
-                     WHERE role = 'opening' AND provider_message_hash = '\\x{}'",
-                    hex::encode(hash)
-                ))
-                .await
-                > 0;
-        }
+            ))
+        });
         let mut tx = tenant_tx(&self.fixture.pool, self.fixture.org).await;
         let received = receive(
             &mut tx,
@@ -262,11 +253,32 @@ impl World {
         .await
         .expect("receive");
         tx.commit().await.expect("commit");
-        if let Received::Stored(id) = received
-            && bound
-        {
-            self.bound.push(id.to_string());
+        if let Received::Stored(id) = received {
+            self.replied.push((id, pressed, context_hash));
         }
+    }
+
+    /// The replies that are bound to an opening.
+    async fn bound(&self) -> Vec<String> {
+        let mut bound = Vec::new();
+        for (id, pressed, context) in &self.replied {
+            let answers_opening = match context {
+                Some(hash) => {
+                    self.fixture
+                        .count(&format!(
+                            "SELECT count(*) FROM messaging_messages
+                             WHERE role = 'opening' AND provider_message_hash = '\\x{hash}'"
+                        ))
+                        .await
+                        > 0
+                }
+                None => false,
+            };
+            if *pressed || answers_opening {
+                bound.push(id.to_string());
+            }
+        }
+        bound
     }
 
     async fn correct(&self, phone: &str) {
@@ -496,8 +508,15 @@ async fn check(world: &World, before: &Snapshot, after: &Snapshot, event: &Event
             .values()
             .filter(|m| m.direction == "outbound")
     };
+    // A reminder the candidate has answered is no longer a prompt, also while it is in flight.
+    let reminding = world
+        .fixture
+        .count("SELECT count(*) FROM messaging_sessions WHERE resume_pending")
+        .await
+        > 0;
     let open_prompts = outbound()
         .filter(|m| PROMPTS.contains(&m.role.as_str()))
+        .filter(|m| m.role != "resume" || reminding)
         .filter(|m| matches!(m.delivery.as_deref(), Some("pending" | "sending")))
         .count();
     assert!(open_prompts <= 1, "{what}");
@@ -552,6 +571,8 @@ async fn check(world: &World, before: &Snapshot, after: &Snapshot, event: &Event
         assert_eq!(ledger, 0, "{what}");
     }
     // A grant's evidence is a `1` that was bound to an opening: a button, or a reply to one.
+    // A reply to an opening in flight binds once the send's result is written.
+    let bound = world.bound().await;
     let unbound = world
         .fixture
         .count(&format!(
@@ -560,7 +581,7 @@ async fn check(world: &World, before: &Snapshot, after: &Snapshot, event: &Event
                  AND NOT EXISTS (SELECT 1 FROM messaging_messages m
                      WHERE m.id::text = c.evidence_message_id AND m.role = 'choice'
                          AND m.id::text = ANY (string_to_array('{}', ',')))",
-            world.bound.join(",")
+            bound.join(",")
         ))
         .await;
     assert_eq!(unbound, 0, "{what}");

@@ -166,6 +166,9 @@ async fn claim(
         Some("candidate_erased")
     } else if (!held.status.is_open() && !owed) || overdue {
         Some("session_ended")
+    } else if row.role == "resume" && !held.row.resume_pending {
+        // The candidate has written since: the reminder has nothing left to ask for.
+        Some("window_closed")
     } else {
         None
     };
@@ -383,7 +386,8 @@ async fn resume(
     settings.session.delivery.enqueue(tx.conn(), &input).await
 }
 
-/// Ends the message `failed`; a prompt takes its session with it (spec §7.8).
+/// Ends the message `failed`; a prompt takes its session with it (spec §7.8). A reminder the
+/// candidate has answered meanwhile is no longer the session's prompt.
 async fn fail(
     tx: &mut TenantTx,
     held: &Held,
@@ -392,7 +396,8 @@ async fn fail(
     now: Timestamp,
 ) -> Result<(), DbError> {
     sessions::set_delivery(tx, held.unit, message, "failed", Some("send_failed"), None).await?;
-    if is_prompt(role) && held.status.is_open() {
+    let answered = role == "resume" && !held.row.resume_pending;
+    if is_prompt(role) && !answered && held.status.is_open() {
         end(
             tx,
             held,

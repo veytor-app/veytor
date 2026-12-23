@@ -3683,6 +3683,7 @@ export interface components {
             generated_at: string;
             requests: components["schemas"]["ExportRequest"][];
             scorecards: components["schemas"]["ScorecardExport"];
+            screenings: components["schemas"]["ExportScreening"][];
             /** Format: int32 */
             version: number;
         };
@@ -4692,6 +4693,37 @@ export interface components {
             requested_by: string;
             resolution?: string | null;
             status: string;
+        };
+        /**
+         * @description One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or
+         *     `messages`.
+         */
+        ExportScreening: {
+            ai_review?: string;
+            channel: string;
+            /** Format: date-time */
+            ended_at: string | null;
+            job_title: string;
+            messages?: components["schemas"]["ExportScreeningMessage"][];
+            questions?: components["schemas"]["ScreeningQuestionBody"][];
+            recipient_unverified: boolean;
+            /** Format: date-time */
+            started_at: string;
+            status: string;
+        };
+        ExportScreeningMessage: {
+            /** Format: date-time */
+            at: string;
+            body: string | null;
+            content_kind: string;
+            direction: string;
+            role: string;
+            /** @description An SMS sender is not authenticated by the channel. */
+            sender_unverified: boolean;
+            /** @description The provider template sent in place of a text. */
+            template: unknown;
+            /** Format: int32 */
+            turn: number;
         };
         ExportStageTransition: {
             /** @description Null on the initial transition, which has no source stage. */

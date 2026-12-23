@@ -11,6 +11,7 @@ use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::messaging::delivery::{Outcome, Settings, deliver};
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Received, Services, receive};
 use ats_core::messaging::session::Digit;
+use ats_core::messaging::turns::handle;
 use ats_core::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundMessage, SendFailure, SendResult, WindowDecision,
@@ -24,7 +25,10 @@ use ats_core::testing::tenant_tx;
 use jiff::Timestamp;
 use screening_support::{Fixture, PHONE, RecordingQueue, RecordingTurns};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
+
+const LOCK: Duration = Duration::from_secs(5);
 
 struct World {
     fixture: Fixture,
@@ -715,4 +719,107 @@ async fn a_retry_after_a_lost_result_and_an_enrollment_grants_nothing() {
     assert_eq!(world.text(&proof).await, before);
     assert_eq!(world.status().await, "in_question_loop");
     assert_eq!(world.grants().await, 0);
+}
+
+/// A provider that is slow to answer a send, and then refuses the message for good.
+struct RefusesLate {
+    inner: FakeChannel,
+    sending: Arc<Notify>,
+    answer: Arc<Notify>,
+}
+
+impl MessagingChannel for RefusesLate {
+    fn kind(&self) -> ChannelKind {
+        self.inner.kind()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn send<'a>(
+        &'a self,
+        _account: Option<&'a ChannelAccount>,
+        _message: &'a OutboundMessage,
+        _window: WindowDecision,
+    ) -> BoxFuture<'a, SendResult> {
+        Box::pin(async move {
+            self.sending.notify_one();
+            self.answer.notified().await;
+            Err(SendFailure::Permanent { code: "refused" })
+        })
+    }
+
+    fn fetch_media<'a>(
+        &'a self,
+        account: &'a ChannelAccount,
+        media: &'a MediaRef,
+    ) -> BoxFuture<'a, Result<AudioMedia, MediaError>> {
+        self.inner.fetch_media(account, media)
+    }
+}
+
+impl World {
+    /// A session whose window closed on its first question: the reminder to reply is pending.
+    async fn reminding() -> (Self, Uuid) {
+        let world = Self::start(ChannelKind::Whatsapp).await;
+        world.choose().await;
+        world
+            .fixture
+            .run("UPDATE messaging_sessions SET last_inbound_at = now() - interval '24 hours'")
+            .await;
+        let question = world.newest("question").await;
+        assert_eq!(world.deliver(question).await, Outcome::Skipped);
+        let reminder = world.newest("resume").await;
+        (world, reminder)
+    }
+
+    /// The candidate writes, and the turn job of that message runs.
+    async fn reply_and_take_the_turn(&self) {
+        self.reply("wamid.back", "I am here", None).await;
+        let jobs = self.turns.enqueued.lock().unwrap().clone();
+        for job in jobs {
+            handle(&self.fixture.pool, &self.services(), LOCK, job)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reminder_in_flight_when_the_candidate_replies_is_not_sent_again() {
+    let (world, reminder) = World::reminding().await;
+    world.in_flight(reminder, "1 minute").await;
+
+    world.reply_and_take_the_turn().await;
+
+    assert_eq!(world.deliver(reminder).await, Outcome::Skipped);
+    assert_eq!(world.message(reminder).await, "skipped:window_closed:1");
+    let question = world.newest("question").await;
+    assert_eq!(world.deliver(question).await, Outcome::Sent);
+    assert_eq!(world.status().await, "in_question_loop");
+}
+
+#[tokio::test]
+async fn a_reminder_that_fails_after_the_candidate_replied_does_not_end_the_session() {
+    let (world, reminder) = World::reminding().await;
+    let channel = RefusesLate {
+        inner: world.channel.clone(),
+        sending: Arc::new(Notify::new()),
+        answer: Arc::new(Notify::new()),
+    };
+    let (sending, answer) = (Arc::clone(&channel.sending), Arc::clone(&channel.answer));
+
+    let (outcome, ()) = tokio::join!(
+        world.deliver_over(reminder, Arc::new(channel), &Instant::now),
+        async {
+            sending.notified().await;
+            world.reply_and_take_the_turn().await;
+            answer.notify_one();
+        }
+    );
+
+    assert_eq!(outcome, Outcome::Failed);
+    assert_eq!(world.message(reminder).await, "failed:send_failed:1");
+    assert_eq!(world.status().await, "in_question_loop");
 }

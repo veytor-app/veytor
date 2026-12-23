@@ -1856,6 +1856,12 @@
           "scorecards": {
             "$ref": "#/components/schemas/ScorecardExport"
           },
+          "screenings": {
+            "items": {
+              "$ref": "#/components/schemas/ExportScreening"
+            },
+            "type": "array"
+          },
           "version": {
             "format": "int32",
             "minimum": 0,
@@ -1873,7 +1879,8 @@
           "requests",
           "files",
           "applications",
-          "scorecards"
+          "scorecards",
+          "screenings"
         ],
         "type": "object"
       },
@@ -4963,6 +4970,103 @@
           "requested_by",
           "created_at",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "ExportScreening": {
+        "description": "One screening session. An unverified recipient's entry has no `ai_review`, `questions`, or\n`messages`.",
+        "properties": {
+          "ai_review": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ExportScreeningMessage"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningQuestionBody"
+            },
+            "type": "array"
+          },
+          "recipient_unverified": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_title",
+          "channel",
+          "status",
+          "started_at",
+          "ended_at",
+          "recipient_unverified"
+        ],
+        "type": "object"
+      },
+      "ExportScreeningMessage": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_kind": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "sender_unverified": {
+            "description": "An SMS sender is not authenticated by the channel.",
+            "type": "boolean"
+          },
+          "template": {
+            "description": "The provider template sent in place of a text."
+          },
+          "turn": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "direction",
+          "role",
+          "turn",
+          "content_kind",
+          "body",
+          "template",
+          "at",
+          "sender_unverified"
         ],
         "type": "object"
       },

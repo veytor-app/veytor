@@ -470,6 +470,7 @@ const exportEnvelope = z.strictObject({
   consents: rows,
   files: rows,
   requests: rows,
+  screenings: rows,
 });
 const receiptEnvelope = z.discriminatedUnion("status", [
   z.strictObject({

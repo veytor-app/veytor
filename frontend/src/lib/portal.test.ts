@@ -205,6 +205,7 @@ describe("email-link confirmation", () => {
     consents: [],
     files: [],
     requests: [],
+    screenings: [],
   };
   it.each(["export", "erasure"] as const)("rejects ambiguous or malformed %s responses", async (kind) => {
     for (const body of [

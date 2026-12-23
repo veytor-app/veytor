@@ -496,6 +496,11 @@ pub(super) async fn settle(
     for row in sessions::held(tx, held.unit, held.id).await? {
         // The message before may have moved the session.
         let held = load(tx, subject).await?;
+        // A message held from before a reminder is not a reply to it: the next prompt settles
+        // it as late.
+        if held.row.resume_pending {
+            return Ok(());
+        }
         let received_at =
             timestamp(Some(row.received_at_micros)).ok_or_else(|| invalid("timestamp"))?;
         let reply = row.body.as_deref().map(|text| classify(&held, text));
@@ -505,12 +510,7 @@ pub(super) async fn settle(
                 .reply_context_hash
                 .and_then(|hash| <[u8; 32]>::try_from(hash).ok()),
         };
-        let mut view = view(tx, &held).await?;
-        // A reminder to reply claimed after the message arrived is not what it replies to.
-        view.resume_pending &= view
-            .prompt
-            .first_claimed_at
-            .is_some_and(|claimed| received_at >= session::floor(claimed, precision));
+        let view = view(tx, &held).await?;
         let inbound = binding.inbound(&held, reply, received_at, precision);
         let decision = session::decide(&view, &inbound, now);
         let decision = refuse_scheduled(tx, &held, decision, reply).await?;

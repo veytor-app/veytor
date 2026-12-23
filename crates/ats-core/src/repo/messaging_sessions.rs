@@ -687,7 +687,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
     Ok(())
 }
 
-/// Skips every message of the session that no delivery has claimed.
+/// Skips the prompts of the session that no delivery has claimed.
 pub(crate) async fn skip_pending_prompts(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -708,6 +708,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = 
     Ok(())
 }
 
+/// Skips every message of the session that no delivery has claimed.
 pub(crate) async fn skip_pending(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
