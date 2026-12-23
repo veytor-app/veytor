@@ -58,7 +58,7 @@ enum Requirement {
 
 /// The permission each documented operation checks, as spec §7.3 to §7.8 (and consent and
 /// privacy spec §7.1) list them, and the request to make: on the caller's unit `{u}`, a candidate
-/// `{c}` of that unit, a member user `{target}`, pending member invitations `{inv}` (resent)
+/// `{c}` of that unit, a career site revision `{rev}` of it, a member user `{target}`, pending member invitations `{inv}` (resent)
 /// and `{revoked}`, and an API key `{key}` of the caller's organization. `{k}` is unique per request.
 fn requirement(
     method: &str,
@@ -250,6 +250,68 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}/architect",
             Some(json!({ "brief": "Draft this role {k}" })),
         ),
+        // Career site spec §7.3 to §7.5: users with `career_site.manage` only.
+        ("get", "/v1/business-units/{business_unit_id}/career-site") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "GET",
+            "/v1/business-units/{u}/career-site",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/career-site") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "PATCH",
+            "/v1/business-units/{u}/career-site",
+            Some(json!({ "career_site_slug": "{slug}" })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/career-site/revisions") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "GET",
+            "/v1/business-units/{u}/career-site/revisions",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/career-site/revisions") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "POST",
+            "/v1/business-units/{u}/career-site/revisions",
+            Some(
+                json!({ "language": "en-US", "document": { "version": 1, "theme": { "theme_mode": "light", "brand_primary_color": "#1F6FEB", "font_pair": "veytor", "logo_url": null }, "blocks": [ { "type": "hero", "headline": "Join {k}", "subheadline": "", "cta_label": "Roles" }, { "type": "open_roles_board", "title": "Roles", "filters": { "country": true, "department": true } } ] } }),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/career-site/revisions/generate") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "POST",
+            "/v1/business-units/{u}/career-site/revisions/generate",
+            Some(json!({ "language": "en-US", "prompt": "Write our site {k}" })),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}") => (
+            Unit(UnitPermission::CareerSiteManage),
+            "GET",
+            "/v1/business-units/{u}/career-site/revisions/{rev}",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish",
+        ) => (
+            Unit(UnitPermission::CareerSiteManage),
+            "POST",
+            "/v1/business-units/{u}/career-site/revisions/{rev}/publish",
+            Some(json!({ "expected_published_revision_id": "{published}" })),
+        ),
+        ("get", "/v1/public/organizations/{organization_slug}/career-sites") => (
+            Nothing,
+            "GET",
+            "/v1/public/organizations/nobody/career-sites",
+            None,
+        ),
+        ("get", "/v1/public/organizations/{organization_slug}/career-sites/{career_site_slug}") => {
+            (
+                Nothing,
+                "GET",
+                "/v1/public/organizations/nobody/career-sites/careers",
+                None,
+            )
+        }
         // Job requisitions spec §7.4 and §7.5, on a fresh draft job `{jx}` with its opening `{ox}`.
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit") => (
             UnitTransition(UnitPermission::JobsManage),
@@ -963,6 +1025,17 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
     .expect("the job's set");
     let account = tenant.account;
     tx.commit().await.expect("commit");
+    // The world publishes a site in the first unit, whose slug is then fixed.
+    let (site_slug, published) = if unit.id == tenant.units[0].id {
+        (
+            tenant.career_site_slug.clone(),
+            json!(tenant.career_site_revision),
+        )
+    } else {
+        ("matrix-site".to_owned(), Value::Null)
+    };
+    let revision =
+        career_site_revision(app, tenant.id, unit.id, tenant.users[0].id, &site_slug).await;
     let pipeline = ats_core::testing::pipeline::insert_application(
         &app.pool,
         tenant.id,
@@ -1101,12 +1174,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
             .replace("{revoked}", &invitations[1])
             .replace("{review}", &review)
             .replace("{key}", &tenant.api_key.to_string())
-            .replace("{account}", &account.to_string());
+            .replace("{account}", &account.to_string())
+            .replace("{rev}", &revision.to_string());
         let body = body.map(|body| {
             let text = pipeline_placeholders(&body.to_string())
                 .replace("{n}", &format!("Unit {n}-{i}"))
                 .replace("{digits}", &format!("{n:06}{i:03}"))
-                .replace("{k}", &format!("k{n}x{i}"));
+                .replace("{k}", &format!("k{n}x{i}"))
+                .replace("{slug}", &site_slug)
+                .replace("\"{published}\"", &published.to_string());
             serde_json::from_str(&text).unwrap()
         });
         let token = common::session_for(&app.pool, tenant.id, user.id).await;
@@ -1198,6 +1274,10 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                             (
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/privacy-requests/{id}/resolve",
+                            ) => 200,
+                            (
+                                "POST",
+                                "/v1/business-units/{business_unit_id}/career-site/revisions/{revision_id}/publish",
                             ) => 200,
                             // The AI Job Architect answers 200 with a proposal (§7.7).
                             (
@@ -1330,4 +1410,44 @@ fn forbidden_exactly_when_the_matrix_denies() {
     if let Err(err) = result {
         panic!("{err}");
     }
+}
+
+/// A draft revision of a unit that has its career site slug, so that reading and publishing it
+/// succeed when the role may.
+async fn career_site_revision(
+    app: &common::AuthApp,
+    organization: ats_core::ids::OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
+    author: ats_core::ids::UserId,
+    slug: &str,
+) -> ats_core::ids::CareerSiteRevisionId {
+    use ats_core::career_site::revisions::{self, NewDraft};
+
+    let document = serde_json::from_str(include_str!(
+        "../../ats-core/src/career_site/fixtures/generate.en-US.json"
+    ));
+    let mut document: serde_json::Value = document.expect("the fixture is JSON");
+    document["theme"]["logo_url"] = serde_json::Value::Null;
+    let mut tx = ats_core::testing::tenant_tx(&app.pool, organization).await;
+    ats_core::repo::business_units::set_career_site_slug(&mut tx, unit, slug)
+        .await
+        .expect("the slug");
+    let revision = revisions::insert(
+        &mut tx,
+        NewDraft {
+            unit,
+            parent_revision_id: None,
+            language: ats_core::jobs::JobLanguage::EnUs,
+            document: serde_json::from_value(document).expect("a document"),
+            prompt: None,
+            author,
+            actor: ats_core::privacy::audit::Actor::User(author),
+            trace_id: None,
+            at: common::start_time(),
+        },
+    )
+    .await
+    .expect("a draft");
+    tx.commit().await.expect("commit");
+    revision.id
 }

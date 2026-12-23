@@ -33,6 +33,7 @@ fn job(code: &str, language: JobLanguage) -> JobContent {
         currency: Currency::parse("USD").unwrap(),
         salary: None,
         description: String::new(),
+        department: None,
         requirements: Requirements::default(),
         knockout_questions: Vec::new(),
         scorecard_template: ScorecardTemplate::default(),
