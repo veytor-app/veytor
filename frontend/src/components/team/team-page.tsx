@@ -22,6 +22,7 @@ import {
   canManageRole,
   type Invitation,
   invitationsQueryOptions,
+  isInertMembership,
   type MeBusinessUnit,
   type Membership,
   membershipUnits,
@@ -78,6 +79,7 @@ function AccessSummary({
   testId: string;
 }) {
   const { t } = useTranslation();
+  const me = useMe();
   if (role !== "member") {
     return (
       <span data-testid={testId} className="text-muted-foreground text-sm">
@@ -93,23 +95,29 @@ function AccessSummary({
     );
   }
   return (
-    <ul data-testid={testId} className="flex flex-col gap-1 text-sm">
+    // The names wrap instead of being cut: the row must say which unit a mark is about.
+    <ul data-testid={testId} className="flex flex-col gap-1 text-sm whitespace-normal">
       {memberships.map((membership) => (
         <li
           key={membership.business_unit_id}
           data-testid={`access-${membership.business_unit_id}`}
           data-role={membership.role}
-          className="flex min-w-0 items-baseline gap-2"
+          className="flex min-w-0 flex-wrap items-baseline gap-x-2"
         >
           {unitsById.has(membership.business_unit_id) ? (
-            <span className="truncate" {...USER_CONTENT}>
+            <span className="min-w-0 break-words" data-testid="access-unit-name" {...USER_CONTENT}>
               {unitsById.get(membership.business_unit_id)?.name}
             </span>
           ) : (
             // A unit the signed-in user's `Me` does not list, such as one archived since.
-            <span className="text-muted-foreground truncate">{t("settings.team.access.unavailableUnit")}</span>
+            <span className="text-muted-foreground">{t("settings.team.access.unavailableUnit")}</span>
           )}
           <span className="text-muted-foreground text-xs">{t(`settings.roles.roleNames.${membership.role}`)}</span>
+          {isInertMembership(me, membership) ? (
+            <Badge variant="secondary" className="font-normal" data-testid="membership-inactive">
+              {t("settings.team.access.inactive")}
+            </Badge>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -520,18 +528,11 @@ export function TeamPage() {
         onOpenChange={setInviting}
         roles={roles}
         units={units}
-        edition={me?.edition}
         onInvited={(invitation) =>
           setNotice({ tone: "info", text: t("settings.team.notices.invited", { email: invitation.email }) })
         }
       />
-      <EditAccessDialog
-        user={editing}
-        onClose={() => setEditing(null)}
-        roles={roles}
-        units={units}
-        edition={me?.edition}
-      />
+      <EditAccessDialog user={editing} onClose={() => setEditing(null)} roles={roles} units={units} />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
