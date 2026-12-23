@@ -7,8 +7,11 @@ use roxmltree::Node;
 use super::compat::elements;
 use super::paint::{Paint, Rgb, Shade};
 
-/// Body text lies under every shape anchored in front of it.
-pub(super) const BODY_Z: i64 = i64::MIN;
+/// Where something lies in the stack of a page, the higher over the lower: the layer (behind
+/// the text, the text, in front of it), then the order within the layer.
+pub(super) type Depth = (u8, i64);
+/// Body text lies over every shape behind it and under every shape in front of it.
+pub(super) const BODY: Depth = (1, 0);
 /// Single line spacing as a share of the font size.
 const LINE_EM: f64 = 1.15;
 /// The distance between default tab stops.
@@ -127,7 +130,9 @@ pub(super) struct Flow {
     pub(super) clip: Option<f64>,
     /// Whether text past the bottom margin goes to the next page.
     pub(super) paged: bool,
-    pub(super) z: i64,
+    pub(super) level: Depth,
+    /// Whether this is the text of a box, which does not flow around shapes.
+    pub(super) boxed: bool,
     /// The fill of the enclosing text box.
     pub(super) fill: Backing,
 }
@@ -142,7 +147,8 @@ impl Flow {
             page: 0,
             clip: None,
             paged: true,
-            z: BODY_Z,
+            level: BODY,
+            boxed: false,
             fill: Backing::None,
         }
     }
@@ -174,7 +180,8 @@ pub(super) struct Piece {
     /// The line box.
     pub(super) line: Rect,
     pub(super) page: usize,
-    pub(super) z: i64,
+    pub(super) level: Depth,
+    pub(super) boxed: bool,
     /// A reader cannot see it, whatever lies under or over it.
     pub(super) hidden: bool,
     /// `None` is the automatic colour.
@@ -191,7 +198,8 @@ impl Piece {
             text: String::new(),
             line: Rect::default(),
             page: 0,
-            z: BODY_Z,
+            level: BODY,
+            boxed: false,
             hidden: false,
             paint: None,
             shade: None,
@@ -209,8 +217,9 @@ pub(super) enum Item {
 pub(super) struct Shape {
     pub(super) page: usize,
     pub(super) area: Rect,
-    pub(super) z: i64,
-    pub(super) behind: bool,
+    pub(super) level: Depth,
+    /// Whether body text flows around it.
+    pub(super) wrapped: bool,
     pub(super) color: Option<Rgb>,
     pub(super) alpha: f64,
 }

@@ -11,12 +11,20 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 fn package(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut all = parts.to_vec();
     let package_rels = relationships(&[("officeDocument", "word/document.xml", "")]);
-    let part_rels = relationships(&[
+    let present: Vec<_> = [
         ("styles", "styles.xml", ""),
         ("theme", "theme/theme1.xml", ""),
         ("settings", "settings.xml", ""),
         ("fontTable", "fontTable.xml", ""),
-    ]);
+    ]
+    .into_iter()
+    .filter(|(_, target, _)| {
+        parts
+            .iter()
+            .any(|(part, _)| part.strip_prefix("word/") == Some(target))
+    })
+    .collect();
+    let part_rels = relationships(&present);
     for (name, content) in [
         ("_rels/.rels", &package_rels),
         ("word/_rels/document.xml.rels", &part_rels),
@@ -790,4 +798,182 @@ fn theme_colours_follow_the_scheme_mapping_and_the_system_colours() {
         ("word/theme/theme1.xml", &stale),
     ]);
     assert_eq!(docx::extract(&bytes).unwrap().source_text, "Seen");
+}
+
+fn gone_styles() -> String {
+    format!(
+        r#"<w:styles xmlns:w="{W}"><w:style w:type="character" w:styleId="Gone"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>"#
+    )
+}
+
+fn gone_body() -> String {
+    paragraph(&run("", "Seen")) + &paragraph(&run(r#"<w:rStyle w:val="Gone"/>"#, "Secret"))
+}
+
+/// A relationship of another vocabulary that only ends like ours is not ours.
+#[test]
+fn a_relationship_is_matched_by_its_whole_type() {
+    let decoy = document(&paragraph(&run("", "Decoy")));
+    let main = document(&paragraph(&run("", "Seen")));
+    let kind = |id: u32, base: &str, target: &str| {
+        format!(r#"<Relationship Id="rId{id}" Type="{base}/officeDocument" Target="{target}"/>"#)
+    };
+    for base in [
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships",
+    ] {
+        let package_rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}{}</Relationships>"#,
+            kind(1, "http://example.org", "word/decoy.xml"),
+            kind(2, base, "word/document.xml"),
+        );
+        let bytes = package(&[
+            ("_rels/.rels", &package_rels),
+            ("word/decoy.xml", &decoy),
+            ("word/document.xml", &main),
+        ]);
+        assert_eq!(docx::extract(&bytes).unwrap().source_text, "Seen", "{base}");
+    }
+}
+
+/// Part names are equal without regard to ASCII case, and may be percent encoded.
+#[test]
+fn a_part_is_found_whatever_the_case_of_its_name() {
+    let body = document(&gone_body());
+    let styles = gone_styles();
+    for target in ["Styles.xml", "%73tyles.xml", "/WORD/STYLES.XML"] {
+        let part_rels = relationships(&[("styles", target, "")]);
+        let bytes = package(&[
+            ("word/document.xml", &body),
+            ("word/_rels/Document.xml.rels", &part_rels),
+            ("word/styles.xml", &styles),
+        ]);
+        // `package` adds its own relationships part only under the exact name.
+        let bytes = without_part(&bytes, "word/_rels/document.xml.rels");
+        assert_eq!(docx::extract(&bytes).unwrap().source_text, "Seen", "{target}");
+    }
+    for kind in ["styles", "theme", "settings", "fontTable"] {
+        let part_rels = relationships(&[(kind, "absent.xml", "")]);
+        let bytes = package(&[
+            ("word/document.xml", &body),
+            ("word/_rels/document.xml.rels", &part_rels),
+        ]);
+        assert_eq!(
+            docx::extract(&bytes).err(),
+            Some(ExtractError::Unreadable),
+            "{kind}"
+        );
+    }
+}
+
+fn without_part(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let file = archive.by_index(index).unwrap();
+        if file.name() != name {
+            writer.raw_copy_file(file).unwrap();
+        }
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// A direct "no fill" clears the fill of the style, and what lies beneath shows.
+#[test]
+fn a_cleared_fill_overrides_the_style_under_it() {
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W}">
+        <w:style w:type="table" w:styleId="Dark"><w:tcPr><w:shd w:val="clear" w:fill="000000"/></w:tcPr></w:style>
+        <w:style w:type="paragraph" w:styleId="Inked"><w:pPr><w:shd w:val="clear" w:fill="000000"/></w:pPr></w:style>
+        <w:style w:type="character" w:styleId="Marked"><w:rPr><w:shd w:val="clear" w:fill="000000"/></w:rPr></w:style>
+        </w:styles>"#
+    );
+    let cleared = r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#;
+    let nil = r#"<w:shd w:val="nil"/>"#;
+    for none in [cleared, nil] {
+        let cell = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Dark"/></w:tblPr><w:tr><w:tc><w:tcPr>{none}</w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+            paragraph(&white("Secret")),
+        );
+        let inked = paragraph(
+            &(format!(r#"<w:pPr><w:pStyle w:val="Inked"/>{none}</w:pPr>"#) + &white("Secret")),
+        );
+        let marked = paragraph(&run(
+            &format!(r#"<w:rStyle w:val="Marked"/><w:color w:val="FFFFFF"/>{none}"#),
+            "Secret",
+        ));
+        for hidden in [cell, inked, marked] {
+            let body = paragraph(&run("", "Seen")) + &hidden;
+            let bytes = package(&[
+                ("word/document.xml", &document(&body)),
+                ("word/styles.xml", &styles),
+            ]);
+            let extraction = docx::extract(&bytes).unwrap();
+            assert_eq!(extraction.source_text, "Seen", "{hidden}");
+        }
+    }
+}
+
+/// Only body text flows around a wrapped shape; the text of another box does not.
+#[test]
+fn a_wrapped_shape_still_lies_over_and_under_a_text_box() {
+    let boxed = |shape: &str, order: u32| {
+        let shape = anchored(0, (1000, 4000), (8000, 3000), shape)
+            .replace("wrapNone", "wrapSquare")
+            .replace(r#"relativeHeight="1""#, &format!(r#"relativeHeight="{order}""#));
+        paragraph(&(run("", "Seen") + &shape + &front_box(5, "", "Boxed")))
+    };
+    let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
+    assert_eq!(source_text(&boxed(picture, 9)), "Seen");
+    assert_eq!(source_text(&boxed(&rectangle("101010", 100_000), 1)), "Seen\nBoxed");
+}
+
+/// A box behind the text is covered by the shapes behind the text that lie above it.
+#[test]
+fn a_text_box_behind_the_text_has_its_depth_among_the_shapes_behind() {
+    let cover = anchored(1, (1000, 4000), (8000, 3000), &rectangle("FFFFFF", 100_000))
+        .replace(r#"relativeHeight="1""#, r#"relativeHeight="9""#);
+    let behind = front_box(5, "", "Boxed")
+        .replace(r#"behindDoc="0""#, r#"behindDoc="1""#)
+        .replace("FFFFFF", "000000");
+    let body = paragraph(&(run("", "Seen") + &behind));
+    assert_eq!(source_text(&body), "Seen\nBoxed");
+    let body = paragraph(&(run("", "Seen") + &behind + &cover));
+    assert_eq!(source_text(&body), "Seen");
+}
+
+#[test]
+fn a_table_style_formats_the_runs_of_its_cells() {
+    let table = |style: &str, extra_style: &str| {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="table" w:styleId="T">{style}</w:style>{extra_style}</w:styles>"#
+        );
+        let cell = |text: &str| format!("<w:tc>{}</w:tc>", paragraph(&run("", text)));
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:firstRow="1"/></w:tblPr><w:tr>{}</w:tr><w:tr>{}</w:tr></w:tbl>"#,
+            cell("Head"),
+            cell("Body"),
+        ) + &paragraph(&run("", "After"));
+        docx::extract(&package(&[
+            ("word/document.xml", &document(&body)),
+            ("word/styles.xml", &styles),
+        ]))
+        .unwrap()
+        .source_text
+    };
+    for properties in [
+        "<w:vanish/>",
+        r#"<w:color w:val="FFFFFF"/>"#,
+        r#"<w:sz w:val="2"/>"#,
+    ] {
+        assert_eq!(table(&format!("<w:rPr>{properties}</w:rPr>"), ""), "After", "{properties}");
+        let header = format!(r#"<w:tblStylePr w:type="firstRow"><w:rPr>{properties}</w:rPr></w:tblStylePr>"#);
+        assert_eq!(table(&header, ""), "Body\nAfter", "{properties}");
+    }
+    // The paragraph style wins over the table style.
+    let black = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:color w:val="000000"/></w:rPr></w:style>"#;
+    assert_eq!(
+        table(r#"<w:rPr><w:color w:val="FFFFFF"/></w:rPr>"#, black),
+        "Head\nBody\nAfter"
+    );
 }

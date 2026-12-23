@@ -4,7 +4,7 @@
 use roxmltree::Node;
 
 use super::compat::elements;
-use super::layout::{Flow, Rect, named};
+use super::layout::{Depth, Flow, Rect, named};
 use super::paint::{self, Rgb, Theme};
 
 const EMU_PER_TWIP: f64 = 635.0;
@@ -30,6 +30,12 @@ pub(super) struct Anchor {
     pub(super) z: i64,
     /// Whether text does not flow around it, so that the two can overlap.
     pub(super) overlaps: bool,
+}
+
+impl Anchor {
+    pub(super) fn level(self) -> Depth {
+        (if self.behind { 0 } else { 2 }, self.z)
+    }
 }
 
 /// A fill that is not one colour (a picture, a gradient, a pattern) has no colour.

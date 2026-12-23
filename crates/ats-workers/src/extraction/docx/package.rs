@@ -4,7 +4,6 @@
 use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
-use zip::result::ZipError;
 
 use super::{ExtractError, MAX_EXPANDED_BYTES, parse};
 
@@ -14,7 +13,13 @@ pub(super) struct Package<'a> {
     budget: usize,
 }
 
-/// One internal relationship: the last segment of its type, and the part it names.
+/// What the types of the relationships of Office documents start with, transitional and strict.
+const TYPE_BASES: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/",
+];
+
+/// One internal relationship of an Office document type: its kind, and the part it names.
 pub(super) struct Relationship {
     kind: String,
     part: String,
@@ -40,11 +45,23 @@ impl<'a> Package<'a> {
     /// A part as text; `None` when the package has no such part. The declared size is not
     /// trusted: the budget bounds what is actually expanded.
     pub(super) fn part(&mut self, name: &str) -> Result<Option<String>, ExtractError> {
-        let file = match self.archive.by_name(name) {
-            Ok(file) => file,
-            Err(ZipError::FileNotFound) => return Ok(None),
-            Err(_) => return Err(ExtractError::Unreadable),
+        let key = part_key(name);
+        let mut found = self
+            .archive
+            .file_names()
+            .filter(|entry| part_key(entry) == key);
+        let Some(entry) = found.next().map(str::to_owned) else {
+            return Ok(None);
         };
+        // Two entries for one part name: which one is shown cannot be told.
+        if found.next().is_some() {
+            return Err(ExtractError::Unreadable);
+        }
+        drop(found);
+        let file = self
+            .archive
+            .by_name(&entry)
+            .map_err(|_| ExtractError::Unreadable)?;
         let mut content = Vec::new();
         file.take(self.budget as u64 + 1)
             .read_to_end(&mut content)
@@ -76,10 +93,14 @@ impl<'a> Package<'a> {
             .filter(|node| node.tag_name().name() == "Relationship")
             .filter(|node| node.attribute("TargetMode") != Some("External"))
             .filter_map(|node| {
-                let kind = node.attribute("Type")?.rsplit('/').next()?;
+                let full = node.attribute("Type")?;
+                let kind = TYPE_BASES
+                    .iter()
+                    .find_map(|base| full.strip_prefix(base))?;
                 Some(Relationship {
                     kind: kind.to_owned(),
-                    part: resolve(folder, node.attribute("Target")?)?,
+                    // A target that leaves the package names no part, so it is missing.
+                    part: resolve(folder, node.attribute("Target")?).unwrap_or_default(),
                 })
             })
             .collect())
@@ -103,4 +124,22 @@ fn resolve(folder: &str, target: &str) -> Option<String> {
         }
     }
     (!segments.is_empty()).then(|| segments.join("/"))
+}
+
+/// What two names of the same part share: they are equal without regard to ASCII case, and
+/// percent escapes stand for their bytes.
+fn part_key(name: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(name.len());
+    let mut rest = name.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let escaped = (byte == b'%')
+            .then(|| after.get(..2))
+            .flatten()
+            .filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        key.push(escaped.unwrap_or(byte).to_ascii_lowercase());
+        rest = &after[if escaped.is_some() { 2 } else { 0 }..];
+    }
+    key
 }

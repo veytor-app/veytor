@@ -1,4 +1,4 @@
-//! The cell shading a table style gives (ECMA-376 17.7.6): the conditional formats that the
+//! The cell formatting a table style gives (ECMA-376 17.7.6): the conditional formats that the
 //! table's `w:tblLook` turns on, the later ones winning.
 
 use std::collections::HashMap;
@@ -63,9 +63,9 @@ pub(super) struct TableShading<S> {
     pub(super) rows: usize,
 }
 
-impl<S: Copy> TableShading<S> {
-    /// The shading of the cell at `column` of `columns` in `row`.
-    pub(super) fn of(&self, row: usize, column: usize, columns: usize) -> Option<S> {
+impl<S> TableShading<S> {
+    /// The conditions the cell at `column` of `columns` in `row` meets, the strongest first.
+    pub(super) fn conditions(&self, row: usize, column: usize, columns: usize) -> Vec<Condition> {
         let look = self.look;
         let top = look.first_row && row == 0;
         let bottom = look.last_row && row + 1 == self.rows;
@@ -104,6 +104,6 @@ impl<S: Copy> TableShading<S> {
         ]
         .into_iter()
         .flatten()
-        .find_map(|condition| self.shades.get(&condition).copied())
+        .collect()
     }
 }
