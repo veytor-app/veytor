@@ -16,8 +16,8 @@ use crate::country_packs::Purpose;
 use crate::extensions::compliance::Pack;
 use crate::ids::{
     AiAuditEntryId, ApiKeyId, AuditLogId, BusinessUnitId, CandidateId, CareerSiteRevisionId,
-    ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId, PortalSessionId,
-    StageAutomationRunId, UserId,
+    ChannelAccountId, ConsentId, JobApprovalId, JobId, JobOpeningId, OrganizationId, PortalLinkId,
+    PortalSessionId, StageAutomationRunId, UserId,
 };
 use crate::jobs::JobStatus;
 use crate::privacy::requests::{IdentityConfirmedVia, RequestKind};
@@ -83,6 +83,13 @@ pub enum AuditAction {
     /// The AI Job Architect drafted a proposal for a job (ADR 0005 §3): the gateway call's
     /// IDs and outcome and the guardrail rule IDs it produced, never the brief or proposal.
     JobAiDraftGenerated,
+    /// A messaging channel account was created (async screening spec §7.3).
+    MessagingAccountCreated,
+    /// A messaging channel account changed: the field names, never the values.
+    MessagingAccountUpdated,
+    MessagingAccountDisabled,
+    /// A job's screening questions were saved (async screening spec §7.4).
+    ScreeningQuestionsUpdated,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -113,7 +120,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 59] = [
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -154,6 +161,10 @@ impl AuditAction {
         Self::ScorecardPanelChanged,
         Self::ScorecardSubmitted,
         Self::JobAiDraftGenerated,
+        Self::MessagingAccountCreated,
+        Self::MessagingAccountUpdated,
+        Self::MessagingAccountDisabled,
+        Self::ScreeningQuestionsUpdated,
         Self::JobSubmitted,
         Self::JobWithdrawn,
         Self::JobApproved,
@@ -214,6 +225,10 @@ impl AuditAction {
             Self::ScorecardPanelChanged => "scorecard.panel_changed",
             Self::ScorecardSubmitted => "scorecard.submitted",
             Self::JobAiDraftGenerated => "job.ai_draft_generated",
+            Self::MessagingAccountCreated => "messaging.account_created",
+            Self::MessagingAccountUpdated => "messaging.account_updated",
+            Self::MessagingAccountDisabled => "messaging.account_disabled",
+            Self::ScreeningQuestionsUpdated => "screening.questions_updated",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -306,6 +321,8 @@ pub enum Subject {
     Job(JobId),
     /// A business unit, such as its retention setting.
     BusinessUnit(BusinessUnitId),
+    /// A messaging channel account (async screening spec §7.3).
+    MessagingAccount(ChannelAccountId),
 }
 
 impl Subject {
@@ -315,6 +332,7 @@ impl Subject {
             Self::Organization(_) => "organization",
             Self::Job(_) => "job",
             Self::BusinessUnit(_) => "business_unit",
+            Self::MessagingAccount(_) => "messaging_account",
         }
     }
 
@@ -324,6 +342,7 @@ impl Subject {
             Self::Organization(id) => id.as_uuid(),
             Self::Job(id) => id.as_uuid(),
             Self::BusinessUnit(id) => id.as_uuid(),
+            Self::MessagingAccount(id) => id.as_uuid(),
         }
     }
 
@@ -505,6 +524,22 @@ pub enum AutomationEmailOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
     CandidateCreated,
+    /// An account was created. `kind` is the channel kind name (`whatsapp` or `sms`); no
+    /// identifier of the provider account and no secret appears.
+    MessagingAccountCreated {
+        kind: &'static str,
+    },
+    /// The names of the fields that changed, never their values (secrets included).
+    MessagingAccountUpdated {
+        fields: Vec<&'static str>,
+    },
+    MessagingAccountDisabled,
+    /// A job's screening questions were saved: the job and how many questions it has now,
+    /// never a text.
+    ScreeningQuestionsUpdated {
+        job_id: JobId,
+        questions: u64,
+    },
     /// A job was created as a draft. The subject is the job; the details hold nothing more, so
     /// no job text ever reaches the trail (job requisitions spec §7.4).
     JobCreated,
@@ -805,6 +840,10 @@ impl AuditEvent {
         match self {
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
+            Self::MessagingAccountCreated { .. } => AuditAction::MessagingAccountCreated,
+            Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
+            Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
+            Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
             Self::CareerSitePublished { .. } => AuditAction::CareerSitePublished,
             Self::CareerSiteAiGenerated { .. } => AuditAction::CareerSiteAiGenerated,
@@ -873,7 +912,14 @@ impl AuditEvent {
     /// The `details` column.
     pub fn details(&self) -> Value {
         match self {
-            Self::CandidateCreated | Self::JobCreated => json!({}),
+            Self::CandidateCreated | Self::JobCreated | Self::MessagingAccountDisabled => {
+                json!({})
+            }
+            Self::MessagingAccountCreated { kind } => json!({ "kind": kind }),
+            Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
+            Self::ScreeningQuestionsUpdated { job_id, questions } => {
+                json!({ "job_id": job_id, "questions": questions })
+            }
             Self::CareerSiteRevisionCreated { revision_id, kind } => {
                 json!({ "revision_id": revision_id, "kind": kind.as_str() })
             }

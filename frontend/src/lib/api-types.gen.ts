@@ -1184,6 +1184,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/screening-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A job's screening questions.
+         * @description Needs `jobs.read` in the unit. Besides the questions, `compliance` holds the legal guardrail's
+         *     findings on them.
+         */
+        get: operations["getScreeningQuestions"];
+        /**
+         * Save a job's screening questions.
+         * @description Needs `jobs.manage` in the unit. The body is the job's whole set, 1 to 10 questions, replacing
+         *     the stored one: a question or criterion without an `id` gets one. Each question, criterion,
+         *     and follow-up passes the legal guardrail like a knockout question: a `block` finding refuses
+         *     the write with `422`, code `compliance.<rule_id>` and the pointer of the text
+         *     (`/questions/<i>/text`, `/questions/<i>/criteria/<j>/text`, or `/questions/<i>/follow_up`),
+         *     and a `warn` finding is stored and listed under `compliance`. A `closed` or `filled` job
+         *     answers `409 job-state-conflict`. Edits change future sessions only.
+         */
+        put: operations["putScreeningQuestions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages": {
         parameters: {
             query?: never;
@@ -1804,6 +1835,82 @@ export interface paths {
          *     this one stays.
          */
         post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/messaging/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the messaging accounts.
+         * @description Every account of the organization, oldest first, disabled ones included. Never a secret.
+         *     Needs `messaging.manage`.
+         */
+        get: operations["listMessagingAccounts"];
+        put?: never;
+        /**
+         * Create a messaging account.
+         * @description At most one `active` account per kind. The secrets are encrypted for this organization before
+         *     they are stored and never come back. A WhatsApp account's response carries `verify_token`,
+         *     shown once. A provider account (the business account ID or the account SID) can belong to one
+         *     organization only. Without `SECRETS_ENCRYPTION_KEYS` on the server the request fails with
+         *     `503 encryption-not-configured`. A missing or mismatched `SCREENING_HASH_KEY` also refuses
+         *     secret writes with `503 service-unavailable`. Needs `messaging.manage`.
+         */
+        post: operations["createMessagingAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/messaging/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a messaging account.
+         * @description Any field of the creation except `kind`. A secret that is omitted keeps the stored one. When
+         *     the change touches `templates`, `provider_account_id`, `sender_id`, or `access_secret`, the
+         *     provider checks the account as it will be (stored values with the change applied) before
+         *     anything is stored. An account that changed while the request ran answers `409 conflict`: read
+         *     it again and retry. A disabled account cannot be changed. Needs `messaging.manage`.
+         */
+        patch: operations["updateMessagingAccount"];
+        trace?: never;
+    };
+    "/v1/messaging/accounts/{account_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable a messaging account.
+         * @description A disabled account sends nothing and its webhooks get `401`. Disabling is final and
+         *     idempotent: there is no way back and no `DELETE`, because the account's ID stays in its
+         *     sessions. Needs `messaging.manage`.
+         */
+        post: operations["disableMessagingAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3904,6 +4011,30 @@ export interface components {
             title: string;
             workplace_type?: null | components["schemas"]["WorkplaceTypeName"];
         };
+        /** @description An account to create. */
+        CreateMessagingAccount: {
+            /**
+             * @description WhatsApp: the access token. SMS: the auth token, which also signs its webhooks. 1 to 4096
+             *     characters. Write-only.
+             */
+            access_secret: string;
+            /** @description 1 to 80 characters. */
+            display_name: string;
+            kind: components["schemas"]["MessagingAccountKind"];
+            /**
+             * @description WhatsApp: the WhatsApp Business Account ID (digits). SMS: the Twilio account SID (`AC` and
+             *     32 hexadecimal characters). A provider account belongs to one organization.
+             */
+            provider_account_id: string;
+            /** @description WhatsApp: the Cloud API phone number ID (digits). SMS: the sending number in E.164. */
+            sender_id: string;
+            templates?: null | components["schemas"]["MessagingTemplates"];
+            /**
+             * @description WhatsApp: the app secret that signs webhooks; required. Not allowed for `sms`. 1 to 4096
+             *     characters. Write-only.
+             */
+            webhook_secret?: string | null;
+        };
         CreatePipelineApplication: {
             /** Format: uuid */
             candidate_id: string;
@@ -3950,6 +4081,15 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["PrincipalKind"];
+        };
+        /** @description A created account. `verify_token` is shown in this response only. */
+        CreatedMessagingAccount: components["schemas"]["MessagingAccount"] & {
+            /**
+             * @description WhatsApp only: the token of the webhook subscription handshake, generated by the server
+             *     (32 random bytes, base64url). Set it as the verify token of the webhook in the Meta app.
+             *     It is never shown again.
+             */
+            verify_token?: string;
         };
         /** @description A weighted criterion. */
         CriterionBody: {
@@ -4727,6 +4867,71 @@ export interface components {
              *     Enterprise build masks the PII it reads.
              */
             role: components["schemas"]["BusinessUnitRoleName"];
+        };
+        /** @description A channel account. Never a secret. */
+        MessagingAccount: {
+            /** @description `whatsapp_cloud` or `twilio`. */
+            adapter: string;
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            /** @description Always `true`: the access token (WhatsApp) or auth token (SMS) is required. */
+            has_access_secret: boolean;
+            /** @description Whether a webhook secret is stored: `true` for `whatsapp`, `false` for `sms`. */
+            has_webhook_secret: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MessagingAccountKind"];
+            /** @description WhatsApp: the WhatsApp Business Account ID. SMS: the Twilio account SID. */
+            provider_account_id: string;
+            /** @description WhatsApp: the Cloud API phone number ID. SMS: the sending number in E.164. */
+            sender_id: string;
+            status: components["schemas"]["MessagingAccountStatus"];
+            templates: components["schemas"]["MessagingTemplates"];
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * @description Where the provider sends webhooks: `PUBLIC_ORIGIN` and
+             *     `/v1/webhooks/messaging/{adapter}/{id}`; the path alone when the server has no
+             *     `PUBLIC_ORIGIN`.
+             */
+            webhook_url: string;
+        };
+        /**
+         * @description The kind of channel an account serves. The email channel needs no account.
+         * @enum {string}
+         */
+        MessagingAccountKind: "whatsapp" | "sms";
+        /** @description The organization's accounts. */
+        MessagingAccountList: {
+            items: components["schemas"]["MessagingAccount"][];
+        };
+        /**
+         * @description Whether an account sends.
+         * @enum {string}
+         */
+        MessagingAccountStatus: "active" | "disabled";
+        /** @description The provider's language code of a template, for each locale. */
+        MessagingTemplateLanguages: {
+            /** @description Such as `en_US`. */
+            "en-US": string;
+            /** @description Such as `pt_BR`. */
+            "pt-BR": string;
+        };
+        /** @description The approved template of one purpose at the provider, per locale. */
+        MessagingTemplateSet: {
+            languages: components["schemas"]["MessagingTemplateLanguages"];
+            /** @description The template's name at the provider: lowercase letters, digits, and underscores. */
+            name: string;
+        };
+        /**
+         * @description A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
+         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
+         *     account without any, and always for `sms`.
+         */
+        MessagingTemplates: {
+            opening?: components["schemas"]["MessagingTemplateSet"];
+            resume?: components["schemas"]["MessagingTemplateSet"];
         };
         MovePipelineApplication: {
             /** Format: uuid */
@@ -5523,6 +5728,11 @@ export interface components {
             model: string;
             provider: components["schemas"]["LlmProviderName"];
         };
+        /** @description The whole set of questions, replacing the stored one. */
+        PutScreeningQuestions: {
+            /** @description 1 to 10 questions. */
+            questions: components["schemas"]["ScreeningQuestionRequest"][];
+        };
         /**
          * @description A complete OIDC provider configuration. A secret is required on the first save or when the
          *     issuer or client ID changes. Omit it to retain the secret for the same issuer and client ID.
@@ -5939,6 +6149,63 @@ export interface components {
         ScorecardTemplateRequest: {
             attributes?: components["schemas"]["ScorecardAttributeRequest"][];
         };
+        /** @description What a good answer contains. */
+        ScreeningCriterionBody: {
+            /** Format: uuid */
+            id: string;
+            text: string;
+        };
+        /** @description A criterion as a request gives it. */
+        ScreeningCriterionRequest: {
+            /**
+             * Format: uuid
+             * @description Absent for a new criterion: the server assigns one.
+             */
+            id?: string | null;
+            /** @description What a good answer contains, 1 to 200 characters. */
+            text: string;
+        };
+        /** @description One screening question. */
+        ScreeningQuestionBody: {
+            criteria: components["schemas"]["ScreeningCriterionBody"][];
+            /** @description The probe sent when the answer is vague; `null` means the pack's default probe. */
+            follow_up?: string | null;
+            /** Format: uuid */
+            id: string;
+            text: string;
+        };
+        /** @description A question as a request gives it. */
+        ScreeningQuestionRequest: {
+            /** @description 1 to 5 criteria. */
+            criteria: components["schemas"]["ScreeningCriterionRequest"][];
+            /** @description 1 to 300 characters; `null` or absent for the pack's default probe. */
+            follow_up?: string | null;
+            /**
+             * Format: uuid
+             * @description Absent for a new question: the server assigns one.
+             */
+            id?: string | null;
+            /** @description 1 to 500 characters. */
+            text: string;
+        };
+        /** @description A job's screening questions. */
+        ScreeningQuestionSetBody: {
+            /**
+             * @description The legal guardrail's findings on the stored questions, computed on every read with the
+             *     rules of the running build. A stored set has no `block` finding when it was written; a
+             *     later rule release can add one.
+             */
+            compliance: components["schemas"]["ComplianceBody"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            questions: components["schemas"]["ScreeningQuestionBody"][];
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description The identity statement of the user who checked the person and their phone. */
         SendRecoveryCode: {
             /** @description Must be `true`: the user checked the person's identity. */
@@ -6235,6 +6502,18 @@ export interface components {
             scorecard_template?: components["schemas"]["ScorecardTemplateRequest"];
             title?: string;
             workplace_type?: components["schemas"]["WorkplaceTypeName"];
+        };
+        /**
+         * @description A change to an account: each field of the creation except `kind`, all optional. A secret that is omitted
+         *     keeps the stored one.
+         */
+        UpdateMessagingAccount: {
+            access_secret?: string | null;
+            display_name?: string | null;
+            provider_account_id?: string | null;
+            sender_id?: string | null;
+            templates?: null | components["schemas"]["MessagingTemplates"];
+            webhook_secret?: string | null;
         };
         /** @description The fields of the organization that may change. The slug never changes. */
         UpdateOrganization: {
@@ -11360,6 +11639,161 @@ export interface operations {
             };
         };
     };
+    getScreeningQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's screening questions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningQuestionSetBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.read` in it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), no such job in the unit, or the job has no screening questions. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putScreeningQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business unit's ID. */
+                business_unit_id: string;
+                /** @description The job's ID. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutScreeningQuestions"];
+            };
+        };
+        responses: {
+            /** @description The stored questions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreeningQuestionSetBody"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller may not read the unit or lacks `jobs.manage` in it; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such unit in the caller's organization (or it is archived and the caller lacks `business_units.manage`), or no such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job is `closed` or `filled`. `detail` names its status. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `questions.count`, `question.invalid_length`, `question.duplicate_id`, `criteria.count`, `criterion.invalid_length`, `criterion.duplicate_id`, `follow_up.invalid_length`, `text.control_characters`, and `compliance.<rule_id>` for a text the guardrail blocks; or a field is missing, unknown, or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listPipelineStages: {
         parameters: {
             query?: {
@@ -13727,6 +14161,291 @@ export interface operations {
             503: {
                 headers: {
                     /** @description Seconds to wait before repeating the request. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listMessagingAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagingAccountList"];
+                };
+            };
+            /** @description Unauthenticated: no session or API key, or it expired or ended. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `messaging.manage`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createMessagingAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMessagingAccount"];
+            };
+        };
+        responses: {
+            /** @description The account, and for WhatsApp its verify token. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedMessagingAccount"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `messaging.manage` (an API key never holds it); or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the organization already has an active account of this kind. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. Codes: `display_name.invalid_length`, `display_name.control_characters`, `sender_id.invalid`, `provider_account_id.invalid`, `provider_account_id.unavailable`, `access_secret.invalid`, `webhook_secret.required`, `webhook_secret.invalid`, `webhook_secret.not_allowed`, `webhook_secret.unavailable`, `templates.not_allowed`, `templates.name_invalid`, `templates.language_invalid`, `kind.unsupported`; or a field is missing, unknown, or of the wrong type. The provider's own check may add more. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured: the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: the screening hash key is unavailable, or a database lock wait timed out (retry). Nothing was stored. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateMessagingAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's ID. */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMessagingAccount"];
+            };
+        };
+        responses: {
+            /** @description The account after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagingAccount"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `messaging.manage`; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such account in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict: the account changed while the request ran, or it is disabled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. The codes of `createMessagingAccount`; or a field is unknown or of the wrong type. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Encryption Not Configured: a secret was submitted and the server has no `SECRETS_ENCRYPTION_KEYS`. Service Unavailable: a secret was submitted and the screening hash key is unavailable, or a database lock wait timed out (retry). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    disableMessagingAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account's ID. */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account, disabled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagingAccount"];
+                };
+            };
+            /** @description Unauthenticated: no live user session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden: the caller lacks `messaging.manage`; or CSRF Rejected: `Origin` is missing or not the public origin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found: no such account in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A database lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };

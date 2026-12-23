@@ -462,34 +462,34 @@ pub enum StoredKeyCheckError {
     Db(#[from] DbError),
 }
 
-const STORED_LLM_KEY_HEADERS: &str = "\
-SELECT DISTINCT substring(api_key_ciphertext FROM 1 FOR 5)
-FROM llm_credentials
-WHERE api_key_ciphertext IS NOT NULL";
+/// The tables that hold ciphertext of `SECRETS_ENCRYPTION_KEYS`, and their columns.
+const SECRET_COLUMNS: [(&str, &str); 5] = [
+    ("llm_credentials", "api_key_ciphertext"),
+    ("sso_oidc_configurations", "client_secret_ciphertext"),
+    ("messaging_channel_accounts", "access_secret"),
+    ("messaging_channel_accounts", "webhook_secret"),
+    ("messaging_channel_accounts", "verify_token"),
+];
 
-const STORED_OIDC_KEY_HEADERS: &str = "\
-SELECT DISTINCT substring(client_secret_ciphertext FROM 1 FOR 5)
-FROM sso_oidc_configurations";
-
-/// System scope (ADR 0003 §1 and §6): key versions named by encrypted credentials across
-/// organizations. Tables that have not been migrated yet contribute no versions. An unknown
-/// ciphertext format fails to decrypt when it is read.
+/// System scope (ADR 0003 §1): the key versions every stored secret names, across organizations
+/// and tables. Empty before a table exists. A value with an unknown layout is skipped here; it
+/// fails to decrypt when it is read.
 pub async fn stored_key_versions(pool: &PgPool) -> Result<BTreeSet<u32>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
-    let (llm_exists, oidc_exists): (bool, bool) = sqlx::query_as(
-        "SELECT to_regclass('llm_credentials') IS NOT NULL,
-                to_regclass('sso_oidc_configurations') IS NOT NULL",
-    )
-    .fetch_one(tx.conn())
-    .await?;
-    let mut headers = Vec::new();
-    for (exists, sql) in [
-        (llm_exists, STORED_LLM_KEY_HEADERS),
-        (oidc_exists, STORED_OIDC_KEY_HEADERS),
-    ] {
+    let mut headers: Vec<Vec<u8>> = Vec::new();
+    for (table, column) in SECRET_COLUMNS {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(table)
+            .fetch_one(tx.conn())
+            .await?;
         if exists {
+            // `table` and `column` are the constants above, never input.
+            let query = format!(
+                "SELECT DISTINCT substring({column} FROM 1 FOR 5) FROM {table} \
+                 WHERE {column} IS NOT NULL"
+            );
             headers.extend(
-                sqlx::query_scalar::<_, Vec<u8>>(sql)
+                sqlx::query_scalar::<_, Vec<u8>>(&query)
                     .fetch_all(tx.conn())
                     .await?,
             );

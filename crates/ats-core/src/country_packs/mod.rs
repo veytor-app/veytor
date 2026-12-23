@@ -22,6 +22,7 @@ mod currencies;
 mod eu;
 mod generic;
 pub mod job_rules;
+pub mod messaging;
 mod phone;
 pub mod privacy;
 mod tax_id;
@@ -34,12 +35,15 @@ pub use job_rules::{
     FieldKind, JobRule, JobRuleFiles, PackJobRules, PayTransparencyRule, RangeRequired,
     RuleCategory, RuleScope, Severity, VectorField,
 };
+pub use messaging::{MessageFiles, MessageKind};
 pub use phone::PhonePlan;
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
     RetentionRule, RightsDeadlines,
 };
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
+
+use crate::messaging::ChannelKind;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -228,6 +232,13 @@ pub trait CountryPack: Send + Sync {
     /// The pay transparency rule of a job in `country` (job requisitions spec §6.2). A rule that
     /// asks for nothing for a country this pack does not cover.
     fn pay_transparency(&self, country: CountryCode) -> PayTransparencyRule;
+
+    /// The channels a screening of a job in `country` may use, in the order routing tries them
+    /// (async screening spec §7.2, decision P4): the employer's market decides.
+    fn screening_channels(&self, country: CountryCode) -> &'static [ChannelKind];
+
+    /// The pack's screening messages and stop keywords (async screening spec §6.3).
+    fn messaging_files(&self) -> &'static MessageFiles;
 
     /// The kind of tax ID an organization (a business unit) has in `country`, if any.
     fn organization_tax_id_kind(&self, country: CountryCode) -> Option<TaxIdKind> {

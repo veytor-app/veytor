@@ -526,6 +526,52 @@ async fn embedded_serve_refuses_a_key_mismatch_before_starting_jobs() {
     pool.close().await;
 }
 
+#[tokio::test]
+async fn screening_key_must_match_the_database_before_serving() {
+    use ats_core::messaging::hash_key::{HashKey, HashKeyError, KEY_VARIABLE};
+    use base64::Engine as _;
+
+    let test_db = TestDatabase::create().await;
+    let mut config = config_for(&test_db, true);
+    config.screening_hash_key = Some(ats_core::testing::screening_hash_key());
+    let api = PreparedApi::prepare(&config)
+        .await
+        .expect("first screening key");
+    drop(api);
+    let api = PreparedApi::prepare(&config)
+        .await
+        .expect("same screening key");
+    drop(api);
+    config.screening_hash_key = HashKey::from_lookup(&|name| {
+        (name == KEY_VARIABLE).then(|| base64::engine::general_purpose::STANDARD.encode([0x72; 32]))
+    })
+    .expect("valid second key");
+    let result = PreparedApi::prepare(&config).await;
+    assert!(matches!(
+        result,
+        Err(StartupError::ScreeningHashKey(HashKeyError::Mismatch))
+    ));
+}
+
+#[test]
+fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
+    let config = |raw: Option<&str>| {
+        ApiConfig::from_lookup(|name| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "SCREENING_HASH_KEY" => raw.map(str::to_owned),
+            _ => None,
+        })
+    };
+    assert!(config(None).unwrap().screening_hash_key.is_none());
+    for invalid in ["CANARY-invalid", "AQEBAQ=="] {
+        let error = config(Some(invalid)).unwrap_err();
+        assert!(error.to_string().contains("SCREENING_HASH_KEY"));
+        assert!(!format!("{error:?}").contains(invalid));
+    }
+}
+
 #[test]
 fn live_board_requires_a_cursor_key_before_serving() {
     let output = Command::new(env!("CARGO_BIN_EXE_ats-api"))

@@ -112,6 +112,7 @@ exit 0
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
+<         "screening.read",
 <         "career_site.manage",
 <         "referrals.create"
 <       ]
@@ -129,6 +130,7 @@ exit 0
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
+<       "messaging.manage",
 <       "license.read"
 <     ]
 <   },
@@ -179,6 +181,7 @@ exit 0
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
+<         "screening.read",
 <         "career_site.manage",
 <         "referrals.create"
 <       ]
@@ -196,6 +199,7 @@ exit 0
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
+<       "messaging.manage",
 <       "license.read"
 <     ]
 <   },
@@ -395,6 +399,16 @@ exit 0
 <       "scope": "organization"
 <     },
 <     {
+<       "api_key_grants": [],
+<       "business_unit_roles": [],
+<       "id": "messaging.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "organization"
+<     },
+<     {
 <       "api_key_grants": [
 <         "admin"
 <       ],
@@ -584,6 +598,23 @@ exit 0
 <         "hiring_manager"
 <       ],
 <       "id": "scorecards.read_all",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "screening.read",
 <       "organization_roles": [
 <         "owner",
 <         "admin"
@@ -851,6 +882,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
+<         "screening.read",
 <         "career_site.manage",
 <         "referrals.create"
 <       ]
@@ -1745,6 +1777,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "candidates.pii.read",
 <         "interviews.feedback.write",
 <         "scorecards.read_all",
+<         "screening.read",
 <         "career_site.manage",
 <         "referrals.create"
 <       ]
@@ -1762,6 +1795,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <       "privacy.read",
 <       "privacy.manage",
 <       "sso.manage",
+<       "messaging.manage",
 <       "license.read"
 <     ]
 <   },
@@ -1892,7 +1926,194 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:unauthenticated"
 < }
 
-## 52. the owner creates a candidate for the privacy portal
+## 52. the owner creates a job for screening
+
+> POST /v1/business-units/<id-9>/jobs
+> cookie: session
+> {
+>   "title": "Line cook"
+> }
+< 201 application/json
+< {
+<   "autopilot_mode": "off",
+<   "business_unit_id": "<id-9>",
+<   "closed_at": null,
+<   "compliance": {
+<     "blocking": true,
+<     "findings": [
+<       {
+<         "category": "location",
+<         "code": "compliance.us.location.subdivision_required",
+<         "legal_reference": "State pay transparency laws (us/pay_transparency.tsv), which apply by state",
+<         "pointer": "/location_subdivision_code",
+<         "rule_id": "us.location.subdivision_required",
+<         "severity": "block"
+<       }
+<     ],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "contract_type": null,
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "department": null,
+<   "description": "",
+<   "filled_at": null,
+<   "headcount": {
+<     "cancelled": 0,
+<     "filled": 0,
+<     "open": 1,
+<     "total": 1
+<   },
+<   "id": "<id-35>",
+<   "knockout_questions": [],
+<   "language": "en-US",
+<   "location": {
+<     "city": null,
+<     "country_code": "US",
+<     "subdivision_code": null
+<   },
+<   "opened_at": null,
+<   "openings": [
+<     {
+<       "cancelled_at": null,
+<       "filled_at": null,
+<       "id": "<id-36>",
+<       "status": "open",
+<       "target_start_date": null
+<     }
+<   ],
+<   "pending_approval": null,
+<   "requirements_json": {
+<     "criteria": []
+<   },
+<   "salary": null,
+<   "scorecard_template": {
+<     "attributes": []
+<   },
+<   "status": "draft",
+<   "title": "Line cook",
+<   "updated_at": "<timestamp>",
+<   "workplace_type": "onsite"
+< }
+
+## 53. the owner saves the job's screening questions
+
+> PUT /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
+> cookie: session
+> {
+>   "questions": [
+>     {
+>       "criteria": [
+>         {
+>           "text": "Names the size of the team"
+>         }
+>       ],
+>       "text": "Tell us about a kitchen you ran."
+>     }
+>   ]
+> }
+< 200 application/json
+< {
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "created_at": "<timestamp>",
+<   "id": "<id-37>",
+<   "job_id": "<id-35>",
+<   "questions": [
+<     {
+<       "criteria": [
+<         {
+<           "id": "<id-38>",
+<           "text": "Names the size of the team"
+<         }
+<       ],
+<       "follow_up": null,
+<       "id": "<id-39>",
+<       "text": "Tell us about a kitchen you ran."
+<     }
+<   ],
+<   "updated_at": "<timestamp>"
+< }
+
+## 54. the owner reads the job's screening questions
+
+> GET /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
+> cookie: session
+< 200 application/json
+< {
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-6194d6a8f3f5bc5c"
+<   },
+<   "created_at": "<timestamp>",
+<   "id": "<id-37>",
+<   "job_id": "<id-35>",
+<   "questions": [
+<     {
+<       "criteria": [
+<         {
+<           "id": "<id-38>",
+<           "text": "Names the size of the team"
+<         }
+<       ],
+<       "follow_up": null,
+<       "id": "<id-39>",
+<       "text": "Tell us about a kitchen you ran."
+<     }
+<   ],
+<   "updated_at": "<timestamp>"
+< }
+
+## 55. a screening question about pregnancy is refused
+
+> PUT /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
+> cookie: session
+> {
+>   "questions": [
+>     {
+>       "criteria": [
+>         {
+>           "text": "Answers honestly"
+>         }
+>       ],
+>       "text": "Are you pregnant?"
+>     }
+>   ]
+> }
+< 422 application/problem+json
+< {
+<   "detail": "One or more fields are invalid. See errors for details.",
+<   "errors": [
+<     {
+<       "code": "compliance.generic.knockout.pregnancy",
+<       "message": "This text asks about, or rewards, a characteristic the law protects.",
+<       "pointer": "/questions/0/text"
+<     }
+<   ],
+<   "instance": "/v1/business-units/<id-9>/jobs/<id-35>/screening-questions",
+<   "status": 422,
+<   "title": "Validation Failed",
+<   "trace_id": "<id-40>",
+<   "type": "urn:talvoro:problem:validation-failed"
+< }
+
+## 56. the owner lists the messaging accounts
+
+> GET /v1/messaging/accounts
+> cookie: session
+< 200 application/json
+< {
+<   "items": []
+< }
+
+## 57. the owner creates a candidate for the privacy portal
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -1926,7 +2147,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "created_at": "<timestamp>",
 <   "email": "paula@candidates.example",
 <   "full_name": "Paula Portal",
-<   "id": "<id-35>",
+<   "id": "<id-41>",
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -1945,7 +2166,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "tax_id": null
 < }
 
-## 53. the candidate asks for a privacy portal link
+## 58. the candidate asks for a privacy portal link
 
 > POST /v1/portal/links
 > {
@@ -1955,7 +2176,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 < 202 -
 email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recruiting"
 
-## 54. the candidate signs in to the privacy portal
+## 59. the candidate signs in to the privacy portal
 
 > POST /v1/portal/sessions
 > {
@@ -2031,11 +2252,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>",
+<   "session_reference": "<id-42>",
 <   "signed_in_with": "email_link"
 < }
 
-## 55. the candidate reads the privacy portal
+## 60. the candidate reads the privacy portal
 
 > GET /v1/portal/me
 > cookie: portal
@@ -2108,29 +2329,29 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "retention_until": "<timestamp>"
 <   },
 <   "requests": [],
-<   "session_reference": "<id-36>",
+<   "session_reference": "<id-42>",
 <   "signed_in_with": "email_link"
 < }
 
-## 56. the candidate requests a human review
+## 61. the candidate requests a human review
 
 > POST /v1/portal/requests
 > cookie: portal
 > {
 >   "kind": "human_review",
 >   "message": "Please review my record.",
->   "session_reference": "<id-36>"
+>   "session_reference": "<id-42>"
 > }
 < 201 application/json
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-35>",
+<   "candidate_id": "<id-41>",
 <   "completed_at": null,
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-37>",
+<   "id": "<id-43>",
 <   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
@@ -2142,9 +2363,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "open"
 < }
 
-## 57. the owner resolves the review
+## 62. the owner resolves the review
 
-> POST /v1/business-units/<id-9>/privacy-requests/<id-37>/resolve
+> POST /v1/business-units/<id-9>/privacy-requests/<id-43>/resolve
 > cookie: session
 > {
 >   "resolution": "confirmed",
@@ -2154,12 +2375,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-35>",
+<   "candidate_id": "<id-41>",
 <   "completed_at": "<timestamp>",
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-37>",
+<   "id": "<id-43>",
 <   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
@@ -2171,20 +2392,20 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "completed"
 < }
 
-## 58. the candidate reads the review response
+## 63. the candidate reads the review response
 
-> GET /v1/portal/requests/<id-37>
+> GET /v1/portal/requests/<id-43>
 > cookie: portal
 < 200 application/json
 < {
 <   "ai_audit_entry_id": null,
 <   "business_unit_id": "<id-9>",
-<   "candidate_id": "<id-35>",
+<   "candidate_id": "<id-41>",
 <   "completed_at": "<timestamp>",
 <   "created_at": "<timestamp>",
 <   "due_at": "<timestamp>",
 <   "execute_after": null,
-<   "id": "<id-37>",
+<   "id": "<id-43>",
 <   "identity_confirmed_via": null,
 <   "kind": "human_review",
 <   "message": "Please review my record.",
@@ -2197,7 +2418,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "completed"
 < }
 
-## 59. the owner reads the completed review in the register
+## 64. the owner reads the completed review in the register
 
 > GET /v1/privacy-requests?kind=human_review&status=completed
 > cookie: session
@@ -2207,12 +2428,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "ai_audit_entry_id": null,
 <       "business_unit_id": "<id-9>",
-<       "candidate_id": "<id-35>",
+<       "candidate_id": "<id-41>",
 <       "completed_at": "<timestamp>",
 <       "created_at": "<timestamp>",
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
-<       "id": "<id-37>",
+<       "id": "<id-43>",
 <       "identity_confirmed_via": null,
 <       "kind": "human_review",
 <       "message": "Please review my record.",
@@ -2226,7 +2447,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 60. an export without the displayed session reference is refused
+## 65. an export without the displayed session reference is refused
 
 > GET /v1/portal/export
 > cookie: portal
@@ -2242,11 +2463,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/portal/export",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-38>",
+<   "trace_id": "<id-44>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 61. an export from a different portal session is refused
+## 66. an export from a different portal session is refused
 
 > GET /v1/portal/export
 > cookie: portal
@@ -2257,15 +2478,15 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/portal/export",
 <   "status": 409,
 <   "title": "Portal Session Changed",
-<   "trace_id": "<id-39>",
+<   "trace_id": "<id-45>",
 <   "type": "urn:talvoro:problem:portal-session-changed"
 < }
 
-## 62. the candidate downloads their export
+## 67. the candidate downloads their export
 
 > GET /v1/portal/export
 > cookie: portal
-> talvoro-portal-session-reference: <id-36>
+> talvoro-portal-session-reference: <id-42>
 < 200 application/json
 < {
 <   "ai_evaluations": [],
@@ -2276,7 +2497,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "created_at": "<timestamp>",
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "id": "<id-35>",
+<     "id": "<id-41>",
 <     "last_activity_at": "<timestamp>",
 <     "linkedin_url": null,
 <     "locale": "en-US",
@@ -2302,7 +2523,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-40>",
+<       "id": "<id-46>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",
@@ -2316,7 +2537,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": true,
-<       "id": "<id-37>",
+<       "id": "<id-43>",
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "requested_by": "candidate",
@@ -2331,9 +2552,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "version": 1
 < }
 
-## 63. the owner generates an export for the candidate
+## 68. the owner generates an export for the candidate
 
-> POST /v1/business-units/<id-9>/candidates/<id-35>/export
+> POST /v1/business-units/<id-9>/candidates/<id-41>/export
 > cookie: session
 < 200 application/json
 < {
@@ -2345,7 +2566,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "created_at": "<timestamp>",
 <     "email": "paula@candidates.example",
 <     "full_name": "Paula Portal",
-<     "id": "<id-35>",
+<     "id": "<id-41>",
 <     "last_activity_at": "<timestamp>",
 <     "linkedin_url": null,
 <     "locale": "en-US",
@@ -2371,7 +2592,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-41>",
+<       "id": "<id-47>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "staff",
@@ -2385,7 +2606,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": false,
-<       "id": "<id-40>",
+<       "id": "<id-46>",
 <       "kind": "export",
 <       "message": null,
 <       "requested_by": "candidate",
@@ -2399,7 +2620,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "due_at": "<timestamp>",
 <       "execute_after": null,
 <       "has_response": true,
-<       "id": "<id-37>",
+<       "id": "<id-43>",
 <       "kind": "human_review",
 <       "message": "Please review my record.",
 <       "requested_by": "candidate",
@@ -2414,7 +2635,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "version": 1
 < }
 
-## 64. the candidate grants consent to AI scoring
+## 69. the candidate grants consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
@@ -2422,7 +2643,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 >   "action": "grant",
 >   "notice_sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
 >   "notice_version": 1,
->   "session_reference": "<id-36>"
+>   "session_reference": "<id-42>"
 > }
 < 200 application/json
 < {
@@ -2431,7 +2652,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "receipt": {
 <     "action": "granted",
 <     "business_unit_name": "Acme Engineering",
-<     "consent_id": "<id-42>",
+<     "consent_id": "<id-48>",
 <     "expires_at": null,
 <     "notice": {
 <       "locale": "en-US",
@@ -2448,7 +2669,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "active"
 < }
 
-## 65. the candidate withdraws consent to AI scoring
+## 70. the candidate withdraws consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
@@ -2456,7 +2677,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 >   "action": "withdraw",
 >   "notice_sha256": "a87fd7cd8c2f67626dd6d8a1b8d038d32d3369524dd9fbcc7f21ed0ca7fdb1c6",
 >   "notice_version": 1,
->   "session_reference": "<id-36>"
+>   "session_reference": "<id-42>"
 > }
 < 200 application/json
 < {
@@ -2465,7 +2686,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "receipt": {
 <     "action": "withdrawn",
 <     "business_unit_name": "Acme Engineering",
-<     "consent_id": "<id-43>",
+<     "consent_id": "<id-49>",
 <     "expires_at": null,
 <     "notice": {
 <       "locale": "en-US",
@@ -2482,9 +2703,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "withdrawn"
 < }
 
-## 66. the owner corrects the candidate's email address
+## 71. the owner corrects the candidate's email address
 
-> PATCH /v1/business-units/<id-9>/candidates/<id-35>
+> PATCH /v1/business-units/<id-9>/candidates/<id-41>
 > cookie: session
 > {
 >   "email": "paula.corrected@candidates.example"
@@ -2514,7 +2735,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "created_at": "<timestamp>",
 <   "email": "paula.corrected@candidates.example",
 <   "full_name": "Paula Portal",
-<   "id": "<id-35>",
+<   "id": "<id-41>",
 <   "last_activity_at": "<timestamp>",
 <   "linkedin_url": null,
 <   "locale": "en-US",
@@ -2533,7 +2754,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "tax_id": null
 < }
 
-## 67. the ended portal session is refused
+## 72. the ended portal session is refused
 
 > GET /v1/portal/me
 > cookie: portal
@@ -2543,11 +2764,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/portal/me",
 <   "status": 401,
 <   "title": "Unauthenticated",
-<   "trace_id": "<id-44>",
+<   "trace_id": "<id-50>",
 <   "type": "urn:talvoro:problem:unauthenticated"
 < }
 
-## 68. the ended portal link is refused
+## 73. the ended portal link is refused
 
 > POST /v1/portal/sessions
 > {
@@ -2559,20 +2780,20 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "instance": "/v1/portal/sessions",
 <   "status": 400,
 <   "title": "Invalid Token",
-<   "trace_id": "<id-45>",
+<   "trace_id": "<id-51>",
 <   "type": "urn:talvoro:problem:invalid-token"
 < }
 
-## 69. the candidate signs out of the privacy portal
+## 74. the candidate signs out of the privacy portal
 
 > DELETE /v1/portal/sessions/current
 > cookie: portal
 < 204 -
 < set-cookie: __Host-talvoro_portal=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 70. the owner erases the candidate
+## 75. the owner erases the candidate
 
-> POST /v1/business-units/<id-9>/candidates/<id-35>/erasure
+> POST /v1/business-units/<id-9>/candidates/<id-41>/erasure
 > cookie: session
 > {
 >   "confirm": true
@@ -2580,13 +2801,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-46>",
+<   "request_id": "<id-52>",
 <   "status": "scheduled"
 < }
 
-## 71. erasing the candidate again returns the same receipt
+## 76. erasing the candidate again returns the same receipt
 
-> POST /v1/business-units/<id-9>/candidates/<id-35>/erasure
+> POST /v1/business-units/<id-9>/candidates/<id-41>/erasure
 > cookie: session
 > {
 >   "confirm": true
@@ -2594,11 +2815,11 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < 200 application/json
 < {
 <   "execute_after": "<timestamp>",
-<   "request_id": "<id-46>",
+<   "request_id": "<id-52>",
 <   "status": "scheduled"
 < }
 
-## 72. create an API key
+## 77. create an API key
 
 > POST /v1/api-keys
 > cookie: session
@@ -2620,7 +2841,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": "<id-6>",
 <       "role": "recruiter"
 <     },
-<     "id": "<id-47>",
+<     "id": "<id-53>",
 <     "last_used_at": null,
 <     "name": "Edition parity",
 <     "revoked_at": null
@@ -2628,7 +2849,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "key": "<api-key>"
 < }
 
-## 73. create an organization-wide API key
+## 78. create an organization-wide API key
 
 > POST /v1/api-keys
 > cookie: session
@@ -2649,7 +2870,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": null,
 <       "role": "admin"
 <     },
-<     "id": "<id-48>",
+<     "id": "<id-54>",
 <     "last_used_at": null,
 <     "name": "Parity admin key",
 <     "revoked_at": null
@@ -2657,7 +2878,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "key": "<api-key>"
 < }
 
-## 74. GET /v1/me with the organization-wide API key
+## 79. GET /v1/me with the organization-wide API key
 
 > GET /v1/me
 > authorization: Bearer <api-key>
@@ -2669,7 +2890,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "business_unit_id": null,
 <       "role": "admin"
 <     },
-<     "id": "<id-48>",
+<     "id": "<id-54>",
 <     "name": "Parity admin key"
 <   },
 <   "business_units": [
@@ -2722,7 +2943,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "screening.read"
 <       ],
 <       "<id-8>": [
 <         "business_unit.read",
@@ -2733,7 +2955,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "screening.read"
 <       ],
 <       "<id-9>": [
 <         "business_unit.read",
@@ -2744,7 +2967,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "candidates.read",
 <         "candidates.manage",
 <         "candidates.pii.read",
-<         "interviews.feedback.write"
+<         "interviews.feedback.write",
+<         "screening.read"
 <       ]
 <     },
 <     "organization": [
@@ -2761,7 +2985,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "user": null
 < }
 
-## 75. the organization-wide key creates a business unit without Origin
+## 80. the organization-wide key creates a business unit without Origin
 
 > POST /v1/business-units
 > authorization: Bearer <api-key>
@@ -2779,7 +3003,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "created_at": "<timestamp>",
 <   "currency_code": "EUR",
 <   "distance_unit": "km",
-<   "id": "<id-49>",
+<   "id": "<id-55>",
 <   "is_external_client": false,
 <   "name": "Acme Integrations",
 <   "privacy_contact_email": null,
@@ -2787,7 +3011,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "tax_id": null
 < }
 
-## 76. GET /v1/edition without a session
+## 81. GET /v1/edition without a session
 
 > GET /v1/edition
 < 200 application/json
@@ -2795,7 +3019,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "edition": "<edition>"
 < }
 
-## 77. create a job draft
+## 82. create a job draft
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -2840,7 +3064,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-50>",
+<   "id": "<id-56>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2853,7 +3077,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-51>",
+<       "id": "<id-57>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -2863,7 +3087,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-52>",
+<         "id": "<id-58>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2880,9 +3104,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 78. read the job draft
+## 83. read the job draft
 
-> GET /v1/business-units/<id-9>/jobs/<id-50>
+> GET /v1/business-units/<id-9>/jobs/<id-56>
 > cookie: session
 < 200 application/json
 < {
@@ -2909,7 +3133,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-50>",
+<   "id": "<id-56>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2922,7 +3146,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-51>",
+<       "id": "<id-57>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -2932,7 +3156,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-52>",
+<         "id": "<id-58>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -2949,9 +3173,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 79. submit the job for approval
+## 84. submit the job for approval
 
-> POST /v1/business-units/<id-9>/jobs/<id-50>/submit
+> POST /v1/business-units/<id-9>/jobs/<id-56>/submit
 > cookie: session
 < 200 application/json
 < {
@@ -2978,7 +3202,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-50>",
+<   "id": "<id-56>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -2991,13 +3215,13 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-51>",
+<       "id": "<id-57>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
 <   ],
 <   "pending_approval": {
-<     "id": "<id-53>",
+<     "id": "<id-59>",
 <     "submitted_at": "<timestamp>",
 <     "submitted_by": {
 <       "id": "<id-7>",
@@ -3008,7 +3232,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-52>",
+<         "id": "<id-58>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -3025,12 +3249,12 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 80. the owner approves the job
+## 85. the owner approves the job
 
-> POST /v1/business-units/<id-9>/jobs/<id-50>/approve
+> POST /v1/business-units/<id-9>/jobs/<id-56>/approve
 > cookie: session
 > {
->   "approval_id": "<id-53>"
+>   "approval_id": "<id-59>"
 > }
 < 200 application/json
 < {
@@ -3057,7 +3281,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-50>",
+<   "id": "<id-56>",
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -3070,7 +3294,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-51>",
+<       "id": "<id-57>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -3080,7 +3304,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "criteria": [
 <       {
 <         "description": "Production services.",
-<         "id": "<id-52>",
+<         "id": "<id-58>",
 <         "must_have": true,
 <         "name": "Rust",
 <         "weight": 100
@@ -3097,9 +3321,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 81. list the job's default pipeline stages
+## 86. list the job's default pipeline stages
 
-> GET /v1/business-units/<id-9>/jobs/<id-50>/stages
+> GET /v1/business-units/<id-9>/jobs/<id-56>/stages
 > cookie: session
 < 200 application/json
 < {
@@ -3111,8 +3335,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "applied",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-54>",
-<       "job_id": "<id-50>",
+<       "id": "<id-60>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "C",
 <       "updated_at": "<timestamp>"
@@ -3124,8 +3348,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "screening",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-55>",
-<       "job_id": "<id-50>",
+<       "id": "<id-61>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "O",
 <       "updated_at": "<timestamp>"
@@ -3137,8 +3361,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "interview",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-56>",
-<       "job_id": "<id-50>",
+<       "id": "<id-62>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "b",
 <       "updated_at": "<timestamp>"
@@ -3150,8 +3374,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "offer",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-57>",
-<       "job_id": "<id-50>",
+<       "id": "<id-63>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "n",
 <       "updated_at": "<timestamp>"
@@ -3163,8 +3387,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "hired",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-58>",
-<       "job_id": "<id-50>",
+<       "id": "<id-64>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "x",
 <       "updated_at": "<timestamp>"
@@ -3176,8 +3400,8 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "default_key": "rejected",
 <       "entry_automations": [],
 <       "has_scorecard_template": false,
-<       "id": "<id-59>",
-<       "job_id": "<id-50>",
+<       "id": "<id-65>",
+<       "job_id": "<id-56>",
 <       "name": null,
 <       "position": "y",
 <       "updated_at": "<timestamp>"
@@ -3185,9 +3409,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 82. configure the screening stage email
+## 87. configure the screening stage email
 
-> PATCH /v1/business-units/<id-9>/jobs/<id-50>/stages/<id-55>
+> PATCH /v1/business-units/<id-9>/jobs/<id-56>/stages/<id-61>
 > cookie: session
 > {
 >   "entry_automations": [
@@ -3207,22 +3431,22 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "entry_automations": [
 <     {
 <       "body": "Thank you for applying.",
-<       "id": "<id-60>",
+<       "id": "<id-66>",
 <       "subject": "Hello {{candidate_name}}",
 <       "type": "send_candidate_email"
 <     }
 <   ],
 <   "has_scorecard_template": false,
-<   "id": "<id-55>",
-<   "job_id": "<id-50>",
+<   "id": "<id-61>",
+<   "job_id": "<id-56>",
 <   "name": null,
 <   "position": "O",
 <   "updated_at": "<timestamp>"
 < }
 
-## 83. the owner adds a candidate to the open job
+## 88. the owner adds a candidate to the open job
 
-> POST /v1/business-units/<id-9>/jobs/<id-50>/applications
+> POST /v1/business-units/<id-9>/jobs/<id-56>/applications
 > cookie: session
 > {
 >   "candidate_id": "<id-12>"
@@ -3242,44 +3466,44 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-61>",
+<       "id": "<id-67>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-54>"
+<       "to_stage_id": "<id-60>"
 <     }
 <   ],
-<   "id": "<id-62>",
-<   "job_id": "<id-50>",
+<   "id": "<id-68>",
+<   "job_id": "<id-56>",
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-54>",
+<   "stage_id": "<id-60>",
 <   "unconfirmed": false
 < }
 
-## 84. the organization-wide key moves the application
+## 89. the organization-wide key moves the application
 
-> POST /v1/business-units/<id-9>/applications/<id-62>/move-stage
+> POST /v1/business-units/<id-9>/applications/<id-68>/move-stage
 > authorization: Bearer <api-key>
 > {
->   "from_stage_id": "<id-54>",
->   "to_stage_id": "<id-55>"
+>   "from_stage_id": "<id-60>",
+>   "to_stage_id": "<id-61>"
 > }
 < 200 application/json
 < {
 <   "automation_runs": [
 <     {
-<       "automation_id": "<id-60>",
+<       "automation_id": "<id-66>",
 <       "completed_at": null,
-<       "id": "<id-63>",
+<       "id": "<id-69>",
 <       "outcome_code": null,
 <       "status": "pending",
-<       "transition_id": "<id-64>",
+<       "transition_id": "<id-70>",
 <       "type": "send_candidate_email"
 <     }
 <   ],
@@ -3294,40 +3518,40 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "history": [
 <     {
 <       "bulk_move_id": null,
-<       "from_stage_id": "<id-54>",
-<       "id": "<id-64>",
+<       "from_stage_id": "<id-60>",
+<       "id": "<id-70>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
-<         "id": "<id-48>",
+<         "id": "<id-54>",
 <         "kind": "api_key"
 <       },
-<       "to_stage_id": "<id-55>"
+<       "to_stage_id": "<id-61>"
 <     },
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-61>",
+<       "id": "<id-67>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-54>"
+<       "to_stage_id": "<id-60>"
 <     }
 <   ],
-<   "id": "<id-62>",
-<   "job_id": "<id-50>",
+<   "id": "<id-68>",
+<   "job_id": "<id-56>",
 <   "scorecards": {
 <     "requested": 0,
 <     "submitted": 0
 <   },
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-55>",
+<   "stage_id": "<id-61>",
 <   "unconfirmed": false
 < }
 email to ["carla@candidates.example"]: "Hello Carla Candidate"
 
-## 85. give the former recruiter interview access in engineering
+## 90. give the former recruiter interview access in engineering
 
 > PUT /v1/users/<id-11>/memberships
 > cookie: session
@@ -3354,7 +3578,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "active"
 < }
 
-## 86. sign-in as the interviewer
+## 91. sign-in as the interviewer
 
 > POST /v1/auth/sessions
 > {
@@ -3407,9 +3631,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 87. the owner sets a scorecard template
+## 92. the owner sets a scorecard template
 
-> PUT /v1/business-units/<id-9>/jobs/<id-50>/stages/<id-55>/scorecard-template
+> PUT /v1/business-units/<id-9>/jobs/<id-56>/stages/<id-61>/scorecard-template
 > cookie: session
 > {
 >   "attributes": [
@@ -3424,19 +3648,19 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "criterion_id": null,
 <       "description": "",
-<       "id": "<id-65>",
+<       "id": "<id-71>",
 <       "name": "Communication"
 <     }
 <   ],
 <   "created_at": "<timestamp>",
-<   "id": "<id-66>",
-<   "stage_id": "<id-55>",
+<   "id": "<id-72>",
+<   "stage_id": "<id-61>",
 <   "updated_at": "<timestamp>"
 < }
 
-## 88. the owner sets the panel
+## 93. the owner sets the panel
 
-> PUT /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/panel
+> PUT /v1/business-units/<id-9>/applications/<id-68>/stages/<id-61>/panel
 > cookie: session
 > {
 >   "user_ids": [
@@ -3468,15 +3692,15 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 89. the interviewer submits a final scorecard
+## 94. the interviewer submits a final scorecard
 
-> POST /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/scorecard
+> POST /v1/business-units/<id-9>/applications/<id-68>/stages/<id-61>/scorecard
 > cookie: session
 > {
 >   "notes": "Interview evidence",
 >   "ratings": [
 >     {
->       "attribute_id": "<id-65>",
+>       "attribute_id": "<id-71>",
 >       "rating": "yes"
 >     }
 >   ],
@@ -3484,13 +3708,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
-<   "application_id": "<id-62>",
+<   "application_id": "<id-68>",
 <   "candidate": {
 <     "full_name": "Carla Candidate",
 <     "id": "<id-12>"
 <   },
 <   "job": {
-<     "id": "<id-50>",
+<     "id": "<id-56>",
 <     "title": "Platform Engineer"
 <   },
 <   "stages": [
@@ -3516,11 +3740,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           }
 <         }
 <       ],
-<       "stage_id": "<id-55>",
+<       "stage_id": "<id-61>",
 <       "submissions": [
 <         {
-<           "application_id": "<id-62>",
-<           "id": "<id-67>",
+<           "application_id": "<id-68>",
+<           "id": "<id-73>",
 <           "interviewer": {
 <             "id": "<id-11>",
 <             "name": "Rita Recruiter"
@@ -3528,19 +3752,19 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "notes": "Interview evidence",
 <           "ratings": [
 <             {
-<               "attribute_id": "<id-65>",
+<               "attribute_id": "<id-71>",
 <               "note": null,
 <               "rating": "yes"
 <             }
 <           ],
 <           "recommendation": "yes",
-<           "stage_id": "<id-55>",
+<           "stage_id": "<id-61>",
 <           "submitted_at": "<timestamp>",
 <           "template_snapshot": [
 <             {
 <               "criterion_id": null,
 <               "description": "",
-<               "id": "<id-65>",
+<               "id": "<id-71>",
 <               "name": "Communication"
 <             }
 <           ]
@@ -3551,32 +3775,32 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           {
 <             "criterion_id": null,
 <             "description": "",
-<             "id": "<id-65>",
+<             "id": "<id-71>",
 <             "name": "Communication"
 <           }
 <         ],
 <         "created_at": "<timestamp>",
-<         "id": "<id-66>",
-<         "stage_id": "<id-55>",
+<         "id": "<id-72>",
+<         "stage_id": "<id-61>",
 <         "updated_at": "<timestamp>"
 <       }
 <     }
 <   ]
 < }
 
-## 90. the owner on the panel sees only status before submitting
+## 95. the owner on the panel sees only status before submitting
 
-> GET /v1/business-units/<id-9>/applications/<id-62>/scorecards
+> GET /v1/business-units/<id-9>/applications/<id-68>/scorecards
 > cookie: session
 < 200 application/json
 < {
-<   "application_id": "<id-62>",
+<   "application_id": "<id-68>",
 <   "candidate": {
 <     "full_name": "Carla Candidate",
 <     "id": "<id-12>"
 <   },
 <   "job": {
-<     "id": "<id-50>",
+<     "id": "<id-56>",
 <     "title": "Platform Engineer"
 <   },
 <   "stages": [
@@ -3602,48 +3826,48 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           }
 <         }
 <       ],
-<       "stage_id": "<id-55>",
+<       "stage_id": "<id-61>",
 <       "submissions": [],
 <       "template": {
 <         "attributes": [
 <           {
 <             "criterion_id": null,
 <             "description": "",
-<             "id": "<id-65>",
+<             "id": "<id-71>",
 <             "name": "Communication"
 <           }
 <         ],
 <         "created_at": "<timestamp>",
-<         "id": "<id-66>",
-<         "stage_id": "<id-55>",
+<         "id": "<id-72>",
+<         "stage_id": "<id-61>",
 <         "updated_at": "<timestamp>"
 <       }
 <     }
 <   ]
 < }
 
-## 91. the organization-wide key cannot read evaluation content
+## 96. the organization-wide key cannot read evaluation content
 
-> GET /v1/business-units/<id-9>/applications/<id-62>/scorecards
+> GET /v1/business-units/<id-9>/applications/<id-68>/scorecards
 > authorization: Bearer <api-key>
 < 403 application/problem+json
 < {
 <   "detail": "Your role does not allow this in this organization or business unit.",
-<   "instance": "/v1/business-units/<id-9>/applications/<id-62>/scorecards",
+<   "instance": "/v1/business-units/<id-9>/applications/<id-68>/scorecards",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-68>",
+<   "trace_id": "<id-74>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 92. the owner's final submission unlocks the panel
+## 97. the owner's final submission unlocks the panel
 
-> POST /v1/business-units/<id-9>/applications/<id-62>/stages/<id-55>/scorecard
+> POST /v1/business-units/<id-9>/applications/<id-68>/stages/<id-61>/scorecard
 > cookie: session
 > {
 >   "ratings": [
 >     {
->       "attribute_id": "<id-65>",
+>       "attribute_id": "<id-71>",
 >       "rating": "strong_yes"
 >     }
 >   ],
@@ -3651,13 +3875,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
-<   "application_id": "<id-62>",
+<   "application_id": "<id-68>",
 <   "candidate": {
 <     "full_name": "Carla Candidate",
 <     "id": "<id-12>"
 <   },
 <   "job": {
-<     "id": "<id-50>",
+<     "id": "<id-56>",
 <     "title": "Platform Engineer"
 <   },
 <   "stages": [
@@ -3683,11 +3907,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           }
 <         }
 <       ],
-<       "stage_id": "<id-55>",
+<       "stage_id": "<id-61>",
 <       "submissions": [
 <         {
-<           "application_id": "<id-62>",
-<           "id": "<id-67>",
+<           "application_id": "<id-68>",
+<           "id": "<id-73>",
 <           "interviewer": {
 <             "id": "<id-11>",
 <             "name": "Rita Recruiter"
@@ -3695,26 +3919,26 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "notes": "Interview evidence",
 <           "ratings": [
 <             {
-<               "attribute_id": "<id-65>",
+<               "attribute_id": "<id-71>",
 <               "note": null,
 <               "rating": "yes"
 <             }
 <           ],
 <           "recommendation": "yes",
-<           "stage_id": "<id-55>",
+<           "stage_id": "<id-61>",
 <           "submitted_at": "<timestamp>",
 <           "template_snapshot": [
 <             {
 <               "criterion_id": null,
 <               "description": "",
-<               "id": "<id-65>",
+<               "id": "<id-71>",
 <               "name": "Communication"
 <             }
 <           ]
 <         },
 <         {
-<           "application_id": "<id-62>",
-<           "id": "<id-69>",
+<           "application_id": "<id-68>",
+<           "id": "<id-75>",
 <           "interviewer": {
 <             "id": "<id-7>",
 <             "name": "Olivia Owner"
@@ -3722,19 +3946,19 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           "notes": null,
 <           "ratings": [
 <             {
-<               "attribute_id": "<id-65>",
+<               "attribute_id": "<id-71>",
 <               "note": null,
 <               "rating": "strong_yes"
 <             }
 <           ],
 <           "recommendation": "strong_yes",
-<           "stage_id": "<id-55>",
+<           "stage_id": "<id-61>",
 <           "submitted_at": "<timestamp>",
 <           "template_snapshot": [
 <             {
 <               "criterion_id": null,
 <               "description": "",
-<               "id": "<id-65>",
+<               "id": "<id-71>",
 <               "name": "Communication"
 <             }
 <           ]
@@ -3745,20 +3969,20 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <           {
 <             "criterion_id": null,
 <             "description": "",
-<             "id": "<id-65>",
+<             "id": "<id-71>",
 <             "name": "Communication"
 <           }
 <         ],
 <         "created_at": "<timestamp>",
-<         "id": "<id-66>",
-<         "stage_id": "<id-55>",
+<         "id": "<id-72>",
+<         "stage_id": "<id-61>",
 <         "updated_at": "<timestamp>"
 <       }
 <     }
 <   ]
 < }
 
-## 93. the interviewer lists their own submitted scorecard
+## 98. the interviewer lists their own submitted scorecard
 
 > GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
 > cookie: session
@@ -3766,20 +3990,20 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 < {
 <   "items": [
 <     {
-<       "application_id": "<id-62>",
+<       "application_id": "<id-68>",
 <       "candidate": {
 <         "full_name": "Carla Candidate",
 <         "id": "<id-12>"
 <       },
-<       "id": "<id-67>",
+<       "id": "<id-73>",
 <       "job": {
-<         "id": "<id-50>",
+<         "id": "<id-56>",
 <         "title": "Platform Engineer"
 <       },
 <       "requested_at": "<timestamp>",
 <       "stage": {
 <         "default_key": "screening",
-<         "id": "<id-55>",
+<         "id": "<id-61>",
 <         "name": null
 <       },
 <       "status": "submitted",
@@ -3789,7 +4013,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "next_cursor": null
 < }
 
-## 94. the owner asks for the fcra pack
+## 99. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -3811,6 +4035,6 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/compliance-exports",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-70>",
+<   "trace_id": "<id-76>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
