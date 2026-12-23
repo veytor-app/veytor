@@ -580,6 +580,9 @@ async fn no_migration_adds_a_vector_column_or_stores_provider_keys() {
     let encrypted = [
         "llm_credentials.api_key_ciphertext",
         "sso_oidc_configurations.client_secret_ciphertext",
+        // The webhook signing secret, encrypted the same way, and when it last changed.
+        "webhook_endpoints.secret_ciphertext",
+        "webhook_endpoints.secret_rotated_at",
     ];
     // ATS-002 S7's erasure outbox stores object storage keys: paths of IDs (consent and privacy
     // spec §4, §5.7.1), not credentials.

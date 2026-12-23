@@ -190,6 +190,7 @@ The migration adds a foreign key to `organizations(id)` on `organization_id` in 
 | `roles.read` | org | everyone except users who are only `client_reviewer` |
 | `api_keys.manage` | org | owner, admin (users only, never a key) |
 | `llm_credentials.manage` | org | owner, admin (users only, never a key) |
+| `webhooks.manage` | org | owner, admin (users only, never a key; MCP and webhooks spec §7.1) |
 | `privacy.read` | org | owner, admin, organization-wide admin API keys (consent and privacy spec §7.10) |
 | `privacy.manage` | org | owner, admin (users only, never a key; consent and privacy spec §7.10) |
 | `sso.manage` | org | owner (users only, never a key). **EE** routes (§9.2.2); the permission is in the matrix of both builds. |
