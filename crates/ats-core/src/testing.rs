@@ -27,6 +27,7 @@ pub use tenancy::{
 };
 
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 use crate::candidates::identity::DigestKeys;
 
@@ -163,6 +164,51 @@ async fn drop_without_force(conn: &mut PgConnection, name: &str) -> Result<(), s
     Ok(())
 }
 
+/// Vacuums and analyzes `table` until every page is marked all-visible, which the plan tests need
+/// for index-only scans. `VACUUM` cannot mark a page while another session of the database holds
+/// an older snapshot (an automatic `ANALYZE` is enough), so it runs again until that has ended.
+///
+/// # Panics
+///
+/// When a statement fails, or pages are still not all-visible after one minute.
+pub async fn vacuum_all_visible(pool: &sqlx::PgPool, table: &str) {
+    vacuum_until_all_visible(pool, table, Duration::from_secs(60), || {}).await;
+}
+
+/// `on_incomplete` runs after each pass that left pages behind.
+async fn vacuum_until_all_visible(
+    pool: &sqlx::PgPool,
+    table: &str,
+    limit: Duration,
+    mut on_incomplete: impl FnMut(),
+) {
+    let deadline = Instant::now() + limit;
+    loop {
+        sqlx::query(&format!("VACUUM (ANALYZE) {table}"))
+            .execute(pool)
+            .await
+            .expect("vacuum the table");
+        let (visible, pages) = visible_pages(pool, table).await;
+        if visible >= pages {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{table}: only {visible} of {pages} pages are all-visible"
+        );
+        on_incomplete();
+    }
+}
+
+/// `relallvisible` and `relpages` of `table`.
+async fn visible_pages(pool: &sqlx::PgPool, table: &str) -> (i32, i32) {
+    sqlx::query_as("SELECT relallvisible, relpages FROM pg_class WHERE oid = $1::text::regclass")
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .expect("read the page counts")
+}
+
 fn admin_url() -> String {
     std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
@@ -190,7 +236,11 @@ mod tests {
     use sqlx::postgres::PgConnectOptions;
     use sqlx::{Connection, Executor, PgConnection};
 
-    use super::{TestDatabase, drop_without_force, replace_database};
+    use std::time::Duration;
+
+    use super::{
+        TestDatabase, drop_without_force, replace_database, vacuum_until_all_visible, visible_pages,
+    };
 
     /// Drops the login role of a test, also when the test fails. Declared before the test
     /// database, so it runs after the database is dropped.
@@ -273,6 +323,53 @@ mod tests {
             .await
             .expect("a database that is already gone is not an error");
         admin.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_vacuum_waits_for_an_older_snapshot_to_end() {
+        let database = TestDatabase::create().await;
+        let pool = crate::db::connect(&database.settings()).await.unwrap();
+        sqlx::query("CREATE TABLE vacuumed (n integer)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut snapshot = pool.begin().await.unwrap();
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *snapshot)
+            .await
+            .unwrap();
+        sqlx::query("SELECT count(*) FROM vacuumed")
+            .execute(&mut *snapshot)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO vacuumed SELECT generate_series(1, 10000)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("VACUUM (ANALYZE) vacuumed")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (visible, pages) = visible_pages(&pool, "vacuumed").await;
+        assert!(visible < pages, "{visible} of {pages}");
+
+        let (incomplete, seen) = tokio::sync::oneshot::channel();
+        let mut incomplete = Some(incomplete);
+        tokio::join!(
+            vacuum_until_all_visible(&pool, "vacuumed", Duration::from_secs(60), || {
+                if let Some(incomplete) = incomplete.take() {
+                    incomplete.send(()).unwrap();
+                }
+            }),
+            async {
+                seen.await.expect("a pass leaves pages behind");
+                snapshot.rollback().await.unwrap();
+            }
+        );
+
+        let (visible, pages) = visible_pages(&pool, "vacuumed").await;
+        assert_eq!(visible, pages);
+        pool.close().await;
     }
 
     #[test]
