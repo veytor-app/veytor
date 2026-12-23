@@ -3496,7 +3496,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "job_id": "<id-50>",
 <   "job_opening_id": "<id-51>",
 <   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
-<   "letter_sha256": "f76d31271cbc7d3cc690eeeaf2e762702762e27a4b581cfca748d2916ad716a4",
+<   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
 <   "pay_findings": [
 <     {
 <       "code": "offer.pay.job_has_no_range",
@@ -3509,7 +3509,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "has_email": true,
 <     "tag": "<recipient-tag>"
 <   },
-<   "rendered_letter": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Engineering.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n",
+<   "rendered_letter": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n",
 <   "revision": 1,
 <   "salary_period": "year",
 <   "sent_at": null,
@@ -3572,7 +3572,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "job_id": "<id-50>",
 <   "job_opening_id": "<id-51>",
 <   "letter_body": "Dear {candidate_name},\n\n{organization_name} is pleased to offer you the position of {job_title} at {business_unit_name}.\n\n- Position type: {contract_type}\n- Work location: {work_location}\n- Start date: {start_date}\n- Base pay: {base_salary}\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\n{organization_name}\n",
-<   "letter_sha256": "f76d31271cbc7d3cc690eeeaf2e762702762e27a4b581cfca748d2916ad716a4",
+<   "letter_sha256": "93e3727b5f698d11bfb24e492c9a7acbad92c6fe639e8f0160cebb9ebb062595",
 <   "pay_findings": [
 <     {
 <       "code": "offer.pay.job_has_no_range",
@@ -3585,7 +3585,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "has_email": true,
 <     "tag": "<recipient-tag>"
 <   },
-<   "rendered_letter": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Engineering.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n",
+<   "rendered_letter": "Dear Carla Candidate,\n\nAcme Recruiting is pleased to offer you the position of Platform Engineer at Acme Recruiting.\n\n- Position type: Full-time employee\n- Work location: US-TX, US (On-site)\n- Start date: January 5, 2099\n- Base pay: USD 120,000.00 per year\n\nUnless a written agreement signed by both parties says otherwise, employment is at will.\n\nSincerely,\nAcme Recruiting\n",
 <   "revision": 1,
 <   "salary_period": "year",
 <   "sent_at": null,
