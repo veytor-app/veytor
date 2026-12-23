@@ -180,6 +180,96 @@ fn reads_analytics(own: &Tenant, caller: &User) -> bool {
         .any(|unit| permissions.has_in(unit.id, UnitPermission::AnalyticsRead))
 }
 
+/// The webhook rows of one organization, with IDs derived from its own so that a plan can name
+/// them: the endpoint the operations act on, the one a deletion removes, and a finished delivery
+/// of the first one.
+struct WebhookIds {
+    endpoint: uuid::Uuid,
+    disposable: uuid::Uuid,
+    delivery: uuid::Uuid,
+    event: uuid::Uuid,
+}
+
+fn webhook_ids(tenant: &Tenant) -> WebhookIds {
+    let derived = |salt: u128| uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ salt);
+    WebhookIds {
+        endpoint: derived(1),
+        disposable: derived(2),
+        delivery: derived(3),
+        event: derived(4),
+    }
+}
+
+async fn store_webhooks(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let ids = webhook_ids(tenant);
+    let creator = tenant.users[0].id.as_uuid();
+    let endpoint = "INSERT INTO webhook_endpoints (id, organization_id, url, events, \
+        secret_ciphertext, secret_rotated_at, created_by, created_at, updated_by, updated_at) \
+        VALUES ($1, talvoro_current_organization(), 'https://hooks.example.com/isolation', \
+        ARRAY['job.approval_requested'], '\\x00', now(), $2, now(), $2, now())";
+    let event = "INSERT INTO webhook_events (id, organization_id, type, data, created_at) \
+        SELECT $1, talvoro_current_organization(), 'webhook.test', '{}', now() \
+        WHERE $2::uuid IS NOT NULL";
+    let delivery = "INSERT INTO webhook_deliveries (id, organization_id, endpoint_id, event_id, \
+        status, attempts, created_at) \
+        VALUES ($1, talvoro_current_organization(), $2, \
+        (SELECT id FROM webhook_events LIMIT 1), 'succeeded', 1, now())";
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    for (sql, first, second) in [
+        (endpoint, ids.endpoint, creator),
+        (endpoint, ids.disposable, creator),
+        (event, ids.event, creator),
+        (delivery, ids.delivery, ids.endpoint),
+    ] {
+        ats_core::testing::try_execute(&mut tx, sql, first, second)
+            .await
+            .expect("insert the webhook rows");
+    }
+    tx.commit().await.expect("commit");
+}
+
+fn webhook_plans(method: &str, path: &str, own: &Tenant, target: &Tenant) -> Option<Vec<Plan>> {
+    let (mine, theirs) = (webhook_ids(own), webhook_ids(target));
+    let root = "/v1/webhook-endpoints";
+    let one = |method: &'static str, suffix: &str, body: Option<Value>, endpoint: uuid::Uuid| {
+        vec![
+            Plan::own(method, format!("{root}/{endpoint}{suffix}"), body.clone()),
+            Plan::foreign(method, format!("{root}/{}{suffix}", theirs.endpoint), body),
+        ]
+    };
+    let id = mine.endpoint;
+    Some(match (method, path.strip_prefix(root)?) {
+        ("get", "") => vec![Plan::own("GET", root, None)],
+        ("post", "") => vec![Plan::own(
+            "POST",
+            root,
+            Some(json!({
+                "url": "https://hooks.example.com/isolation",
+                "events": ["job.approval_requested"],
+            })),
+        )],
+        ("get", "/{endpoint_id}") => one("GET", "", None, id),
+        ("patch", "/{endpoint_id}") => {
+            one("PATCH", "", Some(json!({ "description": "Isolation" })), id)
+        }
+        ("delete", "/{endpoint_id}") => one("DELETE", "", None, mine.disposable),
+        ("post", "/{endpoint_id}/rotate-secret") => one("POST", "/rotate-secret", None, id),
+        ("post", "/{endpoint_id}/test") => one("POST", "/test", None, id),
+        ("get", "/{endpoint_id}/deliveries") => one("GET", "/deliveries", None, id),
+        ("post", "/{endpoint_id}/deliveries/{delivery_id}/redeliver") => {
+            let redeliver = |endpoint: uuid::Uuid, delivery: uuid::Uuid| {
+                format!("{root}/{endpoint}/deliveries/{delivery}/redeliver")
+            };
+            vec![
+                Plan::own("POST", redeliver(id, mine.delivery), None),
+                Plan::foreign("POST", redeliver(theirs.endpoint, theirs.delivery), None),
+                Plan::foreign("POST", redeliver(id, theirs.delivery), None),
+            ]
+        }
+        _ => return None,
+    })
+}
+
 /// The caller's organization's own channel account, as the path of an operation names it.
 fn own_account(own: &Tenant) -> Option<String> {
     Some(own.account.to_string())
@@ -572,6 +662,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = webhook_plans(method, path, own, target) {
+        return Some(plans);
+    }
     if let Some(plans) = pipeline_plans(method, path, own, caller, target) {
         return Some(plans);
     }
@@ -1817,6 +1910,7 @@ async fn run_case(
     }
     for tenant in &tenants {
         store_llm_credentials(&app.pool, tenant).await;
+        store_webhooks(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -1832,7 +1926,14 @@ async fn run_case(
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != own_index)
-        .flat_map(|(_, tenant)| tenant.ids())
+        .flat_map(|(_, tenant)| {
+            let webhooks = webhook_ids(tenant);
+            let webhooks = [webhooks.endpoint, webhooks.disposable, webhooks.delivery];
+            tenant
+                .ids()
+                .into_iter()
+                .chain(webhooks.map(|id| id.to_string()))
+        })
         .chain(
             entries
                 .iter()
@@ -1876,7 +1977,10 @@ async fn run_case(
             // A caller without `users.manage` is refused before any lookup and any lock
             // (spec §7.5, ADR 0007 §1): `403`, whatever ID the request names.
             let unmanaged = caller.role == ats_core::auth::OrgRole::Member
-                && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()));
+                && KEY_TEAM_OPERATIONS.contains(&(method, path.as_str()))
+                // `webhooks.manage` too: owners and admins only, checked before any lookup.
+                || caller.role == ats_core::auth::OrgRole::Member
+                    && path.starts_with("/v1/webhook-endpoints");
             if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
@@ -2030,11 +2134,23 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 
 /// Own-phase operations no API key can pass the permission check of (item 16): the
 /// permission is one `available_to_api_keys` is false for (`api_keys.manage`,
-/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`), so every key answers
-/// `403 forbidden`
+/// `llm_credentials.manage`, `messaging.manage`, `privacy.manage`, `webhooks.manage`),
+/// so every key answers `403 forbidden`
 /// before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 9] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 18] = [
+    ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("get", "/v1/webhook-endpoints"),
+    ("get", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("get", "/v1/webhook-endpoints/{endpoint_id}/deliveries"),
+    ("patch", "/v1/webhook-endpoints/{endpoint_id}"),
+    ("post", "/v1/webhook-endpoints"),
+    (
+        "post",
+        "/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+    ),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/rotate-secret"),
+    ("post", "/v1/webhook-endpoints/{endpoint_id}/test"),
     ("delete", "/v1/llm-credentials"),
     ("get", "/v1/api-keys"),
     ("get", "/v1/llm-credentials"),
@@ -2219,19 +2335,23 @@ async fn run_key_case(
                 "{} {} as key {:?}: {} {}",
                 plan.method, plan.uri, principal.kind, response.status, response.text
             );
-            // A business unit key lacks `users.manage`: `403` before any lookup, so the pair
-            // is not counted (item 16); its `403` is declared and asserted.
-            if let Some(kind) = principal.kind
-                && kind != "admin"
-                && KEY_TEAM_OPERATIONS.contains(&(*method, path.as_str()))
-            {
+            // A business unit key lacks `users.manage`, and no key holds the permission of a
+            // `KEY_FORBIDDEN_EVERY_KEY` operation: `403` before any lookup, so the pair is
+            // not counted (item 16); its `403` is declared and asserted.
+            let refused = KEY_FORBIDDEN_EVERY_KEY.contains(&(*method, path.as_str()))
+                || principal.kind.is_some_and(|kind| {
+                    kind != "admin" && KEY_TEAM_OPERATIONS.contains(&(*method, path.as_str()))
+                });
+            if refused {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
                     response.json()["type"],
                     "urn:talvoro:problem:forbidden",
                     "{what}"
                 );
-                forbidden.insert((kind.to_owned(), method.to_string(), path.clone()));
+                if let Some(kind) = principal.kind {
+                    forbidden.insert((kind.to_owned(), method.to_string(), path.clone()));
+                }
                 continue;
             }
             assert_eq!(response.status, 404, "{what}");
@@ -2653,6 +2773,9 @@ fn check(seed: u64, cases: u32) {
         "privacy_requests",
         "sessions",
         "llm_credentials",
+        "webhook_deliveries",
+        "webhook_endpoints",
+        "webhook_events",
         "sso_oidc_configurations",
         "sso_sign_in_flows",
     ] {

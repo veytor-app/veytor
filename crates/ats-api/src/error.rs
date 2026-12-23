@@ -235,6 +235,14 @@ pub enum ApiError {
     /// is not set. Nothing was stored (ADR 0003 §6).
     #[error("encryption not configured")]
     EncryptionNotConfigured,
+    /// A webhook URL fails a rule of MCP and webhooks spec §6.6.
+    #[error("webhook url rejected")]
+    WebhookUrlRejected {
+        rule: ats_core::webhooks::settings::UrlRule,
+    },
+    /// The organization has the most webhook endpoints it can have.
+    #[error("webhook endpoint limit")]
+    WebhookLimit,
     /// A guarded write did not get a lock within its `lock_timeout`, rolled back, and wrote
     /// nothing (ADR 0007 §1). `503` with a `Retry-After` of the `lock_timeout` in whole seconds,
     /// rounded up, at least one.
@@ -337,6 +345,8 @@ impl ApiError {
             Self::AiNotConfigured => &AI_NOT_CONFIGURED,
             Self::NotReady { .. } => &NOT_READY,
             Self::EncryptionNotConfigured => &ENCRYPTION_NOT_CONFIGURED,
+            Self::WebhookUrlRejected { .. } => &WEBHOOK_URL_REJECTED,
+            Self::WebhookLimit => &CONFLICT,
             Self::ServiceUnavailable(_) | Self::LockTimeout { .. } => &SERVICE_UNAVAILABLE,
             Self::PortalLinkConsumed(_) => &PORTAL_LINK_CONSUMED,
             Self::OutcomeUnknown(_) => &OUTCOME_UNKNOWN,
@@ -607,6 +617,8 @@ kinds! {
     NOT_READY: "not-ready", SERVICE_UNAVAILABLE, "Not Ready", GENERIC_5XX_DETAIL;
     ENCRYPTION_NOT_CONFIGURED: "encryption-not-configured", SERVICE_UNAVAILABLE, "Encryption Not Configured",
         "The server cannot store secrets until an operator configures secret encryption. Nothing was stored.";
+    WEBHOOK_URL_REJECTED: "webhook-url-rejected", UNPROCESSABLE_ENTITY, "Webhook URL Rejected",
+        "The webhook URL is not allowed. The code names the rule.";
     SERVICE_UNAVAILABLE: "service-unavailable", SERVICE_UNAVAILABLE, "Service Unavailable", GENERIC_5XX_DETAIL;
     PORTAL_LINK_CONSUMED: "portal-link-consumed", SERVICE_UNAVAILABLE, "Portal Link Consumed",
         "The link was used, but sign-in could not finish. Request a new link.";
@@ -638,6 +650,11 @@ pub struct ProblemDetails<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     trace_id: Option<&'a str>,
+    /// Which rule or limit was hit: on `webhook-url-rejected` the URL rule, and on some
+    /// `conflict` responses a stable code such as `webhooks.limit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    code: Option<&'a str>,
     /// The invalid fields. Only on `validation-failed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -688,6 +705,11 @@ fn render(
         detail: error.detail(),
         instance,
         trace_id,
+        code: match error {
+            ApiError::WebhookLimit => Some("webhooks.limit"),
+            ApiError::WebhookUrlRejected { rule } => Some(rule.as_str()),
+            _ => None,
+        },
         errors: match error {
             ApiError::Validation(errors) | ApiError::JobNotReady(errors) => Some(errors),
             _ => None,
