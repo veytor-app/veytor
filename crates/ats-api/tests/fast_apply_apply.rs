@@ -812,7 +812,11 @@ async fn an_upload_over_the_cap_is_refused_before_it_stores_while_others_are_ser
     let refused = f.apply(&input).await;
 
     assert_eq!(refused.status, 503, "{}", refused.text);
-    assert!(refused.text.contains("service-unavailable"), "{}", refused.text);
+    assert!(
+        refused.text.contains("service-unavailable"),
+        "{}",
+        refused.text
+    );
     assert_eq!(f.count("upload_orphans").await, stored);
     let ceiling = "/v1/privacy/confirmation-emails";
     assert_eq!(f.staff("GET", ceiling, None).await.status, 200);
