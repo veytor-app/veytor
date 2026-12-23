@@ -12,6 +12,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { hasOrgPermission } from "./access";
 import { type ApiClient, apiClient } from "./api-client";
 import type { components } from "./api-types.gen";
+import { hasEnterpriseModule } from "./license";
 import { type Me, SESSION_QUERY_KEY } from "./session";
 
 export type TeamUser = components["schemas"]["UserBody"];
@@ -77,15 +78,23 @@ export function canManageRole(abilities: TeamAbilities, role: OrgRole): boolean 
 
 /**
  * The business unit roles that may be offered in `unit` (spec §5.4, §9.1): `client_reviewer` only
- * in the Enterprise build and only in an external-client unit. The Community build never offers it.
+ * with the `white_label_rpo` license module and only in an external-client unit.
  */
 export function assignableUnitRoles(
-  edition: Me["edition"] | undefined,
+  me: Pick<Me, "enterprise_modules"> | undefined,
   unit: Pick<MeBusinessUnit, "is_external_client">,
 ) {
   return UNIT_ROLES.filter(
-    (role) => role !== "client_reviewer" || (edition === "enterprise" && unit.is_external_client),
+    (role) => role !== "client_reviewer" || (hasEnterpriseModule(me, "white_label_rpo") && unit.is_external_client),
   );
+}
+
+/** A `client_reviewer` membership without `white_label_rpo` grants nothing (license spec §6.5). */
+export function isInertMembership(
+  me: Pick<Me, "enterprise_modules"> | undefined,
+  membership: Pick<Membership, "role">,
+): boolean {
+  return membership.role === "client_reviewer" && !hasEnterpriseModule(me, "white_label_rpo");
 }
 
 /** The units memberships may be given in: every unit the user can read that is not archived. */
