@@ -2240,6 +2240,7 @@
       "changed": "The phone changed since you opened this page. Check it again.",
       "confirmed": "Phone confirmed.",
       "queued": "Recovery code queued for delivery.",
+      "via": "How did you check their identity?",
       "date": "Date checked",
       "identity": "I checked this person’s identity.",
       "phone": "I also checked that this person holds the phone number on file.",

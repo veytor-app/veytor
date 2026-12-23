@@ -69,6 +69,7 @@ async function recoverPhone(
   const field = (key: string) => page.getByTestId(`staff-phone-${key}`);
   const attest = async (action: "confirm" | "recover", stale = false) => {
     await field(action).click();
+    await expect(field("via")).toHaveAccessibleName(app.t("privacy.staffPhone.via"));
     await field("via").selectOption("in_person");
     for (const key of ["identity", "phone"]) {
       await expect(field(key)).not.toBeChecked();
@@ -215,6 +216,9 @@ test("staff record a phone erasure for a LinkedIn-only candidate and see its dea
     await expect(page.getByTestId("request-complete-confirm")).toHaveCount(0);
     await page.getByTestId("request-complete").click();
     await expect(page.getByRole("dialog")).toContainText(entry.id);
+    await expect(page.getByRole("dialog")).toHaveCSS("padding", "24px");
+    await expect(page.getByRole("dialog")).toHaveCSS("row-gap", "16px");
+    await page.screenshot({ path: test.info().outputPath("erasure-dialog.png"), animations: "disabled" });
     const erased = page.waitForResponse(apiUrl(app, `v1/business-units/${unit}/candidates/${id}/erasure`));
     await page.getByTestId("request-complete-confirm").click();
     const receipt = await erased;

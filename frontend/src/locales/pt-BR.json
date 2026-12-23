@@ -2240,6 +2240,7 @@
       "changed": "O telefone mudou desde que você abriu esta página. Confira novamente.",
       "confirmed": "Telefone confirmado.",
       "queued": "Código de recuperação na fila de envio.",
+      "via": "Como você verificou a identidade?",
       "date": "Data da verificação",
       "identity": "Verifiquei a identidade desta pessoa.",
       "phone": "Também verifiquei que esta pessoa possui o número de telefone cadastrado.",
