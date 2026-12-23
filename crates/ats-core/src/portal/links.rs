@@ -508,6 +508,15 @@ pub async fn record_sent(
 /// System scope: deletes every link that expired or was used before `now`.
 pub async fn purge_expired(pool: &PgPool, now: Timestamp) -> Result<u64, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
+    // An unsent confirmation email goes before its link.
+    sqlx::query(
+        "DELETE FROM confirmation_email_outbox o USING portal_links l
+         WHERE o.portal_link_id = l.id
+           AND (l.expires_at <= to_timestamp($1::float8 / 1000000) OR l.used_at IS NOT NULL)",
+    )
+    .bind(micros(now))
+    .execute(tx.conn())
+    .await?;
     let deleted = sqlx::query(
         "DELETE FROM portal_links
          WHERE expires_at <= to_timestamp($1::float8 / 1000000) OR used_at IS NOT NULL",

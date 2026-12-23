@@ -36,6 +36,7 @@ pub enum RecordedBody {
         name: String,
         language: String,
         parameters: Vec<String>,
+        buttons: Vec<String>,
     },
 }
 
@@ -145,10 +146,12 @@ impl MessagingChannel for FakeChannel {
                     name,
                     language,
                     parameters,
+                    buttons,
                 } => RecordedBody::Template {
                     name: name.clone(),
                     language: language.clone(),
                     parameters: parameters.iter().map(|p| p.expose().clone()).collect(),
+                    buttons: buttons.iter().map(|p| p.expose().clone()).collect(),
                 },
             };
             state.sends.push(RecordedSend {
@@ -217,6 +220,7 @@ mod tests {
                 name: "screening_opening".to_owned(),
                 language: "en_US".to_owned(),
                 parameters: vec![Secret::new("Acme".to_owned())],
+                buttons: Vec::new(),
             },
         }
     }

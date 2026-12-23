@@ -1,0 +1,5 @@
+You ticked consent for: {names}.
+You did not tick any consent purpose.
+AI evaluation
+Interview recording
+Talent pool

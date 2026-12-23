@@ -205,6 +205,7 @@ impl World {
                 created_at: at,
                 completed_at: Some(at),
                 intake: ats_core::privacy::requests::Intake::default(),
+                completeness: None,
             },
         )
         .await

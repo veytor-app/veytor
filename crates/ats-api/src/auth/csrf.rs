@@ -45,7 +45,13 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 74] = [
+const KEY_ROUTES: [(&str, &str); 80] = [
+    ("PUT", "/v1/privacy/confirmation-emails"),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+    ),
+    ("POST", "/v1/privacy/application-submission-erasures"),
     ("POST", "/mcp"),
     ("POST", "/v1/me/mcp-keys"),
     ("DELETE", "/v1/me/mcp-keys/{mcp_key_id}"),
@@ -159,6 +165,18 @@ const KEY_ROUTES: [(&str, &str); 74] = [
     ),
     (
         "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+    ),
+    (
+        "POST",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/submit",
     ),
     (
@@ -235,7 +253,15 @@ const KEY_ROUTES: [(&str, &str); 74] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 18] = [
+const NON_KEY_ROUTES: [(&str, &str); 22] = [
+    (
+        "POST",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+    ),
+    (
+        "POST",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+    ),
     ("POST", "/v1/auth/password-reset"),
     ("POST", "/v1/auth/password-reset/confirm"),
     ("POST", "/v1/auth/sessions"),
@@ -243,6 +269,11 @@ const NON_KEY_ROUTES: [(&str, &str); 18] = [
     ("DELETE", "/v1/auth/sessions/current"),
     ("POST", "/v1/invitations/accept"),
     ("POST", "/v1/invitations/lookup"),
+    ("POST", "/v1/portal/application-confirmations"),
+    (
+        "POST",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+    ),
     ("PUT", "/v1/portal/consents/{purpose}"),
     ("POST", "/v1/portal/codes"),
     ("POST", "/v1/portal/codes/recover"),

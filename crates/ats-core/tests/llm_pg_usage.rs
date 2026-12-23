@@ -572,12 +572,17 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // confirmation session proves (ADR 0010 section 2).
         "application_confirmation_sessions.proof_key_digest",
         "application_submissions.contact_key_digest",
+        // The same digest, counting one day of confirmation emails to an address (A9).
+        "confirmation_email_windows.contact_key_digest",
         // Which kind of key it is, `email` or `phone`: no key material.
         "application_submissions.contact_key_kind",
         "login_throttle_windows.key_hash",
         // ATS-008 S1a: the one-way digest of a webhook secret that keeps two organizations from
         // sharing it (ADR 0018 A1). It cannot recover the secret.
         "messaging_channel_accounts.webhook_secret_digest",
+        // The 32-byte digest that identifies the parse, consent grant and criteria of a re-score;
+        // no key material.
+        "job_rescore_recovery_attempts.evidence_key",
         // ADR 0010 section 6: the keyed digest of the email or phone a portal credential proved.
         "portal_links.proof_key_digest",
         "portal_sessions.proof_key_digest",

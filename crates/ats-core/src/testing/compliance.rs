@@ -99,6 +99,7 @@ fn request(
         created_at: created,
         completed_at: completed,
         intake: crate::privacy::requests::Intake::default(),
+        completeness: None,
     }
 }
 

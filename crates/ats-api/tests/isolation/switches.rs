@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 86] = [
+pub const SWITCH_STEPS: [(&str, &str); 90] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -126,6 +126,23 @@ pub const SWITCH_STEPS: [(&str, &str); 86] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+    ),
+    // A corrected email marks the session, which the next step confirms.
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
     ),
     (
         "post",
@@ -253,6 +270,16 @@ pub const SWITCH_STEPS: [(&str, &str); 86] = [
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     (
         "post",
+        "/v1/portal/application-confirmations",
+        "Public, scoped by the link alone: the operations pass covers it, fast_apply_apply its writes.",
+    ),
+    (
+        "post",
+        "/v1/portal/application-submissions/{submission_id}/confirmation",
+        "Scoped by an applicant session alone: the operations pass covers foreign IDs, fast_apply_confirmation its writes.",
+    ),
+    (
+        "post",
         "/v1/compliance-exports",
         "Enterprise only: the Community build refuses before it reads, the Enterprise tests cover its isolation.",
     ),
@@ -283,6 +310,16 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/public/organizations/{organization_slug}/jobs/{job_id}/applications",
+        "Public and multipart: the fast_apply_apply and fast_apply_intake tests cover its tenant rows.",
+    ),
+    (
+        "post",
+        "/v1/public/organizations/{organization_slug}/application-codes",
+        "Public: the fast_apply_apply and identity_delivery tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/portal/codes",
         "Public and needs a code channel: the portal_codes and identity_issue tests cover its tenant rows.",
     ),
@@ -302,9 +339,24 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
         "Public and needs a verified code: the identity_verify and portal_codes tests cover its tenant rows.",
     ),
     (
+        "post",
+        "/v1/privacy/application-submission-erasures",
+        "No path ID, scoped by the session's organization: fast_apply_apply covers the write and the scope.",
+    ),
+    (
         "put",
         "/v1/privacy/code-channel",
         "Organization-level settings with no path ID: code_channel covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "put",
+        "/v1/privacy/confirmation-emails",
+        "Organization-level setting with no path ID: fast_apply_apply covers the write, tenancy the row-level security of organizations.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/documents/{document_id}/download",
+        "Writes one audit row for a document only a confirmation creates: fast_apply_apply covers it, the isolation pass its foreign IDs.",
     ),
     (
         "put",
@@ -345,6 +397,7 @@ struct Caller {
     candidate_email: String,
     job: Option<String>,
     application: Option<String>,
+    screening_session: Option<String>,
     applied: Option<String>,
     stage: Option<String>,
     scorecard_template: Option<String>,
@@ -596,6 +649,7 @@ impl SwitchApp {
         state.background = app.background.clone();
         state.secrets = Some(common::test_secret_keys());
         state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
+        state.screening = Some(common::screening_config());
         let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
         Self {
             pool,
@@ -755,6 +809,7 @@ impl Caller {
             ("{mcp_key_id}", &self.mcp_key, "MCP key"),
             ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{account_id}", &self.account, "messaging account"),
+            ("{session_id}", &self.screening_session, "screening session"),
             ("{invitation_id}", &self.invitation, "invitation"),
             ("{user_id}", &self.invitee, "invitee"),
             ("{id}", &self.request, "privacy request"),
@@ -870,6 +925,7 @@ async fn run_switch_pass(
             candidate_email: format!("switch-candidate-{n}-{index}@example.com"),
             job: None,
             application: None,
+            screening_session: None,
             applied: None,
             stage: None,
             scorecard_template: None,
@@ -1045,7 +1101,11 @@ async fn switch(
         ),
         ("patch", "/v1/business-units/{business_unit_id}/candidates/{candidate_id}") => (
             Auth::Staff,
-            Some(json!({ "full_name": "Switched Candidate" })),
+            Some(if caller.screening_session.is_some() {
+                json!({ "email": format!("corrected-{}", caller.candidate_email) })
+            } else {
+                json!({ "full_name": "Switched Candidate" })
+            }),
             200,
         ),
         (
@@ -1102,6 +1162,18 @@ async fn switch(
             Some(json!({"candidate_id": Caller::id(&caller.candidate, "candidate")})),
             201,
         ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        ) => (Auth::Staff, Some(json!({ "channel": "email" })), 201),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+        ) => (Auth::Staff, None, 200),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+        ) => (Auth::Staff, Some(json!({ "confirmation": true })), 200),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => {
             (Auth::Staff, Some(json!({"name":"Switch review"})), 201)
         }
@@ -1659,6 +1731,7 @@ async fn switch(
             let candidate = Caller::id(&caller.candidate, "candidate");
             assert_eq!(json["id"], candidate.as_str(), "{what}");
             assert_eq!(json["full_name"], "Switched Candidate", "{what}");
+            caller.candidate_email = json["email"].as_str().expect("an email").to_owned();
             stored = Some(("candidates", "id", candidate));
         }
         (
@@ -1700,6 +1773,38 @@ async fn switch(
             caller.applied = Some(applied);
             caller.application = Some(id.clone());
             stored = Some(("applications", "id", id));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        ) => {
+            let id = json["id"].as_str().expect("a session ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.created.extend(
+                json["timeline"]
+                    .as_array()
+                    .expect("a timeline")
+                    .iter()
+                    .map(|entry| entry["id"].as_str().expect("a message ID").to_owned()),
+            );
+            caller.screening_session = Some(id.clone());
+            stored = Some(("messaging_sessions", "id", id));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+        ) => {
+            let id = Caller::id(&caller.screening_session, "screening session");
+            assert_eq!(json["end_reason"], "cancelled", "{what}");
+            stored = Some(("messaging_sessions", "id", id));
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+        ) => {
+            let id = Caller::id(&caller.screening_session, "screening session");
+            assert_eq!(json["recipient_unverified"], false, "{what}");
+            stored = Some(("messaging_sessions", "id", id));
         }
         (
             "put",

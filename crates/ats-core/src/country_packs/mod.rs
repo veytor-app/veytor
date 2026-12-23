@@ -39,7 +39,7 @@ pub use messaging::{MessageFiles, MessageKind};
 pub use phone::PhonePlan;
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
-    RetentionRule, RightsDeadlines,
+    RetentionRule, RightsDeadlines, notice_sha256,
 };
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 
@@ -168,6 +168,12 @@ pub trait CountryPack: Send + Sync {
     /// The tax ID kinds used in `country`, the organization kind first. Empty for a country
     /// this pack does not cover.
     fn tax_id_kinds(&self, country: CountryCode) -> &'static [TaxIdKind];
+
+    /// The person tax ID that an application form in `country` asks for, where one is customary
+    /// (career-site-and-fast-apply §7.6). It is always optional for the applicant.
+    fn application_tax_id(&self, _country: CountryCode) -> Option<TaxIdKind> {
+        None
+    }
 
     /// Validates and normalizes a tax ID of `kind` in `country`. A kind that `country` does not
     /// use, or a country this pack does not cover, is [`TaxIdError::UnsupportedKind`].

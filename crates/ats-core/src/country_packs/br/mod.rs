@@ -191,6 +191,16 @@ static MESSAGES: MessageFiles = MessageFiles {
             include_str!("messaging/follow_up.pt-BR.txt"),
         ),
         (
+            MessageKind::OptOutAck,
+            NoticeLocale::EnUs,
+            include_str!("messaging/opt_out_ack.en-US.txt"),
+        ),
+        (
+            MessageKind::OptOutAck,
+            NoticeLocale::PtBr,
+            include_str!("messaging/opt_out_ack.pt-BR.txt"),
+        ),
+        (
             MessageKind::Closing,
             NoticeLocale::EnUs,
             include_str!("messaging/closing.en-US.txt"),
@@ -295,6 +305,10 @@ impl CountryPack for BrPack {
         } else {
             &[]
         }
+    }
+
+    fn application_tax_id(&self, country: CountryCode) -> Option<TaxIdKind> {
+        COUNTRIES.contains(&country).then_some(TaxIdKind::CPF)
     }
 
     fn validate_tax_id(

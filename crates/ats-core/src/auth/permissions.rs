@@ -77,6 +77,9 @@ pub enum UnitPermission {
     /// Reads screening sessions, messages, transcripts, audio, and scores (async screening spec
     /// §7.1). Never `client_reviewer`: audio and free answers cannot be masked.
     ScreeningRead,
+    /// Confirm the recipient of a quarantined screening session (async screening spec §7.1).
+    /// Users only, never an API key: it is an attested human act.
+    ScreeningManage,
     /// Reads, generates, edits, and publishes the unit's career site. Users only, never an API
     /// key: generation spends the unit's budget and publishing is a person's decision
     /// (career site spec §7.1).
@@ -144,7 +147,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -157,6 +160,7 @@ impl UnitPermission {
         Self::InterviewsFeedbackWrite,
         Self::ScorecardsReadAll,
         Self::ScreeningRead,
+        Self::ScreeningManage,
         Self::CareerSiteManage,
     ];
 
@@ -174,6 +178,7 @@ impl UnitPermission {
             Self::InterviewsFeedbackWrite => "interviews.feedback.write",
             Self::ScorecardsReadAll => "scorecards.read_all",
             Self::ScreeningRead => "screening.read",
+            Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
         }
     }
@@ -185,7 +190,10 @@ impl UnitPermission {
     pub fn available_to_api_keys(self) -> bool {
         !matches!(
             self,
-            Self::JobsApprove | Self::ScorecardsReadAll | Self::CareerSiteManage
+            Self::JobsApprove
+                | Self::ScorecardsReadAll
+                | Self::ScreeningManage
+                | Self::CareerSiteManage
         )
     }
 }
@@ -331,7 +339,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 29] = [
+pub const MATRIX: [MatrixRow; 30] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -402,6 +410,7 @@ pub const MATRIX: [MatrixRow; 29] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ScreeningRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
 ];
 
