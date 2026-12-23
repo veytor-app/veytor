@@ -351,3 +351,121 @@ fn squeezed_and_overprinted_text_is_hidden() {
     assert_hidden(&paragraph(&run(&spacing(-110), "Secret")));
     assert_kept(&paragraph(&run(&spacing(-20), "Secret")));
 }
+
+const DRAWING: &str = concat!(
+    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+    r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#,
+);
+
+/// EMU per twip.
+const EMU: i64 = 635;
+
+fn source_text(body: &str) -> String {
+    extract_body(DRAWING, body).source_text
+}
+
+/// A run holding a shape anchored at `(x, y)` twips from the page's corner.
+fn anchored(behind: u8, at: (i64, i64), size: (i64, i64), graphic: &str) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:anchor behindDoc="{behind}" relativeHeight="1"><wp:positionH relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx="{}" cy="{}"/><a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        at.0 * EMU,
+        at.1 * EMU,
+        size.0 * EMU,
+        size.1 * EMU,
+    )
+}
+
+fn rectangle(color: &str, alpha: u32) -> String {
+    format!(
+        r#"<wps:wsp><wps:spPr><a:solidFill><a:srgbClr val="{color}"><a:alpha val="{alpha}"/></a:srgbClr></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>"#
+    )
+}
+
+/// The whole text width, from the top margin down `height` twips.
+fn band(behind: u8, height: i64, graphic: &str) -> String {
+    anchored(behind, (1000, 1440), (10_000, height), graphic)
+}
+
+#[test]
+fn a_shape_in_front_hides_the_lines_under_it() {
+    let below = paragraph(&run("", "First")) + &paragraph(&run("", "Second"));
+    let over_first = |graphic: &str| below.clone() + &paragraph(&band(0, 260, graphic));
+    assert_eq!(
+        source_text(&over_first(&rectangle("FFFFFF", 100_000))),
+        "Second"
+    );
+    let picture = r#"<pic:pic><pic:blipFill/></pic:pic>"#;
+    assert_eq!(source_text(&over_first(picture)), "Second");
+    // Black under white at 86 % is too faint; at 50 % it still reads.
+    assert_eq!(
+        source_text(&over_first(&rectangle("FFFFFF", 86_000))),
+        "Second"
+    );
+    assert_eq!(
+        source_text(&over_first(&rectangle("FFFFFF", 50_000))),
+        "First\nSecond"
+    );
+    // Beside the text, not over it.
+    let beside = below.clone() + &paragraph(&anchored(0, (8000, 1440), (2000, 600), picture));
+    assert_eq!(source_text(&beside), "First\nSecond");
+}
+
+#[test]
+fn a_shape_behind_the_text_is_its_background() {
+    let text = |color: &str| {
+        paragraph(&run(&format!(r#"<w:color w:val="{color}"/>"#), "Secret"))
+            + &paragraph(&(run("", "Seen") + &band(1, 260, &rectangle("101010", 100_000))))
+    };
+    assert_eq!(source_text(&text("FFFFFF")), "Secret\nSeen");
+    assert_eq!(source_text(&text("111111")), "Seen");
+}
+
+#[test]
+fn lines_past_an_exact_height_are_clipped() {
+    let row = |rule: &str, height: u32| {
+        format!(
+            r#"<w:tbl><w:tr><w:trPr><w:trHeight w:val="{height}" w:hRule="{rule}"/></w:trPr><w:tc>{}{}</w:tc></w:tr></w:tbl>"#,
+            paragraph(&run("", "One")),
+            paragraph(&run("", "Two")),
+        )
+    };
+    let seen = paragraph(&run("", "Seen"));
+    assert_eq!(source_text(&(seen.clone() + &row("exact", 1))), "Seen");
+    assert_eq!(
+        source_text(&(seen.clone() + &row("exact", 260))),
+        "Seen\nOne"
+    );
+    assert_eq!(
+        source_text(&(seen.clone() + &row("atLeast", 1))),
+        "Seen\nOne\nTwo"
+    );
+
+    let frame = |text: &str| {
+        paragraph(&format!(
+            r#"<w:pPr><w:framePr w:w="4000" w:h="260" w:hRule="exact"/></w:pPr>{}"#,
+            run("", text)
+        ))
+    };
+    assert_eq!(source_text(&(frame("One") + &frame("Two"))), "One");
+}
+
+#[test]
+fn a_text_box_is_read_as_far_as_it_shows() {
+    let text_box = |at: (i64, i64), autofit: &str| {
+        let graphic = format!(
+            r#"<wps:wsp><wps:spPr/><wps:txbx><w:txbxContent>{}{}</w:txbxContent></wps:txbx><wps:bodyPr tIns="0" bIns="0">{autofit}</wps:bodyPr></wps:wsp>"#,
+            paragraph(&run("", "Boxed")),
+            paragraph(&run("", "Over")),
+        );
+        paragraph(&(run("", "Seen") + &anchored(0, at, (3000, 260), &graphic)))
+    };
+    let inside = (1440, 5000);
+    assert_eq!(source_text(&text_box(inside, "")), "Seen\nBoxed");
+    assert_eq!(
+        source_text(&text_box(inside, "<a:spAutoFit/>")),
+        "Seen\nBoxed\nOver"
+    );
+    assert_eq!(source_text(&text_box((20_000, 5000), "")), "Seen");
+}

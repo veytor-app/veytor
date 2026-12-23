@@ -82,6 +82,16 @@ impl Rgb {
         )
     }
 
+    /// `self` after a lightness modifier of `DrawingML`; others leave it as it is.
+    pub(super) fn modified(self, name: &str, amount: f64) -> Self {
+        match name {
+            "tint" => self.relight(|l| l * amount + (1.0 - amount)),
+            "shade" | "lumMod" => self.relight(|l| l * amount),
+            "lumOff" => self.relight(|l| l + amount),
+            _ => self,
+        }
+    }
+
     /// `self` with its HSL lightness replaced by `change` of it.
     fn relight(self, change: impl FnOnce(f64) -> f64) -> Self {
         let [r, g, b] = [self.0, self.1, self.2].map(|c| f64::from(c) / 255.0);
@@ -150,7 +160,7 @@ impl Theme {
     }
 
     /// The colour of a `w:themeColor` or `w14:schemeClr` name.
-    fn color(&self, name: &str) -> Option<Rgb> {
+    pub(super) fn color(&self, name: &str) -> Option<Rgb> {
         let slot = match name {
             "text1" | "dark1" | "tx1" => "dk1",
             "background1" | "light1" | "bg1" => "lt1",
@@ -241,10 +251,7 @@ fn stop(holder: Node<'_, '_>, theme: &Theme) -> Option<Stop> {
             match modifier.tag_name().name() {
                 // The spec reads it as the glyph's alpha.
                 "alpha" => alpha = amount.clamp(0.0, 1.0),
-                "tint" => color = color.relight(|l| l * amount + (1.0 - amount)),
-                "shade" | "lumMod" => color = color.relight(|l| l * amount),
-                "lumOff" => color = color.relight(|l| l + amount),
-                _ => {}
+                name => color = color.modified(name, amount),
             }
         }
         Some(Stop { color, alpha })

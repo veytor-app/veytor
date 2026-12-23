@@ -1,0 +1,233 @@
+//! `DrawingML` shapes, pictures and text boxes (spec §6.2): where they sit, what they fill,
+//! and the text they hold.
+
+use roxmltree::Node;
+
+use super::compat::elements;
+use super::layout::{Flow, Rect, named};
+use super::paint::{self, Rgb, Theme};
+
+const EMU_PER_TWIP: f64 = 635.0;
+/// The default insets of a text box, in EMU.
+const INSET_X: f64 = 91_440.0;
+const INSET_Y: f64 = 45_720.0;
+
+pub(super) struct Drawing<'a, 'input> {
+    pub(super) area: Rect,
+    /// `None` when it sits in the line and covers nothing.
+    pub(super) anchor: Option<Anchor>,
+    pub(super) fill: Option<Fill>,
+    pub(super) text_boxes: Vec<TextBox<'a, 'input>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Anchor {
+    pub(super) behind: bool,
+    pub(super) z: i64,
+}
+
+/// A fill that is not one colour (a picture, a gradient, a pattern) has no colour.
+#[derive(Clone, Copy)]
+pub(super) struct Fill {
+    pub(super) color: Option<Rgb>,
+    pub(super) alpha: f64,
+}
+
+pub(super) struct TextBox<'a, 'input> {
+    pub(super) content: Node<'a, 'input>,
+    pub(super) area: Rect,
+    /// Whether it does not grow with its text.
+    pub(super) fixed: bool,
+}
+
+fn twips(node: Option<Node<'_, '_>>, attribute: &str) -> f64 {
+    node.and_then(|node| node.attribute(attribute))
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_default()
+        / EMU_PER_TWIP
+}
+
+/// The offset along one axis of an anchor, from the page's edge. `edges` are the page size
+/// and the two margins of that axis; `relative` is where the paragraph is.
+fn offset(
+    position: Option<Node<'_, '_>>,
+    size: f64,
+    (page, before, after): (f64, f64, f64),
+    relative: f64,
+) -> f64 {
+    let Some(position) = position else {
+        return before;
+    };
+    let (start, end) = match position.attribute("relativeFrom") {
+        Some("page") => (0.0, page),
+        Some("paragraph" | "line" | "character") => (relative, page - after),
+        _ => (before, page - after),
+    };
+    if let Some(align) = named(position, "align").and_then(|node| node.text()) {
+        match align {
+            "center" => f64::midpoint(start, end) - size / 2.0,
+            "right" | "bottom" | "outside" => end - size,
+            _ => start,
+        }
+    } else {
+        let offset = named(position, "posOffset")
+            .and_then(|node| node.text())
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or_default();
+        start + offset / EMU_PER_TWIP
+    }
+}
+
+/// A `wp:anchor` or `wp:inline`, met at the paragraph that `flow` is at.
+pub(super) fn read<'a, 'input>(
+    node: Node<'a, 'input>,
+    flow: &Flow,
+    theme: &Theme,
+) -> Drawing<'a, 'input> {
+    let extent = named(node, "extent");
+    let (width, height) = (twips(extent, "cx"), twips(extent, "cy"));
+    let anchor = (node.tag_name().name() == "anchor").then(|| Anchor {
+        behind: matches!(node.attribute("behindDoc"), Some("1" | "true")),
+        z: node
+            .attribute("relativeHeight")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_default(),
+    });
+    let section = flow.section;
+    let (x, y) = if anchor.is_none() {
+        (flow.left, flow.y)
+    } else if matches!(node.attribute("simplePos"), Some("1" | "true")) {
+        let point = named(node, "simplePos");
+        (twips(point, "x"), twips(point, "y"))
+    } else {
+        (
+            offset(
+                named(node, "positionH"),
+                width,
+                (section.width, section.left, section.right),
+                flow.left,
+            ),
+            offset(
+                named(node, "positionV"),
+                height,
+                (section.height, section.top, section.bottom),
+                flow.y,
+            ),
+        )
+    };
+    let area = Rect {
+        x0: x,
+        y0: y,
+        x1: x + width,
+        y1: y + height,
+    };
+    let data = named(node, "graphic").and_then(|graphic| named(graphic, "graphicData"));
+    let mut drawing = Drawing {
+        area,
+        anchor,
+        fill: None,
+        text_boxes: Vec::new(),
+    };
+    for graphic in data.into_iter().flat_map(elements) {
+        match graphic.tag_name().name() {
+            "pic" => drawing.fill = Some(picture(graphic)),
+            "wsp" => {
+                drawing.fill = shape_fill(graphic, theme);
+                drawing.text_boxes.extend(text_box(graphic, area));
+            }
+            // A group or a canvas: its text boxes are read at the place of the whole.
+            _ => drawing.text_boxes.extend(
+                graphic
+                    .descendants()
+                    .filter(|node| node.tag_name().name() == "wsp")
+                    .filter_map(|shape| text_box(shape, area)),
+            ),
+        }
+    }
+    drawing
+}
+
+fn picture(node: Node<'_, '_>) -> Fill {
+    let alpha = node
+        .descendants()
+        .find(|node| node.tag_name().name() == "alphaModFix")
+        .and_then(|node| node.attribute("amt"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .map_or(1.0, |v| v / 100_000.0);
+    Fill { color: None, alpha }
+}
+
+/// The fill of the shape properties, else of the shape style.
+fn shape_fill(shape: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
+    let opaque = Fill {
+        color: None,
+        alpha: 1.0,
+    };
+    for fill in named(shape, "spPr").into_iter().flat_map(elements) {
+        match fill.tag_name().name() {
+            "noFill" => return None,
+            "solidFill" => return Some(color(fill, theme).unwrap_or(opaque)),
+            "gradFill" | "blipFill" | "pattFill" => return Some(opaque),
+            _ => {}
+        }
+    }
+    let reference = named(named(shape, "style")?, "fillRef")?;
+    (reference.attribute("idx") != Some("0"))
+        .then(|| color(reference, theme))
+        .flatten()
+}
+
+/// The `DrawingML` colour inside `holder`, with its modifiers.
+fn color(holder: Node<'_, '_>, theme: &Theme) -> Option<Fill> {
+    let node = elements(holder).into_iter().next()?;
+    let mut color = match node.tag_name().name() {
+        "srgbClr" => Rgb::parse(node.attribute("val")?)?,
+        "sysClr" => Rgb::parse(node.attribute("lastClr")?)?,
+        "schemeClr" => theme.color(node.attribute("val")?)?,
+        "prstClr" => match node.attribute("val")? {
+            "white" => paint::WHITE,
+            "black" => paint::BLACK,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut alpha = 1.0;
+    for modifier in elements(node) {
+        let Some(amount) = modifier
+            .attribute("val")
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100_000.0)
+        else {
+            continue;
+        };
+        match modifier.tag_name().name() {
+            "alpha" => alpha = amount.clamp(0.0, 1.0),
+            name => color = color.modified(name, amount),
+        }
+    }
+    Some(Fill {
+        color: Some(color),
+        alpha,
+    })
+}
+
+fn text_box<'a, 'input>(shape: Node<'a, 'input>, area: Rect) -> Option<TextBox<'a, 'input>> {
+    let content = named(named(shape, "txbx")?, "txbxContent")?;
+    let body = named(shape, "bodyPr");
+    let inset = |name, default: f64| {
+        body.and_then(|body| body.attribute(name))
+            .and_then(|v: &str| v.parse::<f64>().ok())
+            .unwrap_or(default)
+            / EMU_PER_TWIP
+    };
+    Some(TextBox {
+        content,
+        area: Rect {
+            x0: area.x0 + inset("lIns", INSET_X),
+            y0: area.y0 + inset("tIns", INSET_Y),
+            x1: area.x1 - inset("rIns", INSET_X),
+            y1: area.y1 - inset("bIns", INSET_Y),
+        },
+        fixed: body.is_none_or(|body| named(body, "spAutoFit").is_none()),
+    })
+}
