@@ -2,7 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ForbiddenContent } from "@/components/shell/forbidden-page";
 import { SETTINGS_SUB_NAV } from "@/components/shell/nav-items";
-import { inEdition } from "@/components/shell/use-nav-access";
+import { isLicensed } from "@/components/shell/use-nav-access";
 import { canAccess } from "@/lib/access";
 import { activeBusinessUnitKey, resolveActiveBusinessUnit, selectableBusinessUnits } from "@/lib/active-business-unit";
 import { readPreference } from "@/lib/preferences";
@@ -18,7 +18,7 @@ export const Route = createFileRoute("/_app/settings/")({
     const storedUnit = me?.user ? readPreference(activeBusinessUnitKey(me.user.id)) : null;
     const unit = resolveActiveBusinessUnit(selectableBusinessUnits(me ?? undefined), storedUnit);
     const first = SETTINGS_SUB_NAV.find(
-      (item) => inEdition(me ?? undefined, item) && canAccess(me, unit?.id, item.access),
+      (item) => isLicensed(me ?? undefined, item) && canAccess(me, unit?.id, item.access),
     );
     if (first) {
       throw redirect({ to: first.to, replace: true });

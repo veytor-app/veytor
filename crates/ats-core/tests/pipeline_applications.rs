@@ -1331,6 +1331,31 @@ async fn candidate_email_uses_plain_text_and_candidate_name_cannot_inject_header
 }
 
 #[tokio::test]
+async fn a_notification_names_a_default_stage_by_its_en_us_label() {
+    let world = World::new().await;
+    world
+        .configure(
+            world.fixture.interview_stage_id,
+            vec![notification(vec![world.user])],
+        )
+        .await;
+    let input = world.move_application().await;
+    let sender = ats_core::email::RecordingEmailSender::new();
+    world.deliver(&sender, input).await.unwrap();
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].email.subject(), "Application entered Interview");
+    assert!(
+        sent[0]
+            .email
+            .text_body()
+            .contains(" entered Interview for "),
+        "{}",
+        sent[0].email.text_body()
+    );
+}
+
+#[tokio::test]
 async fn two_automations_keep_independent_attempts() {
     let world = World::new().await;
     world
@@ -1963,6 +1988,37 @@ async fn erasure_with_the_candidate_lock_beats_a_waiting_delivery() {
     );
 }
 
+fn application_ids(poll: &ats_core::pipeline::events::Poll) -> Vec<Uuid> {
+    poll.events
+        .iter()
+        .flat_map(|event| event.application_ids.iter().copied())
+        .collect()
+}
+
+/// Polls from `after` until events arrive. A horizon above `due` with nothing delivered is a
+/// lost row, not a late one.
+async fn next_events(
+    pool: &sqlx::PgPool,
+    after: ats_core::pipeline::events::Position,
+    due: i64,
+) -> ats_core::pipeline::events::Poll {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut ticks = tokio::time::interval(std::time::Duration::from_millis(50));
+        loop {
+            ticks.tick().await;
+            let poll = ats_core::pipeline::events::poll_after(pool, after)
+                .await
+                .unwrap();
+            if !poll.events.is_empty() {
+                break poll;
+            }
+            assert!(poll.horizon <= due, "a row below the horizon is missing");
+        }
+    })
+    .await
+    .expect("event deadline")
+}
+
 #[tokio::test]
 async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_frontier() {
     use ats_core::pipeline::events::{self, EventKind, NewEvent, Position};
@@ -1970,55 +2026,50 @@ async fn live_poll_never_passes_an_uncommitted_writer_and_replay_keeps_the_front
     let start = Position::at_horizon(0);
     let mut first = testing::tenant_tx(&world.pool, world.org).await;
     let mut second = testing::tenant_tx(&world.pool, world.org).await;
+    let mut between = world.pool.begin().await.unwrap();
     let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (tx, id) in [(&mut first, ids[0]), (&mut second, ids[1])] {
-        events::record(
-            tx,
-            world.unit,
-            world.job(),
-            NewEvent::new(EventKind::ApplicationsMoved).applications([id]),
-        )
+    events::record(
+        &mut first,
+        world.unit,
+        world.job(),
+        NewEvent::new(EventKind::ApplicationsMoved).applications([ids[0]]),
+    )
+    .await
+    .unwrap();
+    // A transaction whose ID lies between the two writers, held open: the horizon can then
+    // pass the first writer and not the second (ADR 0009 §2).
+    let between_xid: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
+        .fetch_one(&mut *between)
         .await
         .unwrap();
-    }
+    events::record(
+        &mut second,
+        world.unit,
+        world.job(),
+        NewEvent::new(EventKind::ApplicationsMoved).applications([ids[1]]),
+    )
+    .await
+    .unwrap();
     second.commit().await.unwrap();
     let held = events::poll_after(&world.pool, start).await.unwrap();
     assert!(held.events.is_empty());
     assert!(held.oldest_pending_secs.is_some());
     first.commit().await.unwrap();
+
     // Other databases on this cluster can still hold the snapshot horizon.
-    // Observe the first nonempty batch and assert both writes arrive together.
-    let poll = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut ticks = tokio::time::interval(std::time::Duration::from_millis(50));
-        loop {
-            ticks.tick().await;
-            let poll = events::poll_after(&world.pool, start).await.unwrap();
-            if !poll.events.is_empty() {
-                break poll;
-            }
-        }
-    })
-    .await
-    .expect("event deadline");
-    assert_eq!(
-        poll.events
-            .iter()
-            .flat_map(|event| event.application_ids.iter().copied())
-            .collect::<Vec<_>>(),
-        ids
-    );
+    let first_poll = next_events(&world.pool, start, between_xid).await;
+    assert_eq!(application_ids(&first_poll), ids[..1]);
+    assert!(first_poll.horizon <= between_xid);
+    let cursor = first_poll.events[0].position;
+    between.rollback().await.unwrap();
+    // The second writer's ID is above `between_xid`, so a horizon past it has passed it too.
+    let poll = next_events(&world.pool, cursor, i64::MAX).await;
+    assert_eq!(application_ids(&poll), ids[1..]);
     let through = Position::at_horizon(poll.horizon);
-    let replay = events::replay(
-        &world.pool,
-        world.org,
-        world.job(),
-        poll.events[0].position,
-        through,
-        1001,
-    )
-    .await
-    .unwrap();
-    assert_eq!(replay.events, poll.events[1..]);
+    let replay = events::replay(&world.pool, world.org, world.job(), cursor, through, 1001)
+        .await
+        .unwrap();
+    assert_eq!(replay.events, poll.events);
     // An older sample below the first writer protects both rows even if
     // created_at predates the retention interval.
     sqlx::query("INSERT INTO pipeline_event_horizons VALUES (now() - interval '20 minutes', $1)")

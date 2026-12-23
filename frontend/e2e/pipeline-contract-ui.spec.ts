@@ -36,6 +36,7 @@ async function openFixture(page: Page, fetchPipeline: ReturnType<typeof pipeline
     ],
     organization: { id: ids.businessUnit, name: "Example", slug: "example" },
     edition: "community",
+    enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
       business_units: { [ids.businessUnit]: ["applications.read", "applications.manage", "jobs.read", "jobs.manage"] },

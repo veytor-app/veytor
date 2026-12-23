@@ -48,6 +48,9 @@ pub enum WriteError {
     /// Another non-archived unit of the organization has this name, compared case-insensitively.
     #[error("a business unit with this name already exists")]
     NameTaken,
+    /// Another unit of the organization has this career site slug.
+    #[error("the career site slug is taken")]
+    SlugTaken,
     #[error(transparent)]
     Database(#[from] DbError),
 }
@@ -58,6 +61,11 @@ impl From<sqlx::Error> for WriteError {
             && db.constraint() == Some("business_units_active_name_idx")
         {
             return Self::NameTaken;
+        }
+        if let sqlx::Error::Database(db) = &err
+            && db.constraint() == Some("business_units_career_site_slug_idx")
+        {
+            return Self::SlugTaken;
         }
         Self::Database(err.into())
     }
@@ -90,6 +98,14 @@ const GET: &str = concat!(
 FROM business_units
 WHERE /*tenant*/organization_id = $1 AND id = $2"
 );
+
+const CAREER_SITE_SLUG: &str = "\
+SELECT career_site_slug FROM business_units
+WHERE /*tenant*/organization_id = $1 AND id = $2";
+
+const SET_CAREER_SITE_SLUG: &str = "\
+UPDATE business_units SET career_site_slug = $3
+WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 // Retention updates hold this lock while waiting for candidates. Key-share locks for
 // references to the unit (such as portal audit rows) must be able to proceed.
@@ -151,7 +167,9 @@ WHERE /*tenant*/organization_id = $1 AND archived_at IS NULL";
 
 /// The queries that address one unit by its ID. The REL-01 test runs each of them through this
 /// module's functions and proves they filter on both the organization and the unit.
-pub const UNIT_QUERIES: [&str; 9] = [
+pub const UNIT_QUERIES: [&str; 11] = [
+    CAREER_SITE_SLUG,
+    SET_CAREER_SITE_SLUG,
     GET,
     GET_FOR_NO_KEY_UPDATE,
     INSERT,
@@ -257,6 +275,39 @@ async fn fetch_unit(
         .fetch_optional(tx.conn())
         .await?;
     row.map(read).transpose()
+}
+
+/// The public slug of one unit's career site, or `None` before it is set.
+pub async fn career_site_slug(
+    tx: &mut TenantTx,
+    id: BusinessUnitId,
+) -> Result<Option<String>, DbError> {
+    let organization_id = tx.organization_id();
+    let row = sqlx::query(&tenant_sql(CAREER_SITE_SLUG))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?;
+    match row {
+        Some(row) => Ok(row.try_get("career_site_slug")?),
+        None => Ok(None),
+    }
+}
+
+/// Stores a validated slug. [`WriteError::SlugTaken`] when another unit holds it.
+pub async fn set_career_site_slug(
+    tx: &mut TenantTx,
+    id: BusinessUnitId,
+    slug: &str,
+) -> Result<(), WriteError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(&tenant_sql(SET_CAREER_SITE_SLUG))
+        .bind(organization_id.as_uuid())
+        .bind(id.as_uuid())
+        .bind(slug)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// The country code of one unit of the transaction's organization, or `None`, read as of now

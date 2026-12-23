@@ -11,11 +11,11 @@ import { useMe } from "@/lib/access";
 import type { components } from "@/lib/api-types.gen";
 import { type RoleMatrix, rolesQueryOptions } from "@/lib/business-units";
 import { isTranslationKey } from "@/lib/i18n";
+import { hasEnterpriseModule } from "@/lib/license";
 import { cn } from "@/lib/utils";
 
 type OrgRole = components["schemas"]["OrgRoleName"];
 type UnitRole = components["schemas"]["BusinessUnitRoleName"];
-type Edition = components["schemas"]["EditionName"];
 type Permission = RoleMatrix["permissions"][number];
 
 /** A permission ID the bundles do not name yet: shown as it is, as data, not as app copy. */
@@ -41,19 +41,24 @@ function isGranted(permission: Permission, column: RoleColumn): boolean {
     : permission.business_unit_roles.includes(column.id);
 }
 
-/** The Enterprise mark of `client_reviewer` (spec §11 S5 AC 4), worded for this installation's edition. */
-function EnterpriseBadge({ edition, roleId }: { edition: Edition; roleId: string }) {
+/**
+ * The Enterprise mark of `client_reviewer` (license spec §9 S3), with a second mark while the
+ * organization's license lacks `white_label_rpo`.
+ */
+function EnterpriseBadge({ active, roleId }: { active: boolean; roleId: string }) {
   const { t } = useTranslation();
 
   return (
-    <Badge
-      variant="outline"
-      className="text-muted-foreground font-normal"
-      data-testid={`role-enterprise-badge-${roleId}`}
-      data-edition={edition}
-    >
-      {edition === "community" ? t("settings.roles.enterpriseUnavailable") : t("settings.roles.enterprise")}
-    </Badge>
+    <span className="flex flex-col items-center gap-1" data-testid={`role-enterprise-badge-${roleId}`}>
+      <Badge variant="outline" className="text-muted-foreground font-normal">
+        {t("settings.roles.enterprise")}
+      </Badge>
+      {active ? null : (
+        <Badge variant="secondary" className="font-normal" data-testid={`role-inactive-badge-${roleId}`}>
+          {t("settings.roles.inactive")}
+        </Badge>
+      )}
+    </span>
   );
 }
 
@@ -70,7 +75,7 @@ function PermissionName({ id }: { id: string }) {
   );
 }
 
-function RoleMatrixTable({ matrix, edition }: { matrix: RoleMatrix; edition: Edition }) {
+function RoleMatrixTable({ matrix, whiteLabel }: { matrix: RoleMatrix; whiteLabel: boolean }) {
   const { t } = useTranslation();
   const columns = columnsOf(matrix);
   const orgCount = matrix.organization_roles.length;
@@ -106,7 +111,7 @@ function RoleMatrixTable({ matrix, edition }: { matrix: RoleMatrix; edition: Edi
                 >
                   <div className="flex flex-col items-center gap-1">
                     <span>{t(`settings.roles.roleNames.${column.id}`)}</span>
-                    {column.enterprise ? <EnterpriseBadge edition={edition} roleId={column.id} /> : null}
+                    {column.enterprise ? <EnterpriseBadge active={whiteLabel} roleId={column.id} /> : null}
                   </div>
                 </TableHead>
               ))}
@@ -155,7 +160,7 @@ function RoleMatrixTable({ matrix, edition }: { matrix: RoleMatrix; edition: Edi
       </div>
       {hasEnterpriseRole ? (
         <p data-testid="roles-enterprise-note" className="text-muted-foreground text-xs">
-          {edition === "community" ? t("settings.roles.enterpriseUnavailableNote") : t("settings.roles.enterpriseNote")}
+          {whiteLabel ? t("settings.roles.enterpriseNote") : t("settings.roles.inactiveNote")}
         </p>
       ) : null}
     </div>
@@ -181,7 +186,9 @@ export function RolesPage() {
           onRetry={() => void roles.refetch()}
         />
       ) : null}
-      {roles.data && me ? <RoleMatrixTable matrix={roles.data} edition={me.edition} /> : null}
+      {roles.data && me ? (
+        <RoleMatrixTable matrix={roles.data} whiteLabel={hasEnterpriseModule(me, "white_label_rpo")} />
+      ) : null}
     </div>
   );
 }

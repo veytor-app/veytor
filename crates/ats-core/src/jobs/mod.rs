@@ -144,6 +144,8 @@ pub fn accepts_applications(job: &crate::repo::jobs::Job) -> bool {
 pub const MAX_TITLE_CHARS: usize = 200;
 /// The longest city, in characters, after trimming.
 pub const MAX_CITY_CHARS: usize = 120;
+/// The longest department, in characters, after trimming.
+pub const MAX_DEPARTMENT_CHARS: usize = 80;
 /// The longest description, in characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 20_000;
 /// The most criteria a job has.
@@ -254,6 +256,8 @@ pub struct JobContent {
     pub salary: Option<Salary>,
     /// Plain text, at most 20,000 characters. Never rendered as HTML.
     pub description: String,
+    /// 1 to 80 characters, trimmed (career site spec §5.2).
+    pub department: Option<String>,
     pub requirements: Requirements,
     pub knockout_questions: Vec<KnockoutQuestion>,
     pub scorecard_template: ScorecardTemplate,

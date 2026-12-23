@@ -17,6 +17,7 @@ const board = "career-block-open_roles_board";
 async function prepare(page: Page, locale: string, theme: string, manage = true) {
   const me: components["schemas"]["Me"] = {
     edition: "community",
+    enterprise_modules: [],
     organization: { id: ids.businessUnit, name: "Northstar", slug: ids.organizationSlug },
     business_units: [
       {

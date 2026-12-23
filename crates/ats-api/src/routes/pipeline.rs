@@ -2,6 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use serde::Deserialize as _;
+use serde::de::IntoDeserializer;
+use serde::de::value::{Error as ValueError, StrDeserializer};
+
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::auth::sessions;
 use ats_core::db::DbError;
@@ -589,7 +593,7 @@ async fn application_body(
         .into_iter()
         .map(|run| {
             Ok(PipelineAutomationRun {
-                id: run.id,
+                id: run.id.as_uuid(),
                 transition_id: run.transition_id,
                 automation_id: run.automation_id,
                 automation_type: decode(Value::String(run.automation_type))?,
@@ -731,11 +735,10 @@ fn search_filters(
     }
     let scorecards = filters
         .scorecards
-        .map(|status| match status.as_str() {
-            "pending" => Ok(repo::applications::ScorecardStatus::Pending),
-            "complete" => Ok(repo::applications::ScorecardStatus::Complete),
-            "none" => Ok(repo::applications::ScorecardStatus::None),
-            _ => Err(invalid("/scorecards", "Choose pending, complete, or none.")),
+        .map(|status| {
+            let text: StrDeserializer<'_, ValueError> = status.as_str().into_deserializer();
+            repo::applications::ScorecardStatus::deserialize(text)
+                .map_err(|_| invalid("/scorecards", "Choose pending, complete, or none."))
         })
         .transpose()?;
     Ok(repo::applications::SearchFilters {
@@ -890,7 +893,10 @@ pub async fn get_pipeline_events(
     let (session, staff) = sessions::resolve(&state.pool, &token, state.clock.now())
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-    let ctx = AuthContext::for_session(session, staff, state.pool.clone()).await?;
+    let ctx = {
+        let license = state.license_status(session.organization_id());
+        AuthContext::for_session(session, staff, state.pool.clone(), license).await?
+    };
     let unit = Uuid::parse_str(&raw_unit)
         .map(BusinessUnitId::from_uuid)
         .map_err(|_| ApiError::NotFound)?;
@@ -919,7 +925,14 @@ pub async fn get_pipeline_events(
         .map(str::to_owned)
         .or(query.after);
     let after = cursor.and_then(|cursor| state.live.open(ctx.organization_id, job, &cursor));
-    let guard = StreamGuard::new(state.pool.clone(), token, unit.id, job, state.clock.clone());
+    let guard = StreamGuard::new(
+        state.pool.clone(),
+        token,
+        unit.id,
+        job,
+        state.clock.clone(),
+        state.extensions.license.clone(),
+    );
     let receiver = live::open_stream(
         &state,
         &state.live,

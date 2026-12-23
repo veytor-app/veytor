@@ -152,3 +152,13 @@ measures the age of the oldest committed event still waiting for an earlier
 transaction. At three seconds of lag or three seconds without a successful poll,
 boards enter delayed mode. Check long-running writing transactions and poller
 connectivity before increasing stream limits.
+
+## License key
+
+Only the Enterprise build (`veytor-ee`) reads a license.
+
+| Variable | Value |
+| :--- | :--- |
+| `VEYTOR_LICENSE_KEY` | One or more license keys, separated by commas. Unset or empty: no organization has a license. |
+
+Set it in the server's environment and restart the server. **Settings > License** shows what each organization's license allows and which keys were rejected. A rejected key never stops the server from starting.

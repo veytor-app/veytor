@@ -42,6 +42,12 @@ macro_rules! typed_ids {
     )*};
 }
 
+impl From<Uuid> for StageAutomationRunId {
+    fn from(uuid: Uuid) -> Self {
+        Self::from_uuid(uuid)
+    }
+}
+
 typed_ids! {
     /// An organization: the tenant.
     OrganizationId;
@@ -57,6 +63,10 @@ typed_ids! {
     SessionId;
     /// A candidate record, owned by one business unit. Not PII.
     CandidateId;
+    /// A document of a candidate, such as a resume.
+    CandidateDocumentId;
+    /// One submission of the public application form.
+    ApplicationSubmissionId;
     /// One row of the consent ledger (`privacy_consents`): a grant, a withdrawal, or an expiry.
     ConsentId;
     /// One row of the compliance audit trail (`audit_logs`).
@@ -81,6 +91,8 @@ typed_ids! {
     #[derive(sqlx::Type)]
     #[sqlx(transparent)]
     StageTransitionId;
+    /// One run of a stage-entry automation, for one recipient.
+    StageAutomationRunId;
     /// One immutable block-document revision of a business unit's career site.
     CareerSiteRevisionId;
     /// The scorecard template for one job stage.

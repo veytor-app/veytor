@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  BadgeCheck,
   Briefcase,
   Building2,
   CalendarClock,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 
 import type { PageAccess } from "@/lib/access";
-import type { EditionName } from "@/lib/sso";
+import type { EnterpriseModule } from "@/lib/license";
 
 type NavLabelKey = `nav.${
   | "overview"
@@ -37,7 +38,8 @@ type NavLabelKey = `nav.${
   | "settingsCareerSite"
   | "settingsAi"
   | "settingsSso"
-  | "settingsPrivacy"}`;
+  | "settingsPrivacy"
+  | "settingsLicense"}`;
 
 export type NavItem = {
   /** Translation key of the label and of the page heading (spec section 4). */
@@ -51,8 +53,8 @@ export type NavItem = {
    * `access` means every signed-in user may open the page.
    */
   access?: PageAccess;
-  /** The only build that offers the page: navigation hides the item in any other edition. */
-  edition?: EditionName;
+  /** The license module the page needs: navigation hides the item without it. */
+  module?: EnterpriseModule;
 };
 
 /** Workspace routes, in sidebar order (spec section 4). Overview, Inbox, and Documents need no permission yet. */
@@ -138,7 +140,7 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-sso",
     icon: LogIn,
     access: { org: "sso.manage" },
-    edition: "enterprise",
+    module: "sso_saml",
   },
   {
     labelKey: "nav.settingsPrivacy",
@@ -153,5 +155,12 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-career-site",
     icon: PanelsTopLeft,
     access: { unit: "career_site.manage" },
+  },
+  {
+    labelKey: "nav.settingsLicense",
+    to: "/settings/license",
+    testId: "nav-settings-license",
+    icon: BadgeCheck,
+    access: { org: "license.read" },
   },
 ];

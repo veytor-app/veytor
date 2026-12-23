@@ -18,6 +18,8 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
+use ats_core::extensions::license::LicenseStatus;
+use ats_core::ids::OrganizationId;
 use ats_core::jobs::architect;
 use ats_core::llm_credentials::{CredentialsFallback, PrivateEndpoints, StoredKeyCheckError};
 use ats_core::pipeline::automations::StageEntryDispatch;
@@ -499,6 +501,13 @@ impl AppState {
         self
     }
 
+    /// The license status of `organization` at one reading of the clock (ADR 0003 §5, A3).
+    pub fn license_status(&self, organization: OrganizationId) -> LicenseStatus {
+        self.extensions
+            .license
+            .status(organization, self.clock.now())
+    }
+
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
@@ -928,6 +937,7 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
 fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
+    ats_core::career_site::generate::register_fixtures(&fake);
     fake
 }
 

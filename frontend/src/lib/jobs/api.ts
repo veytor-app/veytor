@@ -17,7 +17,7 @@ export type WorkplaceType = components["schemas"]["WorkplaceTypeName"];
 export type SalaryPeriod = components["schemas"]["SalaryPeriodName"];
 export type DisqualifyingAnswer = components["schemas"]["DisqualifyingAnswerName"];
 export type JobProfile = components["schemas"]["CountryJobProfile"];
-export type UpdateJob = components["schemas"]["UpdateJobCareerSitePreview"];
+export type UpdateJob = components["schemas"]["UpdateJob"];
 export type OpeningRequest = components["schemas"]["OpeningRequest"];
 
 export const JOB_STATUSES: readonly JobStatus[] = ["draft", "pending_approval", "open", "closed", "filled"];

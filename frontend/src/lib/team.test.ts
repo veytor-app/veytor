@@ -17,6 +17,7 @@ import {
 function me(organization: string[], edition: Me["edition"] = "community"): Me {
   return {
     edition,
+    enterprise_modules: [],
     user: { id: "u1", email: "ada@example.com", display_name: "Ada", org_role: "admin" },
     organization: { id: "o1", slug: "acme", name: "Acme" },
     business_units: [unit("b1"), unit("b2", { is_external_client: true }), unit("b3", { archived: true })],
@@ -68,7 +69,7 @@ describe("team abilities (spec §6.1, §11 S7 AC 1)", () => {
 describe("assignableUnitRoles (spec §9.1)", () => {
   it("never offers client reviewer in the Community build, even in an external-client unit", () => {
     for (const isExternal of [false, true]) {
-      expect(assignableUnitRoles("community", { is_external_client: isExternal })).toEqual([
+      expect(assignableUnitRoles({ enterprise_modules: [] }, { is_external_client: isExternal })).toEqual([
         "recruiter",
         "hiring_manager",
         "interviewer",
@@ -78,8 +79,12 @@ describe("assignableUnitRoles (spec §9.1)", () => {
   });
 
   it("offers client reviewer in the Enterprise build only in an external-client unit", () => {
-    expect(assignableUnitRoles("enterprise", { is_external_client: true })).toContain("client_reviewer");
-    expect(assignableUnitRoles("enterprise", { is_external_client: false })).not.toContain("client_reviewer");
+    expect(assignableUnitRoles({ enterprise_modules: ["white_label_rpo"] }, { is_external_client: true })).toContain(
+      "client_reviewer",
+    );
+    expect(
+      assignableUnitRoles({ enterprise_modules: ["white_label_rpo"] }, { is_external_client: false }),
+    ).not.toContain("client_reviewer");
   });
 });
 

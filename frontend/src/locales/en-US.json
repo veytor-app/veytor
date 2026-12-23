@@ -274,7 +274,8 @@
     "settingsCareerSite": "Career site",
     "settingsAi": "AI provider",
     "settingsSso": "Single sign-on",
-    "settingsPrivacy": "Privacy"
+    "settingsPrivacy": "Privacy",
+    "settingsLicense": "License"
   },
   "shell": {
     "home": "Veytor home",
@@ -1288,7 +1289,9 @@
       "access": {
         "allUnits": "All business units",
         "noUnits": "No business unit yet",
-        "unavailableUnit": "Unavailable business unit"
+        "unavailableUnit": "Unavailable business unit",
+        "inactive": "Inactive",
+        "inactiveRole": "{{role}} (inactive)"
       },
       "status": {
         "active": "Active",
@@ -1381,9 +1384,7 @@
         "client_reviewer": "Client reviewer"
       },
       "enterprise": "Enterprise",
-      "enterpriseUnavailable": "Enterprise only",
       "enterpriseNote": "Client reviewer is an Enterprise Edition role.",
-      "enterpriseUnavailableNote": "Client reviewer is an Enterprise Edition role. This installation runs the Community Edition, so it cannot be assigned.",
       "granted": "Granted",
       "notGranted": "Not granted",
       "permissions": {
@@ -1428,8 +1429,13 @@
           "feedback": {
             "write": "Write interview feedback"
           }
+        },
+        "license": {
+          "read": "View the license status"
         }
-      }
+      },
+      "inactive": "Inactive",
+      "inactiveNote": "Client reviewer is an Enterprise Edition role. It is inactive without a license that includes external client units (white label)."
     },
     "businessUnits": {
       "description": "Subsidiaries, country offices, and external clients. Each unit has its own country, currency, and distance unit.",
@@ -1699,7 +1705,7 @@
       "retry": "Try again",
       "enterprise": {
         "title": "Enterprise feature",
-        "description": "Single sign-on is part of the Enterprise Edition. This installation runs the Community Edition, so there is nothing to set up here."
+        "description": "Single sign-on needs an Enterprise license that includes it. There is nothing to set up here without one."
       },
       "status": {
         "title": "Current configuration",
@@ -1756,6 +1762,76 @@
         "failed": "This did not work. Try again in a moment.",
         "forbidden": "Only an owner can change single sign-on.",
         "encryptionNotConfigured": "This server cannot store secrets yet: its administrator must set up secret encryption first. Nothing was saved."
+      }
+    },
+    "license": {
+      "description": "What your organization's Enterprise license allows right now.",
+      "loading": "Loading the license",
+      "loadFailed": "The license status could not be loaded.",
+      "retry": "Try again",
+      "guide": "Read the deployment guide",
+      "effectiveEdition": {
+        "community": "Effective edition: Community",
+        "enterprise": "Effective edition: Enterprise"
+      },
+      "status": {
+        "valid": {
+          "title": "License valid",
+          "description": "Enterprise features in this license are on."
+        },
+        "expiresSoon": {
+          "title": "License expires soon",
+          "description": "This license expires on {{date}}."
+        },
+        "expired": {
+          "title": "License expired",
+          "description": "Enterprise features have been off since {{date}}; every Community Edition feature keeps working."
+        },
+        "absent": {
+          "title": "No license",
+          "description": "To add a license, set VEYTOR_LICENSE_KEY on the server and restart it."
+        },
+        "community_build": {
+          "title": "Community Edition",
+          "description": "This server is the Community Edition. Enterprise features need the Enterprise build and a license."
+        }
+      },
+      "rejected": {
+        "title_one": "{{count}} license key was rejected",
+        "title_other": "{{count}} license keys were rejected",
+        "entry": "Key {{position}}: {{reason}}",
+        "reasons": {
+          "malformed": "the key is malformed",
+          "bad_signature": "the signature is not valid",
+          "invalid_payload": "the key's content is not valid"
+        }
+      },
+      "details": {
+        "title": "License",
+        "testLicense": "Test license",
+        "licensee": "Licensee",
+        "tier": "Tier",
+        "licenseId": "License ID",
+        "copy": "Copy",
+        "copied": "Copied",
+        "issuedAt": "Issued",
+        "expiresAt": "Expires",
+        "seats": "Seats",
+        "seatsUsed": "{{used}} of {{max}} used",
+        "overSeatLimit": "More users are active than this license covers."
+      },
+      "modules": {
+        "title": "Modules",
+        "on": "On",
+        "off": "Off",
+        "unsupported": "Not supported by this version",
+        "names": {
+          "sso_saml": "Single sign-on",
+          "white_label_rpo": "External client units (white label)",
+          "outcome_ledger": "Outcome Ledger",
+          "enterprise_country_packs": "Enterprise Country Packs",
+          "advanced_compliance_exports": "Advanced compliance exports"
+        }
       }
     }
   },
