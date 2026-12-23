@@ -1101,6 +1101,7 @@
       "after": "Depois de {{stage}}",
       "automations": "Automações",
       "reloadAutomations": "Carregar automações salvas",
+      "automationCount_zero": "{{count}} automações",
       "automationCount_one": "{{count}} automação",
       "automationCount_other": "{{count}} automações",
       "automationDescription": "Escolha o que deve acontecer quando novas candidaturas entrarem em {{stage}}.",

@@ -17,6 +17,7 @@
  */
 import type { Page } from "@playwright/test";
 
+import type { ComplianceFinding } from "../src/lib/jobs/api";
 import { enterpriseAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { enterpriseAppOrigin } from "./support/editions";
@@ -334,6 +335,33 @@ test.describe("AI Job Architect (Community API with the fake provider)", () => {
         await expect(page.getByTestId("job-architect-apply")).toBeDisabled();
         expect(await generate(app, architectUrl)).toBe(200);
         await expect(page.getByTestId("job-architect-stale")).toBeVisible();
+      });
+
+      await test.step("a finding reads as its translated label, with the legal citation as written", async () => {
+        const finding: ComplianceFinding = {
+          code: "compliance.br.pay.range_recommended",
+          rule_id: "br.pay.range_recommended",
+          pointer: "/salary",
+          severity: "warn",
+          category: "pay",
+          legal_reference: "Lei 14.611/2023",
+        };
+        await page.route(
+          architectUrl,
+          async (route) => {
+            const response = await route.fetch();
+            const body = (await response.json()) as { compliance: { findings: ComplianceFinding[] } };
+            body.compliance.findings.push(finding);
+            await route.fulfill({ response, json: body });
+          },
+          { times: 1 },
+        );
+        expect(await generate(app, architectUrl)).toBe(200);
+        const shown = page.getByTestId("job-architect-general-finding").filter({ hasText: finding.legal_reference });
+        await expect(shown).toContainText(app.t("jobs.workflow.rules.br.pay.range_recommended"));
+        await expect(shown).not.toContainText(finding.rule_id);
+        await shown.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("job-architect-finding-label.png"), animations: "disabled" });
       });
     } finally {
       await owner.archiveUnit(unitId);
