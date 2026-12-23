@@ -193,60 +193,6 @@ scenario.describe("for staff", () => {
     await page.screenshot({ path: testInfo.outputPath("intake-drawer.png") });
   });
 
-  scenario("shows and changes the confirmation email ceiling in the builder", async ({ page, appLocale }, testInfo) => {
-    const me: components["schemas"]["Me"] = {
-      business_units: [
-        {
-          id: ids.businessUnit,
-          name: "Engineering",
-          archived: false,
-          country_code: "US",
-          currency_code: "USD",
-          distance_unit: "mi",
-          is_external_client: false,
-        },
-      ],
-      organization: { id: ids.businessUnit, name: "Example", slug: ids.organizationSlug },
-      edition: "community",
-      enterprise_modules: [],
-      permissions: {
-        organization: ["organization.read", "privacy.read", "privacy.manage"],
-        business_units: { [ids.businessUnit]: ["career_site.manage", "jobs.read"] },
-      },
-      user: { id: ids.candidate, org_role: "owner", display_name: "Example Recruiter", email: "r@example.test" },
-    };
-    await installFastApplyFixture(page);
-    await page.route("**/v1/me", (route) => route.fulfill({ json: me }));
-    await page.route("**/readyz", (route) => route.fulfill({ json: { status: "ready", checks: [] } }));
-    await page.route("**/career-site", (route) =>
-      route.fulfill({
-        json: {
-          career_site_slug: null,
-          public_url: null,
-          published_revision_id: null,
-          latest_revision_id: null,
-          surfaces: {
-            light: { surface: "#FFFFFF", body_text: "#151B24" },
-            dark: { surface: "#151B24", body_text: "#FFFFFF" },
-          },
-        },
-      }),
-    );
-    await page.route("**/career-site/revisions*", (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
-    await page.goto("/settings/career-site");
-    if (appLocale !== "en-US") {
-      await page.getByTestId("locale-switcher").click();
-      await page.getByTestId(`locale-option-${appLocale}`).click();
-      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
-    }
-    await expect(page.getByTestId("confirmation-emails-sent")).toBeVisible();
-    await page.getByTestId("confirmation-emails-ceiling").fill("2500");
-    await page.getByTestId("confirmation-emails-save").click();
-    await expect(page.getByTestId("confirmation-emails-sent")).toContainText("2500");
-    await page.getByTestId("confirmation-emails").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath("ceiling-card.png") });
-  });
-
   scenario("lists the resume on the candidate page", async ({ page, appLocale }, testInfo) => {
     const me: components["schemas"]["Me"] = {
       business_units: [

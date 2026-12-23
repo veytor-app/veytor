@@ -4,6 +4,7 @@ import type { components } from "../src/lib/api-types.gen";
 import type { AppOptions } from "./support/app-test";
 import { findContrastFailures, PageMonitor } from "./support/audits";
 import { careerSiteFixtureIds as ids, useCareerSiteFixture } from "./support/career-site";
+import { fastApplyFixture } from "./support/fast-apply";
 import { translate } from "./support/locale-bundles";
 
 const scenario = test.extend<AppOptions>({
@@ -14,7 +15,7 @@ const scenario = test.extend<AppOptions>({
 const publicPath = `/careers/${ids.organizationSlug}/${ids.careerSiteSlug}`;
 const board = "career-block-open_roles_board";
 
-async function prepare(page: Page, locale: string, theme: string, manage = true) {
+async function prepare(page: Page, locale: string, theme: string, manage = true, organization: string[] = []) {
   const me: components["schemas"]["Me"] = {
     edition: "community",
     enterprise_modules: [],
@@ -31,7 +32,7 @@ async function prepare(page: Page, locale: string, theme: string, manage = true)
       },
     ],
     permissions: {
-      organization: ["organization.read"],
+      organization: ["organization.read", ...organization],
       business_units: { [ids.businessUnit]: manage ? ["jobs.read", "career_site.manage"] : ["jobs.read"] },
     },
     user: { id: ids.author, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
@@ -566,7 +567,7 @@ scenario("says that another business unit has the address slug", async ({ page, 
   await page.screenshot({ path: testInfo.outputPath("slug-taken.png") });
 });
 
-const jobPagePath = `/careers/${ids.organizationSlug}/jobs/00000000-0000-4000-8000-000000000021`;
+const jobPagePath = `/careers/${ids.organizationSlug}/jobs/20000000-0000-4000-8000-000000000021`;
 
 for (const mode of ["light", "dark"] as const) {
   scenario(
@@ -603,3 +604,28 @@ scenario("a job page keeps the app's look without a published site", async ({ pa
   await expect(page.getByTestId("career-site-renderer")).toHaveCount(0);
   await expect(page.getByTestId("theme-toggle")).toBeVisible();
 });
+
+scenario(
+  "shows and changes the confirmation email ceiling in the builder",
+  async ({ page, appLocale, appTheme }, testInfo) => {
+    await prepare(page, appLocale, appTheme, true, ["privacy.read", "privacy.manage"]);
+    const fetchFastApply = fastApplyFixture();
+    await page.route("**/v1/privacy/confirmation-emails", async (route) => {
+      const request = route.request();
+      const response = await fetchFastApply(
+        new Request(request.url(), {
+          method: request.method(),
+          body: request.method() === "GET" ? undefined : request.postData(),
+        }),
+      );
+      await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+    });
+    await page.goto("/settings/career-site");
+    await expect(page.getByTestId("confirmation-emails-sent")).toBeVisible();
+    await page.getByTestId("confirmation-emails-ceiling").fill("2500");
+    await page.getByTestId("confirmation-emails-save").click();
+    await expect(page.getByTestId("confirmation-emails-sent")).toContainText("2500");
+    await page.getByTestId("confirmation-emails").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("ceiling-card.png") });
+  },
+);
