@@ -48,6 +48,10 @@ enum Requirement {
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    /// A permission in the unit of the path on an operation that depends on a screening session
+    /// (async screening spec §7.5): `403` exactly when the matrix denies it. The outcomes of a
+    /// caller who holds it are the session tests'.
+    Screening(UnitPermission),
     /// A caller on no panel: read-all users see the template, client reviewers are forbidden,
     /// and other interviewers see no resource.
     ScorecardRead,
@@ -814,6 +818,57 @@ fn requirement(
                 json!({ "questions": [{ "text": "Why this role {k}?", "criteria": [{ "text": "Gives a reason" }] }] }),
             ),
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening/channels",
+        ) => (
+            Screening(UnitPermission::ApplicationsManage),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/screening/channels",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        ) => (
+            Screening(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/screening-sessions",
+            Some(json!({})),
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
+        ) => (
+            Screening(UnitPermission::ScreeningRead),
+            "GET",
+            "/v1/business-units/{u}/applications/{pa}/screening-sessions",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}") => (
+            Screening(UnitPermission::ScreeningRead),
+            "GET",
+            "/v1/business-units/{u}/screening-sessions/00000000-0000-4000-8000-000000000000",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/cancel",
+        ) => (
+            Screening(UnitPermission::ApplicationsManage),
+            "POST",
+            "/v1/business-units/{u}/screening-sessions/00000000-0000-4000-8000-000000000000/cancel",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/confirm-recipient",
+        ) => (
+            Screening(UnitPermission::ScreeningManage),
+            "POST",
+            "/v1/business-units/{u}/screening-sessions/00000000-0000-4000-8000-000000000000/confirm-recipient",
+            Some(json!({ "confirmation": true })),
+        ),
         ("get", "/v1/portal/export") => (Nothing, "GET", "/v1/portal/export", None),
         ("post", "/v1/portal/requests") => (
             Nothing,
@@ -1534,6 +1589,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                         };
                         assert_eq!(response.status, expected, "{what}");
                     }
+                }
+            }
+            Requirement::Screening(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }
             Requirement::UnitTransition(permission) => {

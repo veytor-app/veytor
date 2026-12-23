@@ -205,6 +205,7 @@ describe("email-link confirmation", () => {
     consents: [],
     files: [],
     requests: [],
+    screenings: [],
     application_submissions: [{ reference: "A1B2C3" }],
     status: "partial",
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],

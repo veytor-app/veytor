@@ -647,6 +647,17 @@ pub async fn update(
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }
     }
+    // Screening sessions that ran on the old contact, and the grants they made (screening
+    // spec §6.2). Here, so that no caller can change a contact and miss it.
+    crate::messaging::operations::contact_corrected(
+        tx,
+        unit,
+        id,
+        change,
+        candidate,
+        last_activity_at,
+    )
+    .await?;
     let updated = get(tx, unit, id).await?;
     Ok(updated.map(|candidate| (candidate, change)))
 }

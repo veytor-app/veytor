@@ -39,7 +39,7 @@ pub use messaging::{MessageFiles, MessageKind};
 pub use phone::PhonePlan;
 pub use privacy::{
     Notice, NoticeKind, NoticeLocale, NoticeValues, Notices, PrivacyProfile, Purpose,
-    RetentionRule, RightsDeadlines,
+    RetentionRule, RightsDeadlines, notice_sha256,
 };
 pub use tax_id::{TaxId, TaxIdError, TaxIdKind, TaxIdSubject, normalize_tax_id};
 

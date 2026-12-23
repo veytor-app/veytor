@@ -37,6 +37,7 @@ import {
   type ProposalPart,
   unassignedFindings,
 } from "./job-architect";
+import { complianceFindingLabel } from "./job-compliance";
 import { characterCount, type JobFormValues, type KnockoutValues } from "./job-form";
 import { USER_CONTENT } from "./user-content";
 
@@ -329,15 +330,13 @@ function FindingRow({ finding, testId }: { finding: ComplianceFinding; testId: s
       <Badge variant={finding.severity === "block" ? "destructive" : "outline"}>
         {t(`jobs.architect.findings.severity.${finding.severity}`)}
       </Badge>
-      <span className="font-mono text-xs" {...USER_CONTENT}>
-        {finding.rule_id}
-      </span>
+      <span className="font-medium">{complianceFindingLabel(t, finding)}</span>
       {finding.excerpt ? (
         <span className="text-muted-foreground" {...USER_CONTENT}>
           “{finding.excerpt}”
         </span>
       ) : null}
-      <span className="text-muted-foreground text-xs" {...USER_CONTENT}>
+      <span className="text-muted-foreground text-xs" lang="en-US" {...USER_CONTENT}>
         {finding.legal_reference}
       </span>
     </li>
