@@ -53,6 +53,7 @@ async fn set_contacts(fixture: &Fixture, email: &str, phone: &str) {
             tax_id: None,
             linkedin_url: None,
             country_code: None,
+            postal_code: None,
             locale: None,
         },
         &ValidationContext {
