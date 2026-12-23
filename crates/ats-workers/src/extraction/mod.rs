@@ -17,6 +17,23 @@ pub use text::{ExtractError, Extraction, MAX_CHARACTERS};
 
 use std::io::{Read, Write};
 
+/// The formats the child extracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Pdf,
+    Docx,
+}
+
+/// The extraction child's `handle` for [`child_main`]: what [`Launcher::extract`] reads.
+pub fn answer(format: Format, document: &[u8]) -> Vec<u8> {
+    let outcome = match format {
+        Format::Pdf => pdf::extract(document),
+        Format::Docx => docx::extract(document),
+    };
+    // Strings, numbers and unit variants always serialize; an empty answer is a failure.
+    serde_json::to_vec(&outcome).unwrap_or_default()
+}
+
 /// Exit status of a child that could not isolate itself. It has read nothing.
 const EXIT_NOT_ISOLATED: i32 = 71;
 /// Exit status of a child that could not read its input or write its result.

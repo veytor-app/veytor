@@ -3,12 +3,13 @@
 use ats_core::ai::sanitize::is_removed;
 use ats_core::resumes::authenticity::{self, Inspected};
 use ats_core::resumes::{AuthenticityWarning, HiddenTextLimit, PageSpan};
+use serde::{Deserialize, Serialize};
 
 /// The most characters read from one document, hidden ones included (ADR 0016 A1).
 pub const MAX_CHARACTERS: usize = 200_000;
 
 /// Why a document gave no text (spec §6.1 step 6). No variant carries document content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum ExtractError {
     #[error("the document could not be read")]
     Unreadable,
@@ -22,7 +23,7 @@ pub enum ExtractError {
 }
 
 /// The filtered text of a document. It is candidate PII, so there is no `Debug`.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Extraction {
     /// What a reader of the rendered document can see.
     pub source_text: String,

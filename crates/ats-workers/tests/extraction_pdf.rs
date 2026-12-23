@@ -575,3 +575,14 @@ fn a_hidden_instruction_is_warned_of_on_its_page() {
         ]
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_isolated_child_extracts_a_pdf() {
+    let launcher =
+        ats_workers::extraction::Launcher::new(env!("CARGO_BIN_EXE_ats-sandbox-probe")).arg("pdf");
+    let outcome = launcher.extract(&document(&[SEEN], states)).await.unwrap();
+    assert_eq!(outcome.ok().unwrap().source_text, "Seen");
+    let outcome = launcher.extract(b"not a document").await.unwrap();
+    assert_eq!(outcome.err(), Some(ExtractError::Unreadable));
+}

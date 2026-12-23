@@ -6,6 +6,15 @@ use std::os::fd::BorrowedFd;
 use std::os::unix::net::UnixStream;
 
 fn main() {
+    use ats_workers::extraction::{Format, answer};
+    let format = match std::env::args().nth(1).as_deref() {
+        Some("pdf") => Some(Format::Pdf),
+        Some("docx") => Some(Format::Docx),
+        _ => None,
+    };
+    if let Some(format) = format {
+        ats_workers::extraction::child_main(move |input| answer(format, input));
+    }
     ats_workers::extraction::child_main(|input| {
         let input = String::from_utf8_lossy(input);
         let (command, argument) = input.split_once(' ').unwrap_or((input.as_ref(), ""));

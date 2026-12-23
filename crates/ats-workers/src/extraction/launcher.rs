@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use super::EXIT_NOT_ISOLATED;
+use super::{EXIT_NOT_ISOLATED, ExtractError, Extraction};
 
 /// The child's wall-clock limit (ADR 0016 A1).
 pub const TIME_LIMIT: Duration = Duration::from_secs(30);
@@ -38,6 +38,8 @@ pub enum ChildError {
     /// It ended without success: a crash, or a system call it may not make.
     #[error("the extraction process failed: {0}")]
     Failed(ExitStatus),
+    #[error("the extraction process gave an answer that could not be read")]
+    InvalidAnswer,
 }
 
 /// Starts extraction children. The program's `main` must hand over to
@@ -69,6 +71,16 @@ impl Launcher {
     pub fn time_limit(mut self, limit: Duration) -> Self {
         self.time_limit = limit.min(TIME_LIMIT);
         self
+    }
+
+    /// Runs one extraction child, whose `handle` is [`answer`](super::answer), over `document`.
+    pub async fn extract(
+        &self,
+        document: &[u8],
+    ) -> Result<Result<Extraction, ExtractError>, ChildError> {
+        let output = self.run(document).await?;
+        // The parser's error could quote the document, so it is dropped.
+        serde_json::from_slice(&output).map_err(|_| ChildError::InvalidAnswer)
     }
 
     /// Runs one child over `input` and returns what it wrote. A child that does not succeed

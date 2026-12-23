@@ -554,3 +554,14 @@ fn the_page_map_has_one_page() {
         }]
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_isolated_child_extracts_a_docx() {
+    let launcher =
+        ats_workers::extraction::Launcher::new(env!("CARGO_BIN_EXE_ats-sandbox-probe")).arg("docx");
+    let body = paragraph(&run("", "Seen"));
+    let bytes = package(&[("word/document.xml", &document(&body))]);
+    let outcome = launcher.extract(&bytes).await.unwrap();
+    assert_eq!(outcome.ok().unwrap().source_text, "Seen");
+}
